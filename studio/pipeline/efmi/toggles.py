@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from itertools import product
 from math import prod
+from pathlib import Path
 import re
 from typing import Any
 
@@ -207,6 +208,91 @@ def _single_variable_or_values(rhs: str):
     return variable, sorted(values)
 
 
+def _collect_qaqm_persistbak_defaults(
+    sections: list[IniSection],
+    global_re: re.Pattern[str],
+    defaults: dict[str, int | float],
+) -> None:
+    """Backfill QAQM Persist Bridge defaults from sibling ``*.qaqm-persistbak`` INIs.
+
+    QAQM strips ``global persist $swapvar_* = <val>`` out of ``[Constants]`` and
+    rewrites references to ``$\\QAQM\\Persist\\<bridge>\\<leaf>``, leaving the
+    original defaults only inside ``*.qaqm-persistbak``.  Values are only filled
+    when missing from ``defaults`` so explicit main-INI defaults always win.
+    """
+    ini_paths: list[Path] = []
+    seen_inis: set[Path] = set()
+    for section in sections:
+        src = getattr(section, 'source_ini', None)
+        if isinstance(src, Path) and src not in seen_inis:
+            seen_inis.add(src)
+            ini_paths.append(src)
+    if not ini_paths:
+        return
+
+    backup_files: list[Path] = []
+    seen_backups: set[Path] = set()
+    for ini_path in ini_paths:
+        direct = ini_path.with_name(ini_path.name + '.qaqm-persistbak')
+        candidates: list[Path] = [direct] if direct.is_file() else []
+        try:
+            candidates.extend(sorted(ini_path.parent.glob('*.qaqm-persistbak')))
+        except OSError:
+            pass
+        for cand in candidates:
+            if cand.is_file() and cand not in seen_backups:
+                seen_backups.add(cand)
+                backup_files.append(cand)
+    if not backup_files:
+        return
+
+    backup_by_leaf: dict[str, int | float] = {}
+    backup_raw: dict[str, int | float] = {}
+    section_header_re = re.compile(r'^\s*\[([^\]]+)\]\s*(?:;.*)?$')
+    for bak_path in backup_files:
+        try:
+            text = bak_path.read_text(encoding='utf-8-sig', errors='replace')
+        except OSError:
+            continue
+        in_constants = False
+        for raw in text.splitlines():
+            hdr = section_header_re.match(raw)
+            if hdr:
+                in_constants = hdr.group(1).strip().casefold() == 'constants'
+                continue
+            if not in_constants:
+                continue
+            line = raw.partition(';')[0].strip()
+            match = global_re.fullmatch(line)
+            if not match:
+                continue
+            value = float(match[2])
+            coerced: int | float = int(value) if value.is_integer() else value
+            var = match[1]
+            backup_raw.setdefault(var, coerced)
+            leaf_cf = var.lstrip('$').rsplit('\\', 1)[-1].casefold()
+            backup_by_leaf.setdefault(leaf_cf, coerced)
+
+    if not backup_raw:
+        return
+
+    for raw_var, coerced in backup_raw.items():
+        defaults.setdefault(raw_var, coerced)
+
+    qaqm_var_re = re.compile(r'\$\\QAQM\\Persist\\[\\\w]+', re.IGNORECASE)
+    for section in sections:
+        for raw in section.lines:
+            line = raw.partition(';')[0]
+            if 'qaqm' not in line.lower():
+                continue
+            for qvar in qaqm_var_re.findall(line):
+                if qvar in defaults:
+                    continue
+                leaf_cf = qvar.rsplit('\\', 1)[-1].casefold()
+                if leaf_cf in backup_by_leaf:
+                    defaults[qvar] = backup_by_leaf[leaf_cf]
+
+
 def collect_defaults_and_toggle_aliases(
     pre_kv: dict[str, str], sections: list[IniSection]
 ) -> tuple[dict[str, int | float], dict[str, list[Any]]]:
@@ -240,6 +326,7 @@ def collect_defaults_and_toggle_aliases(
             coerced: int | float = int(value) if value.is_integer() else value
             var = match[1]
             defaults[var] = coerced
+    _collect_qaqm_persistbak_defaults(sections, global_re, defaults)
     by_name = {s.name.casefold(): s for s in sections}
     for name in initializers:
         if source := by_name.get(name.casefold()):
@@ -446,6 +533,15 @@ def collect_defaults_and_toggle_aliases(
                     toggle_aliases[alias] = terms[0]
                 elif terms:
                     toggle_aliases[alias] = ['joint', terms]
+            elif len(visible_rows) < prod(map(len, states_by_axis)):
+                toggle_aliases[alias] = ['expr', expr]
+                cur_env = {
+                    var_tokens[v]: defaults.get(v, domains[v][0])
+                    for v in variables
+                }
+                cur_res = eval_condition_default(predicate, cur_env)
+                if isinstance(cur_res, bool):
+                    defaults[alias] = int(cur_res)
 
     # Generated draw flags declared but never written are static visibility guards.
     draw_flags = {
