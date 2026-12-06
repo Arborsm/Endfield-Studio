@@ -7,10 +7,10 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import tempfile
+from pathlib import Path
 
 from studio import platform_compat as pc
 from studio.core.characters import list_characters
@@ -19,6 +19,8 @@ from studio.server.context import ServerContext
 from studio.server.rpc import invalid_params
 from studio.viewer.package_descriptor import (
     describe_package as _describe_package_impl,
+)
+from studio.viewer.package_descriptor import (
     extract_material_props,
     friendly_component_label,
     friendly_part_name,
@@ -47,6 +49,19 @@ _natural_key = natural_key
 _norm_pkg_name = norm_pkg_name
 _parse_package_ini = parse_package_ini
 _resolve_toon_textures = resolve_toon_textures
+
+
+def package_mod_id(pkg_dir: Path) -> str:
+    """Declared [Mod] id for a package, falling back to the folder name."""
+    ini_path = resolve_package_ini(Path(pkg_dir))
+    if ini_path is not None:
+        try:
+            declared = parse_package_ini(ini_path).get('Mod', {}).get('id', '').strip()
+        except OSError:
+            declared = ''
+        if declared:
+            return declared
+    return Path(pkg_dir).name
 
 
 def describe_package(pkg_dir: Path) -> dict:
@@ -135,14 +150,44 @@ def register(registry: dict) -> None:
             },
         )
         actor = str(model.get('actor') or '').strip()
-        if actor:
+        source_package = str(model.get('sourcePackage') or '').strip()
+        source_stem = Path(source_package).stem
+        if source_stem.endswith('_postmodel'):
+            source_stem = source_stem[: -len('_postmodel')]
+        hops = [
+            str(model.get('sourceCharacter') or '').strip().casefold(),
+            str(model.get('officialInternal') or '').strip().casefold(),
+            source_stem.casefold(),
+        ]
+        roster = list_characters(getattr(ctx, 'resource_root', None))
+        char_entry = None
+        for hint in hops:
+            if not hint:
+                continue
+            char_entry = next(
+                (
+                    entry
+                    for entry in roster
+                    if hint
+                    in {
+                        entry['id'].casefold(),
+                        entry['internal'].casefold(),
+                        *(alias.casefold() for alias in entry.get('aliases', [])),
+                    }
+                ),
+                None,
+            )
+            if char_entry is not None:
+                break
+        if char_entry is None and actor:
             wf_key = resolve_character_key(actor)
             if wf_key:
-                roster = {entry['internal'].casefold(): entry for entry in list_characters()}
-                char_entry = roster.get(wf_key.casefold())
-                if char_entry:
-                    model['charId'] = char_entry['id']
-                    model['charDisplay'] = char_entry['display_name']
+                by_internal = {entry['internal'].casefold(): entry for entry in roster}
+                char_entry = by_internal.get(wf_key.casefold())
+        if char_entry is not None:
+            model['charId'] = char_entry['id']
+            model['charDisplay'] = char_entry['display_name']
+            model['officialInternal'] = char_entry['internal']
         root_id = ctx.register_dynamic_root('viewer-pkg', pkg_dir)
         cache_dir = (ctx.data_root / 'work' / 'viewer-tex-v2').resolve()
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -158,10 +203,12 @@ def register(registry: dict) -> None:
         from studio.viewer.local_companions import attach_actor_companions
         resource_root = getattr(ctx, 'resource_root', None)
         if model['replaces'] and actor and re.fullmatch(r'[a-z0-9_]+', actor):
-            base_key = resolve_character_key(actor)
+            base_key = str(model.get('officialInternal') or '')
+            if not base_key:
+                base_key = resolve_character_key(actor) or ''
             base_dir = find_official_character_source(
                 ctx.data_root,
-                internal=base_key or '',
+                internal=base_key,
                 actor=actor,
                 resource_root=resource_root,
             )
@@ -218,10 +265,12 @@ def register(registry: dict) -> None:
                 on_stage=_emit_progress,
             )
         if not model.get('officialBasePath') and actor and re.fullmatch(r'[a-z0-9_]+', actor):
-            base_key = resolve_character_key(actor)
+            base_key = str(model.get('officialInternal') or '')
+            if not base_key:
+                base_key = resolve_character_key(actor) or ''
             base_dir = find_official_character_source(
                 ctx.data_root,
-                internal=base_key or '',
+                internal=base_key,
                 actor=actor,
                 resource_root=resource_root,
             )
@@ -250,9 +299,7 @@ def register(registry: dict) -> None:
 
         stat = src.stat()
         key = hashlib.md5(
-            f'v2|{src}|{stat.st_size}|{int(stat.st_mtime)}|{max_size}|{int(flip_y)}'.encode(
-                'utf-8'
-            ),
+            f'v2|{src}|{stat.st_size}|{int(stat.st_mtime)}|{max_size}|{int(flip_y)}'.encode(),
             usedforsecurity=False,
         ).hexdigest()[:20]
         cache_dir = (ctx.data_root / 'work' / 'viewer-tex-v2').resolve()
@@ -495,7 +542,8 @@ def register(registry: dict) -> None:
         if resolve_package_ini(pkg_dir) is None:
             raise invalid_params(f'mod.ini not found in {pkg_dir}')
         state_path = pkg_dir / 'state.ini'
-        lines = []
+        lines = ['; EFF runtime preferences, not Mod actions',
+                 f'; EFF Mod ID: {package_mod_id(pkg_dir)}', '[Values]']
         for k, v in sorted(variables.items(), key=lambda kv: natural_key(kv[0])):
             name = k if str(k).startswith('$') else f'${k}'
             lines.append(f'{name}={v}')
@@ -743,7 +791,10 @@ def register(registry: dict) -> None:
             weapon_sort_order,
         )
 
-        roster = {entry['internal'].casefold(): entry for entry in list_characters()}
+        roster = {
+            entry['internal'].casefold(): entry
+            for entry in list_characters(getattr(ctx, 'resource_root', None))
+        }
         seen_official_stems: set[str] = set()
         for d in iter_official_source_dirs(ctx.data_root, resource_root=resource_root):
             if not d.name.startswith('chr_') and d.stem not in PROP_ORDER:
@@ -844,7 +895,10 @@ def register(registry: dict) -> None:
                 'assets/beyond/dynamicassets/gameplay/actors/postmodels/characters',
                 'assets/beyond/dynamicassets/gameplay/actors/postmodels/abilityentities',
             }
-            if prefab.rsplit('/', 1)[0] in local_source_dirs and stem.casefold() + '.eff' in local_names:
+            if (
+                prefab.rsplit('/', 1)[0] in local_source_dirs
+                and stem.casefold() + '.eff' in local_names
+            ):
                 continue
             preview = None
             display = names.get(stem, stem.removesuffix('_postmodel'))
@@ -855,7 +909,12 @@ def register(registry: dict) -> None:
                     icon_name = f"{character['id']}.png"
                     if (
                         resource_root
-                        and (Path(resource_root) / 'assets' / 'character_icons' / icon_name).is_file()
+                        and (
+                            Path(resource_root)
+                            / 'assets'
+                            / 'character_icons'
+                            / icon_name
+                        ).is_file()
                     ):
                         preview = ctx.roots.ref('resource', 'assets', 'character_icons', icon_name)
                 else:

@@ -118,6 +118,7 @@ class ConvertCommandTest(unittest.TestCase):
             'modDir': 'D:/mods/foo', 'character': 'lino', 'eff': 'm.eff', 'out': 'D:/out',
             'installDir': 'D:/game/plugin/mods', 'blender': 'C:/blender/blender.exe', 'game': 'D:/game',
             'switches': False, 'colors': False, 'ttl': False, 'physics': 'inherit', 'audit': True,
+            'bakeShapes': True, 'bodyBase': False,
             'maxTextureSize': 1024, 'allowDownload': False, 'lods': '0,1',
         })
         joined = ' '.join(cmd)
@@ -125,6 +126,7 @@ class ConvertCommandTest(unittest.TestCase):
             '--character lino', '--eff m.eff', '--out D:/out',
             '--install D:/game/plugin/mods', '--blender C:/blender/blender.exe', '--game D:/game',
             '--no-switches', '--no-colors', '--no-ttl', '--physics inherit', '--audit',
+            '--bake-shapes', '--no-body-base',
             '--max-texture-size 1024', '--no-download', '--lods 0,1',
         ):
             self.assertIn(fragment, joined, fragment)
@@ -352,6 +354,22 @@ class JobLifecycleTest(unittest.TestCase):
         resp = s.wait_response(11)
         self.assertTrue(resp['result']['ok'])
         self.assertIn('$b=2', (pkg_dir / 'state.ini').read_text(encoding='utf-8'))
+        self.assertIn('; EFF Mod ID: switch-pkg', (pkg_dir / 'state.ini').read_text(encoding='utf-8'))
+
+    def test_viewer_save_state_uses_declared_mod_id(self):
+        """state.ini is keyed by [Mod] id, not by the (possibly renamed) folder."""
+        pkg_dir = Path(self.tmp.name) / 'mods' / 'Renamed_Folder'
+        pkg_dir.mkdir(parents=True)
+        (pkg_dir / 'mod.ini').write_text(
+            '[Mod]\nformat=3\nid=JK-eff\n[Constants]\npersist $a=0\n', encoding='utf-8')
+        s = self.session
+        s.send({'jsonrpc': '2.0', 'id': 12, 'method': 'viewer.saveState',
+                'params': {'packageDir': str(pkg_dir), 'variables': {'a': 1}}})
+        resp = s.wait_response(12)
+        self.assertTrue(resp['result']['ok'])
+        text = (pkg_dir / 'state.ini').read_text(encoding='utf-8')
+        self.assertIn('; EFF Mod ID: JK-eff', text)
+        self.assertIn('$a=1', text)
 
     def test_deps_actions_and_gb_summary(self):
         from studio.server.methods.deps import INSTALL_ACTIONS

@@ -1,6 +1,7 @@
 """Key/switch section collection for EFMI mods."""
 from __future__ import annotations
 
+from pathlib import Path
 import re
 from typing import Any
 
@@ -217,3 +218,80 @@ def collect_float_key_swaps(
     for variable, domain in panel_float_domains(sections).items():
         float_swaps.setdefault(variable, domain)
     return float_swaps
+
+
+_COMMENTED_SECTION_RE = re.compile(r'^;\s*\[(Key[^\]]*)\]\s*$')
+_COMMENTED_FIELD_RE = re.compile(
+    r'^;\s*(condition|key|type|\$[\\\w]+)\s*=\s*(.*)$', re.IGNORECASE
+)
+
+
+def collect_commented_key_swaps(ini_path: Any) -> dict[str, dict[str, Any]]:
+    """Collect ``[Key*]`` definitions that the author left commented out.
+
+    Many EFMI mods ship their key bindings pre-commented (the RabbitFX panel owns
+    the live controls) while the persisted ``$variable`` defaults in
+    ``[Constants]`` still drive the mod.  EFF has no panel equivalent, so those
+    switch domains and author keys are the only way to gate the variant draws;
+    without them the whole variant set is dropped as unreachable.
+
+    Returns:
+        ``{variable: entry}`` for commented ``[Key*]`` sections.  Entries carry
+        ``enabled=False`` so callers can report where the binding came from.
+    """
+    path = Path(ini_path)
+    try:
+        lines = path.read_text(encoding='utf-8-sig', errors='replace').splitlines()
+    except OSError:
+        return {}
+
+    blocks: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    for raw in lines:
+        header = _COMMENTED_SECTION_RE.match(raw.strip())
+        if header:
+            current = {'__name__': header.group(1)}
+            blocks.append(current)
+            continue
+        if current is None:
+            continue
+        if not raw.strip():
+            continue
+        if not raw.lstrip().startswith(';'):
+            current = None
+            continue
+        field = _COMMENTED_FIELD_RE.match(raw.strip())
+        if not field:
+            continue
+        current[field.group(1).strip().casefold()] = field.group(2).strip()
+
+    collected: dict[str, dict[str, Any]] = {}
+    for block in blocks:
+        variables = [key for key in block if key.startswith('$')]
+        if not variables:
+            continue
+        raw_cond = block.get('condition', '')
+        if _is_constant_false_condition(raw_cond):
+            continue
+        raw_key = block.get('key', '')
+        if not raw_key or _is_mouse_only_key(raw_key):
+            continue
+        sec_type = block.get('type', 'cycle')
+        for variable in variables:
+            floats = _parse_cycle_numbers(block[variable])
+            if len(floats) < 2:
+                continue
+            if any(not val.is_integer() for val in floats):
+                continue
+            collected.setdefault(
+                variable,
+                {
+                    'section': block['__name__'],
+                    'key': raw_key,
+                    'type': sec_type,
+                    'condition': raw_cond,
+                    'values': [int(val) for val in floats],
+                    'enabled': False,
+                },
+            )
+    return collected

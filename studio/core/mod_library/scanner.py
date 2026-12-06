@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import re
 import threading
+from pathlib import Path
 from typing import Any
 
-from studio.core.characters import list_characters
-from studio.core.export_manifest import EXPORT_MANIFEST_NAME, mod_export_status
+from studio.core.characters import list_characters, resolve_character
+from studio.core.export_manifest import (
+    EXPORT_MANIFEST_NAME,
+    mod_export_status,
+    read_export_manifest,
+)
 from studio.i18n import current_language, tr
 
 SKIP_EFMI_DIR_TOKENS = (
@@ -54,7 +58,62 @@ def build_char_token_map(root: Path) -> list[tuple[str, str, str]]:
     return tokens
 
 
-def match_char_from_ini(ini_path: Path, token_map: list[tuple[str, str, str]]) -> tuple[str, str, int]:
+def _manifest_character(root: Path, folder: Path) -> tuple[str, str] | None:
+    """Resolve the official character recorded in a Studio export manifest.
+
+    Ultimate/alternate prefabs reuse the base character's asset names (for
+    example ``chr_0030_zhuangfy_ult`` renders ``S_actor_zhuangfy_body_02``),
+    so an INI token scan collapses them onto the base character.  Studio writes
+    the exact character id into ``.eff-studio-export.json``; trust it first.
+    """
+    manifest = read_export_manifest(folder)
+    if not manifest:
+        return None
+    candidates: list[str] = []
+    raw_character = str(manifest.get('character') or '').strip()
+    if raw_character:
+        candidates.append(raw_character)
+    source = str(manifest.get('source_package') or '').strip()
+    if source:
+        stem = Path(source).stem
+        if stem.endswith('_postmodel'):
+            stem = stem[: -len('_postmodel')]
+        candidates.append(stem)
+    for raw in candidates:
+        raw = raw.strip()
+        if not raw:
+            continue
+        if raw.lower().endswith('.eff'):
+            raw = Path(raw).stem
+            if raw.endswith('_postmodel'):
+                raw = raw[: -len('_postmodel')]
+        try:
+            entry = resolve_character(root, raw)
+        except (FileNotFoundError, TypeError, ValueError):
+            continue
+        cid = str(entry.get('id') or '').strip()
+        if cid:
+            return cid, str(entry.get('display_name') or cid)
+    return None
+
+
+def match_package_character(
+    root: Path,
+    folder: Path,
+    ini_path: Path,
+    token_map: list[tuple[str, str, str]],
+) -> tuple[str, str, int]:
+    """Resolve a package's character, preferring its export manifest over INI tokens."""
+    manifest_char = _manifest_character(root, folder)
+    _cid, _disp, switch_count = match_char_from_ini(ini_path, token_map)
+    if manifest_char is not None:
+        return manifest_char[0], manifest_char[1], switch_count
+    return _cid, _disp, switch_count
+
+
+def match_char_from_ini(
+    ini_path: Path, token_map: list[tuple[str, str, str]]
+) -> tuple[str, str, int]:
     """Return (char_id, display_name, switch_count) parsed from a mod.ini / mod.ini.off."""
     try:
         txt = ini_path.read_text(encoding='utf-8', errors='ignore')
@@ -88,7 +147,10 @@ def match_char_from_ini(ini_path: Path, token_map: list[tuple[str, str, str]]) -
 
 
 def find_preview_in_dir(folder: Path) -> Path | None:
-    for name in ('preview.jpg', 'preview.jpeg', 'preview.png', '1.jpg', '1.png', 'cover.jpg', 'cover.png'):
+    for name in (
+        'preview.jpg', 'preview.jpeg', 'preview.png',
+        '1.jpg', '1.png', 'cover.jpg', 'cover.png',
+    ):
         p = folder / name
         if p.is_file():
             return p
@@ -149,7 +211,7 @@ def detect_mod_folder_char(
     inis = live or off
     if not inis:
         return 'other'
-    cid, _, _ = match_char_from_ini(inis[0], tmap)
+    cid, _, _ = match_package_character(root, folder, inis[0], tmap)
     return cid
 
 
@@ -248,7 +310,10 @@ def scan_eff_library(root: Path, plugin_dir: Path, *, force: bool = False) -> di
                     hit = _FOLDER_META_CACHE.get(resolved_path)
                 if hit is not None:
                     sig, meta = hit
-                    sig_lang, sig_dir_mtime, sig_manifest_mtime, sig_ini_rel, sig_ini_mtime, sig_ini_size = sig
+                    (
+                        sig_lang, sig_dir_mtime, sig_manifest_mtime,
+                        sig_ini_rel, sig_ini_mtime, sig_ini_size,
+                    ) = sig
                     if (
                         sig_lang == lang
                         and sig_dir_mtime == dir_mtime_ns
@@ -258,14 +323,20 @@ def scan_eff_library(root: Path, plugin_dir: Path, *, force: bool = False) -> di
                         ini_candidate = ent / sig_ini_rel
                         try:
                             st_ini = ini_candidate.stat()
-                            if st_ini.st_mtime_ns == sig_ini_mtime and st_ini.st_size == sig_ini_size:
+                            if (
+                                st_ini.st_mtime_ns == sig_ini_mtime
+                                and st_ini.st_size == sig_ini_size
+                            ):
                                 cached_entry = dict(meta)
                         except OSError:
                             pass
 
             if cached_entry is not None:
                 is_live = bool(cached_entry['live'])
-                is_managed = bool(in_mods and (marker_mtime_ns > 0 or (is_live and dent.name in switcher_selected)))
+                is_managed = bool(
+                    in_mods
+                    and (marker_mtime_ns > 0 or (is_live and dent.name in switcher_selected))
+                )
                 cached_entry['in_mods'] = in_mods
                 cached_entry['managed'] = is_managed
                 cached_entry['active'] = bool(in_mods and is_live)
@@ -278,9 +349,14 @@ def scan_eff_library(root: Path, plugin_dir: Path, *, force: bool = False) -> di
             ini_for_parse = live[0] if live else off[0]
             if token_map is None:
                 token_map = build_char_token_map(root)
-            char_id, char_disp, sw_cnt = match_char_from_ini(ini_for_parse, token_map)
+            char_id, char_disp, sw_cnt = match_package_character(
+                root, ent, ini_for_parse, token_map
+            )
             prev = find_preview_in_dir(ent)
-            is_managed = bool(in_mods and (marker_mtime_ns > 0 or (bool(live) and dent.name in switcher_selected)))
+            is_managed = bool(
+                in_mods
+                and (marker_mtime_ns > 0 or (bool(live) and dent.name in switcher_selected))
+            )
             try:
                 xp = mod_export_status(ent)
             except (OSError, ValueError, TypeError):
@@ -308,7 +384,10 @@ def scan_eff_library(root: Path, plugin_dir: Path, *, force: bool = False) -> di
             try:
                 ini_rel = ini_for_parse.relative_to(ent).as_posix()
                 st_ini = ini_for_parse.stat()
-                sig = (lang, dir_mtime_ns, manifest_mtime_ns, ini_rel, st_ini.st_mtime_ns, st_ini.st_size)
+                sig = (
+                    lang, dir_mtime_ns, manifest_mtime_ns, ini_rel,
+                    st_ini.st_mtime_ns, st_ini.st_size,
+                )
                 with _CACHE_LOCK:
                     _FOLDER_META_CACHE[resolved_path] = (sig, dict(record))
             except OSError:

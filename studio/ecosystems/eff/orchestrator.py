@@ -85,6 +85,9 @@ def run_conversion(
         'physics',
         'ttl_material_token',
         'cloth_weight_transfer',
+        'bake_shapes',
+        'body_base',
+        'shape_probe',
     ):
         if k in char_info:
             opts[k] = char_info[k]
@@ -428,6 +431,16 @@ def run_conversion(
             ),
             'audit': bool(args.audit),
             'keep_blends': bool(args.keep_blends),
+            'bake_shapes': bool(
+                getattr(args, 'bake_shapes', False) or opts.get('bake_shapes')
+            ),
+            'body_base': bool(
+                not getattr(args, 'no_body_base', False)
+                and opts.get('body_base', True) is not False
+            ),
+            'shape_probe': bool(
+                getattr(args, 'shape_probe', False) or opts.get('shape_probe')
+            ),
             'bone_audit_report': str(bone_rep),
             'import_audit_report': str(import_rep),
             'geom_audit_report': str(geom_rep),
@@ -572,6 +585,12 @@ def run_conversion(
             export_args.append('--no-color-switches')
         if switch_overrides_path is not None:
             export_args.extend(['--switch-overrides', switch_overrides_path])
+        if bool(getattr(args, 'bake_shapes', False) or opts.get('bake_shapes')):
+            export_args.append('--bake-shapes')
+        if getattr(args, 'no_body_base', False) or opts.get('body_base') is False:
+            export_args.append('--no-body-base')
+        if getattr(args, 'shape_probe', False) or opts.get('shape_probe'):
+            export_args.append('--shape-probe')
 
         emit_progress(
             stage='pipeline',
@@ -627,6 +646,60 @@ def run_conversion(
             )
 
     if not args.dry_run:
+        collapse_specs: list[tuple[str, float]] = []
+
+        def _add_collapse_spec(spec: object) -> None:
+            if isinstance(spec, (tuple, list)) and len(spec) == 2:
+                label, raw_value = str(spec[0]), spec[1]
+            else:
+                label, separator, raw_value = str(spec).rpartition('=')
+                if not separator or not label.strip():
+                    print(
+                        f'[collapse] ignoring invalid switch spec: {spec}',
+                        flush=True,
+                    )
+                    return
+            try:
+                collapse_specs.append((label.strip(), float(raw_value)))
+            except (TypeError, ValueError):
+                print(f'[collapse] ignoring invalid switch value: {spec}', flush=True)
+
+        raw_collapse = opts.get('collapse_switches')
+        if isinstance(raw_collapse, dict):
+            for label, value in raw_collapse.items():
+                _add_collapse_spec((label, value))
+        elif isinstance(raw_collapse, (list, tuple)):
+            for item in raw_collapse:
+                _add_collapse_spec(item)
+        for spec in getattr(args, 'collapse_switch', None) or []:
+            _add_collapse_spec(spec)
+        if collapse_specs:
+            from studio.pipeline.efmi.switch_collapse import collapse_switch_variable
+            for label, value in collapse_specs:
+                frozen = int(value) if float(value).is_integer() else value
+                raw_drops = opts.get('collapse_drop_parts') or ()
+                if isinstance(raw_drops, str):
+                    raw_drops = (raw_drops,)
+                drop_parts = tuple(str(item) for item in raw_drops) + tuple(
+                    getattr(args, 'drop_part', None) or ()
+                )
+                reports = collapse_switch_variable(
+                    out, label, frozen, drop_parts=drop_parts
+                )
+                if not reports:
+                    print(
+                        f'[collapse] switch {label!r} not found; package unchanged',
+                        flush=True,
+                    )
+                    continue
+                report = reports[0]
+                print(
+                    f"[collapse] {report['switch']}={frozen}: removed "
+                    f"{report['removed_parts']} parts, "
+                    f"{report['removed_resources']} resources; "
+                    f"{report['remaining_parts']} parts remain",
+                    flush=True,
+                )
         copy_mod_preview(mod, out, dry=False)
         if eff is not None:
             copied_skeletons = copy_official_skeletons(eff, out, dry=False)

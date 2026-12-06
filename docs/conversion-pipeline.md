@@ -296,6 +296,44 @@ plugin\mods\zhuangfangyi-efmi-static-test
 
 旧包应移到 `plugin\disabled_mods\`；不要放 `plugin\mods\_disabled`，EFF 仍会扫描。
 
+### 形态滑条与原生网格复用（`--shape-probe` / `--bake-shapes`）
+
+当 EFMI Mod 的身体网格与官方网格逐字节一致、只额外带形态键时（body_writing 类），EFF 运行时会直接复用原生几何，日志里是
+
+```text
+[SHAPE-RUNTIME-BIND] part=PartC6_Component6 vertices=0 channels=0 shapeCompatible=1 nativeShapesRetained=1
+```
+
+通道数 0 意味着所有滑条永远停在权重 0。`--shape-probe` 在导出前把每个带形态键的网格中与顶点 0 共位的整簇顶点平移 1 mm（肉眼不可见，且保持引擎的焊接结果），作者网格因此不再等同官方网格，运行时就会实例化它并注册通道。body_writing 实测（2026-12-05）：`SHAPE-RUNTIME-BIND … vertices=9068 channels=2`，`SHAPE-CAPTURE-WEIGHT channel=Boobsize_6_0 weight=100 / Pregnant_6_1 weight=0`，改 `mod.ini` 里的 `$efmi_shape_boobsize/$efmi_shape_pregnant` 后游戏内网格随之变化。这是首选方案：保留连续滑条。该 Mod 每种 `writing` 状态都自带全身体（`__cvar1..3`），自动补的官方身体底板只会重叠，所以 profile 同时关闭 `body_base`。
+
+如果网格在运行时不支持形变（`channels` 仍为 0），才退回 `--bake-shapes`：把每个通道按用户当前 EFMI 权重（优先 `d3dx_user.ini` 的 live persist 值，其次 `[Constants]`/`shape_specs`）累加进顶点并删除形态键与 `[Control*]`/`shape.*`，得到静态默认体型。默认权重为 0 的通道同样移除，插值通道整体跳过。
+
+两者都通过 Mod profile 启用：`body_writing.json` 使用 `{"shape_probe": true, "body_base": false, "bake_shapes": false}`；需要静态版时改成 `{"bake_shapes": true}`。
+
+### 线性形态键与 RabbitFX 原版几何
+
+除 EFMIv1 packed shape-key 外，导出器也识别 body_writing 类简单形变 shader：当 `[CustomShader*]` 的 `cs` 指向 `Shapes.hlsl`，并连续出现 `x88 = $Var` + `cs-t50/cs-t51` 时，每个 pass 的 `_VB0.boobs/.preg` 都会作为独立线性 morph target 导出（同一 `x88` 槽位不再只保留最后一组），并生成 `Boobsize`/`Pregnant` 滑条。
+
+RabbitFX 类 Mod 的 `run = CommandList_Draw_ComponentN` 只设置 `Resource\RabbitFX\*` 再 `run = CommandList\RabbitFx\SetTextures`；这类回调没有 draw，但语义是保留官方头发/脸部几何并替换贴图。导出器现在把它判为 texture-only passthrough，而不是生成 `handling=skip` 把官方模型隐藏。
+
+### 开关冻结与资源裁剪（`--collapse-switch`）
+
+带几十档贴图选择器的 Mod 会把每个状态都展开成独立的 Part/Mesh/Material（Rossi_Bunny 的 `T`/`$switch_16` 有 40 档，共 2567 个 Part）。如果用户只需要其中一档，可在导出收尾把它冻结：
+
+```bash
+python3 -m studio.cli.convert ... \
+  --collapse-switch T=31 \
+  --drop-part 'PartBodyBase_*'
+```
+
+`--collapse-switch LABEL=VALUE` 在 `studio/pipeline/efmi/switch_collapse.py` 中把变量代入每个 Part 的 `visible` 表达式，删除恒为假的 Part，折叠 `[Replace] parts=` 列表，移除该 `[KeySwitchN]`、`[Constants]` 持久值和 `state.ini` 条目，然后裁剪不再被引用的 Mesh/Material/Texture 段与文件，最后再跑一次资源去重；`mod.ini.off`（模组库禁用包）同样支持，直接就地改写。其余开关、形态滑条和材质绑定保持不变。`--drop-part GLOB` 可额外删除仍指向其他贴图的自动底板（例如 `PartBodyBase_*`）。手工补回贴图时，`[Texture*]` 的 `linear=` 必须与 DDS 像素格式一致：`BC7_UNORM` 用 `linear=true`，`BC7_UNORM_SRGB` 用 `linear=false`；标反会把身体颜色压暗。
+
+Rossi_Bunny 冻结 `T=31`（D8 身体贴图）并移除官方身体底板后：Part 2567 → 109、材质 57 → 18、贴图 50 → 11、包体 729 MB → 100 MB，`T` 开关从面板消失，身体材质固定为 `TextureD8`。需要切换身体贴图时，直接替换 `textures/` 下的 DDS 或在 `[Material*]` 中改 `texture._BaseMap` 即可；完整 40 档版本保留在备份目录。
+
+### 资源去重（导出收尾）
+
+带几十档贴图选择器和颜色变体的 Mod 会为每个 Part 各写一份 Mesh/Material，即使几何或有效材质完全相同（Rossi_Bunny：2567 Mesh = 94 份几何、2558 Material = 57 份有效材质）。`studio/pipeline/efmi/resource_dedupe.py` 在导出收尾按 Mesh 的 EFFMESH author 快照（加 `skeleton`）与 Material 的 payload + 段内 `texture.*`/属性分组，把多个 Part 重写到同一 `[Mesh*]`/`[Material*]` 段并删除重复 `.effres`；不改变 Part 数量、可见性和材质外观，只减少流式加载与运行时资源准备量。Bunny 包 2.3 GB → 729 MB，首载明显加快；仍保留 4K 贴图，需要进一步压缩可用 `--max-texture-size`（有损）。
+
 ### 官方骨架 sidecar 复制
 
 `studio/ecosystems/eff/post_export.py` 的 `copy_official_skeletons()` 在导出收尾阶段把官方源包的 `skeletons/*.skeleton`（AnimeStudio EFFSKEL rest 层级 sidecar）复制进输出包。**这些文件是 viewer 专用 sidecar，绝不能注册为 `mod.ini` 的 `[Skeleton*]` 区块**（2026-12-04 实机定位）：EFF 运行时的 Format-3 清单解析要求 skeleton 区块携带 `type=skeleton`，且文件本体必须是 kind-8 Format-3 封套（内嵌 id/path/sha256 元数据）——我们复制的是裸 EFFSKEL 负载，任何不符都会在 catalog 构建期让整个 Mod 被 `DEMAND-AUTHOR-MOD-SKIP` 拒载（查看器和切换器 GUI 都不经过该校验，所以表现为"查看器正常、游戏拒绝加载"）。运行时只在 `[Mesh*]` 通过 `skeleton=<id>` 引用且骨架含非 source 新骨时才消费 author skeleton，EFMI 转换两者皆不涉及，注册对游戏毫无收益。viewer 端由 `studio/viewer/package_descriptor.py` 直接扫描 `skeletons/` 目录发现文件，不依赖 INI 注册。

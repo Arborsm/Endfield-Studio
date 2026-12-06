@@ -60,6 +60,12 @@ def build_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
         cmd += ['--eff-addon', str(eff_addon)]
     if opts.get('switches') is False:
         cmd.append('--no-switches')
+    if opts.get('bakeShapes'):
+        cmd.append('--bake-shapes')
+    if opts.get('shapeProbe'):
+        cmd.append('--shape-probe')
+    if opts.get('bodyBase') is False:
+        cmd.append('--no-body-base')
     if opts.get('colors') is False:
         cmd.append('--no-colors')
     if opts.get('ttl') is False:

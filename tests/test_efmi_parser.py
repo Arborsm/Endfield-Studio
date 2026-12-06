@@ -75,6 +75,26 @@ class IniAndExpressionTests(unittest.TestCase):
         self.assertTrue(emr.default_condition_visible(['$slot_pass == 200'], defaults))
 
 
+class IbSkipRuleTests(unittest.TestCase):
+    def test_this_null_registers_a_skip_component(self):
+        from studio.pipeline.efmi.model import IniSection
+        from studio.pipeline.efmi.postprocess import apply_ib_skip_components
+
+        sections = [
+            IniSection('TextureOverride_IB_98aa3cf8',
+                       kv={'hash': '0c94b618', 'match_index_count': '15138', 'this': 'null'},
+                       lines=['hash = 0c94b618', 'match_index_count = 15138', 'this = null']),
+            IniSection('TextureOverride_IB_unrelated',
+                       kv={'hash': 'deadbeef', 'match_index_count': '12'},
+                       lines=['hash = deadbeef', 'match_index_count = 12']),
+        ]
+        components = {}
+        with tempfile.TemporaryDirectory() as td:
+            apply_ib_skip_components(Path(td), Path(td) / 'mod.ini', sections, components)
+        self.assertEqual([(c.match_index_count, c.hash) for c in components.values()],
+                         [(15138, '0c94b618')])
+
+
 class BinaryDecodeTests(unittest.TestCase):
     def test_decode_indices_uses_declared_r16_or_r32_format(self):
         with tempfile.TemporaryDirectory() as td:
@@ -111,6 +131,20 @@ class BinaryDecodeTests(unittest.TestCase):
         self.assertEqual(mode, 'u32index-rigid')
         np.testing.assert_array_equal(indices[:, 0], [7, 8])
         np.testing.assert_allclose(weights[:, 0], [1.0, 1.0])
+
+    def test_decode_blend_stride32_float_weights_u32_indices(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / 'blend.buf'
+            rows = np.zeros((2, 32), dtype=np.uint8)
+            rows[:, :16] = np.array([[0.75, 0.25, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]],
+                                    dtype='<f4').view(np.uint8).reshape(2, 16)
+            rows[:, 16:32] = np.array([[10, 11, 24, 8], [3, 0, 0, 0]],
+                                      dtype='<u4').view(np.uint8).reshape(2, 16)
+            rows.tofile(path)
+            weights, indices, mode = emr.decode_blend(path, 32)
+        self.assertEqual(mode, 'float32x4+u32index4')
+        np.testing.assert_allclose(weights, [[0.75, 0.25, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]])
+        np.testing.assert_array_equal(indices, [[10, 11, 24, 8], [3, 0, 0, 0]])
 
     def test_compact_range_reindexes_only_used_vertices(self):
         positions = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [9, 9, 9]], dtype=np.float32)

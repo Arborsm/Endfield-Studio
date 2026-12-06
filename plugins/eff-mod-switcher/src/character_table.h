@@ -32,6 +32,14 @@ inline const wchar_t* DisplayName(const Entry& entry) {
                                                                          : entry.displayZhCN;
 }
 
+inline const Entry* FindEntryByKeyOrToken(const std::string& raw) {
+  const std::string low = ToLowerAscii(raw);
+  for (const auto& e : kTable) {
+    if (low == e.key || low == e.token) return &e;
+  }
+  return nullptr;
+}
+
 inline bool MatchTokenInPath(const std::string& lowerPath, std::string& outKey,
                              std::wstring& outDisplay) {
   for (const auto& e : kTable) {

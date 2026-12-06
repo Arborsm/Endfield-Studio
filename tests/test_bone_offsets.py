@@ -48,6 +48,22 @@ class ResolveDrawBoneOffsetTests(unittest.TestCase):
             4096,
         )
 
+    def test_unseparated_resource_blend_name_resolves_provider(self):
+        # Perlica RavenbQOS writes ``vb2 = Resourceee4a5da9Blend`` in its
+        # cross-IB blocks: no ``_``/``-`` between ``Resource`` and the hash.
+        self.assertEqual(
+            resolve_draw_bone_offset(
+                self.consumer, self.draw('Resource99451bd3Blend'), self.components
+            ),
+            4096,
+        )
+        self.assertEqual(
+            resolve_draw_bone_offset(
+                self.consumer, self.draw('ResourceffffffffBlend'), self.components
+            ),
+            16384,
+        )
+
     def test_unknown_buffer_falls_back_to_consumer(self):
         self.assertEqual(
             resolve_draw_bone_offset(self.consumer, self.draw('Resource_ffffffff_9_0_Blend'), self.components),

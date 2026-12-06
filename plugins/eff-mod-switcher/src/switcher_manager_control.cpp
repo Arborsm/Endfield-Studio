@@ -1,4 +1,5 @@
 #include "switcher_core.h"
+#include "seh_compat.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -16,9 +17,9 @@ std::wstring& ToggleKeyName() {
 }
 
 bool SafeInvokeReload(bool (*fn)()) {
-  __try {
+  EFF_SWITCHER_TRY {
     return fn();
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  } EFF_SWITCHER_EXCEPT {
     return false;
   }
 }

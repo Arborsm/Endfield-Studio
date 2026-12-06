@@ -13,6 +13,8 @@ from studio.pipeline.efmi.buffers import decode_positions  # noqa: F401
 from studio.pipeline.efmi.buffers import decode_texcoords  # noqa: F401
 from studio.pipeline.efmi.buffers import load_mesh_buffers  # noqa: F401
 from studio.pipeline.efmi.command_parser import BranchTracker
+from studio.pipeline.efmi.derived_vars import collect_present_derivations
+from studio.pipeline.efmi.derived_vars import expand_derived_conditions
 from studio.pipeline.efmi.command_parser import TextureHelperTracer  # noqa: F401
 from studio.pipeline.efmi.command_parser import collect_component_draws
 from studio.pipeline.efmi.command_parser import drop_shader_variant_draws
@@ -26,6 +28,7 @@ from studio.pipeline.efmi.expressions import apply_command_defaults  # noqa: F40
 from studio.pipeline.efmi.expressions import eval_default_expression
 from studio.pipeline.efmi.ini_parser import _choose_primary_ini
 from studio.pipeline.efmi.ini_parser import parse_ini
+from studio.pipeline.efmi.key_swaps import collect_commented_key_swaps
 from studio.pipeline.efmi.key_swaps import collect_float_key_swaps
 from studio.pipeline.efmi.key_swaps import collect_key_swaps
 from studio.pipeline.efmi.material_setters import harvest_component_id_texture_overrides
@@ -44,6 +47,7 @@ from studio.pipeline.efmi.panel_cycles import panel_float_domains
 from studio.pipeline.efmi.panel_cycles import panel_row_labels_and_couplings
 from studio.pipeline.efmi.postprocess import apply_ib_skip_components
 from studio.pipeline.efmi.postprocess import filter_non_color_pass_draws
+from studio.pipeline.efmi.postprocess import harvest_command_list_default_textures
 from studio.pipeline.efmi.postprocess import harvest_fallback_component_textures
 from studio.pipeline.efmi.postprocess import resolve_skeleton_layout
 from studio.pipeline.efmi.raw_crossib import parse_raw_crossib_components
@@ -537,6 +541,11 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
 
     persist_variables = collect_persist_variables(pre_kv, controller_sections)
     key_swaps = collect_key_swaps(controller_sections)
+    # Author bindings are commonly shipped commented out (RabbitFX panel owns the
+    # live controls in EFMI); EFF has no panel, so reuse the commented domains so
+    # the variant draws stay reachable instead of being dropped as unreachable.
+    for variable, entry in collect_commented_key_swaps(ini_path).items():
+        key_swaps.setdefault(variable, entry)
     float_key_swaps = collect_float_key_swaps(controller_sections)
     for fvar, fvals in panel_float_domains(controller_sections).items():
         float_key_swaps.setdefault(fvar, fvals)
@@ -795,11 +804,45 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         infer_texture_kind,
         _dds_dims,
         _sample_dds_rgb_stats,
+        defaults=defaults,
     )
+
+    filled_textures = harvest_command_list_default_textures(
+        all_sections, resources, components, defaults
+    )
+    if filled_textures:
+        print('CONDITIONAL_TEXTURE_DEFAULTS', filled_textures)
 
     apply_ib_skip_components(root, ini_path, sections, components)
 
+    derived_conditions = collect_present_derivations(all_sections, key_swaps)
+    rewritten_conditions = expand_derived_conditions(components, derived_conditions)
+    if rewritten_conditions:
+        print(
+            'DERIVED_CONDITIONS_REWRITTEN',
+            rewritten_conditions,
+            sorted(derived_conditions),
+        )
+
     has_merged_skeleton = resolve_skeleton_layout(all_sections, components)
+
+    # Raw CrossIB draws may be executed by a TextureOverride section whose
+    # renderer/palette is not the provider that authored the blend buffer.
+    # Move them back to the provider component before any palette-dependent
+    # processing.  Merged-skeleton mods use one global palette, so their
+    # cross-section draws are already correct.
+    if not has_merged_skeleton:
+        from studio.pipeline.efmi.bone_offsets import reassign_cross_component_draws
+        reassigned = reassign_cross_component_draws(components)
+        if reassigned:
+            print(
+                'CROSS_COMPONENT_DRAWS_REASSIGNED',
+                len(reassigned),
+                [
+                    (row['draw'], row['from'], row['to'], row['action'])
+                    for row in reassigned
+                ],
+            )
 
     filter_non_color_pass_draws(components)
 

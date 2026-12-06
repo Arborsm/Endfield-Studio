@@ -163,12 +163,40 @@ class TestLocalCompanionSheepResolution(unittest.TestCase):
         self.assertFalse(
             is_companion_ability_stem('abilityentity_chr_0030_zhuangfy_ult_mirror_postmodel')
         )
+        # Enemy ability entities share the character actor token but are not
+        # companions (Si resolves kirin/lion under the jsspsi token).
+        self.assertFalse(
+            is_companion_ability_stem('abilityentity_eny_0134_jsspsi_kirin_postmodel')
+        )
+        self.assertFalse(
+            is_companion_ability_stem('abilityentity_eny_0134_jsspsi_lion_postmodel')
+        )
+        # Interactive map-machine props are not companions either.
+        self.assertFalse(
+            is_companion_ability_stem('abilityentity_chr_0036_jsspsi_wpn_misc_0092_postmodel')
+        )
+        self.assertTrue(
+            is_companion_ability_stem('abilityentity_chr_0036_jsspsi_ayao_postmodel')
+        )
 
         self.assertTrue(is_hidden_deco_clip('A_item_widget_zhuangfy_09_ui_disappear_01'))
         self.assertTrue(is_hidden_deco_clip('A_item_widget_mimino_01_ui_dispappear_01'))
         self.assertTrue(is_hidden_deco_clip('A_wpn_misc_0032_ui_display_off_01'))
         self.assertTrue(is_hidden_deco_clip('A_wpn_misc_0029_ui_displayoff_01'))
         self.assertFalse(is_hidden_deco_clip('A_wpn_misc_0032_ui_overview_loop_01'))
+
+    def test_effect_only_ability_entities_are_not_companions(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sources = root / 'inputs' / 'eff-character-sources'
+            pkg = sources / 'abilityentity_chr_0036_jsspsi_ayao_postmodel.eff'
+            pkg.mkdir(parents=True)
+            (pkg / 'mod.ini').write_text(
+                '[RenderS_item_effect_inkbiter_01_lod0_0]\n'
+                'asset=S_item_effect_inkbiter_01_lod0\n',
+                encoding='utf-8',
+            )
+            self.assertEqual(find_official_companions(root, 'jsspsi'), [])
 
     def test_viewer_describe_attaches_sheep_companion_and_skips_low_and_ult(self):
         with tempfile.TemporaryDirectory() as td:

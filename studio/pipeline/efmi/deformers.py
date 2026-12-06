@@ -1,9 +1,9 @@
 """EFMI compute-deformer parsing: pose palettes (t112), shape keys, and control specs."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
 import struct
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -38,7 +38,7 @@ def decode_pose_frames(data: bytes, bone_count: int) -> np.ndarray:
 def pose_frame_counts_equal(lengths: list[int], bone_counts: list[int]) -> bool:
     """Merged-palette constraint: every component pose must yield the same frame count."""
     counts = set()
-    for length, bones in zip(lengths, bone_counts):
+    for length, bones in zip(lengths, bone_counts, strict=False):
         if bones <= 0 or length % (bones * POSE_STRIDE):
             return False
         counts.add(length // (bones * POSE_STRIDE))
@@ -199,7 +199,7 @@ def scan_shape_key_passes(sections) -> list[ShapeKeyPass]:
     return passes
 
 
-LINEAR_SHADER_TOKENS = ('advshapekey', 'position_shape_linear')
+LINEAR_SHADER_TOKENS = ('advshapekey', 'position_shape_linear', 'shapes.hlsl')
 _BLEND_FILE_RE = re.compile(
     r'Component(\d+)_VB0(?:_([A-Za-z0-9]+))?\.buf$', re.IGNORECASE
 )
@@ -235,12 +235,74 @@ def scan_linear_shape_keys(sections, resources: dict) -> list[LinearShapeKey]:
         cs = ''
         for raw in lines:
             line = raw.split(';', 1)[0].strip()
-            if line.lower().startswith('cs') and '=' in line:
+            if re.match(r'^cs\s*=', line, re.I):
                 cs = line.split('=', 1)[1].strip().lower().replace('\\', '/')
                 break
         if not any(tok in cs for tok in LINEAR_SHADER_TOKENS):
             continue
         multi = 'advshapekey' in cs
+
+        if 'shapes.hlsl' in cs:
+            # Simple GIMI shape shader: each ``x88 = $Var`` block copies a
+            # different blend VB0 into cs-t51 and reuses the same weight slot.
+            # The generic slot map keeps only the last block, so walk the
+            # passes in order and emit one key per blend buffer.
+            pass_var = ''
+            pass_base = ''
+            pass_blend = ''
+            for raw in lines:
+                line = raw.split(';', 1)[0].strip()
+                if '=' not in line:
+                    continue
+                left, right = (part.strip() for part in line.split('=', 1))
+                lkey = left.lower()
+                wm = re.fullmatch(r'x(8[8-9]|9[0-4])', lkey)
+                if wm:
+                    pass_var = right.lstrip('$').split()[0]
+                    pass_base = ''
+                    pass_blend = ''
+                    continue
+                bm = re.fullmatch(r'cs-t(5[0-7])', lkey)
+                if bm:
+                    res = re.sub(
+                        r'^(?:copy|ref|res|reference)\s+', '', right, flags=re.I
+                    ).strip()
+                    slot = int(bm.group(1))
+                    if slot == 50:
+                        pass_base = res
+                    elif slot == 51:
+                        pass_blend = res
+                    continue
+                if lkey == 'dispatch' or lkey.startswith('dispatch'):
+                    if pass_var and pass_base and pass_blend:
+                        rd = resources.get(pass_blend)
+                        filename = (getattr(rd, 'filename', '') or '') if rd else ''
+                        fm = _BLEND_FILE_RE.search(filename.replace('\\', '/'))
+                        component = int(fm.group(1)) if fm else None
+                        part = (fm.group(2) or 'base') if fm else pass_blend
+                        base_rd = resources.get(pass_base)
+                        out.append(
+                            LinearShapeKey(
+                                component=component,
+                                part=part,
+                                variable=pass_var,
+                                exaggerated=False,
+                                weight_index=88,
+                                blend_resource=pass_blend,
+                                blend_filename=filename,
+                                base_resource=pass_base,
+                                base_filename=(
+                                    (getattr(base_rd, 'filename', '') or '')
+                                    if base_rd
+                                    else ''
+                                ),
+                                multi_key=False,
+                            )
+                        )
+                    pass_var = ''
+                    pass_base = ''
+                    pass_blend = ''
+            continue
 
         weights: dict[int, tuple[str, bool]] = {}
         binds: dict[int, str] = {}
@@ -431,6 +493,10 @@ def scan_shape_controls(
             code = raw.partition(';')[0].strip()
             low = code.lower()
             if low.startswith('dispatch'):
+                if 'shapes.hlsl' in cs_val:
+                    # Simple shape shaders can contain several x88/blend passes
+                    # in one section; keep scanning after each dispatch.
+                    continue
                 break
             pre_dispatch.append(raw)
             if '=' in code:
@@ -476,6 +542,25 @@ def scan_shape_controls(
                     vm.group(1),
                     max_val=(limit_default if exag else 1.0),
                 )
+
+    # 0. EFMIv1 GPU shape keys: `$shapekey_value = $Var` before Shapes are applied.
+    for section in sections:
+        pending: str = ''
+        for raw in getattr(section, 'lines', ()) or ():
+            code = raw.partition(';')[0].strip()
+            if not code:
+                continue
+            assign = re.match(r'^\$shapekey_value\s*=\s*(\$[\\\w]+)\s*$', code, re.I)
+            if assign:
+                pending = assign.group(1)
+                continue
+            if pending and re.search(
+                r'(?:^run\s*=.*setshapekey|^run\s*=\s*CustomShader\\EFMIv1\\ShapeKeySetter)',
+                code,
+                re.I,
+            ):
+                _ensure_spec(pending)
+                pending = ''
 
     if not specs:
         return specs

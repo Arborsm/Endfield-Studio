@@ -1639,15 +1639,46 @@ def collect_component_draws(
                                 for k, vals in distinct_per_kind.items()
                                 if len(vals) >= 2
                             }
-                            if varying_kinds:
-                                for arm_cond, delta in all_arms:
+                            record_arms = all_arms
+                            record_kinds = varying_kinds
+                            if not varying_kinds:
+                                # An independent `if $var == N` chain can repeat
+                                # the same texture: the arm of the last value then
+                                # equals the state already applied at defaults and
+                                # does not vary.  It still has to be recorded, or
+                                # that value falls through to the vanilla material
+                                # while its neighbours use the authored texture.
+                                record_arms = non_empty_arms
+                                record_kinds = {
+                                    k
+                                    for _, delta in non_empty_arms
+                                    for k, v in delta.items()
+                                    if v
+                                }
+                            if record_kinds:
+                                for arm_cond, delta in record_arms:
+                                    # Nested branches (`if $writing … if $haircolor`)
+                                    # must keep the outer condition; otherwise every
+                                    # outer arm overwrites the inner key and only the
+                                    # default texture survives.
+                                    if frame.outer_conditions:
+                                        full_arm_cond = ' && '.join(
+                                            f'({part})'
+                                            for part in [
+                                                *frame.outer_conditions,
+                                                *([arm_cond] if arm_cond else []),
+                                            ]
+                                            if part
+                                        )
+                                    else:
+                                        full_arm_cond = arm_cond
                                     norm_cond = simplify_else_over_domain(
-                                        arm_cond, switch_domains_cf
+                                        full_arm_cond, switch_domains_cf
                                     )
                                     arm_entry = {
                                         k: v
                                         for k, v in delta.items()
-                                        if k in varying_kinds
+                                        if k in record_kinds
                                     }
                                     if arm_entry:
                                         pending_color_bindings.setdefault(

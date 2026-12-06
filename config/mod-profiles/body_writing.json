@@ -1,0 +1,7 @@
+{
+    "mod": "body_writing",
+    "notes": "The EFMI body mesh is byte-identical to the official body, so EFF reuses native geometry and never registers the authored shape channels. shape_probe nudges one coincident vertex cluster by 1 mm: the authored meshes are then instantiated and the runtime applies the $Boobsize/$Pregnant channels (confirmed in game: SHAPE-RUNTIME-BIND channels=2, SHAPE-CAPTURE-WEIGHT weight=100/0; changing the $efmi_shape_* values in mod.ini changes the body). The mod already draws a full body in every writing state, so the automatic official-body base Part would only duplicate it.",
+    "bake_shapes": false,
+    "shape_probe": true,
+    "body_base": false
+}

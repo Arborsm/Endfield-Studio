@@ -275,6 +275,7 @@ export function EffScene({
     eyeClearHairMats: Set<THREE.Material>;
     hairOutlineMats: Set<THREE.Material>;
     partVisibility: Map<string, boolean>;
+    morphValues: Map<string, Map<string, number>>;
     skeletonRootRef?: THREE.Bone;
     skeletonRoots?: Set<THREE.Bone>;
     companionSkeletonRootRef?: THREE.Bone;
@@ -479,6 +480,7 @@ export function EffScene({
       eyeClearHairMats,
       hairOutlineMats,
       partVisibility,
+      morphValues: new Map(),
       faceAxes: null,
       faceRigData: null,
       faceRig: null,
@@ -948,6 +950,11 @@ export function EffScene({
         if (!st) {
           return;
         }
+        if (partName !== undefined) {
+          const perPart = st.morphValues.get(partName) ?? new Map<string, number>();
+          perPart.set(name, value);
+          st.morphValues.set(partName, perPart);
+        }
         for (const [part, mesh] of st.meshes) {
           if (partName !== undefined && part !== partName) {
             continue;
@@ -963,6 +970,7 @@ export function EffScene({
         if (!st) {
           return;
         }
+        st.morphValues.clear();
         for (const mesh of st.meshes.values()) {
           if (mesh.morphTargetInfluences) {
             mesh.morphTargetInfluences.fill(0);
@@ -1460,6 +1468,17 @@ export function EffScene({
       if (part.morphNames?.length) {
         mesh.morphTargetDictionary = Object.fromEntries(part.morphNames.map((n, idx) => [n, idx]));
         mesh.morphTargetInfluences = new Array(part.morphNames.length).fill(0);
+        // A shape-binding change can land before this mesh exists; replay the
+        // requested influences so the slider is never silently dropped.
+        const requested = st.morphValues.get(part.name);
+        if (requested) {
+          for (const [channel, value] of requested) {
+            const index = mesh.morphTargetDictionary[channel];
+            if (index !== undefined) {
+              mesh.morphTargetInfluences[index] = value;
+            }
+          }
+        }
       }
       for (const mat of partMats) {
         applyShadingConfig(mat, st.shading);

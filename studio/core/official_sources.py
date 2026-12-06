@@ -41,6 +41,12 @@ _NON_COMPANION_ABILITY_TOKENS = (
     '_missile',
     '_placeholder',
     '_test',
+    # Enemy ability entities share the character's actor token (e.g. Si's
+    # abilityentity_eny_0134_jsspsi_kirin/lion) but are not companions.
+    'abilityentity_eny_',
+    '_monster_',
+    # Interactive props such as map machines are not persistent companions.
+    '_wpn_misc_',
 )
 
 
@@ -52,6 +58,24 @@ def is_companion_ability_stem(stem: str) -> bool:
     if not low.startswith('abilityentity_') or not low.endswith('_postmodel'):
         return False
     return not any(tok in low for tok in _NON_COMPANION_ABILITY_TOKENS)
+
+
+def _is_effect_only_package(path: Path) -> bool:
+    """Return True for packages whose renderers are all ``S_item_effect_*`` assets.
+
+    Ability entities such as Si's ``ayao`` inkbiter are skill/item effects, not
+    persistent companions; attaching them adds a stray creature to the viewer.
+    """
+    try:
+        text = (path / 'mod.ini').read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return False
+    assets = [
+        line.split('=', 1)[1].strip()
+        for line in text.splitlines()
+        if line.strip().startswith('asset=') and '=' in line
+    ]
+    return bool(assets) and all(asset.lower().startswith('s_item_effect_') for asset in assets)
 
 
 def legacy_hashed_package_path(root: Path, prefab: str) -> Path:
@@ -313,6 +337,7 @@ def find_official_companions(
                 if (
                     is_valid_official_package(cand)
                     and is_companion_ability_stem(cand.stem)
+                    and not _is_effect_only_package(cand)
                     and cand.name.casefold() not in seen_names
                 ):
                     seen_names.add(cand.name.casefold())
@@ -327,6 +352,7 @@ def find_official_companions(
                 if (
                     is_valid_official_package(cand)
                     and is_companion_ability_stem(cand.stem)
+                    and not _is_effect_only_package(cand)
                     and cand.name.casefold() not in seen_names
                 ):
                     seen_names.add(cand.name.casefold())

@@ -1,4 +1,5 @@
 #include "eff_hotkey_bridge.h"
+#include "seh_compat.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -228,10 +229,10 @@ bool Install(const fs::path& pluginDir) {
   void** slot = nullptr;
   void* orig = nullptr;
   bool ok = false;
-  __try {
+  EFF_SWITCHER_TRY {
     ok = PatchIatEntry(hEff, "user32.dll", "GetAsyncKeyState",
                        reinterpret_cast<void*>(&HookedGetAsyncKeyState), slot, orig);
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  } EFF_SWITCHER_EXCEPT {
     ok = false;
   }
   if (ok && slot && orig) {
@@ -247,12 +248,12 @@ void Uninstall() {
   if (g_hookInstalled.exchange(false)) {
     if (g_iatSlot && g_origGetAsyncKeyState) {
       DWORD oldProt = 0;
-      __try {
+      EFF_SWITCHER_TRY {
         if (VirtualProtect(g_iatSlot, sizeof(void*), PAGE_READWRITE, &oldProt)) {
           *g_iatSlot = reinterpret_cast<void*>(g_origGetAsyncKeyState);
           VirtualProtect(g_iatSlot, sizeof(void*), oldProt, &oldProt);
         }
-      } __except (EXCEPTION_EXECUTE_HANDLER) {
+      } EFF_SWITCHER_EXCEPT {
       }
     }
   }

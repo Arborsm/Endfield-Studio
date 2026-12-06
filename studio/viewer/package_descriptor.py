@@ -6,11 +6,12 @@ offline tools can inspect EFF packages without importing RPC transport modules.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Any
 
 from studio.core.effres import EffresError, read_material_resource, read_mesh_resource_meta
+from studio.core.export_manifest import read_export_manifest
 from studio.core.official_sources import find_official_character_source
 from studio.viewer.warfarin_clips import resolve_character_key
 
@@ -764,7 +765,9 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
                 key.strip(): value.strip()
                 for key, value in (
                     line.split('=', 1)
-                    for line in state_path.read_text(encoding='utf-8', errors='replace').splitlines()
+                    for line in state_path.read_text(
+                        encoding='utf-8', errors='replace'
+                    ).splitlines()
                     if '=' in line and not line.strip().startswith((';', '['))
                 )
             }
@@ -855,10 +858,26 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
             )
         part_groups = list(synth_groups.values())
 
+    manifest = read_export_manifest(pkg_dir) or {}
+    source_character = str(manifest.get('character') or '').strip()
+    source_package = str(manifest.get('source_package') or '').strip()
+    official_internal = ''
+    if source_package:
+        stem = Path(source_package).stem
+        if stem.endswith('_postmodel'):
+            stem = stem[: -len('_postmodel')]
+        if stem.lower().startswith('chr_'):
+            official_internal = stem
+    elif source_character:
+        official_internal = source_character
+
     return {
         'id': mod.get('id', pkg_dir.name),
         'format': mod.get('format', ''),
         'actor': actor,
+        'sourceCharacter': source_character,
+        'sourcePackage': source_package,
+        'officialInternal': official_internal,
         'keySwitchEnabled': mod.get('key_switch_enabled', '1').lower() not in ('0', 'false'),
         'constants': constants,
         'textures': textures,
@@ -895,7 +914,8 @@ def resolve_toon_textures(ctx: Any, model: dict[str, Any]) -> dict[str, dict[str
     if not actor:
         return {}
     resource_root = getattr(ctx, 'resource_root', None)
-    base_key = resolve_character_key(actor) or ''
+    official_internal = str(model.get('officialInternal') or '').strip()
+    base_key = official_internal or resolve_character_key(actor) or ''
     src_dir = find_official_character_source(
         ctx.data_root,
         internal=base_key,

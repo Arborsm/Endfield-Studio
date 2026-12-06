@@ -274,9 +274,49 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument('--no-switches', action='store_true')
     ap.add_argument(
+        '--no-body-base',
+        action='store_true',
+        help=(
+            'do not add a complement-gated official-body base Part; use when the '
+            'mod already draws a full body in every switch state'
+        ),
+    )
+    ap.add_argument(
+        '--shape-probe',
+        action='store_true',
+        help=(
+            'experimental: nudge shape-bearing meshes by 1 mm so EFF instantiates '
+            'the author mesh and keeps the shape sliders, instead of baking them'
+        ),
+    )
+    ap.add_argument(
+        '--bake-shapes',
+        action='store_true',
+        help=(
+            'apply each EFMI shape channel at its default weight to the mesh and '
+            'drop the slider; use when the body mesh is unchanged from the game '
+            'mesh so the runtime never registers the morph channels'
+        ),
+    )
+    ap.add_argument(
         '--no-colors',
         action='store_true',
         help='disable automatic colour-variant switches detected from EFMI bindings',
+    )
+    ap.add_argument(
+        '--collapse-switch',
+        action='append',
+        metavar='LABEL=VALUE',
+        help=(
+            'freeze one switch at VALUE, remove its unreachable parts and prune '
+            'unused resources; repeatable, for example --collapse-switch T=31'
+        ),
+    )
+    ap.add_argument(
+        '--drop-part',
+        action='append',
+        metavar='GLOB',
+        help='remove matching parts after collapsing a switch; repeatable',
     )
     ap.add_argument(
         '--audit',

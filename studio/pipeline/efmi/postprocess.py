@@ -7,10 +7,12 @@ import re
 from typing import Callable
 
 from studio.paths import data_root
+from studio.pipeline.efmi.expressions import eval_condition_default
 from studio.pipeline.efmi.ini_parser import parse_ini
 from studio.pipeline.efmi.model import ComponentDef
 from studio.pipeline.efmi.model import IniSection
 from studio.pipeline.efmi.model import ResourceDef
+from studio.pipeline.efmi.texture_hash import _parse_texture_override_bindings
 from studio.pipeline.efmi.texture_hash import is_unmodified_texture_dump
 from studio.pipeline.efmi.texture_hash import official_texture_hashes
 
@@ -150,8 +152,17 @@ def harvest_fallback_component_textures(
     sample_dds_rgb_stats: Callable[
         [Path], tuple[float, float, float, float] | None
     ],
+    defaults: dict[str, int | float] | None = None,
 ) -> None:
-    """Harvest component-scoped ``[TextureOverride_Texture*]`` fallback textures."""
+    """Harvest ``[TextureOverride_Texture*]`` hash replacements per component.
+
+    EFMI replaces streamed official textures by 8-hex hash while a component
+    draws with the matching renderer.  The vanilla branch of such a selector is
+    usually a bit-for-bit dump (and therefore skipped), but its ``Components-<id>``
+    file name is the only thing that maps the hash to the components that use it.
+    Variant branches (``if $gb_head_hair == 1 / this = ResourceX``) then carry the
+    author's replacement texture for exactly those components.
+    """
     this_tex_re = re.compile(
         r'^this\s*=\s*(?:(?:ref|res|reference)\s+)?(Resource[^\s;]+)',
         re.IGNORECASE,
@@ -159,31 +170,57 @@ def harvest_fallback_component_textures(
     comp_ids_in_name_re = re.compile(r'components-([\d-]+)', re.IGNORECASE)
     hash_roles = _official_hash_shader_roles()
 
-    fallback_candidates: dict[tuple[int, str], list[tuple[tuple, str]]] = {}
+    def component_ids(filename: str) -> tuple[int, ...]:
+        match = comp_ids_in_name_re.search(filename or '')
+        if not match:
+            return ()
+        ids = [int(tok) for tok in match.group(1).split('-') if tok.isdigit()]
+        return tuple(ids) if ids and len(ids) < 4 else ()
+
+    # Pass 1: learn which components each override hash/section belongs to from
+    # every branch (the vanilla dump branch names the components it feeds).
+    section_cids: dict[str, set[int]] = {}
+    digest_cids: dict[str, set[int]] = {}
+    override_sections: list[IniSection] = []
     for section in sections:
         if not section.name.lower().startswith('textureoverride_texture'):
             continue
+        override_sections.append(section)
         sec_digest = str(section.kv.get('hash', '')).strip().lower()
         for raw in section.lines:
             tm = this_tex_re.match(raw.partition(';')[0].strip())
             if not tm:
                 continue
-            res_name = tm.group(1)
-            res_obj = resources.get(res_name)
+            res_obj = resources.get(tm.group(1))
             if not res_obj or not res_obj.normalized_filename:
                 continue
-            cm = comp_ids_in_name_re.search(res_obj.normalized_filename)
-            if not cm:
+            ids = component_ids(res_obj.normalized_filename)
+            if not ids:
                 continue
-            cids = [int(tok) for tok in cm.group(1).split('-') if tok.isdigit()]
-            if not cids or len(cids) >= 4:
+            section_cids.setdefault(section.name, set()).update(ids)
+            if sec_digest:
+                digest_cids.setdefault(sec_digest, set()).update(ids)
+
+    fallback_candidates: dict[tuple[int, str], list[tuple[tuple, str]]] = {}
+    for section in override_sections:
+        sec_digest = str(section.kv.get('hash', '')).strip().lower()
+        cids = sorted(
+            section_cids.get(section.name) or digest_cids.get(sec_digest) or ()
+        )
+        if not cids:
+            continue
+        digest, bindings, _malformed = _parse_texture_override_bindings(
+            section, {name.casefold(): res for name, res in resources.items()}, set()
+        )
+        if not bindings:
+            continue
+        digest = digest or sec_digest
+        for conditions, res_name, res_obj in bindings:
+            if res_obj is None or not res_obj.normalized_filename:
                 continue
-            digest = sec_digest
-            if not digest:
-                hm = _HASH_IN_FILENAME_RE.search(res_obj.normalized_filename)
-                if hm:
-                    digest = hm.group(1).lower()
             fpath = root / res_obj.normalized_filename
+            if not fpath.is_file():
+                continue
             if digest and is_unmodified_texture_dump(fpath, digest):
                 continue
             auth_kind = _authoritative_kind_for_hash(digest, hash_roles)
@@ -220,9 +257,23 @@ def harvest_fallback_component_textures(
                     rgb_mean_max, nonzero_ratio, _, _ = stats
                     if rgb_mean_max < 0.005 and nonzero_ratio < 0.01:
                         continue
+            default_match = 1
+            if conditions:
+                evaluated = eval_condition_default(
+                    ' && '.join(f'({cond})' for cond in conditions),
+                    defaults or {},
+                )
+                default_match = 0 if evaluated is False else 1
+            branch_ids = component_ids(res_obj.normalized_filename) or tuple(cids)
             auth_bonus = 1 if auth_kind == kind else 0
-            score = (auth_bonus, area, round(nonzero_ratio, 3), -len(cids))
-            for cid in cids:
+            score = (
+                default_match,
+                auth_bonus,
+                area,
+                round(nonzero_ratio, 3),
+                -len(branch_ids),
+            )
+            for cid in branch_ids:
                 if cid in components:
                     fallback_candidates.setdefault((cid, kind), []).append(
                         (score, res_name)
@@ -249,6 +300,103 @@ def harvest_fallback_component_textures(
                 d.texture_refs[kind] = best_res
 
 
+
+_RABBIT_BIND_RE = re.compile(
+    r'Resource\\(?:EFMITTL|RabbitFX)\\([A-Za-z0-9_]+)\s*=\s*'
+    r'(?:(?:ref|res|reference)\s+)?(Resource[\w.]+)',
+    re.IGNORECASE,
+)
+_KIND_NAMES = {
+    'diffuse': 'Diffuse', 'lightmap': 'LightMap', 'highlightmap': 'HighLightMap',
+    'normalmap': 'NormalMap', 'glowmap': 'Emissive', 'emissive': 'Emissive',
+    'rainmap': 'Rainmap', 'mask': 'Mask', 'fxmap': 'FXMap',
+}
+_MODULE_POOL_SPLIT = re.compile(r'\\')
+
+
+def _draw_component_sections(sections, cid: int):
+    """Yield the draw command list of one component (``CommandList_Draw_ComponentN``)."""
+    pattern = re.compile(rf'component{cid}\b', re.IGNORECASE)
+    for section in sections:
+        name = getattr(section, 'name', '') or ''
+        low = name.casefold()
+        if 'commandlist' not in low or 'draw' not in low:
+            continue
+        if pattern.search(name):
+            yield section
+
+
+def harvest_command_list_default_textures(
+    sections,
+    resources: dict[str, ResourceDef],
+    components: dict[int, ComponentDef],
+    defaults: dict[str, int | float] | None = None,
+) -> int:
+    """Resolve RabbitFX/EFMITTL textures bound only inside switch branches.
+
+    Such mods never bind a texture unconditionally, so the converter kept variant
+    arms but no base texture and exported no author material (vanilla hair).  The
+    draw command list is replayed at the persisted default switch values and the
+    resulting bindings fill the component's missing base kinds.
+    """
+    from studio.pipeline.efmi.command_parser import BranchTracker
+    from studio.pipeline.efmi.expressions import eval_condition_default
+
+    defaults_map = defaults or {}
+    filled = 0
+    for cid, component in sorted(components.items()):
+        if not component.draws:
+            continue
+        for section in _draw_component_sections(sections, cid):
+            tracker = BranchTracker()
+            current: dict[str, str] = {}
+            for raw in getattr(section, 'lines', ()):
+                line = raw.partition(';')[0].strip()
+                if not line:
+                    continue
+                low = line.casefold()
+                if low.startswith('if '):
+                    tracker.push_if(line[3:].strip())
+                    continue
+                if low.startswith('elif '):
+                    tracker.next_elif(line[5:].strip())
+                    continue
+                if low.startswith('else if '):
+                    tracker.next_elif(line[8:].strip())
+                    continue
+                if low == 'else':
+                    tracker.next_else()
+                    continue
+                if low == 'endif':
+                    tracker.pop_endif()
+                    continue
+                match = _RABBIT_BIND_RE.search(line)
+                if not match:
+                    continue
+                bindings = [c for c in tracker.conditions if c.strip()]
+                verdict = True
+                if bindings:
+                    verdict = eval_condition_default(
+                        ' && '.join(f'({cond})' for cond in bindings), defaults_map
+                    )
+                if verdict is False:
+                    continue
+                kind = _KIND_NAMES.get(match.group(1).casefold(), match.group(1))
+                resource_name = match.group(2)
+                resource = resources.get(resource_name)
+                if resource is None or not resource.normalized_filename:
+                    continue
+                current[kind] = resource_name
+            for kind, resource_name in current.items():
+                if kind in component.texture_refs:
+                    continue
+                component.texture_refs[kind] = resource_name
+                filled += 1
+            if current:
+                break
+    return filled
+
+
 def apply_ib_skip_components(
     root: Path,
     ini_path: Path,
@@ -271,7 +419,8 @@ def apply_ib_skip_components(
     for sib in sorted(root.glob('*.ini')):
         if sib == ini_path or sib.name.lower().startswith('disabled'):
             continue
-        if 'ibskip' not in sib.stem.lower():
+        stem = sib.stem.lower()
+        if 'ibskip' not in stem and 'skip' not in stem:
             continue
         try:
             _, sib_sections = parse_ini(sib)
@@ -291,6 +440,13 @@ def apply_ib_skip_components(
             )
             for raw in ssec.lines
         )
+        if not has_skip:
+            # `this = null` (or 0) is the short form used by newer XXMI mods:
+            # it replaces the matched resource with nothing, i.e. hides it.
+            has_skip = str(ssec.kv.get('this', '')).strip().lower() in ('null', '0') or any(
+                re.fullmatch(r'this\s*=\s*(?:null|0)\b', raw.partition(';')[0].strip(), re.IGNORECASE)
+                for raw in ssec.lines
+            )
         if not has_skip:
             continue
         mc_raw = ssec.kv.get('match_index_count', '')

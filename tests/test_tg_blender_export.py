@@ -29,6 +29,8 @@ from studio.pipeline.blender.export.cutouts import parse_object_cutout_refs
 from studio.pipeline.blender.export.cutouts import partition_cutout_states
 from studio.pipeline.blender.export.cutouts import partition_pixel_cutout_states
 from studio.pipeline.blender.export.entry import _normalize_color_binding_arms
+from studio.pipeline.blender.export.entry import _prune_redundant_color_complements
+from studio.pipeline.blender.export.entry import _reset_uncovered_color_cells
 from studio.pipeline.blender.export.entry import _refine_state_partition
 from studio.pipeline.blender.export.entry import apply_material_slot_overrides
 from studio.pipeline.blender.export.entry import snapshot_material_donor_state
@@ -803,6 +805,120 @@ class MultiSlotMaterialAndEmissionTests(unittest.TestCase):
             obj, {'part': [('$color', 1)]}, use_colors=True
         )
         self.assertEqual(membership, {'$color': (1,), '$glow': (0,)})
+
+
+    def test_redundant_colour_complements_keep_repeated_texture_values(self) -> None:
+        domains = {'$F': list(range(8))}
+        raw = {
+            '$F == 0': {'Diffuse': 'ResF1'},
+            '!($F == 0)': {'Diffuse': ''},
+            '$F == 1': {'Diffuse': 'ResF2'},
+            '!($F == 1)': {'Diffuse': ''},
+            '$F == 2': {'Diffuse': 'ResF3'},
+            '!($F == 2)': {'Diffuse': ''},
+            '$F == 3': {'Diffuse': 'ResF4'},
+            '!($F == 3)': {'Diffuse': ''},
+            '$F == 4': {'Diffuse': 'ResF1'},
+            '!($F == 4)': {'Diffuse': ''},
+            '$F == 5': {'Diffuse': 'ResF2'},
+            '!($F == 5)': {'Diffuse': ''},
+            '$F == 6': {'Diffuse': 'ResF3'},
+            '!($F == 6)': {'Diffuse': ''},
+            '$F == 7': {'Diffuse': 'ResF4'},
+            '!($F == 7)': {'Diffuse': 'ResF3'},
+        }
+        arms = _prune_redundant_color_complements(
+            _normalize_color_binding_arms(raw), domains
+        )
+        self.assertEqual(len(arms), 8)
+        part = _refine_state_partition(
+            [{}], arms, domains, {'$F': 6}, set(), {}, set(), {}
+        )
+        by_state: dict[int, dict[str, str]] = {}
+        for boxes, slot_map in part:
+            for st in _expand_boxes_to_states(boxes, domains):
+                by_state[int(dict(st)['$F'])] = slot_map
+        self.assertEqual(
+            {value: cell.get('Diffuse') for value, cell in by_state.items()},
+            {
+                0: 'ResF1',
+                1: 'ResF2',
+                2: 'ResF3',
+                3: 'ResF4',
+                4: 'ResF1',
+                5: 'ResF2',
+                6: 'ResF3',
+                7: 'ResF4',
+            },
+        )
+
+    def test_incomplete_coverage_keeps_the_complement_arm(self) -> None:
+        domains = {'$color': [0, 1]}
+        raw = {
+            '$color == 0': {'Diffuse': 'ResA'},
+            '!($color == 0)': {'Diffuse': 'ResB'},
+        }
+        arms = _prune_redundant_color_complements(
+            _normalize_color_binding_arms(raw), domains
+        )
+        self.assertEqual(len(arms), 2)
+
+
+    def test_uncovered_colour_states_reset_when_default_is_an_arm(self) -> None:
+        domains = {'$F': list(range(8))}
+        arms = [
+            ('$F == 4', {'Diffuse': 'ResY2'}),
+            ('$F == 5', {'Diffuse': 'ResY2'}),
+            ('$F == 6', {'Diffuse': 'ResY2'}),
+            ('$F == 7', {'Diffuse': 'ResY2'}),
+        ]
+        part = _refine_state_partition(
+            [{}], arms, domains, {'$F': 6}, set(), {}, set(), {}
+        )
+        cells = [(box, cell) for boxes, cell in part for box in boxes]
+        cells = _reset_uncovered_color_cells(cells, arms, {'$F': 6})
+        by_state: dict[int, dict[str, str]] = {}
+        for box, cell in cells:
+            for st in _expand_boxes_to_states([box], domains):
+                by_state[int(dict(st)['$F'])] = cell
+        self.assertEqual(by_state[0], {'Diffuse': ''})
+        self.assertEqual(by_state[3], {'Diffuse': ''})
+        self.assertEqual(by_state[4], {'Diffuse': 'ResY2'})
+        self.assertEqual(by_state[7], {'Diffuse': 'ResY2'})
+
+    def test_uncovered_colour_states_keep_the_base_when_default_has_no_arm(self) -> None:
+        domains = {'$color': [0, 1, 2]}
+        arms = [('$color == 1', {'Diffuse': 'ResAlt'})]
+        part = _refine_state_partition(
+            [{}], arms, domains, {'$color': 0}, set(), {}, set(), {}
+        )
+        cells = [(box, cell) for boxes, cell in part for box in boxes]
+        cells = _reset_uncovered_color_cells(cells, arms, {'$color': 0})
+        by_state: dict[int, dict[str, str]] = {}
+        for box, cell in cells:
+            for st in _expand_boxes_to_states([box], domains):
+                by_state[int(dict(st)['$color'])] = cell
+        self.assertEqual(by_state[1], {'Diffuse': 'ResAlt'})
+        self.assertEqual(by_state[0], {})
+        self.assertEqual(by_state[2], {})
+
+    def test_empty_complements_are_dropped_but_textured_ones_are_kept(self) -> None:
+        arms = _normalize_color_binding_arms({
+            '$F == 4': {'Diffuse': 'ResY2'},
+            '!($F == 4)': {'Diffuse': ''},
+        })
+        pruned = _prune_redundant_color_complements(
+            arms, {'$F': [0, 1, 2, 3, 4]}
+        )
+        self.assertEqual(pruned, [('$F == 4', {'Diffuse': 'ResY2'})])
+        kept = _prune_redundant_color_complements(
+            _normalize_color_binding_arms({
+                '$color == 0': {'Diffuse': 'ResA'},
+                '!($color == 0)': {'Diffuse': 'ResB'},
+            }),
+            {'$color': [0, 1]},
+        )
+        self.assertEqual(len(kept), 2)
 
 
 class ShapeBindingsAndCompilerTests(unittest.TestCase):

@@ -3,8 +3,7 @@ from __future__ import annotations
 
 import re
 
-from studio.pipeline.efmi.model import ComponentDef
-from studio.pipeline.efmi.model import IniSection
+from studio.pipeline.efmi.model import ComponentDef, IniSection
 
 
 def build_section_map(sections: list[IniSection]) -> dict[str, IniSection]:
@@ -82,6 +81,7 @@ def _callback_is_texture_only(section, section_map) -> bool:
     cb_sec = resolve_section_name(section_map, target)
     if cb_sec is None:
         return False
+    saw_draw = False
     saw_active = False
     for raw in cb_sec.lines:
         line = raw.partition(';')[0].strip().casefold()
@@ -95,6 +95,7 @@ def _callback_is_texture_only(section, section_map) -> bool:
             first_tok = dm.group(1).rstrip(',')
             if first_tok not in ('index_count', 'auto'):
                 return False
+            saw_draw = True
             continue
         rm = re.match(r'^(?:pre\s+|post\s+)?run\s*=\s*(\S+)', line)
         if rm:
@@ -109,9 +110,19 @@ def _callback_is_texture_only(section, section_map) -> bool:
                 continue
             # Any other nested run is opaque — treat as potential geometry.
             return False
+    efmi_v1_component = re.fullmatch(
+        r'commandlist_draw_component\d+(?:_lod\d+)?', target.casefold()
+    ) is not None
+    if efmi_v1_component and not saw_draw:
+        # EFMIv1 per-component callbacks that neither bind geometry nor emit a
+        # pass-through draw rely on the entry point's own run chain.  When that
+        # chain skips the original (``handling = skip`` in the shared
+        # initialiser), the component renders nothing and the official mesh
+        # must be hidden rather than kept as texture-only passthrough.
+        return not _entry_suppresses_original(section, section_map)
     if saw_active:
-        # The callback emits a vanilla pass-through draw or texture overrides
-        # only: the component keeps vanilla geometry at runtime.
+        # The object-system API redraws the original through its own instance
+        # draw; texture-only or pass-through callbacks keep vanilla geometry.
         return True
     # An entirely empty callback draws nothing on its own.  Vanilla geometry
     # only survives when the original draw still executes — i.e. no
@@ -148,6 +159,44 @@ def _entry_suppresses_original(section, section_map) -> bool:
         if not nxt:
             break
         frontier = nxt
+    return False
+
+
+
+
+def _direct_rabbitfx_texture_only(section, section_map) -> bool:
+    """True when an entrypoint's direct command list only applies RabbitFX textures.
+
+    Body_writing-style mods bind ``run = CommandList_Draw_ComponentN`` directly
+    (no object-system callback).  Those lists contain RabbitFX texture setters
+    but no geometry, so the official component must stay visible.  Requiring the
+    RabbitFX setter avoids reclassifying Kay-style EFMIv1 skeleton-only draws.
+    """
+    for raw in section.lines:
+        match = re.match(
+            r'^(?:pre\s+|post\s+)?run\s*=\s*(\S+)', raw.strip(), re.I
+        )
+        if not match:
+            continue
+        target = resolve_section_name(section_map, match.group(1))
+        if target is None:
+            return False
+        saw_texture = False
+        for line_raw in target.lines:
+            line = line_raw.partition(';')[0].strip().casefold()
+            if not line:
+                continue
+            if re.match(r'^(?:handling|ib|vb\d+)\s*=', line):
+                return False
+            if re.match(r'^drawindexed\w*\s*=', line):
+                return False
+            run_match = re.match(r'^(?:pre\s+|post\s+)?run\s*=\s*(\S+)', line)
+            if run_match:
+                run_target = run_match.group(1)
+                if run_target.startswith('commandlist' + chr(92) + 'rabbitfx' + chr(92)):
+                    saw_texture = True
+        if saw_texture:
+            return True
     return False
 
 
@@ -428,6 +477,8 @@ def discover_component_entrypoints(
             # Object-system entry points share a common initialiser run, so the
             # override's own lines are never decisive — the empty/texture-only
             # callback proves the component keeps vanilla geometry at runtime.
+            passthrough = True
+        if not passthrough and _direct_rabbitfx_texture_only(section, section_map):
             passthrough = True
         if previous_tier is None or tier < previous_tier:
             comp.texture_only_passthrough = passthrough

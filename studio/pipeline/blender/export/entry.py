@@ -52,6 +52,8 @@ from studio.pipeline.blender.export.materials import material_slot_for_object  #
 from studio.pipeline.blender.export.materials import should_neutralize_inherited_hair_brow_mask  # noqa: E402
 from studio.pipeline.blender.export.materials import transfer_author_channels  # noqa: E402
 from studio.pipeline.blender.export.shape_bindings import bind_switch_driven_shapes_in_ini  # noqa: E402
+from studio.pipeline.blender.export.shape_bake import bake_shape_positions  # noqa: E402
+from studio.pipeline.blender.export.shape_bake import resolve_shape_default  # noqa: E402
 from studio.pipeline.blender.export.switches import create_efmi_switch_collections  # noqa: E402
 from studio.pipeline.blender.export.switches import object_switch_membership  # noqa: E402
 from studio.pipeline.blender.export.textures import _TRANSCODED_REPORT  # noqa: E402
@@ -258,6 +260,112 @@ def _normalize_color_binding_arms(raw: Any) -> list[tuple[str, dict[str, str]]]:
     return []
 
 
+_COLOR_EQUALITY_RE = re.compile(
+    r'^\(?\s*\$?([A-Za-z_]\w*)\s*==\s*(-?\d+)\s*\)?$'
+)
+_COLOR_NEGATED_EQUALITY_RE = re.compile(
+    r'^!\s*\(?\s*\$?([A-Za-z_]\w*)\s*==\s*(-?\d+)\s*\)?$'
+)
+_COLOR_INEQUALITY_RE = re.compile(
+    r'^\(?\s*\$?([A-Za-z_]\w*)\s*!=\s*(-?\d+)\s*\)?$'
+)
+
+
+def _prune_redundant_color_complements(
+    arms: list[tuple[str, dict[str, str]]],
+    switch_domains: Mapping[str, list[int]],
+) -> list[tuple[str, dict[str, str]]]:
+    """Drop synthesized ``!($var == N)`` arms once every value has an arm.
+
+    EFMI authors often write a chain of independent ``if $var == N`` texture
+    assignments.  The parser records the inactive branches as complementary
+    ``!($var == N)`` arms (with an empty slot map), and the leftover texture of
+    the last branch leaks into those complements.  Refining the state partition
+    with both kinds of arms collapses all but the last value onto one material
+    (Rossi_Bunny's ``$F`` face selector shipped F=0..6 with the F3 texture).
+    When the positive equality arms cover the whole declared domain, the
+    complements are redundant: each value already matches exactly one arm.
+    """
+    positives: dict[str, set[int]] = {}
+    for condition, _ in arms:
+        match = _COLOR_EQUALITY_RE.match(str(condition).strip())
+        if match:
+            positives.setdefault('$' + match.group(1), set()).add(int(match.group(2)))
+    if not positives:
+        return arms
+    covered = {
+        variable
+        for variable, values in positives.items()
+        if switch_domains.get(variable)
+        and {int(v) for v in switch_domains[variable]} <= values
+    }
+    kept: list[tuple[str, dict[str, str]]] = []
+    for condition, slot_map in arms:
+        text = str(condition).strip()
+        negated = _COLOR_NEGATED_EQUALITY_RE.match(text) or _COLOR_INEQUALITY_RE.match(
+            text
+        )
+        if negated:
+            variable = '$' + negated.group(1)
+            if variable in covered:
+                continue
+            # A complement with an empty slot map only restates "no override"
+            # for the values that have no arm; the reset cell below covers them
+            # with the correct vanilla fallback.
+            if variable in positives and not any(
+                str(value).strip() for value in slot_map.values()
+            ):
+                continue
+        kept.append((condition, slot_map))
+    return kept
+
+
+def _reset_uncovered_color_cells(
+    cells: list[tuple[Box, dict[Any, Any]]],
+    arms: list[tuple[str, dict[Any, Any]]],
+    defaults: Mapping[str, Any],
+) -> list[tuple[Box, dict[Any, Any]]]:
+    """Make states without a colour arm fall back to the vanilla material.
+
+    An independent ``if $var == N`` chain leaves the slot untouched for every
+    other value.  When the value taken at defaults is itself one of those arms,
+    the base material already carries that conditional texture, so a cell with
+    no overrides must be emitted as an explicit reset; otherwise it silently
+    reuses the default arm's texture (Rossi_Bunny's iris F=7).
+    """
+    positives: dict[str, set[int]] = {}
+    touched: dict[str, set[str]] = {}
+    for condition, slot_map in arms:
+        match = _COLOR_EQUALITY_RE.match(str(condition).strip())
+        if not match:
+            continue
+        variable = '$' + match.group(1)
+        positives.setdefault(variable, set()).add(int(match.group(2)))
+        touched.setdefault(variable, set()).update(
+            str(kind) for kind, value in slot_map.items() if str(value).strip()
+        )
+    if not positives:
+        return cells
+    out: list[tuple[Box, dict[Any, Any]]] = []
+    for box, slot_map in cells:
+        if slot_map:
+            out.append((box, slot_map))
+            continue
+        kinds: set[str] = set()
+        for variable in box:
+            key = '$' + str(variable).lstrip('$')
+            if key not in positives:
+                continue
+            try:
+                default_value = int(float(defaults.get(key, -9999)))
+            except (TypeError, ValueError):
+                continue
+            if default_value in positives[key]:
+                kinds.update(touched.get(key, ()))
+        out.append((box, {kind: '' for kind in sorted(kinds)} if kinds else slot_map))
+    return out
+
+
 def _refine_state_partition(
     initial_boxes: list[Box],
     arms: list[tuple[str, dict[Any, Any]]],
@@ -327,6 +435,131 @@ def _refine_state_partition(
     ]
 
 
+def bake_shape_defaults_into_geometry(
+    objects: list[Any],
+    shape_specs: Mapping[str, Mapping[str, Any]],
+    efmi_defaults: Mapping[str, Any],
+    user_state: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """Flatten each object's shape keys at their EFMI defaults into its mesh.
+
+    ``--bake-shapes`` uses this for mods whose body mesh is identical to the
+    game's: the runtime reuses native geometry for such Parts, never registers
+    the authored channels, and therefore ignores every slider.  Baking the
+    default weight into the vertices reproduces the author's default look with
+    plain geometry and removes the dead controls from the export.
+
+    Channels listed in ``efmi_interpolated_channels`` carry authored frame
+    weights; they are left alone because a single default weight cannot
+    reproduce the interpolation.
+    """
+    baked: list[str] = []
+    seen_meshes: set[int] = set()
+    for obj in objects:
+        if getattr(obj, 'type', '') != 'MESH':
+            continue
+        data = getattr(obj, 'data', None)
+        if data is None or getattr(data, 'shape_keys', None) is None:
+            continue
+        identity = data.as_pointer()
+        if identity in seen_meshes:
+            continue
+        seen_meshes.add(identity)
+        key_blocks = data.shape_keys.key_blocks
+        if len(key_blocks) < 2:
+            continue
+        try:
+            interpolated = set(
+                json.loads(obj.get('efmi_interpolated_channels', '[]') or '[]')
+            )
+        except (TypeError, ValueError):
+            interpolated = set()
+        vertex_count = len(data.vertices)
+        base = np.empty(vertex_count * 3, dtype=np.float32)
+        key_blocks[0].data.foreach_get('co', base)
+        base = base.reshape((-1, 3))
+        channels: list[tuple[np.ndarray, float]] = []
+        skipped = False
+        for key_block in list(key_blocks)[1:]:
+            name = str(getattr(key_block, 'name', ''))
+            variable = str(obj.get(f'efmi_shapekey_{name}_variable', '') or '')
+            short_var = variable.lstrip('$').rsplit('\\', 1)[-1]
+            if not short_var or short_var in interpolated:
+                # Interpolated channels need their authored frames; leave the
+                # whole mesh untouched so the export keeps its shape controls.
+                skipped = True
+                break
+            default = resolve_shape_default(
+                short_var, shape_specs, efmi_defaults, user_state
+            )
+            if default is None:
+                skipped = True
+                break
+            coords = np.empty(vertex_count * 3, dtype=np.float32)
+            key_block.data.foreach_get('co', coords)
+            channels.append(
+                (coords.reshape((-1, 3)) - base, float(default))
+            )
+        if skipped or not channels:
+            continue
+        positions = bake_shape_positions(base, channels)
+        obj.shape_key_clear()
+        data.vertices.foreach_set('co', positions.reshape(-1))
+        data.update()
+        for prop in list(obj.keys()):
+            if prop.startswith('efmi_shapekey_') or prop in (
+                'efmi_shape_keys',
+                'efmi_interpolated_channels',
+            ):
+                del obj[prop]
+        if 'eiem_blend_shapes_json' in data.keys():
+            del data['eiem_blend_shapes_json']
+        baked.append(obj.name)
+    return baked
+
+
+def nudge_shape_meshes(objects: list[Any], delta: float = 1e-3) -> list[str]:
+    """Move one vertex of every shape-bearing mesh by ``delta`` metres.
+
+    EFF serves meshes that are identical to the game's own mesh from the native
+    renderer and never registers their authored shape channels.  Moving a single
+    vertex keeps the authored mesh visually identical while making it a distinct
+    geometry, which is enough for the runtime to instantiate it.  This is the
+    experimental side of the shape-slider probe: it only makes sense together
+    with keeping the shape keys and ``[Control*]`` sections (no baking).
+    """
+    nudged: list[str] = []
+    seen: set[int] = set()
+    for obj in objects:
+        if getattr(obj, 'type', '') != 'MESH':
+            continue
+        data = getattr(obj, 'data', None)
+        if data is None or getattr(data, 'shape_keys', None) is None:
+            continue
+        identity = data.as_pointer()
+        if identity in seen:
+            continue
+        seen.add(identity)
+        vertex_count = len(data.vertices)
+        if not vertex_count:
+            continue
+        # Move the whole cluster of vertices that shares vertex 0's position, so
+        # the exporter still welds them into the same count as the official mesh.
+        origin = data.vertices[0].co.copy()
+        moved = [
+            index
+            for index, vertex in enumerate(data.vertices)
+            if (vertex.co - origin).length <= 1e-7
+        ]
+        for index in moved:
+            data.vertices[index].co.x += delta
+            for block in data.shape_keys.key_blocks:
+                block.data[index].co.x += delta
+        data.update()
+        nudged.append(obj.name)
+    return nudged
+
+
 def main(argv: list[str] | None = None) -> int:
     """Export the attached EFMI conversion scene to an EFF Format 3 package."""
     import bpy
@@ -350,6 +583,9 @@ def main(argv: list[str] | None = None) -> int:
     use_efmi_materials = '--efmi-materials' in args
     use_ttl_transparent = '--ttl-transparent' in args
     use_efmi_switches = '--efmi-switches' in args
+    bake_shapes = '--bake-shapes' in args
+    add_body_base = '--no-body-base' not in args
+    shape_probe = '--shape-probe' in args
     use_efmi_color_switches = (
         use_efmi_switches and '--no-color-switches' not in args
     )
@@ -434,6 +670,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     shape_specs = dict(
         _parse_json_scene_prop(scene, 'efmi_shape_specs_json', {}) or {}
+    )
+    efmi_user_state = dict(
+        _parse_json_scene_prop(scene, 'efmi_user_state_json', {}) or {}
     )
 
     if use_efmi_color_switches:
@@ -1426,6 +1665,7 @@ def main(argv: list[str] | None = None) -> int:
 
             raw_color_bindings = json_prop(obj, 'efmi_color_bindings_json', None)
             arms = _normalize_color_binding_arms(raw_color_bindings)
+            arms = _prune_redundant_color_complements(arms, switch_domains)
             if not arms:
                 continue
 
@@ -1462,6 +1702,9 @@ def main(argv: list[str] | None = None) -> int:
                 for p_boxes, slot_map_cell in partition
                 for box in p_boxes
             ]
+            flat_cells = _reset_uncovered_color_cells(
+                flat_cells, arms, efmi_defaults
+            )
             if not flat_cells:
                 continue
 
@@ -2407,6 +2650,25 @@ def main(argv: list[str] | None = None) -> int:
             })
 
     export_objects = bound + hidden_targets + passthrough_objects
+    if shape_probe and not bake_shapes:
+        nudged_shape_objects = nudge_shape_meshes(bound + passthrough_objects)
+        if nudged_shape_objects:
+            print(
+                f'SHAPE_PROBE objects={len(nudged_shape_objects)} '
+                f'names={nudged_shape_objects[:5]}'
+            )
+    if bake_shapes:
+        baked_shape_objects = bake_shape_defaults_into_geometry(
+            bound + passthrough_objects,
+            shape_specs,
+            efmi_defaults,
+            efmi_user_state,
+        )
+        if baked_shape_objects:
+            print(
+                f'SHAPE_BAKED objects={len(baked_shape_objects)} '
+                f'names={baked_shape_objects[:5]}'
+            )
     driven_shape_channels: dict[str, dict[str, Any]] = {}
     for obj in bound:
         if not obj.data.shape_keys:
@@ -2448,9 +2710,17 @@ def main(argv: list[str] | None = None) -> int:
             if variable and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', variable):
                 control.variable = '$efmi_shape_' + variable.lower()
                 control.label = variable
-                raw_default = (
-                    spec.get('default_value') if isinstance(spec, dict) else None
-                )
+                raw_default = None
+                if efmi_user_state and short_var:
+                    folded = short_var.casefold()
+                    for state_key, state_value in efmi_user_state.items():
+                        if str(state_key).casefold() == folded:
+                            raw_default = state_value
+                            break
+                if raw_default is None:
+                    raw_default = (
+                        spec.get('default_value') if isinstance(spec, dict) else None
+                    )
                 if raw_default is None:
                     cand = efmi_defaults.get('$' + variable)
                     if (
@@ -2580,6 +2850,57 @@ def main(argv: list[str] | None = None) -> int:
             )
         },
     )
+    texture_variant_reports = []
+    if use_efmi_switches and slot_map.get('texture_variants'):
+        try:
+            from studio.pipeline.efmi.texture_variants import apply_texture_variants
+            texture_variant_reports = apply_texture_variants(
+                Path(out), slot_map['texture_variants'],
+                Path(slot_map.get('source_package') or ''), mod_root)
+            print('TEXTURE_VARIANTS', len(texture_variant_reports))
+        except Exception as exc:
+            print('TEXTURE_VARIANTS_FAILED', exc)
+    material_repairs = {'clone_files': 0, 'hair_materials': {'sections': 0, 'materials': 0}}
+    try:
+        from studio.pipeline.efmi.texture_variants import repair_package_materials
+        material_repairs = repair_package_materials(Path(out))
+        print('MATERIAL_REPAIRS', material_repairs)
+    except Exception as exc:
+        print('MATERIAL_REPAIRS_FAILED', exc)
+    vanilla_base_reports = []
+    if add_body_base and slot_map.get('local_bone_palettes'):
+        print('BODY_BASE_SKIPPED_LOCAL_PALETTE', len(slot_map['local_bone_palettes']))
+    elif add_body_base:
+        try:
+            from EFF_Blender import eiem_format as _mesh_format
+            from studio.pipeline.efmi.vanilla_base import add_body_base_part
+            vanilla_base_reports = add_body_base_part(
+                Path(out),
+                Path(slot_map.get('source_package') or ''),
+                mesh_reader=_mesh_format.read_format3_mesh_resource,
+            )
+            print('BODY_BASE', vanilla_base_reports)
+        except Exception as exc:
+            print('BODY_BASE_FAILED', exc)
+
+    try:
+        from studio.pipeline.efmi.resource_dedupe import dedupe_resource_package
+        dedupe_reports = dedupe_resource_package(Path(out))
+        if dedupe_reports.get('meshes') or dedupe_reports.get('materials'):
+            print('RESOURCE_DEDUPE', dedupe_reports)
+    except Exception as exc:
+        print('MESH_DEDUPE_FAILED', exc)
+
+    try:
+        from studio.pipeline.efmi.package_ini import (
+            normalize_package_ini,
+            promote_shape_control_sections,
+        )
+        print('SHAPE_CONTROLS', promote_shape_control_sections(Path(out)))
+        print('INI_NORMALIZED', normalize_package_ini(Path(out)))
+    except Exception as exc:
+        print('INI_NORMALIZE_FAILED', exc)
+
     from EFF_Blender import eiem_format
     from studio.pipeline.efmi.packed_shapes import bind_interpolated_channels
 
@@ -2617,6 +2938,8 @@ def main(argv: list[str] | None = None) -> int:
         'hidden_targets': [o.name for o in hidden_targets],
         'switches': switch_info,
         'switches_unmapped': switches_unmapped,
+        'texture_variants': texture_variant_reports,
+        'material_repairs': material_repairs,
         'export': {
             k: result.get(k)
             for k in (

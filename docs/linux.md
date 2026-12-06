@@ -228,7 +228,9 @@ already set:
 
 * The in-game overlay `plugins/eff-mod-switcher/bin/eff_mod_switcher.dll` is a
   Windows binary loaded by the game process; it ships as-is and works under
-  Wine. Its `build.bat` still needs MSVC on Windows.
+  Wine. `build.bat` remains the MSVC reference build on Windows;
+  `plugins/eff-mod-switcher/build_mingw.sh` can rebuild the same DLL with its
+  version resource on Linux (`windres -O coff`).
 * Facility (building) previews call Windows PowerShell and the Windows
   AnimeStudio assemblies, so they are unavailable on Linux; character prefabs
   are generated with AnimeStudio through Wine.

@@ -9,6 +9,7 @@ export, and audit stages.
 """
 from __future__ import annotations
 
+import array
 import json
 import os
 from pathlib import Path
@@ -33,6 +34,7 @@ from studio.pipeline.efmi.texture_hash import (  # noqa: E402
     _load_or_compute_official_texture_hashes,
 )
 from studio.pipeline.efmi.texture_hash import resolve_texture_sections  # noqa: E402
+from studio.pipeline.efmi.texture_hash import resolve_texture_variants  # noqa: E402
 from studio.pipeline.shared.bone_slots import parse_merged_skeleton_ranges  # noqa: E402
 
 _LOD_TOKEN_RE = re.compile(r'_lod(\d+)', re.IGNORECASE)
@@ -210,6 +212,28 @@ def _match_mesh(
                     subs.append((mesh, sub, index))
         if subs:
             return subs[0]
+    # EFMI index buffers may carry a few extra/degenerate indices (for example
+    # Laevatain maid: 102927 vs cloth_01 102882, 17337 vs body_01 17037).
+    # Exact count matching then drops otherwise valid components entirely.
+    # Accept a unique nearest LOD0 mesh when the count is within 3%.
+    tolerances = [max(64, int(want * 0.03))]
+    for lod in range(5):
+        scored = [
+            (abs(mesh['index_count'] - want), mesh)
+            for mesh in meshes
+            if mesh['lod'] == lod
+        ]
+        # Sort only by delta.  Dicts are not orderable, and different official
+        # mesh families can share the same index count at higher LODs.
+        scored.sort(key=lambda item: item[0])
+        if not scored:
+            continue
+        delta, mesh = scored[0]
+        if delta <= tolerances[0]:
+            if len(scored) > 1 and scored[1][0] == delta:
+                continue
+            slot = 0 if len(mesh['submeshes']) == 1 else None
+            return mesh, None, slot
     return None, None, None
 
 
@@ -294,6 +318,198 @@ def _check_missing_texture_refs(
                 )
 
 
+
+
+_LOCAL_BONE_MAP_KEY_RE = re.compile(r'([0-9a-f]{8})[-_](\d+)', re.IGNORECASE)
+
+
+def _read_u32_file(path: Path) -> array.array:
+    values = array.array('I')
+    values.frombytes(path.read_bytes())
+    if sys.byteorder != 'little':
+        values.byteswap()
+    return values
+
+
+def _index_local_bone_maps(mod_root: Path) -> tuple[
+    dict[tuple[str, int], list[Path]],
+    dict[tuple[str, int], list[Path]],
+]:
+    """Index BMC ``CaptureBoneMap`` / ``PartLocalToGlobalBoneMap`` buffers.
+
+    BMC exports replace the game component palette with a two-stage remap:
+    ``CaptureBoneMap`` maps native component-local bones to a shared global
+    slot, while each part's ``PartLocalToGlobalBoneMap`` maps its blend-buffer
+    indices to those slots.  The raw blend indices therefore do not index the
+    official component palette prefix.
+    """
+    captures: dict[tuple[str, int], list[Path]] = {}
+    parts: dict[tuple[str, int], list[Path]] = {}
+    for path in Path(mod_root).rglob('*.buf'):
+        name = path.name
+        if 'CaptureBoneMap' in name:
+            target = captures
+        elif 'PartLocalToGlobalBoneMap' in name:
+            target = parts
+        else:
+            continue
+        match = _LOCAL_BONE_MAP_KEY_RE.match(name)
+        if not match:
+            continue
+        key = (match.group(1).lower(), int(match.group(2)))
+        target.setdefault(key, []).append(path)
+    return captures, parts
+
+
+def _pick_map_file(candidates: list[Path] | None, preferred: str) -> Path | None:
+    if not candidates:
+        return None
+    for path in candidates:
+        if preferred in path.name:
+            return path
+    return sorted(candidates)[0]
+
+
+def _capture_pairs(values: array.array) -> list[tuple[int, int]]:
+    if len(values) < 5:
+        return []
+    count = int(values[0])
+    if count <= 0 or 4 + count * 2 > len(values):
+        return []
+    return [
+        (int(values[4 + index * 2]), int(values[5 + index * 2]))
+        for index in range(count)
+    ]
+
+
+def _part_local_entries(values: array.array) -> list[int]:
+    if len(values) < 2:
+        return []
+    count = int(values[0])
+    if count <= 0 or 1 + count > len(values):
+        return []
+    return [int(value) for value in values[1:1 + count]]
+
+
+def _entry_palette(entry: dict[str, Any]) -> list[str]:
+    palette = [''] * int(entry.get('count', 0) or 0)
+    for info in (entry.get('slots') or {}).values():
+        local = int(info.get('local_index', -1))
+        if 0 <= local < len(palette):
+            palette[local] = str(info.get('path') or '')
+    return palette
+
+
+def _apply_part_local_bone_palettes(
+    result: dict[str, Any],
+    mod_root: Path,
+    parsed: Any,
+) -> list[dict[str, Any]]:
+    """Replace official-palette prefixes with resolved BMC part-local palettes."""
+    captures, parts = _index_local_bone_maps(Path(mod_root))
+    entries: list[tuple[int, dict[str, Any]]] = [
+        (int(cid), entry)
+        for cid, entry in (result.get('components') or {}).items()
+        if entry.get('source_hash')
+    ]
+    if not entries:
+        return []
+    global_paths: dict[int, str] = {}
+    conflicts = 0
+    for _cid, entry in entries:
+        key = (
+            str(entry.get('source_hash') or '').lower(),
+            int(entry.get('source_match_index_count') or 0),
+        )
+        capture = _pick_map_file(captures.get(key), 'MAIN')
+        if capture is None:
+            capture = _pick_map_file(captures.get(key), '')
+        if capture is None:
+            continue
+        palette = _entry_palette(entry)
+        try:
+            pairs = _capture_pairs(_read_u32_file(capture))
+        except (OSError, ValueError):
+            continue
+        for native, global_slot in pairs:
+            if not 0 <= native < len(palette) or not palette[native]:
+                continue
+            previous = global_paths.get(global_slot)
+            if previous is not None and previous != palette[native]:
+                conflicts += 1
+                continue
+            global_paths[global_slot] = palette[native]
+    if conflicts:
+        result['warnings'].append(
+            f'local bone maps: {conflicts} global-slot conflicts; first mapping kept'
+        )
+    occupied: set[str] = set()
+    for other_cid, other in entries:
+        occupied.update(str(slot) for slot in (other.get('slots') or {}))
+    for other in (result.get('donor_only_components') or {}).values():
+        occupied.update(str(slot) for slot in (other.get('slots') or {}))
+    reports: list[dict[str, Any]] = []
+    for cid, entry in entries:
+        key = (
+            str(entry.get('source_hash') or '').lower(),
+            int(entry.get('source_match_index_count') or 0),
+        )
+        part_map = _pick_map_file(parts.get(key), 'part00')
+        if part_map is None:
+            part_map = _pick_map_file(parts.get(key), '')
+        if part_map is None:
+            continue
+        try:
+            local_entries = _part_local_entries(_read_u32_file(part_map))
+        except (OSError, ValueError):
+            continue
+        if not local_entries:
+            continue
+        resolved = [global_paths.get(global_slot) for global_slot in local_entries]
+        missing = [global_slot for global_slot, path in zip(local_entries, resolved) if not path]
+        if missing:
+            if not entry.get('ib_skip_only') and int(entry.get('source_draw_count', 0) or 0):
+                result['warnings'].append(
+                    f'component {cid}: part-local bone map {part_map.name} has '
+                    f'{len(missing)} unresolved global slots {missing[:8]}'
+                )
+            continue
+        offset = int(entry.get('offset', 0) or 0)
+        new_slots = {
+            str(offset + local): {
+                'local_index': local,
+                'path': path,
+                'leaf': path.rsplit('/', 1)[-1] or 'root',
+            }
+            for local, path in enumerate(resolved)
+        }
+        old_slots = set(str(slot) for slot in (entry.get('slots') or {}))
+        collisions = (set(new_slots) & occupied) - old_slots
+        if collisions:
+            result['warnings'].append(
+                f'component {cid}: part-local palette collides at '
+                f'{sorted(collisions)[:8]}; official palette kept'
+            )
+            continue
+        occupied.difference_update(old_slots)
+        occupied.update(new_slots)
+        old_count = int(entry.get('count', 0) or 0)
+        entry['official_palette_count'] = old_count
+        entry['count'] = len(resolved)
+        entry['palette_count'] = len(resolved)
+        entry['palette_matches_count'] = True
+        entry['slots'] = new_slots
+        entry['local_bone_map'] = part_map.name
+        reports.append({
+            'component': cid,
+            'map': part_map.name,
+            'bones': len(resolved),
+            'official_palette_count': old_count,
+        })
+    result['local_bone_palettes'] = reports
+    return reports
+
+
 def build_bone_slot_map(
     mod_root: Path,
     pkg_dir: Path,
@@ -343,6 +559,10 @@ def build_bone_slot_map(
         parsed, pkg_dir
     )
     result['warnings'].extend(texture_warnings)
+    _, result['texture_variants'], variant_warnings = resolve_texture_variants(
+        parsed, pkg_dir
+    )
+    result['warnings'].extend(variant_warnings)
     result['conditional_texture_sections'] = _resolve_conditional_texture_sections(
         parsed, pkg_dir, result['warnings']
     )
@@ -482,6 +702,9 @@ def build_bone_slot_map(
             'vanilla_fallback_conditions': list(
                 getattr(comp, 'vanilla_fallback_conditions', ()) or []
             ),
+            'source_hash': str(getattr(comp, 'hash', '') or '').lower(),
+            'source_match_index_count': comp.match_index_count,
+            'source_draw_count': len(getattr(comp, 'draws', ()) or ()),
             'palette_count': len(paths),
             'palette_matches_count': len(paths) == count,
             'slots': {},
@@ -671,6 +894,12 @@ def build_bone_slot_map(
                     f'replacement for mesh family {fam} (lod{best} tier kept)'
                 )
                 del result['components'][str(cid)]
+
+    local_bone_reports = _apply_part_local_bone_palettes(
+        result, mod_root, parsed
+    )
+    if local_bone_reports:
+        print('LOCAL_BONE_PALETTES', local_bone_reports)
 
     all_slot_entries = list(result['components'].values()) + list(
         result['donor_only_components'].values()

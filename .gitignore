@@ -55,3 +55,4 @@ apps/studio-installer/src-tauri/payload/
 
 # Tauri generated schemas
 apps/*/src-tauri/gen/
+plugins/eff-mod-switcher/bin/*.o

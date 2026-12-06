@@ -191,6 +191,16 @@ def decode_blend(path: Path, stride: int) -> tuple[np.ndarray, np.ndarray, str]:
         if not np.isfinite(weights).all() or np.any(weights < 0):
             raise ValueError(f'{path}: invalid float32 skin weights')
         return weights, indices, 'float32x4+u16index4'
+    if stride == 32:
+        # Newer EFMI exports use four float32 weights followed by four u32
+        # local bone-palette indices (ChenQianyu/NeonQos skirt and similar).
+        weights = rows[:, :16].copy().view('<f4').reshape(-1, 4)
+        raw_indices = rows[:, 16:32].copy().view('<u4').reshape(-1, 4)
+        if not np.isfinite(weights).all() or np.any(weights < 0):
+            raise ValueError(f'{path}: invalid float32 skin weights')
+        if raw_indices.size and int(raw_indices.max()) > 0xFFFF:
+            raise ValueError(f'{path}: bone palette index exceeds u16 range')
+        return weights.astype(np.float32), raw_indices.astype(np.uint16), 'float32x4+u32index4'
     if stride == 16:
         weights = (
             rows[:, :8].copy().view('<u2').reshape((-1, 4)).astype(np.float32)

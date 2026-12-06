@@ -360,18 +360,15 @@ class CancelTests(unittest.TestCase):
             self.assertEqual(job.status, 'cancelled')
             self.assertEqual(job.exit_code, -1)
 
-    def test_install_returns_the_running_job(self) -> None:
+    def test_install_deduplicates_the_running_job(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(__file__).resolve().parents[1]
             ctx = ServerContext(root, Path(td), io.BytesIO())
-            job = ctx.jobs.start(
-                'deps', [sys.executable, '-c', 'import time; time.sleep(30)'],
-                label='install-shared-tools',
-            )
-            self.addCleanup(ctx.jobs.cancel, job.id)
             registry = build_registry()
-            result = registry['deps.install'](ctx, {'component': 'shared-tools'})
-            self.assertEqual(result, {'jobId': job.id})
+            first = registry['deps.install'](ctx, {'component': 'shared-tools'})
+            self.addCleanup(ctx.jobs.cancel, first['jobId'])
+            second = registry['deps.install'](ctx, {'component': 'shared-tools'})
+            self.assertEqual(second, {'jobId': first['jobId'], 'deduplicated': True})
             self.assertEqual(len(ctx.jobs.list_jobs()), 1)
 
 

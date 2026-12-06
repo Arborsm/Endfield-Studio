@@ -1,4 +1,4 @@
-# EFF Mod Switcher (`eff_mod_switcher.dll` v1.1.2)
+# EFF Mod Switcher (`eff_mod_switcher.dll` v1.1.4)
 
 《明日方舟：终末地》EFF 框架配套的游戏内角色换装与部件切换插件（ApplePie Plugin API）。按下 **`END`** 即可在游戏内呼出悬浮面板，支持 3 列大图卡片预览、同角色互斥换皮热重载、卡片内联部件开关与体型滑条，以及默认开启的防冲突键盘热键屏蔽。
 
@@ -9,7 +9,8 @@
 ## 核心功能
 
 1. **3 列视觉卡片网格 & 预览放大**：
-   - 左侧展示带官方角色头像的角色列表（自动读取 `plugin\eff_mod_switcher_icons\<char>.png`）及各角色已收录 Mod 数量；
+   - 角色分组优先读取 Studio 导出清单 `.eff-studio-export.json` 的 `character`/`source_package`；大招等复用本体资产名的目标不会被错误并入本体；
+- 左侧展示带官方角色头像的角色列表（自动读取 `plugin\eff_mod_switcher_icons\<char>.png`）及各角色已收录 Mod 数量；
    - 右侧以 3 列卡片展示当前角色的所有 Mod，自动读取包内 `preview.jpg` / `preview.png` / `1.png` / `cover.*`（采用内存流解码，**不占用磁盘文件句柄**，不影响目录切换）；
    - 点击卡片右上角「**放大**」弹出大图预览浮层，点击任意位置或按 `ESC` 关闭。
 2. **同角色互斥换皮 & 自动热重载**：
@@ -86,6 +87,14 @@ cmd /c plugins\eff-mod-switcher\build.bat
 - `bin\test_core.exe` — 离线核心回归测试套件（64 项断言，覆盖互斥冲突、文件锁停用、状态持久化、`[KeySwitchN]`/`[ShapeControlN]` 解析、`state.ini` 同步、预览图检测、默认热键屏蔽、语言优先级与角色显示名）
 
 构建版本号由 `studio/version.py` 的 `SWITCHER_VERSION` 统一生成：DLL 会带 Windows 文件版本资源、嵌入式 ASCII 版本标记以及 `EFFModSwitcher_GetVersion()` 导出，Studio 依赖管理据此按语义版本判断是否升级，不再比较文件哈希。
+
+Linux 侧可用 MinGW-w64 生成同一份带版本资源的 DLL 与测试 harness（无需 Visual Studio）：
+
+```bash
+plugins/eff-mod-switcher/build_mingw.sh
+```
+
+脚本会调用 `generate_version.py` 生成 `version.rc`，经 `windres -O coff` 编译后链接进 `eff_mod_switcher.dll`，可用 `DependencyResolver.read_switcher_version()` 校验版本。MSVC 构建仍是正式发布参考。
 
 ### 源码结构
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <map>
 
 namespace SwitcherCore {
@@ -43,6 +44,45 @@ void LoadSliderStateIni(const fs::path& stateIniPath, ModEntry& out) {
       }
     }
   }
+}
+
+std::string JsonStringField(const std::string& text, const std::string& key) {
+  const std::string needle = "\"" + key + "\"";
+  size_t pos = text.find(needle);
+  if (pos == std::string::npos) return {};
+  pos = text.find(':', pos + needle.size());
+  if (pos == std::string::npos) return {};
+  pos = text.find('"', pos + 1);
+  if (pos == std::string::npos) return {};
+  const size_t end = text.find('"', pos + 1);
+  if (end == std::string::npos) return {};
+  return text.substr(pos + 1, end - pos - 1);
+}
+
+bool ManifestGrouping(const fs::path& iniPath, std::string& outKey, std::wstring& outDisplay) {
+  std::ifstream ifs(iniPath.parent_path() / L".eff-studio-export.json", std::ios::binary);
+  if (!ifs) return false;
+  const std::string text((std::istreambuf_iterator<char>(ifs)),
+                         std::istreambuf_iterator<char>());
+  const std::string character = JsonStringField(text, "character");
+  if (!character.empty()) {
+    if (const auto* entry = SwitcherChars::FindEntryByKeyOrToken(character)) {
+      outKey = entry->key;
+      outDisplay = SwitcherChars::DisplayName(*entry);
+      return true;
+    }
+  }
+  const std::string source = JsonStringField(text, "source_package");
+  if (!source.empty()) {
+    std::string key;
+    std::wstring display;
+    if (SwitcherChars::MatchTokenInPath(SwitcherChars::ToLowerAscii(source), key, display)) {
+      outKey = key;
+      outDisplay = display;
+      return true;
+    }
+  }
+  return false;
 }
 
 }  // namespace
@@ -282,6 +322,15 @@ void Manager::ParseModIni(const fs::path& iniPath, const std::wstring& folderNam
       out.charKey = kv.first;
       out.charDisplay = chosenDisp.at(kv.first);
     }
+  }
+  // Ultimate/alternate prefabs reuse the base character's asset names, so the
+  // target/source token vote above collapses them onto the base group.  Studio
+  // writes the authoritative character id into the export manifest; trust it.
+  std::string manifestKey;
+  std::wstring manifestDisplay;
+  if (ManifestGrouping(iniPath, manifestKey, manifestDisplay)) {
+    out.charKey = manifestKey;
+    out.charDisplay = manifestDisplay;
   }
 }
 
