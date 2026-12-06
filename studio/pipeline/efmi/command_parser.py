@@ -1048,6 +1048,9 @@ class _TexBranchFrame:
     )
     saved_res: dict[str, str] = field(default_factory=dict)
     default_res: dict[str, str] | None = None
+    ttl_arms: list[
+        tuple[str, tuple[int | None, int | None, float | None, str | None, int | None]]
+    ] = field(default_factory=list)
 
 
 def collect_component_draws(
@@ -1178,6 +1181,9 @@ def collect_component_draws(
         pending_ttl_alpha: float | None = None
         pending_ttl_alpha_expr: str | None = None
         pending_ttl_mask_channel: int | None = None
+        pending_ttl_arms: list[
+            tuple[list[str], int, int, float | None, str | None, int | None]
+        ] = []
         pending_mask_res: str | None = None
         pending_mask_alpha: float | None = None
         current_resources: dict[str, str] = {}
@@ -1308,7 +1314,14 @@ def collect_component_draws(
 
                 sub_run = re.fullmatch(r'run\s*=\s*(\S+)', hst, re.IGNORECASE)
                 if sub_run and section_map is not None:
-                    sub_sec = resolve_section_name(section_map, sub_run.group(1))
+                    sub_name = sub_run.group(1)
+                    sub_low = sub_name.lower()
+                    if any(
+                        tok in sub_low
+                        for tok in ('saferabbitfx', 'rabbitfx\\run', 'rabbitfx\\clean')
+                    ):
+                        continue
+                    sub_sec = resolve_section_name(section_map, sub_name)
                     if sub_sec is not None and sub_sec is not helper_sec:
                         has_sub_d = any(
                             draw_re.search(x.strip()) or ttl_run_re.match(x.strip())
@@ -1450,16 +1463,32 @@ def collect_component_draws(
                     if (
                         not _is_shadow_only_guard(cur_cond)
                         and not is_non_lod0_branch(branches.conditions)
-                        and default_condition_visible(branches.conditions, defaults, dynamic_set)
                     ):
-                        tex_stack[-1].default_ttl = (
-                            pending_ttl_first,
-                            pending_ttl_count,
-                            pending_ttl_alpha,
-                            pending_ttl_alpha_expr,
-                            pending_ttl_mask_channel,
-                        )
-                        tex_stack[-1].default_res = dict(current_resources)
+                        if (
+                            pending_ttl_first is not None
+                            and pending_ttl_count is not None
+                            and (pending_ttl_first, pending_ttl_count)
+                            != (tex_stack[-1].saved_ttl[0], tex_stack[-1].saved_ttl[1])
+                        ):
+                            tex_stack[-1].ttl_arms.append((
+                                cur_cond,
+                                (
+                                    pending_ttl_first,
+                                    pending_ttl_count,
+                                    pending_ttl_alpha,
+                                    pending_ttl_alpha_expr,
+                                    pending_ttl_mask_channel,
+                                ),
+                            ))
+                        if default_condition_visible(branches.conditions, defaults, dynamic_set):
+                            tex_stack[-1].default_ttl = (
+                                pending_ttl_first,
+                                pending_ttl_count,
+                                pending_ttl_alpha,
+                                pending_ttl_alpha_expr,
+                                pending_ttl_mask_channel,
+                            )
+                            tex_stack[-1].default_res = dict(current_resources)
                     current_texture_refs = dict(tex_stack[-1].saved_tex)
                     current_ps_slots = dict(tex_stack[-1].saved_ps_slots)
                     current_resources = dict(tex_stack[-1].saved_res)
@@ -1481,16 +1510,32 @@ def collect_component_draws(
                     if (
                         not _is_shadow_only_guard(cur_cond)
                         and not is_non_lod0_branch(branches.conditions)
-                        and default_condition_visible(branches.conditions, defaults, dynamic_set)
                     ):
-                        tex_stack[-1].default_ttl = (
-                            pending_ttl_first,
-                            pending_ttl_count,
-                            pending_ttl_alpha,
-                            pending_ttl_alpha_expr,
-                            pending_ttl_mask_channel,
-                        )
-                        tex_stack[-1].default_res = dict(current_resources)
+                        if (
+                            pending_ttl_first is not None
+                            and pending_ttl_count is not None
+                            and (pending_ttl_first, pending_ttl_count)
+                            != (tex_stack[-1].saved_ttl[0], tex_stack[-1].saved_ttl[1])
+                        ):
+                            tex_stack[-1].ttl_arms.append((
+                                cur_cond,
+                                (
+                                    pending_ttl_first,
+                                    pending_ttl_count,
+                                    pending_ttl_alpha,
+                                    pending_ttl_alpha_expr,
+                                    pending_ttl_mask_channel,
+                                ),
+                            ))
+                        if default_condition_visible(branches.conditions, defaults, dynamic_set):
+                            tex_stack[-1].default_ttl = (
+                                pending_ttl_first,
+                                pending_ttl_count,
+                                pending_ttl_alpha,
+                                pending_ttl_alpha_expr,
+                                pending_ttl_mask_channel,
+                            )
+                            tex_stack[-1].default_res = dict(current_resources)
                     current_texture_refs = dict(tex_stack[-1].saved_tex)
                     current_ps_slots = dict(tex_stack[-1].saved_ps_slots)
                     current_resources = dict(tex_stack[-1].saved_res)
@@ -1517,22 +1562,61 @@ def collect_component_draws(
                         if (
                             not _is_shadow_only_guard(last_cond)
                             and not is_non_lod0_branch(full_last)
-                            and default_condition_visible(
+                        ):
+                            if (
+                                pending_ttl_first is not None
+                                and pending_ttl_count is not None
+                                and (pending_ttl_first, pending_ttl_count)
+                                != (frame.saved_ttl[0], frame.saved_ttl[1])
+                            ):
+                                frame.ttl_arms.append((
+                                    last_cond,
+                                    (
+                                        pending_ttl_first,
+                                        pending_ttl_count,
+                                        pending_ttl_alpha,
+                                        pending_ttl_alpha_expr,
+                                        pending_ttl_mask_channel,
+                                    ),
+                                ))
+                            if default_condition_visible(
                                 full_last,
                                 defaults,
                                 dynamic_set,
-                            )
+                            ):
+                                if frame.default_ttl is None:
+                                    frame.default_ttl = (
+                                        pending_ttl_first,
+                                        pending_ttl_count,
+                                        pending_ttl_alpha,
+                                        pending_ttl_alpha_expr,
+                                        pending_ttl_mask_channel,
+                                    )
+                                if frame.default_res is None:
+                                    frame.default_res = dict(current_resources)
+                    if not frame.had_draw and frame.ttl_arms:
+                        distinct_ttl = {
+                            (t[0], t[1])
+                            for _, t in frame.ttl_arms
+                            if t[0] is not None and t[1] is not None
+                        }
+                        if len(distinct_ttl) >= 2 and all(
+                            _is_user_switch_branch(c, switch_domains_cf, dynamic_cf)
+                            for c, _ in frame.ttl_arms
+                            if c
                         ):
-                            if frame.default_ttl is None:
-                                frame.default_ttl = (
-                                    pending_ttl_first,
-                                    pending_ttl_count,
-                                    pending_ttl_alpha,
-                                    pending_ttl_alpha_expr,
-                                    pending_ttl_mask_channel,
+                            pending_ttl_arms = [
+                                (
+                                    [*frame.outer_conditions, arm_cond],
+                                    t[0],
+                                    t[1],
+                                    t[2],
+                                    t[3],
+                                    t[4],
                                 )
-                            if frame.default_res is None:
-                                frame.default_res = dict(current_resources)
+                                for arm_cond, t in frame.ttl_arms
+                                if t[0] is not None and t[1] is not None
+                            ]
                     if frame.default_ttl is not None and not frame.had_draw:
                         (
                             pending_ttl_first,
@@ -1764,6 +1848,15 @@ def collect_component_draws(
                 continue
 
             if re.fullmatch(
+                r'run\s*=\s*CommandList\\RabbitFX\\Clean(?:Textures)?',
+                code,
+                re.IGNORECASE,
+            ):
+                if not any(_is_shadow_only_guard(c) for c in condition_stack):
+                    active_cutouts = []
+                continue
+
+            if re.fullmatch(
                 r'run\s*=\s*CommandList_RestoreNativeTextures',
                 code,
                 re.IGNORECASE,
@@ -1848,6 +1941,8 @@ def collect_component_draws(
 
             ttl_value = ttl_value_re.match(code)
             if ttl_value:
+                if not tex_stack:
+                    pending_ttl_arms = []
                 if ttl_value.group(1).lower() == 'first':
                     pending_ttl_first = int(ttl_value.group(2))
                 else:
@@ -1868,6 +1963,87 @@ def collect_component_draws(
 
             is_ttl_draw = is_ttl_comment
             if ttl_run_re.match(code):
+                if pending_ttl_arms:
+                    arms_to_emit = list(pending_ttl_arms)
+                    pending_ttl_arms = []
+                    pending_ttl_count = None
+                    pending_ttl_first = None
+                    pending_ttl_alpha = None
+                    pending_ttl_alpha_expr = None
+                    pending_ttl_mask_channel = None
+                    for tf in tex_stack:
+                        tf.had_draw = True
+                    if is_non_lod0_branch(condition_stack) or any(
+                        _is_shadow_only_guard(c) for c in condition_stack
+                    ):
+                        continue
+                    draw_resources = dict(current_resources)
+                    draw_textures = dict(current_texture_refs)
+                    draw_cutouts = list(active_cutouts)
+                    draw_colors = {
+                        ConditionExpr(k): dict(v)
+                        for k, v in pending_color_bindings.items()
+                    }
+                    selection = (
+                        material_sites.get((id(section), line_index))
+                        if material_sites
+                        else None
+                    )
+                    for (
+                        arm_conds,
+                        arm_first,
+                        arm_count,
+                        arm_alpha,
+                        arm_alpha_expr,
+                        arm_mask_ch,
+                    ) in arms_to_emit:
+                        if arm_count <= 3:
+                            comp.degenerate_draw_count += 1
+                            continue
+                        arm_conditions, arm_dead = _resolve_tracked_conditions(
+                            list(arm_conds),
+                            variables,
+                            defaults,
+                            protected_cf,
+                        )
+                        if arm_dead:
+                            continue
+                        arm_conditions = _strip_pass_guard_conditions(arm_conditions)
+                        arm_key = (
+                            arm_count,
+                            arm_first,
+                            tuple(arm_conditions),
+                            True,
+                            arm_alpha,
+                            arm_alpha_expr,
+                            arm_mask_ch,
+                            tuple(sorted(draw_resources.items())),
+                            tuple(sorted(draw_textures.items())),
+                            tuple(draw_cutouts),
+                        )
+                        if arm_key in seen_draws:
+                            continue
+                        seen_draws.add(arm_key)
+                        arm_draw = DrawRange(
+                            component_id=cid,
+                            count=arm_count,
+                            first=arm_first,
+                            conditions=arm_conditions,
+                            mesh_name=pending_mesh_name,
+                            commented_vertex_count=pending_vertex_count,
+                            ttl=True,
+                            ttl_alpha=arm_alpha,
+                            ttl_alpha_expr=arm_alpha_expr,
+                            ttl_mask_channel=arm_mask_ch,
+                            color_bindings=draw_colors,
+                            cutout_refs=draw_cutouts,
+                            resources=draw_resources,
+                            texture_refs=draw_textures,
+                        )
+                        comp.draws.extend(
+                            selection.draws(arm_draw) if selection else [arm_draw]
+                        )
+                    continue
                 if pending_ttl_first is None or pending_ttl_count is None:
                     continue
                 count, first = pending_ttl_count, pending_ttl_first
@@ -1937,28 +2113,51 @@ def collect_component_draws(
                                     'cutoutapply',
                                     'nativebegin',
                                     'nativeend',
+                                    'bindfxmap',
+                                    'fxmap',
+                                    'saferabbitfx',
+                                    'clearrabbitfx',
+                                    'rabbitfx\\run',
+                                    'rabbitfx\\clean',
                                 )
                             )
                         )
                         for r in target_sec.lines
                     )
+                    helper_low = helper_name.lower()
                     if (
                         target_sec is not None
                         and not has_ext_draws
-                        and any(
-                            tok in helper_name.lower()
-                            for tok in (
-                                'texturesbegin',
-                                'texturesend',
-                                'cutoutbegin',
-                                'cutoutend',
-                                'cutoutapply',
-                                'nativebegin',
-                                'nativeend',
-                                'restore',
+                        and (
+                            any(
+                                tok in helper_low
+                                for tok in (
+                                    'texturesbegin',
+                                    'texturesend',
+                                    'cutoutbegin',
+                                    'cutoutend',
+                                    'cutoutapply',
+                                    'nativebegin',
+                                    'nativeend',
+                                    'restore',
+                                    'bindfxmap',
+                                    'fxmap',
+                                    'clearrabbitfx',
+                                )
+                            )
+                            or (
+                                'rabbitfx' in helper_low
+                                and 'rabbitfx\\run' not in helper_low
+                                and 'rabbitfx\\clean' not in helper_low
                             )
                         )
                     ):
+                        if any(_is_shadow_only_guard(c) for c in condition_stack):
+                            continue
+                        if 'bindfxmap' in helper_low and not _filter_user_conditions(
+                            condition_stack, dynamic_cf
+                        ):
+                            active_cutouts = []
                         _run_inline_state_helper(target_sec)
                         continue
                     helper_tex: dict[str, str] = {}

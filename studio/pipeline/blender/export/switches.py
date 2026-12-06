@@ -111,17 +111,38 @@ def create_efmi_switch_collections(
 
     used_keys: set[str] = set()
     switch_info: list[dict[str, Any]] = []
+    overrides_cf = (
+        {
+            str(k).casefold(): v
+            for k, v in switch_overrides.items()
+            if isinstance(v, dict)
+        }
+        if isinstance(switch_overrides, dict)
+        else {}
+    )
     for variable in sorted(by_variable, key=switch_order):
         states_by_value = by_variable[variable]
         info = key_swaps.get(variable, {})
         values, default = switch_states(
             variable, info.get('values', []), states_by_value, efmi_defaults
         )
-        override = (
-            switch_overrides.get(variable, {})
+        raw_override = (
+            switch_overrides.get(variable)
             if isinstance(switch_overrides, dict)
-            else {}
+            else None
         )
+        override = (
+            raw_override
+            if isinstance(raw_override, dict)
+            else overrides_cf.get(variable.casefold(), {})
+        )
+        if 'default' in override and override['default'] is not None:
+            try:
+                override_default = int(override['default'])
+            except (TypeError, ValueError):
+                override_default = None
+            if override_default is not None and override_default in values:
+                default = override_default
         key = allocate_switch_key(
             override.get('key') or info.get('key', ''), used_keys, validate_key
         )
