@@ -20,6 +20,15 @@ pub(crate) struct InstallOptions {
     pub auto_start: bool,
     /// 首启应用语言（zh-CN / en-US）；空串则用产品默认语言
     pub app_language: String,
+    /// 首启应用主题（light / dark / system）；空串则不覆写
+    #[serde(default)]
+    pub app_theme: String,
+    /// 自定义数据根目录；空串则使用默认 `<config>/Endfield-Studio/data`
+    #[serde(default)]
+    pub data_path: String,
+    /// 是否自动迁移旧版（Endfield-EFF-Studio）或原数据目录内容
+    #[serde(default = "default_true")]
+    pub migrate_old_data: bool,
 }
 
 /// 安装后依赖准备选项（`start_dependency_installation` 入参）。

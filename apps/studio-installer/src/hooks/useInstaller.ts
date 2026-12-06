@@ -8,6 +8,7 @@ import {
   type InstallProgress,
   type DependencyProbeResult,
   type ModuleId,
+  type ThemeMode,
 } from '../core/contracts'
 import {
   rpcCloseInstaller,
@@ -30,10 +31,18 @@ export function useInstaller() {
   const [step, setStep] = useState<InstallerStep>('language')
   const [isUninstallMode, setIsUninstallMode] = useState(false)
   const [language, setLanguageState] = useState(i18n.language === 'en-US' ? 'en-US' : 'zh-CN')
+  const [theme, setThemeState] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem('endfield.studio.installer.theme')
+    return saved === 'dark' || saved === 'light' || saved === 'system' ? saved : 'light'
+  })
   const [modules, setModules] = useState<ModuleId[]>(MODULE_ORDER)
   const [gameDir, setGameDir] = useState('')
   const [installGameRuntime, setInstallGameRuntime] = useState(true)
   const [installPath, setInstallPath] = useState('')
+  const [dataPath, setDataPath] = useState('')
+  const [defaultDataPath, setDefaultDataPath] = useState('')
+  const [legacyDataPath, setLegacyDataPath] = useState('')
+  const [migrateOldData, setMigrateOldData] = useState(true)
   const [desktopShortcut, setDesktopShortcut] = useState(true)
   const [startMenu, setStartMenu] = useState(true)
   const [autoStart, setAutoStart] = useState(false)
@@ -67,6 +76,13 @@ export function useInstaller() {
       if (disposed) return
       const launchLanguage = launch.appLanguage === 'en-US' ? 'en-US' : launch.appLanguage === 'zh-CN' ? 'zh-CN' : null
       if (launchLanguage) setLanguage(launchLanguage, false)
+      if (launch.appTheme === 'light' || launch.appTheme === 'dark' || launch.appTheme === 'system') {
+        setTheme(launch.appTheme, false)
+      }
+      if (launch.defaultDataPath) setDefaultDataPath(launch.defaultDataPath)
+      if (launch.dataPath) setDataPath(launch.dataPath)
+      else if (launch.defaultDataPath) setDataPath(launch.defaultDataPath)
+      if (launch.legacyDataPath) setLegacyDataPath(launch.legacyDataPath)
       if (launch.mode === 'uninstall') {
         setIsUninstallMode(true)
         setInstallPath(launch.uninstallPath || detected.installLocation || initialPath)
@@ -90,6 +106,24 @@ export function useInstaller() {
     document.documentElement.lang = normalized
     if (persist) localStorage.setItem('endfield.studio.installer.language', normalized)
   }, [])
+
+  const applyThemeAttr = useCallback((next: ThemeMode) => {
+    if (next === 'system') {
+      document.documentElement.removeAttribute('data-theme')
+    } else {
+      document.documentElement.setAttribute('data-theme', next)
+    }
+  }, [])
+
+  const setTheme = useCallback((next: ThemeMode, persist = true) => {
+    setThemeState(next)
+    applyThemeAttr(next)
+    if (persist) localStorage.setItem('endfield.studio.installer.theme', next)
+  }, [applyThemeAttr])
+
+  useEffect(() => {
+    applyThemeAttr(theme)
+  }, [applyThemeAttr, theme])
 
   const toggleModule = useCallback((module: ModuleId) => {
     setModules((current) =>
@@ -148,6 +182,9 @@ export function useInstaller() {
         startMenu,
         autoStart,
         appLanguage: language,
+        appTheme: theme,
+        dataPath: dataPath.trim() || undefined,
+        migrateOldData,
       })
       setCoreInstalled(true)
       setProgress({ step: 'complete', percent: 100, message: 'Installation complete' })
@@ -156,7 +193,7 @@ export function useInstaller() {
     } catch (error) {
       setInstallError(String(error))
     }
-  }, [autoStart, desktopShortcut, installPath, language, refreshDependencyProbe, startMenu])
+  }, [autoStart, dataPath, desktopShortcut, installPath, language, migrateOldData, refreshDependencyProbe, startMenu, theme])
 
   const confirmOptions = useCallback(async () => {
     if (!(await validatePath())) return
@@ -225,6 +262,8 @@ export function useInstaller() {
     isUninstallMode,
     language,
     setLanguage,
+    theme,
+    setTheme,
     modules,
     moduleSet,
     toggleModule,
@@ -234,6 +273,12 @@ export function useInstaller() {
     setInstallGameRuntime,
     installPath,
     setInstallPath,
+    dataPath,
+    setDataPath,
+    defaultDataPath,
+    legacyDataPath,
+    migrateOldData,
+    setMigrateOldData,
     desktopShortcut,
     setDesktopShortcut,
     startMenu,

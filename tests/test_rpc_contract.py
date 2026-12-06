@@ -24,7 +24,7 @@ EXPECTED_METHODS = {
     'app.info', 'app.shutdown', 'app.setLanguage', 'app.checkUpdates',
     'app.launcherState', 'app.pickDirectory', 'app.pickFile', 'app.pickSaveFile', 'app.openPath',
     'app.cacheSummary', 'app.clearCache', 'fs.roots',
-    'settings.get', 'settings.set',
+    'settings.get', 'settings.set', 'settings.getDataRoot', 'settings.setDataRoot',
     'env.probe',
     'deps.list', 'deps.install', 'deps.cancel', 'deps.wineStatus',
     'chars.list', 'chars.detect',

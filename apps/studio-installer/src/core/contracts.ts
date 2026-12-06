@@ -1,4 +1,5 @@
 export type ModuleId = 'eff' | 'efmi' | 'bem'
+export type ThemeMode = 'light' | 'dark' | 'system'
 
 export interface InstallOptions {
   installPath: string
@@ -6,6 +7,9 @@ export interface InstallOptions {
   startMenu: boolean
   autoStart: boolean
   appLanguage: string
+  appTheme?: ThemeMode
+  dataPath?: string
+  migrateOldData?: boolean
 }
 
 export interface DependencyInstallOptions {
@@ -59,6 +63,10 @@ export interface LaunchContext {
   mode: 'install' | 'uninstall'
   uninstallPath?: string | null
   appLanguage?: string | null
+  appTheme?: ThemeMode | null
+  dataPath?: string | null
+  defaultDataPath?: string | null
+  legacyDataPath?: string | null
 }
 
 export const MODULE_ORDER: ModuleId[] = ['eff', 'efmi', 'bem']

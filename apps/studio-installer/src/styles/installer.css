@@ -57,30 +57,33 @@ body.ef-contours::before {
   border: 2px solid var(--ef-paper);
 }
 
-/* ---------- fixed wizard shell ---------- */
+/* ---------- fixed wizard shell (840x580, top chrome + 5-step horizontal stepper) ---------- */
 
 .installer-shell {
   display: grid;
-  grid-template-rows: 38px minmax(0, 1fr);
+  grid-template-rows: 41px 42px minmax(0, 1fr);
   width: 100%;
   height: 100dvh;
   overflow: hidden;
-  background: var(--ef-paper);
+  background: var(--ef-panel);
   color: var(--ef-ink);
+  border: 1px solid var(--ef-ink);
+  box-sizing: border-box;
 }
 
 .installer-chrome {
   position: relative;
   z-index: 4;
-  border-bottom: 1px solid var(--ef-ink);
-  background: var(--ef-paper);
+  background: #161616;
+  color: #f4f4f2;
+  display: flex;
+  flex-direction: column;
 }
 
 .installer-chrome .ef-tri {
-  position: absolute;
-  inset: 0 auto auto 0;
-  width: 74px;
-  height: 4px;
+  width: 100%;
+  height: 3px;
+  flex-shrink: 0;
 }
 
 .installer-chrome .chrome-row {
@@ -88,14 +91,37 @@ body.ef-contours::before {
   align-items: center;
   justify-content: space-between;
   height: 38px;
-  padding-left: 16px;
+  padding-left: 14px;
   user-select: none;
 }
 
-.installer-chrome .ef-eyebrow {
-  margin: 0;
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
+.chrome-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--ef-font-ui);
+  font-size: 0.78rem;
+  font-weight: 800;
+  font-stretch: var(--ef-wider);
+  letter-spacing: 0.1em;
+}
+
+.chrome-seal {
+  width: 20px;
+  height: 20px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--ef-signal);
+  color: var(--ef-on-signal);
+  font-weight: 900;
+  font-size: 0.82rem;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%);
+}
+
+.chrome-ver {
+  color: #a3a3a3;
+  font-size: 0.72rem;
+  font-weight: 600;
 }
 
 .chrome-actions {
@@ -105,13 +131,20 @@ body.ef-contours::before {
 }
 
 .chrome-actions button {
-  width: 46px;
+  min-width: 44px;
   border: 0;
-  border-left: 1px solid var(--ef-rule);
+  border-left: 1px solid #2e2e2e;
   background: transparent;
-  color: var(--ef-ink);
-  font: 700 15px/1 var(--ef-font-ui);
+  color: #e4e4e0;
+  font: 700 14px/1 var(--ef-font-ui);
   cursor: pointer;
+}
+
+.chrome-actions .chrome-theme-btn {
+  padding: 0 12px;
+  font-size: 0.7rem;
+  font-stretch: var(--ef-wider);
+  letter-spacing: 0.1em;
 }
 
 .chrome-actions button:hover {
@@ -119,12 +152,112 @@ body.ef-contours::before {
   color: var(--ef-on-signal);
 }
 
-.wizard-body {
+.chrome-actions .chrome-close:hover {
+  background: var(--ef-danger);
+  color: #ffffff;
+}
+
+/* ---------- horizontal 5-step industrial stepper ---------- */
+
+.inst-stepper {
   display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  height: 42px;
+  border-bottom: 1px solid var(--ef-ink);
+  background: var(--ef-paper);
+}
+
+.inst-stepper.is-uninstall {
+  grid-template-columns: 1fr;
+}
+
+.inst-step {
+  border-right: 1px solid var(--ef-rule);
+  background: var(--ef-chip);
+  color: var(--ef-ink-2);
+  padding: 0 calc(10px + var(--ef-cut)) 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--ef-font-ui);
+  font-size: 0.8rem;
+  user-select: none;
+}
+
+.inst-step:last-child {
+  border-right: 0;
+}
+
+.inst-step .num {
+  font-weight: 800;
+  font-stretch: var(--ef-wider);
+  font-variant-numeric: tabular-nums;
+}
+
+.inst-step .lbl {
+  font-family: var(--ef-font-text);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inst-step.is-done {
+  background: var(--ef-ink);
+  color: var(--ef-panel);
+}
+
+.inst-step.is-current {
+  background: var(--ef-signal);
+  color: var(--ef-on-signal);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--ef-cut)), calc(100% - var(--ef-cut)) 100%, 0 100%);
+}
+
+.inst-step.is-current .lbl {
+  font-weight: 700;
+}
+
+.wizard-content {
   min-height: 0;
   height: 100%;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--ef-panel);
+}
+
+.page-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 2px 10px 0;
+}
+
+.theme-picker-block {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.theme-picker-block .ef-seg {
+  max-width: 360px;
+}
+
+.data-path-block {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ef-rule);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.data-path-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 /* ---------- installer rail ---------- */

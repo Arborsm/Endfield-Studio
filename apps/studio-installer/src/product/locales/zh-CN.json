@@ -6,7 +6,8 @@
   },
   "window": {
     "minimize": "最小化",
-    "close": "关闭"
+    "close": "关闭",
+    "toggleTheme": "切换深浅主题"
   },
   "steps": {
     "language": "语言",
@@ -34,14 +35,18 @@
     "notSelected": "未选"
   },
   "language": {
-    "title": "选择界面语言",
-    "kicker": "Setup Language",
-    "lede": "语言会写入 Studio 首次启动设置；之后仍可在应用内修改。",
+    "title": "语言与外观主题",
+    "kicker": "Setup Language & Theme",
+    "lede": "语言与主题将同步写入 Studio 首次启动设置；之后仍可在应用内随时调整。",
     "zh": "简体中文",
     "en": "English",
     "recommended": "默认",
+    "themeLabel": "界面主题",
+    "themeLight": "浅色",
+    "themeDark": "深色",
+    "themeSystem": "跟随系统",
     "factsModules": "三个生态模块",
-    "factsData": "用户数据与程序分离",
+    "factsData": "支持自定义数据目录与旧版迁移",
     "factsUpgrade": "覆盖升级保留数据"
   },
   "modules": {
@@ -94,8 +99,14 @@
   "options": {
     "title": "安装位置与启动项",
     "kicker": "Install Target",
-    "installPath": "安装目录",
+    "installPath": "程序安装目录",
     "installPathHelp": "程序会安装到所选目录下的 Endfield-Studio 子目录。",
+    "dataPath": "默认数据目录",
+    "dataPathHelp": "存放已下载工具链、缓存、输入输出与设置；默认位于 %APPDATA%\\Endfield-Studio\\data。",
+    "resetDefault": "恢复默认",
+    "migrateOldData": "自动迁移旧版或既有数据",
+    "migrateOldDataHelp": "非破坏性合并复制旧版数据到所选目录，不覆盖目标目录中已有的较新文件。",
+    "legacyDetected": "检测到旧版数据目录：{{path}}，安装时将自动合并迁移。",
     "desktopShortcut": "创建桌面快捷方式",
     "startMenu": "加入开始菜单",
     "autoStart": "开机自动启动",

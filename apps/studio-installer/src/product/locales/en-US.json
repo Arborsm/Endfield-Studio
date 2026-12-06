@@ -6,7 +6,8 @@
   },
   "window": {
     "minimize": "Minimize",
-    "close": "Close"
+    "close": "Close",
+    "toggleTheme": "Toggle light / dark theme"
   },
   "steps": {
     "language": "Language",
@@ -34,14 +35,18 @@
     "notSelected": "Not selected"
   },
   "language": {
-    "title": "Choose interface language",
-    "kicker": "Setup Language",
-    "lede": "The language is written into Studio's first-launch settings and can still be changed inside the app.",
+    "title": "Language and appearance",
+    "kicker": "Setup Language & Theme",
+    "lede": "Language and theme are written into Studio's first-launch settings and can be changed anytime inside the app.",
     "zh": "简体中文",
     "en": "English",
     "recommended": "Default",
+    "themeLabel": "Interface theme",
+    "themeLight": "Light",
+    "themeDark": "Dark",
+    "themeSystem": "System",
     "factsModules": "Three ecosystem modules",
-    "factsData": "Program and user data separated",
+    "factsData": "Custom data folder & legacy migration",
     "factsUpgrade": "In-place upgrades preserve data"
   },
   "modules": {
@@ -96,6 +101,12 @@
     "kicker": "Install Target",
     "installPath": "Install folder",
     "installPathHelp": "The program is installed in an Endfield-Studio subfolder below the selected folder.",
+    "dataPath": "Default data folder",
+    "dataPathHelp": "Stores downloaded toolchains, caches, inputs/outputs, and settings; defaults to %APPDATA%\\Endfield-Studio\\data.",
+    "resetDefault": "Reset default",
+    "migrateOldData": "Auto-migrate legacy or existing data",
+    "migrateOldDataHelp": "Non-destructively merges older data into the selected folder without overwriting newer files.",
+    "legacyDetected": "Legacy data folder detected: {{path}}. It will be merged automatically during installation.",
     "desktopShortcut": "Create desktop shortcut",
     "startMenu": "Add to Start Menu",
     "autoStart": "Launch at startup",

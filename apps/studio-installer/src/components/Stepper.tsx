@@ -6,35 +6,27 @@ const ORDER: InstallerStep[] = ['language', 'options', 'install', 'modules', 'fi
 export function Stepper({ step, uninstall = false }: { step: InstallerStep; uninstall?: boolean }) {
   const { t } = useTranslation()
   const current = ORDER.indexOf(step)
-  return (
-    <aside className="wizard-rail">
-      <div className="rail-brand" aria-label="Endfield Studio">
-        <span className="rail-brand-solid">ENDFIELD</span>
-        <span className="rail-brand-hollow">STUDIO</span>
-        <span className="rail-brand-meta">SETUP / 1.1.2</span>
-      </div>
-      {uninstall ? (
-        <div className="rail-uninstall">
-          <span className="ef-tag">UN</span>
-          <b>{t('steps.uninstall')}</b>
+  if (uninstall) {
+    return (
+      <nav className="inst-stepper is-uninstall" aria-label="uninstall step">
+        <div className="inst-step is-current" aria-current="step">
+          <span className="num">UN</span>
+          <span className="lbl">{t('steps.uninstall')}</span>
         </div>
-      ) : (
-        <ol className="rail-steps" aria-label="installation steps">
-          {ORDER.map((item, index) => {
-            const state = index === current ? 'current' : index < current ? 'done' : 'todo'
-            return (
-              <li key={item} className={state} aria-current={index === current ? 'step' : undefined}>
-                <span className="rail-no ef-field">{String(index + 1).padStart(2, '0')}</span>
-                <span className="rail-label">{t(`steps.${item}`)}</span>
-              </li>
-            )
-          })}
-        </ol>
-      )}
-      <div className="rail-footer">
-        <span className="ef-field">DATA / %APPDATA%</span>
-        <span className="ef-field">PAYLOAD / VERIFIED</span>
-      </div>
-    </aside>
+      </nav>
+    )
+  }
+  return (
+    <nav className="inst-stepper" aria-label="installation steps">
+      {ORDER.map((item, index) => {
+        const state = index === current ? 'is-current' : index < current ? 'is-done' : ''
+        return (
+          <div key={item} className={`inst-step ${state}`} aria-current={index === current ? 'step' : undefined}>
+            <span className="num">{String(index + 1).padStart(2, '0')}</span>
+            <span className="lbl">{t(`steps.${item}`)}</span>
+          </div>
+        )
+      })}
+    </nav>
   )
 }

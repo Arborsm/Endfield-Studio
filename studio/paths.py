@@ -21,9 +21,12 @@ interpreters embedded in Blender cannot re-derive the frozen layout.
 """
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import sys
 from pathlib import Path
+from typing import Any
 
 from studio import platform_compat as _host
 
@@ -32,6 +35,8 @@ ALT_DATA_ROOT_ENV = 'ENDFIELD_STUDIO_DATA_ROOT'
 
 _APP_DATA_DIR = 'Endfield-Studio'
 _LEGACY_APP_DATA_DIR = 'Endfield-EFF-Studio'
+DATA_ROOT_POINTER_FILE = 'data-root.json'
+_MIGRATABLE_DATA_DIRS = ('dependencies', 'inputs', 'outputs', 'work')
 
 
 def _source_root() -> Path:
@@ -99,6 +104,127 @@ def _default_data_base() -> Path:
     return _host.local_app_data_dir()
 
 
+def default_data_root() -> Path:
+    """Return the default writable user-data directory for frozen builds."""
+    return (_default_data_base() / _APP_DATA_DIR / 'data').resolve()
+
+
+def legacy_data_root() -> Path:
+    """Return the legacy ``Endfield-EFF-Studio`` roaming data directory."""
+    return (_default_data_base() / _LEGACY_APP_DATA_DIR / 'data').resolve()
+
+
+def data_root_pointer_path() -> Path:
+    """Pointer file storing a user-configured custom data root."""
+    return (_default_data_base() / _APP_DATA_DIR / DATA_ROOT_POINTER_FILE).resolve()
+
+
+def read_configured_data_root() -> Path | None:
+    """Read the persisted custom data root from ``data-root.json``, if any."""
+    pointer = data_root_pointer_path()
+    if not pointer.is_file():
+        return None
+    try:
+        raw = json.loads(pointer.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    val = str(raw.get('data_root') or raw.get('dataRoot') or '').strip()
+    if not val:
+        return None
+    return Path(val).expanduser().resolve()
+
+
+def write_configured_data_root(path: Path | str | None) -> Path:
+    """Persist a custom data root (or clear the pointer when reset to default)."""
+    pointer = data_root_pointer_path()
+    default_root = default_data_root()
+    if path is None or not str(path).strip():
+        try:
+            pointer.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return default_root
+
+    target = Path(str(path).strip()).expanduser().resolve()
+    if target == default_root:
+        try:
+            pointer.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return default_root
+
+    pointer.parent.mkdir(parents=True, exist_ok=True)
+    tmp = pointer.with_suffix('.json.tmp')
+    tmp.write_text(
+        json.dumps({'data_root': str(target)}, ensure_ascii=False, indent=2) + '\n',
+        encoding='utf-8',
+    )
+    os.replace(tmp, pointer)
+    return target
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return str(a).casefold() == str(b).casefold()
+
+
+def migrate_data_root(source: Path, target: Path) -> dict[str, Any]:
+    """Non-destructively copy-merge Studio user data from ``source`` into ``target``.
+
+    Existing files in ``target`` are never overwritten so newer settings or
+    freshly installed assets stay intact.
+    """
+    src = Path(source).expanduser().resolve()
+    dst = Path(target).expanduser().resolve()
+    report: dict[str, Any] = {
+        'source': str(src),
+        'target': str(dst),
+        'copiedFiles': 0,
+        'skippedFiles': 0,
+        'errors': [],
+    }
+    if not src.is_dir() or _same_path(src, dst):
+        return report
+    # Prevent copying a directory into its own descendant.
+    try:
+        dst.relative_to(src)
+        report['errors'].append('target is inside source directory')
+        return report
+    except ValueError:
+        pass
+
+    dst.mkdir(parents=True, exist_ok=True)
+    for sub in _MIGRATABLE_DATA_DIRS:
+        sub_src = src / sub
+        if not sub_src.is_dir():
+            continue
+        sub_dst = dst / sub
+        for dirpath, _dirnames, filenames in os.walk(sub_src):
+            rel = Path(dirpath).relative_to(sub_src)
+            out_dir = sub_dst / rel
+            try:
+                out_dir.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                report['errors'].append(f'{out_dir}: {exc}')
+                continue
+            for name in filenames:
+                file_src = Path(dirpath) / name
+                file_dst = out_dir / name
+                if file_dst.exists():
+                    report['skippedFiles'] += 1
+                    continue
+                try:
+                    shutil.copy2(file_src, file_dst)
+                    report['copiedFiles'] += 1
+                except OSError as exc:
+                    report['errors'].append(f'{file_src}: {exc}')
+    return report
+
+
 def data_root() -> Path:
     """Return the writable user-data root.
 
@@ -107,13 +233,12 @@ def data_root() -> Path:
     1. ``EFMI2EFF_DATA_ROOT`` environment variable (also set by ``--data-root``).
        This is retained for development, tests and child-process propagation.
     2. Source checkout: the repository root (identical to resource root).
-    3. Frozen layouts: ``%APPDATA%/Endfield-Studio/data`` on Windows (XDG data
-       elsewhere). Program resources may still live next to the exe, but
-       writable user data no longer does.
-    4. If the fresh location does not exist yet, inherit the legacy roaming
-       ``Endfield-EFF-Studio`` data directory. Data physically inside a
-       portable program directory or in a historical launcher config is
-       intentionally not adopted as a custom data root.
+    3. Configured custom data root in ``%APPDATA%/Endfield-Studio/data-root.json``
+       (set via the installer or Studio Preferences).
+    4. Default frozen layout: ``%APPDATA%/Endfield-Studio/data`` on Windows
+       (XDG data elsewhere).
+    5. If the fresh location does not exist yet, inherit the legacy roaming
+       ``Endfield-EFF-Studio`` data directory.
     """
     override = (os.environ.get(ALT_DATA_ROOT_ENV) or os.environ.get(DATA_ROOT_ENV, '')).strip()
     if override:
@@ -121,9 +246,12 @@ def data_root() -> Path:
     if not is_frozen():
         return _source_root()
 
-    roaming_base = _default_data_base()
-    preferred = (roaming_base / _APP_DATA_DIR / 'data').resolve()
-    legacy = (roaming_base / _LEGACY_APP_DATA_DIR / 'data').resolve()
+    configured = read_configured_data_root()
+    if configured is not None:
+        return configured
+
+    preferred = default_data_root()
+    legacy = legacy_data_root()
     if not preferred.exists() and legacy.exists():
         return legacy
     return preferred

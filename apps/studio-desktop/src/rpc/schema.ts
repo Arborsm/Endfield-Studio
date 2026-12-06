@@ -408,6 +408,35 @@ export interface RpcMethodMap {
     { patch: Record<string, unknown> },
     { settings?: Record<string, unknown>; ok?: boolean }
   >;
+  'settings.getDataRoot': RpcEndpoint<
+    void,
+    {
+      current: string;
+      default: string;
+      configured: string;
+      legacy: string;
+      legacyDetected: boolean;
+      isFrozen: boolean;
+    }
+  >;
+  'settings.setDataRoot': RpcEndpoint<
+    { path: string; migrate?: boolean; migrateLegacy?: boolean },
+    {
+      ok: boolean;
+      current: string;
+      effective: string;
+      default: string;
+      configured: string;
+      migrations: Array<{
+        source: string;
+        target: string;
+        copiedFiles: number;
+        skippedFiles: number;
+        errors: string[];
+      }>;
+      restartRequired: boolean;
+    }
+  >;
   'env.probe': RpcEndpoint<void, { env: Record<string, EnvProbeEntry> }>;
 
   // Characters & Profiles

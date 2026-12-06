@@ -42,6 +42,10 @@ pub(crate) struct LaunchContext {
     pub mode: String,
     pub uninstall_path: Option<String>,
     pub app_language: Option<String>,
+    pub app_theme: Option<String>,
+    pub data_path: String,
+    pub default_data_path: String,
+    pub legacy_data_path: Option<String>,
 }
 
 /// `validate_install_path` 返回：规范化后的真实安装目录。
@@ -397,6 +401,15 @@ pub(crate) fn get_launch_context(ctx: State<'_, InstallerContext>) -> LaunchCont
     let config = &ctx.config;
     let args: Vec<String> = std::env::args().collect();
     let app_language = ui_state::read_saved_app_language(config);
+    let app_theme = ui_state::read_saved_app_theme(config);
+    let default_data_path = ui_state::default_data_root(config)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let data_path = ui_state::effective_data_root(config)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| default_data_path.clone());
+    let legacy_data_path = ui_state::legacy_data_root().map(|p| p.to_string_lossy().to_string());
+
     if let Some(index) = args.iter().position(|arg| arg == "--uninstall") {
         let uninstall_path = args
             .get(index + 1)
@@ -406,6 +419,10 @@ pub(crate) fn get_launch_context(ctx: State<'_, InstallerContext>) -> LaunchCont
             mode: "uninstall".to_string(),
             uninstall_path,
             app_language,
+            app_theme,
+            data_path,
+            default_data_path,
+            legacy_data_path,
         };
     }
 
@@ -414,6 +431,10 @@ pub(crate) fn get_launch_context(ctx: State<'_, InstallerContext>) -> LaunchCont
             mode: "uninstall".to_string(),
             uninstall_path: guess_uninstall_path_from_exe(),
             app_language,
+            app_theme,
+            data_path,
+            default_data_path,
+            legacy_data_path,
         };
     }
 
@@ -421,6 +442,10 @@ pub(crate) fn get_launch_context(ctx: State<'_, InstallerContext>) -> LaunchCont
         mode: "install".to_string(),
         uninstall_path: None,
         app_language,
+        app_theme,
+        data_path,
+        default_data_path,
+        legacy_data_path,
     }
 }
 
@@ -636,9 +661,66 @@ pub(crate) async fn start_installation(
             }
         }
 
-        emit_progress(&window, "config", 92, "Applying startup preferences...");
+        emit_progress(&window, "config", 86, "Configuring user data directory...");
+        let prev_data_root = ui_state::effective_data_root(config)?;
+        let requested_data = options.data_path.trim();
+        let target_data_root = if requested_data.is_empty() {
+            ui_state::default_data_root(config)?
+        } else {
+            let candidate = PathBuf::from(requested_data);
+            if !candidate.is_absolute() {
+                return Err("Data directory path must be absolute".to_string());
+            }
+            if candidate.exists() && !candidate.is_dir() {
+                return Err("Data directory path must be a folder".to_string());
+            }
+            std::fs::create_dir_all(&candidate)
+                .map_err(|e| format!("Failed to create data directory: {e}"))?;
+            candidate
+        };
+
+        if options.migrate_old_data {
+            if let Some(legacy_root) = ui_state::legacy_data_root()
+                && !paths_equal_for_platform(&legacy_root, &target_data_root)
+            {
+                emit_progress(&window, "config", 88, "Migrating legacy user data...");
+                let (copied, skipped) =
+                    ui_state::migrate_data_directory(&legacy_root, &target_data_root);
+                log::info!(
+                    "migrated legacy data {} -> {}: copied={}, skipped={}",
+                    legacy_root.display(),
+                    target_data_root.display(),
+                    copied,
+                    skipped
+                );
+            }
+            if prev_data_root.is_dir() && !paths_equal_for_platform(&prev_data_root, &target_data_root)
+            {
+                let same_as_legacy = ui_state::legacy_data_root()
+                    .map(|l| paths_equal_for_platform(&l, &prev_data_root))
+                    .unwrap_or(false);
+                if !same_as_legacy {
+                    emit_progress(&window, "config", 90, "Migrating existing user data...");
+                    let (copied, skipped) =
+                        ui_state::migrate_data_directory(&prev_data_root, &target_data_root);
+                    log::info!(
+                        "migrated existing data {} -> {}: copied={}, skipped={}",
+                        prev_data_root.display(),
+                        target_data_root.display(),
+                        copied,
+                        skipped
+                    );
+                }
+            }
+        }
+
+        ui_state::write_configured_data_root(config, Some(&target_data_root))?;
+
+        emit_progress(&window, "config", 94, "Applying startup preferences...");
         ui_state::apply_first_launch_language(config, &options.app_language)
             .map_err(|e| format!("Failed to apply startup preferences: {e}"))?;
+        ui_state::apply_first_launch_theme(config, &options.app_theme)
+            .map_err(|e| format!("Failed to apply theme preference: {e}"))?;
 
         emit_progress(&window, "complete", 100, "Installation complete!");
         Ok(())

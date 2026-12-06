@@ -1,6 +1,9 @@
 """settings.* methods: flat-key JSON store with atomic writes."""
 from __future__ import annotations
 
+from pathlib import Path
+
+from studio import paths as studio_paths
 from studio.core import settings as core_settings
 from studio.server.context import ServerContext
 from studio.server.rpc import invalid_params
@@ -44,5 +47,63 @@ def register(registry: dict) -> None:
             result['unknownKeys'] = unknown
         return result
 
+    def settings_get_data_root(ctx: ServerContext, params):
+        configured = studio_paths.read_configured_data_root()
+        default_root = studio_paths.default_data_root()
+        legacy_root = studio_paths.legacy_data_root()
+        return {
+            'current': str(ctx.data_root),
+            'default': str(default_root),
+            'configured': str(configured) if configured is not None else '',
+            'legacy': str(legacy_root),
+            'legacyDetected': legacy_root.is_dir(),
+            'isFrozen': studio_paths.is_frozen(),
+        }
+
+    def settings_set_data_root(ctx: ServerContext, params):
+        if not isinstance(params, dict):
+            raise invalid_params('settings.setDataRoot expects an object')
+        raw_path = str(params.get('path') or '').strip()
+        migrate = bool(params.get('migrate', True))
+        migrate_legacy = bool(params.get('migrateLegacy', True))
+
+        if raw_path:
+            target = Path(raw_path).expanduser()
+            if not target.is_absolute():
+                raise invalid_params('data root path must be absolute')
+            target = target.resolve()
+            if target.exists() and not target.is_dir():
+                raise invalid_params('data root path must be a directory')
+            try:
+                target.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise invalid_params(f'cannot create data root directory: {exc}') from exc
+        else:
+            target = studio_paths.default_data_root()
+
+        migrations: list[dict] = []
+        if migrate_legacy:
+            legacy_root = studio_paths.legacy_data_root()
+            if legacy_root.is_dir() and legacy_root.resolve() != target.resolve():
+                migrations.append(studio_paths.migrate_data_root(legacy_root, target))
+        if migrate and ctx.data_root.is_dir() and ctx.data_root.resolve() != target.resolve():
+            # Avoid double-migrating when current data_root already is legacy_root.
+            if not (migrate_legacy and ctx.data_root.resolve() == studio_paths.legacy_data_root().resolve()):
+                migrations.append(studio_paths.migrate_data_root(ctx.data_root, target))
+
+        effective = studio_paths.write_configured_data_root(target if raw_path else None)
+        configured = studio_paths.read_configured_data_root()
+        return {
+            'ok': True,
+            'current': str(ctx.data_root),
+            'effective': str(effective),
+            'default': str(studio_paths.default_data_root()),
+            'configured': str(configured) if configured is not None else '',
+            'migrations': migrations,
+            'restartRequired': effective.resolve() != ctx.data_root.resolve(),
+        }
+
     registry['settings.get'] = settings_get
     registry['settings.set'] = settings_set
+    registry['settings.getDataRoot'] = settings_get_data_root
+    registry['settings.setDataRoot'] = settings_set_data_root

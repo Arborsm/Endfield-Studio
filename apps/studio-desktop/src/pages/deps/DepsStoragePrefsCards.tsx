@@ -1,4 +1,5 @@
 /** Wine runtime card (Linux/macOS), disk cache management card, and Studio preferences card. */
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Button,
@@ -14,6 +15,8 @@ import {
   StudioCard,
   StudioSelect,
 } from '../../components/StudioPrimitives';
+import { pickDirectory } from '../../native/pickers';
+import { call } from '../../rpc/client';
 import type { CacheSummary, WineStatusInfo } from '../../rpc/schema';
 import { CACHE_BUCKET_LABELS, formatCacheSize } from './depsSpecs';
 
@@ -338,6 +341,80 @@ export function StudioPreferencesCard({
   const styles = useStyles();
   const { t } = useTranslation();
 
+  const [dataRootDraft, setDataRootDraft] = useState('');
+  const [defaultDataRoot, setDefaultDataRoot] = useState('');
+  const [legacyDataRoot, setLegacyDataRoot] = useState('');
+  const [legacyDetected, setLegacyDetected] = useState(false);
+  const [migrateOldData, setMigrateOldData] = useState(true);
+  const [savingDataRoot, setSavingDataRoot] = useState(false);
+  const [dataRootMsg, setDataRootMsg] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    void call('settings.getDataRoot')
+      .then((res) => {
+        if (!active) return;
+        setDefaultDataRoot(res.default || '');
+        setDataRootDraft(res.configured || res.current || res.default || '');
+        setLegacyDataRoot(res.legacy || '');
+        setLegacyDetected(Boolean(res.legacyDetected));
+      })
+      .catch(() => {
+        // Ignore in offline/mock test renders.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleBrowseDataRoot = async () => {
+    const picked = await pickDirectory({
+      title: t('deps.dataRootPickTitle', '选择默认数据目录'),
+      initialDir: dataRootDraft || defaultDataRoot || undefined,
+    });
+    if (picked?.path) {
+      setDataRootDraft(picked.path);
+    }
+  };
+
+  const handleSaveDataRoot = async (overridePath?: string) => {
+    setSavingDataRoot(true);
+    setDataRootMsg('');
+    try {
+      const target = (overridePath !== undefined ? overridePath : dataRootDraft).trim();
+      const res = await call('settings.setDataRoot', {
+        path: target,
+        migrate: migrateOldData,
+        migrateLegacy: migrateOldData,
+      });
+      setDataRootDraft(res.configured || res.effective || res.default);
+      const copied = (res.migrations || []).reduce((acc, m) => acc + (m.copiedFiles || 0), 0);
+      if (res.restartRequired) {
+        setDataRootMsg(
+          copied > 0
+            ? t(
+                'deps.dataRootSavedMigratedRestart',
+                '已保存数据目录并迁移 {{count}} 个文件，重启 Endfield Studio 后生效。',
+                { count: copied },
+              )
+            : t('deps.dataRootSavedRestart', '已保存数据目录，重启 Endfield Studio 后生效。'),
+        );
+      } else {
+        setDataRootMsg(
+          copied > 0
+            ? t('deps.dataRootMigrated', '已同步旧版数据（共复制 {{count}} 个文件）。', {
+                count: copied,
+              })
+            : t('deps.dataRootSaved', '数据目录设置已保存。'),
+        );
+      }
+    } catch (err) {
+      setDataRootMsg(String(err));
+    } finally {
+      setSavingDataRoot(false);
+    }
+  };
+
   const resolvedLangOption = (() => {
     const raw = (typeof settings.language === 'string' ? settings.language : '')
       .trim()
@@ -386,12 +463,84 @@ export function StudioPreferencesCard({
         />
       </div>
       <div style={{ height: 1, backgroundColor: 'var(--studio-border)' }} />
-      <div className={styles.prefRow} style={{ paddingBottom: 0 }}>
+      <div className={styles.prefRow}>
         <Text size={300}>{t('deps.allowDownload', '缺少工具时自动下载')}</Text>
         <Switch
           checked={settings.allow_download !== false}
           onChange={(_ev, d) => onPatchSetting({ allow_download: d.checked })}
         />
+      </div>
+      <div style={{ height: 1, backgroundColor: 'var(--studio-border)' }} />
+      <div style={{ paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div>
+            <Text size={300} weight="semibold" style={{ display: 'block' }}>
+              {t('deps.dataRootTitle', '默认数据目录')}
+            </Text>
+            <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
+              {t(
+                'deps.dataRootDesc',
+                '存放下载的工具链、缓存、输入输出与设置；修改后可自动迁移旧数据。',
+              )}
+            </Text>
+          </div>
+          {defaultDataRoot && dataRootDraft && dataRootDraft !== defaultDataRoot ? (
+            <Button
+              size="small"
+              appearance="subtle"
+              disabled={savingDataRoot}
+              onClick={() => void handleSaveDataRoot('')}
+            >
+              {t('deps.dataRootReset', '恢复默认')}
+            </Button>
+          ) : null}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Input
+            size="small"
+            style={{ flex: 1 }}
+            value={dataRootDraft}
+            onChange={(_ev, d) => setDataRootDraft(d.value)}
+            placeholder={defaultDataRoot || '%APPDATA%\\Endfield-Studio\\data'}
+          />
+          <Button
+            size="small"
+            appearance="outline"
+            icon={<FolderIcon size={13} />}
+            disabled={savingDataRoot}
+            onClick={() => void handleBrowseDataRoot()}
+          >
+            {t('common.browse', '浏览')}
+          </Button>
+          <Button
+            size="small"
+            appearance="primary"
+            disabled={savingDataRoot || !dataRootDraft.trim()}
+            onClick={() => void handleSaveDataRoot()}
+          >
+            {savingDataRoot ? <Spinner size="extra-small" /> : t('common.save', '保存')}
+          </Button>
+        </div>
+        <div className={styles.prefRow} style={{ padding: '2px 0 0' }}>
+          <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
+            {legacyDetected
+              ? t(
+                  'deps.dataRootMigrateWithLegacy',
+                  '保存时自动迁移当前及旧版数据（检测到 {{path}}）',
+                  { path: legacyDataRoot },
+                )
+              : t('deps.dataRootMigrate', '修改目录时自动合并迁移既有数据（不覆盖已有文件）')}
+          </Text>
+          <Switch
+            checked={migrateOldData}
+            onChange={(_ev, d) => setMigrateOldData(d.checked)}
+          />
+        </div>
+        {dataRootMsg ? (
+          <Text size={200} style={{ color: 'var(--studio-accent-text, var(--studio-text-muted))' }}>
+            {dataRootMsg}
+          </Text>
+        ) : null}
       </div>
     </StudioCard>
   );

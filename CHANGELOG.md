@@ -2,6 +2,16 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)；正式 GitHub Release 的发布说明从本文件对应版本章节提取。
 
+## [Unreleased]
+
+### 新增与优化
+- **Windows 安装器 UI 重做（`apps/studio-installer`）**：基于 `endfield-ui` 工业设计语言重构为固定尺寸（`840 × 580`）无边框窗体，采用深色顶栏 + 3px 三色条 + 5 步横向切角步骤条，各步骤内部独立滚动零跳动。
+- **安装器内主题选择**：首步向导与顶栏支持实时切换浅色 / 深色 / 跟随系统主题，并在安装完成时自动写入 `<data_root>/work/gui-settings.json` 的 `theme`，首启 Studio 即刻生效。
+- **双端可配置默认数据目录与旧版自动迁移**：
+  - `studio/paths.py` 与安装器共用 `%APPDATA%\Endfield-Studio\data-root.json` 指针，允许自定义用户数据目录（`dependencies/`、`inputs/`、`outputs/`、`work/`）并支持一键恢复默认；
+  - 安装器「路径与选项」页与主应用「依赖 → 界面与偏好设置」均新增默认数据目录选择与「自动迁移旧版或既有数据」开关，自动探测旧版 `%APPDATA%\Endfield-EFF-Studio\data` 并在保存/安装时执行非破坏性合并迁移（不覆盖目标中已有文件）；
+  - 后端新增 `settings.getDataRoot` / `settings.setDataRoot` RPC 与对应单元测试。
+
 ## [1.1.4] - 2026-12-06
 
 本版合并社区 PR #3（`@Eleanor-Mint`）与 PR #4（`@URBluebird`），集中增强 EFMI 复杂模组转换兼容性、资源去重/开关裁剪、角色本体与大招分组隔离及游戏内切换器。

@@ -1,19 +1,30 @@
-//! Endfield Studio 首启设置与安装器状态。
+//! Endfield Studio 首启设置、自定义数据目录指针与旧版数据迁移。
 //!
-//! Studio 的用户数据固定在 `<config>/Endfield-Studio/data`；GUI 设置是
-//! `data/work/gui-settings.json`。安装器只合并写入语言，绝不重建或清空既有设置。
+//! Studio 默认用户数据位于 `<config>/Endfield-Studio/data`，也可通过
+//! `<config>/Endfield-Studio/data-root.json` 重定向至用户指定目录；GUI 设置位于
+//! `<data_root>/work/gui-settings.json`。安装器只合并写入语言、主题与游戏目录，
+//! 绝不重建或清空既有设置。
 
+use super::paths::paths_equal_for_platform;
 use crate::ProductConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
 const INSTALLER_STATE_FILE: &str = "installer-state.json";
+const DATA_ROOT_POINTER_FILE: &str = "data-root.json";
+const LEGACY_APP_DATA_DIR: &str = "Endfield-EFF-Studio";
+const MIGRATABLE_SUBDIRS: [&str; 4] = ["dependencies", "inputs", "outputs", "work"];
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct InstallerState {
     last_install_path: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct DataRootPointer {
+    data_root: String,
 }
 
 fn product_root(config: &ProductConfig) -> Result<PathBuf, String> {
@@ -22,8 +33,120 @@ fn product_root(config: &ProductConfig) -> Result<PathBuf, String> {
         .join(config.data_root_dir_name))
 }
 
+pub(crate) fn default_data_root(config: &ProductConfig) -> Result<PathBuf, String> {
+    Ok(product_root(config)?.join("data"))
+}
+
+pub(crate) fn legacy_data_root() -> Option<PathBuf> {
+    let candidate = dirs::config_dir()?.join(LEGACY_APP_DATA_DIR).join("data");
+    candidate.is_dir().then_some(candidate)
+}
+
+fn data_root_pointer_path(config: &ProductConfig) -> Result<PathBuf, String> {
+    let root = product_root(config)?;
+    std::fs::create_dir_all(&root)
+        .map_err(|e| format!("Failed to create product config directory: {e}"))?;
+    Ok(root.join(DATA_ROOT_POINTER_FILE))
+}
+
+pub(crate) fn read_configured_data_root(config: &ProductConfig) -> Option<PathBuf> {
+    let pointer = product_root(config).ok()?.join(DATA_ROOT_POINTER_FILE);
+    let content = std::fs::read_to_string(pointer).ok()?;
+    let parsed: DataRootPointer = serde_json::from_str(&content).ok()?;
+    let trimmed = parsed.data_root.trim();
+    (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+}
+
+pub(crate) fn effective_data_root(config: &ProductConfig) -> Result<PathBuf, String> {
+    if let Some(configured) = read_configured_data_root(config) {
+        return Ok(configured);
+    }
+    default_data_root(config)
+}
+
+pub(crate) fn write_configured_data_root(
+    config: &ProductConfig,
+    target: Option<&Path>,
+) -> Result<PathBuf, String> {
+    let default_root = default_data_root(config)?;
+    let pointer = data_root_pointer_path(config)?;
+
+    let Some(path) = target.filter(|p| !p.as_os_str().is_empty()) else {
+        let _ = std::fs::remove_file(&pointer);
+        return Ok(default_root);
+    };
+
+    if paths_equal_for_platform(path, &default_root) {
+        let _ = std::fs::remove_file(&pointer);
+        return Ok(default_root);
+    }
+
+    let body = serde_json::to_string_pretty(&DataRootPointer {
+        data_root: path.to_string_lossy().to_string(),
+    })
+    .map_err(|e| format!("Failed to serialize data-root.json: {e}"))?;
+    let tmp = pointer.with_extension("json.tmp");
+    std::fs::write(&tmp, body).map_err(|e| format!("Failed to write data-root.json: {e}"))?;
+    std::fs::rename(&tmp, &pointer)
+        .map_err(|e| format!("Failed to replace data-root.json: {e}"))?;
+    Ok(path.to_path_buf())
+}
+
+fn copy_dir_non_destructive(src: &Path, dst: &Path) -> (usize, usize) {
+    let mut copied = 0usize;
+    let mut skipped = 0usize;
+    if std::fs::create_dir_all(dst).is_err() {
+        return (0, 0);
+    }
+    let Ok(entries) = std::fs::read_dir(src) else {
+        return (0, 0);
+    };
+    for entry in entries.flatten() {
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if src_path.is_dir() {
+            let (c, s) = copy_dir_non_destructive(&src_path, &dst_path);
+            copied += c;
+            skipped += s;
+        } else if dst_path.exists() {
+            skipped += 1;
+        } else if std::fs::copy(&src_path, &dst_path).is_ok() {
+            copied += 1;
+        }
+    }
+    (copied, skipped)
+}
+
+/// 非破坏性合并迁移旧数据目录到目标目录（目标已存在的文件不覆盖）。
+pub(crate) fn migrate_data_directory(source: &Path, target: &Path) -> (usize, usize) {
+    if !source.is_dir() || paths_equal_for_platform(source, target) {
+        return (0, 0);
+    }
+    if target.starts_with(source) {
+        log::warn!(
+            "skipping data migration because target {} is inside source {}",
+            target.display(),
+            source.display()
+        );
+        return (0, 0);
+    }
+    let mut total_copied = 0usize;
+    let mut total_skipped = 0usize;
+    for sub in MIGRATABLE_SUBDIRS {
+        let sub_src = source.join(sub);
+        if !sub_src.is_dir() {
+            continue;
+        }
+        let sub_dst = target.join(sub);
+        let (c, s) = copy_dir_non_destructive(&sub_src, &sub_dst);
+        total_copied += c;
+        total_skipped += s;
+    }
+    (total_copied, total_skipped)
+}
+
 fn data_work_root(config: &ProductConfig) -> Result<PathBuf, String> {
-    Ok(product_root(config)?.join("data").join("work"))
+    Ok(effective_data_root(config)?.join("work"))
 }
 
 pub(crate) fn ensure_gui_settings_path(config: &ProductConfig) -> Result<PathBuf, String> {
@@ -130,6 +253,42 @@ pub(crate) fn apply_first_launch_language(
         .as_object_mut()
         .ok_or_else(|| "Invalid gui-settings root".to_string())?;
     obj.insert("language".to_string(), Value::String(language.to_string()));
+    write_settings(&settings_file, &root)
+}
+
+pub(crate) fn normalize_app_theme(theme: &str) -> Option<&'static str> {
+    match theme.trim().to_ascii_lowercase().as_str() {
+        "light" => Some("light"),
+        "dark" => Some("dark"),
+        "system" | "auto" => Some("system"),
+        _ => None,
+    }
+}
+
+pub(crate) fn read_saved_app_theme(config: &ProductConfig) -> Option<String> {
+    let settings_file = effective_data_root(config)
+        .ok()?
+        .join("work")
+        .join("gui-settings.json");
+    let content = std::fs::read_to_string(settings_file).ok()?;
+    let root: Value = serde_json::from_str(&content).ok()?;
+    normalize_app_theme(root.get("theme")?.as_str()?).map(str::to_string)
+}
+
+/// 把安装器选择的主题合并进 Studio 的持久设置；其他设置原样保留。
+pub(crate) fn apply_first_launch_theme(
+    config: &ProductConfig,
+    app_theme: &str,
+) -> Result<(), String> {
+    let Some(theme) = normalize_app_theme(app_theme) else {
+        return Ok(());
+    };
+    let settings_file = ensure_gui_settings_path(config)?;
+    let mut root = read_or_create_settings(&settings_file)?;
+    let obj = root
+        .as_object_mut()
+        .ok_or_else(|| "Invalid gui-settings root".to_string())?;
+    obj.insert("theme".to_string(), Value::String(theme.to_string()));
     write_settings(&settings_file, &root)
 }
 
