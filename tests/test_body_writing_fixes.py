@@ -112,7 +112,7 @@ class ShapeKeySliderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             self._buffers(root, 6, [[(1, (0.0, 0.0, 0.1))]])
-            (root / 'meshes').mkdir()
+            (root / 'meshes').mkdir(exist_ok=True)
             (root / 'Component6_VB0.buf').write_bytes(b'')
             parsed = type('Parsed', (), {})()
             parsed.all_sections = [_Section('CommandListShapeKeysValueSet', [
