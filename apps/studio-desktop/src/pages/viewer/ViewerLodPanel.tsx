@@ -9,7 +9,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Spinner } from '@fluentui/react-components';
 import { call } from '../../rpc/client';
-import type { EffLodGenerateResult, EffLodInspectResult } from '../../rpc/schema';
+import type {
+  EffLodGenerateResult,
+  EffLodInspectResult,
+  EffOptimizeClearBackupResult,
+  EffOptimizeInspectResult,
+  EffOptimizeRevertResult,
+  EffOptimizeTexturesResult,
+} from '../../rpc/schema';
 import type { EffSceneHandle, ScenePart } from '../../viewer/EffScene';
 import {
   applyIndicesToGeometry,
@@ -24,7 +31,7 @@ import {
   type SimplifiedGeometryResult,
 } from '../../viewer/lodPreview';
 import type { PackageModel } from './types';
-import { SectionTitle, SliderRow } from './ViewerPanelPrimitives';
+import { SectionTitle, SliderRow, ToggleRow } from './ViewerPanelPrimitives';
 
 const DISTANCE_BY_LOD: Record<number, number> = {
   0: 1.0,
@@ -45,44 +52,20 @@ function fmtBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
-function categoryMeta(cat: PartCategory, isEn: boolean): { label: string; color: string; bg: string } {
+function categoryLabel(cat: PartCategory, isEn: boolean): string {
   switch (cat) {
     case 'face':
-      return {
-        label: isEn ? 'Face' : '脸部',
-        color: '#0284C7',
-        bg: 'rgba(14, 165, 233, 0.14)',
-      };
+      return isEn ? 'Face' : '脸部';
     case 'hair':
-      return {
-        label: isEn ? 'Hair' : '头发',
-        color: '#9333EA',
-        bg: 'rgba(168, 85, 247, 0.14)',
-      };
+      return isEn ? 'Hair' : '头发';
     case 'body':
-      return {
-        label: isEn ? 'Body' : '身体',
-        color: '#D97706',
-        bg: 'rgba(245, 158, 11, 0.14)',
-      };
+      return isEn ? 'Body' : '身体';
     case 'weapon':
-      return {
-        label: isEn ? 'Weapon' : '武器',
-        color: '#475569',
-        bg: 'rgba(100, 116, 139, 0.16)',
-      };
+      return isEn ? 'Weapon' : '武器';
     case 'effect':
-      return {
-        label: isEn ? 'VFX' : '特效',
-        color: '#0D9488',
-        bg: 'rgba(20, 184, 166, 0.14)',
-      };
+      return isEn ? 'VFX' : '特效';
     default:
-      return {
-        label: isEn ? 'Outfit' : '服装',
-        color: '#2563EB',
-        bg: 'rgba(37, 99, 235, 0.13)',
-      };
+      return isEn ? 'Outfit' : '服装';
   }
 }
 
@@ -117,6 +100,20 @@ export function ViewerLodPanel({
   const [simulateDistance, setSimulateDistance] = useState(false);
   const [computing, setComputing] = useState(false);
   const [showPartBreakdown, setShowPartBreakdown] = useState(true);
+  const [subTab, setSubTab] = useState<'mesh' | 'texture'>('mesh');
+  const [optQuickData, setOptQuickData] = useState<EffOptimizeInspectResult | null>(null);
+  const [optDetailData, setOptDetailData] = useState<EffOptimizeInspectResult | null>(null);
+  const [optQuickInspecting, setOptQuickInspecting] = useState(false);
+  const [optDetailInspecting, setOptDetailInspecting] = useState(false);
+  const [optQuickError, setOptQuickError] = useState<string | null>(null);
+  const [optDetailError, setOptDetailError] = useState<string | null>(null);
+  const [texMode, setTexMode] = useState<'lossless' | 'tight4k' | 'downscale'>('lossless');
+  const [texMaxDim, setTexMaxDim] = useState<4096 | 2048 | 1024>(4096);
+  const [generateMips, setGenerateMips] = useState(true);
+  const [backupBeforeApply, setBackupBeforeApply] = useState(true);
+  const [texApplying, setTexApplying] = useState(false);
+  const [texReverting, setTexReverting] = useState(false);
+  const [texClearing, setTexClearing] = useState(false);
 
   // Backend inspection + write state
   const [inspecting, setInspecting] = useState(false);
@@ -133,6 +130,10 @@ export function ViewerLodPanel({
   // Preview results: level -> Map<partName, SimplifiedGeometryResult>
   const resultsRef = useRef<Map<number, Map<string, SimplifiedGeometryResult>>>(new Map());
   const computeSeqRef = useRef(0);
+  const lodInspectSeqRef = useRef(0);
+  const optQuickSeqRef = useRef(0);
+  const optDetailSeqRef = useRef(0);
+  const optDetailRequestedForRef = useRef<string | null>(null);
   const [previewVersion, setPreviewVersion] = useState(0);
 
   const primaryParts = useMemo(
@@ -185,28 +186,142 @@ export function ViewerLodPanel({
       (!model.ecosystem || model.ecosystem === 'eff'),
   );
 
-  const refreshInspect = useCallback(async () => {
+  const refreshLodInspect = useCallback(async () => {
     if (!isFormat3Eff || !model?.packageDir) {
+      lodInspectSeqRef.current += 1;
       setInspectData(null);
       setInspectError(null);
+      setInspecting(false);
       return;
     }
+    const seq = ++lodInspectSeqRef.current;
     setInspecting(true);
     setInspectError(null);
     try {
-      const res = await call('eff.lod.inspect', { packageDir: model.packageDir });
-      setInspectData(res);
+      const value = await call('eff.lod.inspect', { packageDir: model.packageDir });
+      if (seq !== lodInspectSeqRef.current) return;
+      setInspectData(value);
     } catch (err) {
+      if (seq !== lodInspectSeqRef.current) return;
       setInspectData(null);
       setInspectError(err instanceof Error ? err.message : String(err));
     } finally {
-      setInspecting(false);
+      if (seq === lodInspectSeqRef.current) {
+        setInspecting(false);
+      }
     }
   }, [isFormat3Eff, model?.packageDir]);
 
+  const refreshOptimizeInspect = useCallback(
+    async ({
+      includeUvAnalysis = false,
+      refreshUvAnalysis = false,
+    }: { includeUvAnalysis?: boolean; refreshUvAnalysis?: boolean } = {}) => {
+      if (!isFormat3Eff || !model?.packageDir) {
+        optQuickSeqRef.current += 1;
+        optDetailSeqRef.current += 1;
+        setOptQuickData(null);
+        setOptDetailData(null);
+        setOptQuickError(null);
+        setOptDetailError(null);
+        setOptQuickInspecting(false);
+        setOptDetailInspecting(false);
+        return;
+      }
+      const seq = includeUvAnalysis
+        ? ++optDetailSeqRef.current
+        : ++optQuickSeqRef.current;
+      if (includeUvAnalysis) {
+        setOptDetailInspecting(true);
+        setOptDetailError(null);
+      } else {
+        setOptQuickInspecting(true);
+        setOptQuickError(null);
+      }
+      try {
+        const value = await call('eff.optimize.inspect', {
+          packageDir: model.packageDir,
+          includeUvAnalysis,
+          refreshUvAnalysis,
+        });
+        if (includeUvAnalysis) {
+          if (seq !== optDetailSeqRef.current) return;
+          setOptDetailData(value);
+        } else {
+          if (seq !== optQuickSeqRef.current) return;
+          setOptQuickData(value);
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (includeUvAnalysis) {
+          if (seq !== optDetailSeqRef.current) return;
+          setOptDetailData(null);
+          setOptDetailError(message);
+        } else {
+          if (seq !== optQuickSeqRef.current) return;
+          setOptQuickData(null);
+          setOptQuickError(message);
+        }
+      } finally {
+        if (includeUvAnalysis) {
+          if (seq === optDetailSeqRef.current) {
+            setOptDetailInspecting(false);
+          }
+        } else if (seq === optQuickSeqRef.current) {
+          setOptQuickInspecting(false);
+        }
+      }
+    },
+    [isFormat3Eff, model?.packageDir],
+  );
+
+  const refreshInspect = useCallback(
+    async ({
+      includeUvAnalysis = false,
+      invalidateUvAnalysis = false,
+    }: { includeUvAnalysis?: boolean; invalidateUvAnalysis?: boolean } = {}) => {
+      if (invalidateUvAnalysis) {
+        optDetailSeqRef.current += 1;
+        optDetailRequestedForRef.current = null;
+        setOptDetailData(null);
+        setOptDetailError(null);
+        setOptDetailInspecting(false);
+      }
+      await Promise.allSettled([
+        refreshLodInspect(),
+        refreshOptimizeInspect({ includeUvAnalysis }),
+      ]);
+    },
+    [refreshLodInspect, refreshOptimizeInspect],
+  );
+
   useEffect(() => {
-    void refreshInspect();
-  }, [refreshInspect]);
+    optDetailSeqRef.current += 1;
+    optDetailRequestedForRef.current = null;
+    setOptDetailData(null);
+    setOptDetailError(null);
+    setOptDetailInspecting(false);
+    void refreshLodInspect();
+    void refreshOptimizeInspect({ includeUvAnalysis: false });
+  }, [refreshLodInspect, refreshOptimizeInspect]);
+
+  const optData = optDetailData ?? optQuickData;
+  const optBusy = optQuickInspecting || optDetailInspecting;
+
+  useEffect(() => {
+    if (!isFormat3Eff || subTab !== 'texture' || !model?.packageDir) return;
+    if (optDetailData?.uvAnalysisMode === 'detailed' || optDetailInspecting) return;
+    if (optDetailRequestedForRef.current === model.packageDir) return;
+    optDetailRequestedForRef.current = model.packageDir;
+    void refreshOptimizeInspect({ includeUvAnalysis: true });
+  }, [
+    isFormat3Eff,
+    subTab,
+    model?.packageDir,
+    optDetailData?.uvAnalysisMode,
+    optDetailInspecting,
+    refreshOptimizeInspect,
+  ]);
 
   // Compute meshoptimizer WASM previews for LOD1/2/3 whenever parameters change (debounced 90ms)
   useEffect(() => {
@@ -347,6 +462,7 @@ export function ViewerLodPanel({
         protectHair,
         lockBorder,
         minTriangles: 400,
+        backup: backupBeforeApply,
       });
       if (res.generatedMeshes === 0) {
         setStatusMsg({
@@ -370,6 +486,99 @@ export function ViewerLodPanel({
       setStatusMsg({ tone: 'err', text: String(err) });
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleOptimizeTextures = async () => {
+    if (!model?.packageDir || texApplying) return;
+    setTexApplying(true);
+    setStatusMsg({
+      tone: 'info',
+      text: t('lod.texReapplying', '正在优化贴图与重写 UV…'),
+    });
+    try {
+      const res: EffOptimizeTexturesResult = await call('eff.optimize.textures', {
+        packageDir: model.packageDir,
+        mode: texMode,
+        maxDim: texMode === 'downscale' ? texMaxDim : 4096,
+        generateMips,
+        backup: backupBeforeApply,
+      });
+      const saved = res.savedMb ?? res.saved_mb ?? 0;
+      const texCnt = res.repackedTextures ?? res.optimized ?? 0;
+      const meshCnt = res.repackedMeshes ?? 0;
+      if (texCnt === 0) {
+        setStatusMsg({
+          tone: 'info',
+          text: t('lod.texNoChanges', '当前模组贴图已是最优或无适用目标，未改动任何文件。'),
+        });
+      } else {
+        setStatusMsg({
+          tone: 'ok',
+          text: t('lod.texAppliedMsg', {
+            defaultValue: '已完成优化：处理 {{textures}} 张贴图、{{meshes}} 个网格，节省 {{saved}} MB。',
+            textures: texCnt,
+            meshes: meshCnt,
+            saved: saved.toFixed(1),
+          }),
+        });
+        onReloadPackage?.();
+      }
+      await refreshInspect({ invalidateUvAnalysis: true });
+    } catch (err) {
+      setStatusMsg({
+        tone: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTexApplying(false);
+    }
+  };
+
+  const handleRevertTextures = async () => {
+    if (!model?.packageDir || texReverting) return;
+    setTexReverting(true);
+    try {
+      const res: EffOptimizeRevertResult = await call('eff.optimize.revertTextures', { packageDir: model.packageDir });
+      setStatusMsg({
+        tone: 'ok',
+        text: t('lod.texRevertedMsg', {
+          defaultValue: '已从备份还原 {{count}} 个原始文件。',
+          count: res.restoredFiles,
+        }),
+      });
+      await refreshInspect({ invalidateUvAnalysis: true });
+      onReloadPackage?.();
+    } catch (err) {
+      setStatusMsg({
+        tone: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTexReverting(false);
+    }
+  };
+
+  const handleClearTexBackup = async () => {
+    if (!model?.packageDir || texClearing) return;
+    setTexClearing(true);
+    try {
+      const res: EffOptimizeClearBackupResult = await call('eff.optimize.clearBackup', { packageDir: model.packageDir });
+      setStatusMsg({
+        tone: 'ok',
+        text: t('lod.texClearedMsg', {
+          defaultValue: '已清理备份，释放 {{mb}} MB 磁盘空间。',
+          mb: res.freedMb.toFixed(1),
+        }),
+      });
+      await refreshInspect({ invalidateUvAnalysis: true });
+    } catch (err) {
+      setStatusMsg({
+        tone: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTexClearing(false);
     }
   };
 
@@ -404,7 +613,117 @@ export function ViewerLodPanel({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {/* Live 4-tier LOD preview switcher */}
+      {isFormat3Eff ? (
+        <div
+          className={`wf-opt-health-card ${
+            optData?.health.riskLevel === 'high'
+              ? 'wf-opt-risk-high'
+              : optData?.health.riskLevel === 'warn'
+                ? 'wf-opt-risk-warn'
+                : ''
+          }`}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 11.5, fontWeight: 700 }}>
+              {t('lod.healthTitle', '模组显存与渲染体检')}
+            </span>
+            {optData ? (
+              <span
+                className={`wf-opt-badge ${
+                  optData.health.riskLevel === 'high'
+                    ? 'wf-opt-badge-high'
+                    : optData.health.riskLevel === 'warn'
+                      ? 'wf-opt-badge-warn'
+                      : 'wf-opt-badge-good'
+                }`}
+              >
+                {optData.health.riskLevel === 'high'
+                  ? t('lod.riskHigh', '帝江号高危')
+                  : optData.health.riskLevel === 'warn'
+                    ? t('lod.riskWarn', '建议优化')
+                    : t('lod.riskOk', '状态良好')}
+              </span>
+            ) : optQuickInspecting ? (
+              <span className="wf-opt-inline-loading">
+                <Spinner size="extra-tiny" />
+                {t('lod.healthChecking', '体检中')}
+              </span>
+            ) : optQuickError ? (
+              <span className="wf-opt-badge wf-opt-badge-high">
+                {t('lod.statusError', '检测失败')}
+              </span>
+            ) : null}
+          </div>
+          {optData ? (
+            <>
+              <div className="wf-opt-health-grid">
+                <div className="wf-opt-metric">
+                  <span className="wf-opt-metric-label">{t('lod.healthVram', '贴图显存')}</span>
+                  <span className="wf-opt-metric-val">{optData.health.totalTextureMb.toFixed(1)} MB</span>
+                </div>
+                <div className="wf-opt-metric">
+                  <span className="wf-opt-metric-label">{t('lod.healthRenderers', '渲染器负载')}</span>
+                  <span className="wf-opt-metric-val">
+                    {optData.health.lod0Parts} / ~{optData.health.estimatedRenderers}
+                  </span>
+                </div>
+                <div className="wf-opt-metric">
+                  <span className="wf-opt-metric-label">{t('lod.healthMesh', 'LOD0 面数')}</span>
+                  <span className="wf-opt-metric-val">{fmtTris(optData.health.lod0Triangles)}</span>
+                </div>
+              </div>
+              {(optData.health.count8k > 0 || optData.health.mip1Count > 0) ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {optData.health.count8k > 0 ? (
+                    <span className="wf-opt-badge wf-opt-badge-high">
+                      {t('lod.badge8k', { defaultValue: '{{count}}× 8K', count: optData.health.count8k })}
+                    </span>
+                  ) : null}
+                  {optData.health.mip1Count > 0 ? (
+                    <span className="wf-opt-badge wf-opt-badge-warn">
+                      {t('lod.badgeMip1', { defaultValue: '{{count}}× 无 Mipmap', count: optData.health.mip1Count })}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          ) : optQuickInspecting ? (
+            <div className="wf-opt-inline-loading">
+              <Spinner size="extra-tiny" />
+              <span>{t('lod.healthLoading', '正在读取 DDS 头与网格索引…')}</span>
+            </div>
+          ) : optQuickError ? (
+            <div className="wf-text-error" style={{ fontSize: 11, lineHeight: 1.45 }}>
+              {t('lod.healthFailed', '体检信息读取失败：')}{optQuickError}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {isFormat3Eff ? (
+        <div className="wf-opt-subtabs">
+          <button
+            type="button"
+            className="wf-segment"
+            aria-pressed={subTab === 'mesh'}
+            onClick={() => setSubTab('mesh')}
+          >
+            {t('lod.subtabMesh', '网格 LOD')}
+          </button>
+          <button
+            type="button"
+            className="wf-segment"
+            aria-pressed={subTab === 'texture'}
+            onClick={() => setSubTab('texture')}
+          >
+            {t('lod.subtabTexture', '贴图瘦身')}
+          </button>
+        </div>
+      ) : null}
+
+      {subTab === 'mesh' || !isFormat3Eff ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {/* Live 4-tier LOD preview switcher */}
       <div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
           <span style={{ fontSize: 11.5, fontWeight: 700, opacity: 0.78 }}>
@@ -440,34 +759,29 @@ export function ViewerLodPanel({
       </div>
 
       {/* Visual inspection quick switches */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-        <button
-          type="button"
-          className={`wf-lod-chip-btn ${wireframe ? 'wf-lod-chip-btn-on' : ''}`}
-          onClick={() => setWireframe((v) => !v)}
-        >
-          {wireframe ? '✓ ' : ''}
-          {t('lod.wireframe', '线框叠加')}
-        </button>
-        <button
-          type="button"
-          className={`wf-lod-chip-btn ${simulateDistance ? 'wf-lod-chip-btn-on' : ''}`}
-          onClick={() => {
-            const next = !simulateDistance;
+      <div className="wf-lod-switches">
+        <ToggleRow
+          label={t('lod.wireframe', '线框叠加')}
+          checked={wireframe}
+          onChange={setWireframe}
+          darkGlass={darkGlass}
+        />
+        <ToggleRow
+          label={t('lod.simDistance', '模拟游戏视距')}
+          checked={simulateDistance}
+          onChange={(next) => {
             setSimulateDistance(next);
             if (!next) {
               sceneHandle.current?.fitView();
             }
           }}
-        >
-          {simulateDistance ? '✓ ' : ''}
-          {t('lod.simDistance', '模拟游戏视距')}
-        </button>
+          darkGlass={darkGlass}
+        />
       </div>
 
       {/* Preset selector */}
       <SectionTitle>{t('lod.presetTitle', '减面预设')}</SectionTitle>
-      <div className="wf-lod-preset-row">
+      <div className="wf-lod-choice-grid">
         {(
           [
             ['quality', t('lod.presetQualityShort', '高质量')],
@@ -478,7 +792,8 @@ export function ViewerLodPanel({
           <button
             key={id}
             type="button"
-            className={`wf-lod-chip-btn ${preset === id ? 'wf-lod-chip-btn-on' : ''}`}
+            className="wf-segment"
+            aria-pressed={preset === id}
             onClick={() => selectPreset(id)}
           >
             {label}
@@ -530,33 +845,24 @@ export function ViewerLodPanel({
 
       {/* Protection switches */}
       <div className="wf-lod-switches">
-        <label className="wf-setting-row">
-          <span>{t('lod.protectFace', '保护脸部 / 眼部拓扑')}</span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={protectFace}
-            onChange={(e) => setProtectFace(e.target.checked)}
-          />
-        </label>
-        <label className="wf-setting-row">
-          <span>{t('lod.protectHair', '头发温和减面 (+20%)')}</span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={protectHair}
-            onChange={(e) => setProtectHair(e.target.checked)}
-          />
-        </label>
-        <label className="wf-setting-row">
-          <span>{t('lod.lockBorder', '锁定开放边界防裂口')}</span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={lockBorder}
-            onChange={(e) => setLockBorder(e.target.checked)}
-          />
-        </label>
+        <ToggleRow
+          label={t('lod.protectFace', '保护脸部 / 眼部拓扑')}
+          checked={protectFace}
+          onChange={setProtectFace}
+          darkGlass={darkGlass}
+        />
+        <ToggleRow
+          label={t('lod.protectHair', '头发温和减面 (+20%)')}
+          checked={protectHair}
+          onChange={setProtectHair}
+          darkGlass={darkGlass}
+        />
+        <ToggleRow
+          label={t('lod.lockBorder', '锁定开放边界防裂口')}
+          checked={lockBorder}
+          onChange={setLockBorder}
+          darkGlass={darkGlass}
+        />
       </div>
 
       {/* Per-part breakdown */}
@@ -574,17 +880,12 @@ export function ViewerLodPanel({
         {showPartBreakdown ? (
           <div className="wf-lod-part-list">
             {partBreakdown.map((row) => {
-              const cat = categoryMeta(row.category, isEn);
+              const catLabel = categoryLabel(row.category, isEn);
               const pct =
                 row.origTris > 0 ? Math.round((row.curTris / row.origTris) * 100) : 100;
               return (
                 <div key={row.name} className="wf-lod-part-row">
-                  <span
-                    className="wf-lod-cat-pill"
-                    style={{ color: cat.color, background: cat.bg }}
-                  >
-                    {cat.label}
-                  </span>
+                  <span className="wf-lod-cat-pill">{catLabel}</span>
                   <span className="wf-lod-part-name" title={row.name}>
                     {row.displayName}
                   </span>
@@ -608,13 +909,7 @@ export function ViewerLodPanel({
       </div>
 
       {/* Write to Disk / Revert section for EFF Format 3 mods */}
-      <div
-        className="wf-lod-disk-box"
-        style={{
-          background: darkGlass ? 'rgba(255,255,255,0.05)' : 'rgba(15,23,42,0.04)',
-          borderColor: darkGlass ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.1)',
-        }}
-      >
+      <div className="wf-lod-disk-box">
         {isFormat3Eff ? (
           <>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
@@ -624,10 +919,7 @@ export function ViewerLodPanel({
               {inspecting ? (
                 <Spinner size="extra-tiny" />
               ) : inspectError ? (
-                <span
-                  className="wf-lod-status-tag"
-                  style={{ color: '#EF4444', background: 'rgba(239, 68, 68, 0.12)' }}
-                >
+                <span className="wf-lod-status-tag wf-lod-status-error">
                   {t('lod.statusError', '检测失败')}
                 </span>
               ) : inspectData?.hasAutoLod ? (
@@ -647,7 +939,7 @@ export function ViewerLodPanel({
             </div>
 
             {inspectError ? (
-              <div style={{ fontSize: 11, color: '#EF4444', lineHeight: 1.45 }}>
+              <div className="wf-text-error" style={{ fontSize: 11, lineHeight: 1.45 }}>
                 {/method not found|unknown method|-32601/i.test(inspectError)
                   ? t(
                       'lod.staleBackend',
@@ -658,7 +950,7 @@ export function ViewerLodPanel({
             ) : null}
 
             {inspectData && !inspectData.meshoptAvailable ? (
-              <div style={{ fontSize: 11, color: '#EF4444', lineHeight: 1.4 }}>
+              <div className="wf-text-error" style={{ fontSize: 11, lineHeight: 1.4 }}>
                 {t(
                   'lod.missingMeshopt',
                   '未找到原生 eff_meshopt 动态库，无法写入磁盘 LOD 网格。',
@@ -667,7 +959,7 @@ export function ViewerLodPanel({
             ) : null}
 
             {inspectData && !inspectData.hasOfficialSource ? (
-              <div style={{ fontSize: 11, color: '#D97706', lineHeight: 1.4 }}>
+              <div className="wf-text-warning" style={{ fontSize: 11, lineHeight: 1.4 }}>
                 {t(
                   'lod.missingSource',
                   '未找到该角色的官方解包 .eff 源包，无法写入原生 Format 3 LOD 网格（仍可实时预览）。',
@@ -678,13 +970,20 @@ export function ViewerLodPanel({
             {inspectData &&
             inspectData.hasOfficialSource &&
             inspectData.availableLodLevels.every((lvl) => lvl === 0) ? (
-              <div style={{ fontSize: 11, color: '#D97706', lineHeight: 1.4 }}>
+              <div className="wf-text-warning" style={{ fontSize: 11, lineHeight: 1.4 }}>
                 {t(
                   'lod.noTargetLods',
                   '官方源包中该模型仅包含 LOD0，无 LOD1~3 目标槽位。',
                 )}
               </div>
             ) : null}
+
+            <ToggleRow
+              label={t('lod.backupBeforeApply', '优化前备份原文件（支持一键还原）')}
+              checked={backupBeforeApply}
+              onChange={setBackupBeforeApply}
+              darkGlass={darkGlass}
+            />
 
             <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
               <button
@@ -714,7 +1013,7 @@ export function ViewerLodPanel({
                   type="button"
                   className="wf-lod-secondary-btn"
                   disabled={inspecting}
-                  onClick={() => void refreshInspect()}
+                  onClick={() => void refreshLodInspect()}
                 >
                   {t('lod.retryInspect', '重试')}
                 </button>
@@ -739,33 +1038,252 @@ export function ViewerLodPanel({
             )}
           </div>
         )}
-
-        {statusMsg ? (
-          <div
-            style={{
-              fontSize: 11.5,
-              lineHeight: 1.45,
-              marginTop: 6,
-              padding: '6px 8px',
-              borderRadius: 6,
-              color:
-                statusMsg.tone === 'err'
-                  ? '#EF4444'
-                  : statusMsg.tone === 'ok'
-                    ? '#16A34A'
-                    : 'inherit',
-              background:
-                statusMsg.tone === 'err'
-                  ? 'rgba(239, 68, 68, 0.10)'
-                  : statusMsg.tone === 'ok'
-                    ? 'rgba(22, 163, 74, 0.10)'
-                    : 'rgba(59, 130, 246, 0.10)',
-            }}
-          >
-            {statusMsg.text}
-          </div>
-        ) : null}
       </div>
+    </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <SectionTitle>
+            {t('lod.texGroupsTitle', {
+              defaultValue: '共享 UV 贴图组 ({{count}})',
+              count: optData?.textureGroups.length ?? 0,
+            })}
+          </SectionTitle>
+
+          {optDetailInspecting ? (
+            <div className="wf-opt-inline-loading">
+              <Spinner size="extra-tiny" />
+              <span>{t('lod.texDeepAnalyzing', '正在分析 UV 占用与装箱方案（结果会按组缓存）…')}</span>
+            </div>
+          ) : null}
+
+          {optDetailError ? (
+            <div className="wf-text-error" style={{ fontSize: 11, lineHeight: 1.45 }}>
+              <div>{t('lod.texAnalyzeFailed', 'UV 分析失败：')}{optDetailError}</div>
+              <button
+                type="button"
+                className="wf-lod-secondary-btn"
+                style={{ marginTop: 6 }}
+                disabled={optDetailInspecting}
+                onClick={() =>
+                  void refreshOptimizeInspect({ includeUvAnalysis: true, refreshUvAnalysis: true })
+                }
+              >
+                {t('lod.retryAnalyze', '重新分析')}
+              </button>
+            </div>
+          ) : null}
+
+          {optQuickInspecting && !optData ? (
+            <div className="wf-opt-inline-loading">
+              <Spinner size="extra-tiny" />
+              <span>{t('common.loading', '加载中…')}</span>
+            </div>
+          ) : optQuickError && !optData ? (
+            <div className="wf-text-error" style={{ fontSize: 11, lineHeight: 1.45 }}>{optQuickError}</div>
+          ) : optData && optData.textureGroups.length > 0 ? (
+            <div className="wf-opt-group-list">
+              {optData.textureGroups.map((g) => (
+                <div key={g.groupId} className="wf-opt-group-row">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {g.label}
+                    </span>
+                    <span style={{ opacity: 0.72, fontVariantNumeric: 'tabular-nums' }}>
+                      {g.totalMb.toFixed(1)} MB
+                    </span>
+                  </div>
+                  <div style={{ opacity: 0.78, fontSize: 10.5 }}>
+                    {g.uvOccupancyPct != null
+                      ? t('lod.texGroupMeta', {
+                          defaultValue: '{{count}} 张 {{w}}×{{h}} ({{mb}} MB) · UV 占用 {{occ}}%',
+                          count: g.textureCount,
+                          w: g.width,
+                          h: g.height,
+                          mb: g.totalMb.toFixed(1),
+                          occ: g.uvOccupancyPct.toFixed(1),
+                        })
+                      : t('lod.texGroupMetaPending', {
+                          defaultValue: '{{count}} 张 {{w}}×{{h}} ({{mb}} MB) · UV 占用待分析',
+                          count: g.textureCount,
+                          w: g.width,
+                          h: g.height,
+                          mb: g.totalMb.toFixed(1),
+                        })}
+                  </div>
+                  {g.wrapUnsafe ? (
+                    <span className="wf-opt-badge wf-opt-badge-warn">
+                      {t('lod.texGroupWrapSkip', '含平铺/越界 UV，自动跳过')}
+                    </span>
+                  ) : g.analysisState === 'pending' ? (
+                    <span className="wf-opt-badge">
+                      {optDetailInspecting
+                        ? t('lod.texGroupAnalyzing', 'UV 分析中…')
+                        : t('lod.texGroupPending', '等待 UV 分析')}
+                    </span>
+                  ) : g.losslessTarget ? (
+                    <span className="wf-opt-badge wf-opt-badge-good">
+                      {t('lod.texGroupLossless', {
+                        defaultValue: '可无损紧排至 {{w}}×{{h}} (省 {{saved}} MB)',
+                        w: g.losslessTarget.width,
+                        h: g.losslessTarget.height,
+                        saved: g.losslessTarget.savedMb.toFixed(1),
+                      })}
+                    </span>
+                  ) : g.tight4kTarget ? (
+                    <span className="wf-opt-badge">
+                      {t('lod.texGroupTight4k', {
+                        defaultValue: '紧排压 {{w}}×{{h}} · 保留 {{density}}% 像素密度 (省 {{saved}} MB)',
+                        w: g.tight4kTarget.width,
+                        h: g.tight4kTarget.height,
+                        density: g.tight4kTarget.retainedDensityPct.toFixed(0),
+                        saved: g.tight4kTarget.savedMb.toFixed(1),
+                      })}
+                    </span>
+                  ) : g.analysisState === 'ready' ? (
+                    <span className="wf-opt-badge">
+                      {t('lod.texGroupNoGain', '暂无可确认的紧排收益')}
+                    </span>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div style={{ fontSize: 11.5, opacity: 0.72 }}>
+              {t('lod.texNoGroups', '未检测到可分析的 DDS 贴图组。')}
+            </div>
+          )}
+
+          <div className="wf-divider" />
+          <SectionTitle>{t('lod.texModeTitle', '贴图优化模式')}</SectionTitle>
+          <div className="wf-lod-mode-list">
+            {(
+              [
+                [
+                  'lossless',
+                  t('lod.texModeLossless', '无损 UV 紧排（推荐）'),
+                  t('lod.texModeLosslessHint', '1:1 像素搬移填补 UV 空隙，零模糊'),
+                ],
+                [
+                  'tight4k',
+                  t('lod.texModeTight4k', '紧排压 4K'),
+                  t('lod.texModeTight4kHint', '先紧排再利用最大缩放塞入 4K，清晰度远高于直接缩图'),
+                ],
+                [
+                  'downscale',
+                  t('lod.texModeDownscale', '直接降分辨率'),
+                  t('lod.texModeDownscaleHint', '按上限直接硬件缩放并生成 Mipmap'),
+                ],
+              ] as const
+            ).map(([mId, mLabel, mHint]) => (
+              <button
+                key={mId}
+                type="button"
+                className="wf-lod-mode-option"
+                aria-pressed={texMode === mId}
+                onClick={() => setTexMode(mId)}
+              >
+                <span className="wf-lod-mode-title">{mLabel}</span>
+                <span className="wf-lod-mode-hint">{mHint}</span>
+              </button>
+            ))}
+          </div>
+
+          {texMode === 'downscale' ? (
+            <div>
+              <div style={{ fontSize: 11.5, fontWeight: 600, marginBottom: 5 }}>
+                {t('lod.texMaxDim', '分辨率上限')}
+              </div>
+              <div className="wf-lod-choice-grid">
+                {([4096, 2048, 1024] as const).map((dim) => (
+                  <button
+                    key={dim}
+                    type="button"
+                    className="wf-segment"
+                    aria-pressed={texMaxDim === dim}
+                    onClick={() => setTexMaxDim(dim)}
+                  >
+                    {dim === 4096 ? '4K' : dim === 2048 ? '2K' : '1K'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="wf-lod-switches">
+            <ToggleRow
+              label={t('lod.texGenerateMips', '补全 Mipmap 链（消除远景闪烁）')}
+              checked={generateMips}
+              onChange={setGenerateMips}
+              darkGlass={darkGlass}
+            />
+            <ToggleRow
+              label={t('lod.backupBeforeApply', '优化前备份原文件（支持一键还原）')}
+              checked={backupBeforeApply}
+              onChange={setBackupBeforeApply}
+              darkGlass={darkGlass}
+            />
+          </div>
+
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="wf-lod-primary-btn"
+              disabled={
+                (texMode === 'downscale' ? optQuickInspecting : optBusy) ||
+                texApplying ||
+                texReverting ||
+                !optData ||
+                Boolean(optQuickError) ||
+                (texMode !== 'downscale' && Boolean(optDetailError))
+              }
+              onClick={() => void handleOptimizeTextures()}
+            >
+              {texApplying ? <Spinner size="extra-tiny" /> : t('lod.texApplyBtn', '执行贴图优化')}
+            </button>
+            {optData?.hasTextureBackup ? (
+              <>
+                <button
+                  type="button"
+                  className="wf-lod-secondary-btn"
+                  disabled={texApplying || texReverting || texClearing}
+                  onClick={() => void handleRevertTextures()}
+                >
+                  {texReverting ? <Spinner size="extra-tiny" /> : t('lod.texRevertBtn', '还原贴图')}
+                </button>
+                <button
+                  type="button"
+                  className="wf-lod-secondary-btn"
+                  disabled={texApplying || texReverting || texClearing}
+                  onClick={() => void handleClearTexBackup()}
+                >
+                  {texClearing ? (
+                    <Spinner size="extra-tiny" />
+                  ) : (
+                    t('lod.clearBackupBtn', {
+                      defaultValue: '清理备份 ({{mb}} MB)',
+                      mb: optData.textureBackupMb.toFixed(1),
+                    })
+                  )}
+                </button>
+              </>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {statusMsg ? (
+        <div
+          className={`wf-lod-message ${
+            statusMsg.tone === 'err'
+              ? 'wf-lod-message-err'
+              : statusMsg.tone === 'ok'
+                ? 'wf-lod-message-ok'
+                : ''
+          }`}
+        >
+          {statusMsg.text}
+        </div>
+      ) : null}
     </div>
   );
 }

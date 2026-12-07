@@ -30,6 +30,7 @@ EXPECTED_METHODS = {
     'chars.list', 'chars.detect',
     'efmi.detectDirs', 'efmi.scan', 'efmi.inspect', 'efmi.convert', 'efmi.preparePaths',
     'eff.lod.inspect', 'eff.lod.generate', 'eff.lod.revert',
+    'eff.optimize.inspect', 'eff.optimize.textures', 'eff.optimize.revertTextures', 'eff.optimize.clearBackup',
     'profile.get', 'profile.save',
     'queue.list', 'queue.add', 'queue.ingest', 'queue.update', 'queue.clear', 'queue.retryFailed', 'queue.remove', 'queue.reorder', 'queue.start', 'queue.cancel',
     'logs.list', 'logs.read', 'logs.export', 'logs.exportDiagnostic',

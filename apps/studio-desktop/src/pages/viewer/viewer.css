@@ -13,6 +13,12 @@
   --wf-card-bg: #ffffff;
   --wf-card-shadow: 0 3px 12px rgba(24, 24, 27, .08);
   --wf-active-dot: #10b981;
+  --wf-ok: #16713c;
+  --wf-ok-bg: rgba(22, 113, 60, .11);
+  --wf-warn: #9a5b07;
+  --wf-warn-bg: rgba(154, 91, 7, .12);
+  --wf-danger: #bd3030;
+  --wf-danger-bg: rgba(189, 48, 48, .11);
   --wf-shadow: 0 5px 20px rgba(24, 24, 27, .11);
 }
 .wf-viewport:has(.wf-dark) {
@@ -27,6 +33,12 @@
   --wf-card-bg: rgba(255, 255, 255, .04);
   --wf-card-shadow: 0 4px 14px rgba(0, 0, 0, .3);
   --wf-active-dot: #34d399;
+  --wf-ok: #6ee7a6;
+  --wf-ok-bg: rgba(110, 231, 166, .13);
+  --wf-warn: #f2c46d;
+  --wf-warn-bg: rgba(242, 196, 109, .13);
+  --wf-danger: #ff8a8a;
+  --wf-danger-bg: rgba(255, 138, 138, .13);
 }
 .wf-viewport :is(.wf-glass,.wf-glass-dark),
 .wf-quick button {
@@ -2360,6 +2372,12 @@
   font-weight: 600;
 }
 
+.wf-divider {
+  height: 1px;
+  margin: 2px 0;
+  background: var(--wf-edge);
+}
+
 /* ── Interactive 3D LOD Studio Panel ── */
 .wf-lod-tier-grid {
   display: grid;
@@ -2368,77 +2386,110 @@
 }
 .wf-lod-tier-btn {
   display: flex;
+  min-width: 0;
+  min-height: 61px;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 2px;
   padding: 7px 4px;
+  border: 1px solid var(--wf-edge);
   border-radius: 8px;
-  border: 1px solid rgba(128, 140, 160, 0.24);
-  background: rgba(128, 140, 160, 0.08);
-  color: inherit;
+  background: var(--wf-surface-subtle);
+  color: var(--wf-ink);
+  font: inherit;
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
 }
 .wf-lod-tier-btn:hover {
-  border-color: rgba(37, 99, 235, 0.45);
-  background: rgba(37, 99, 235, 0.09);
+  border-color: var(--wf-edge-strong);
+  background: var(--wf-hover);
 }
-.wf-lod-tier-btn-active {
-  border-color: #2563EB;
-  background: rgba(37, 99, 235, 0.16);
-  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.24);
+.wf-lod-tier-btn-active,
+.wf-lod-tier-btn-active:hover {
+  border-color: var(--wf-ink);
+  background: var(--wf-ink);
+  color: var(--wf-paper);
 }
 .wf-lod-tier-tag {
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  opacity: 0.72;
+  letter-spacing: .04em;
+  opacity: .72;
 }
 .wf-lod-tier-tris {
+  max-width: 100%;
+  overflow: hidden;
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
 }
 .wf-lod-tier-delta {
   font-size: 10px;
-  font-weight: 600;
-  color: #16A34A;
+  font-weight: 650;
+  color: var(--wf-ok);
   font-variant-numeric: tabular-nums;
 }
-.wf-lod-tier-btn-active .wf-lod-tier-tag {
-  color: #2563EB;
-  opacity: 1;
+.wf-lod-tier-btn-active .wf-lod-tier-tag,
+.wf-lod-tier-btn-active .wf-lod-tier-delta {
+  color: inherit;
+  opacity: .78;
 }
-.wf-lod-preset-row {
+.wf-lod-choice-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.wf-lod-choice-grid .wf-segment {
+  min-height: 34px;
+  white-space: normal;
+}
+.wf-lod-mode-list {
+  display: flex;
+  flex-direction: column;
   gap: 5px;
 }
-.wf-lod-chip-btn {
-  height: 29px;
-  padding: 0 8px;
-  border-radius: 7px;
-  border: 1px solid rgba(128, 140, 160, 0.24);
-  background: rgba(128, 140, 160, 0.08);
-  color: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
+.wf-lod-mode-option {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 9px;
+  border: 1px solid var(--wf-edge);
+  border-radius: 8px;
+  background: var(--wf-surface-subtle);
+  color: var(--wf-ink);
+  font: inherit;
+  text-align: left;
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
 }
-.wf-lod-chip-btn:hover {
-  background: rgba(37, 99, 235, 0.1);
-  border-color: rgba(37, 99, 235, 0.4);
+.wf-lod-mode-option:hover {
+  border-color: var(--wf-edge-strong);
+  background: var(--wf-hover);
 }
-.wf-lod-chip-btn-on {
-  border-color: #2563EB;
-  background: rgba(37, 99, 235, 0.16);
-  color: #2563EB;
+.wf-lod-mode-option[aria-pressed=true],
+.wf-lod-mode-option[aria-pressed=true]:hover {
+  border-color: var(--wf-ink);
+  background: var(--wf-ink);
+  color: var(--wf-paper);
+}
+.wf-lod-mode-title {
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.wf-lod-mode-hint {
+  font-size: 10.5px;
+  line-height: 1.4;
+  opacity: .68;
 }
 .wf-lod-switches {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 4px 0;
+  gap: 1px;
+  padding: 2px 0;
 }
 .wf-lod-collapse-btn {
   width: 100%;
@@ -2446,12 +2497,13 @@
   align-items: center;
   justify-content: space-between;
   padding: 5px 2px;
-  border: none;
+  border: 0;
   background: transparent;
   color: inherit;
+  font: inherit;
   font-size: 11.5px;
   font-weight: 700;
-  opacity: 0.78;
+  opacity: .78;
   cursor: pointer;
 }
 .wf-lod-part-list {
@@ -2467,14 +2519,18 @@
   align-items: center;
   gap: 6px;
   padding: 4px 6px;
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: rgba(128, 140, 160, 0.07);
+  background: var(--wf-surface-subtle);
   font-size: 11px;
 }
 .wf-lod-cat-pill {
   flex-shrink: 0;
   padding: 1px 6px;
+  border: 1px solid var(--wf-edge);
   border-radius: 999px;
+  background: var(--wf-surface);
+  color: var(--wf-muted);
   font-size: 10px;
   font-weight: 700;
 }
@@ -2494,55 +2550,198 @@
   flex-direction: column;
   gap: 6px;
   padding: 10px;
+  border: 1px solid var(--wf-edge);
   border-radius: 10px;
-  border: 1px solid rgba(128, 140, 160, 0.22);
+  background: var(--wf-surface-subtle);
 }
 .wf-lod-status-tag {
+  padding: 2px 7px;
+  border: 1px solid var(--wf-edge);
+  border-radius: 999px;
+  background: var(--wf-surface);
+  color: var(--wf-muted);
   font-size: 10.5px;
   font-weight: 700;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: rgba(128, 140, 160, 0.16);
 }
 .wf-lod-status-ok {
-  color: #16A34A;
-  background: rgba(22, 163, 74, 0.14);
+  border-color: transparent;
+  background: var(--wf-ok-bg);
+  color: var(--wf-ok);
 }
-.wf-lod-primary-btn {
-  flex: 1;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: none;
-  background: #2563EB;
-  color: #fff;
+.wf-lod-status-error {
+  border-color: transparent;
+  background: var(--wf-danger-bg);
+  color: var(--wf-danger);
+}
+.wf-lod-primary-btn,
+.wf-lod-secondary-btn {
+  min-height: 34px;
+  height: auto;
+  padding: 7px 11px;
+  border-radius: 7px;
+  font: inherit;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 650;
+  line-height: 1.25;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: background 0.14s ease, opacity 0.14s ease;
+  transition: background .14s ease, border-color .14s ease, opacity .14s ease;
+}
+.wf-lod-primary-btn {
+  flex: 1;
+  border: 1px solid var(--wf-ink);
+  background: var(--wf-ink);
+  color: var(--wf-paper);
 }
 .wf-lod-primary-btn:hover:not(:disabled) {
-  background: #1D4ED8;
+  opacity: .88;
 }
-.wf-lod-primary-btn:disabled {
-  opacity: 0.45;
+.wf-lod-primary-btn:disabled,
+.wf-lod-secondary-btn:disabled {
+  opacity: .45;
   cursor: not-allowed;
 }
 .wf-lod-secondary-btn {
-  height: 32px;
-  padding: 0 11px;
-  border-radius: 8px;
-  border: 1px solid rgba(128, 140, 160, 0.3);
+  border: 1px solid var(--wf-edge);
   background: transparent;
-  color: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
+  color: var(--wf-ink);
 }
 .wf-lod-secondary-btn:hover:not(:disabled) {
-  background: rgba(128, 140, 160, 0.12);
+  border-color: var(--wf-edge-strong);
+  background: var(--wf-hover);
+}
+.wf-text-error {
+  color: var(--wf-danger);
+}
+.wf-text-warning {
+  color: var(--wf-warn);
+}
+.wf-text-ok {
+  color: var(--wf-ok);
+}
+.wf-lod-message {
+  padding: 7px 9px;
+  border: 1px solid var(--wf-edge);
+  border-radius: 7px;
+  background: var(--wf-surface-subtle);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.wf-lod-message-err {
+  border-color: transparent;
+  background: var(--wf-danger-bg);
+  color: var(--wf-danger);
+}
+.wf-lod-message-ok {
+  border-color: transparent;
+  background: var(--wf-ok-bg);
+  color: var(--wf-ok);
+}
+.wf-range {
+  width: 100%;
+  accent-color: var(--wf-ink);
+}
+
+/* Mod Health & Texture Atlas Optimizer */
+.wf-opt-health-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border: 1px solid var(--wf-edge);
+  border-radius: 10px;
+  background: var(--wf-surface-subtle);
+}
+.wf-opt-health-card.wf-opt-risk-high {
+  border-color: transparent;
+  background: var(--wf-danger-bg);
+}
+.wf-opt-health-card.wf-opt-risk-warn {
+  border-color: transparent;
+  background: var(--wf-warn-bg);
+}
+.wf-opt-health-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.wf-opt-metric {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.wf-opt-metric-label {
+  font-size: 10px;
+  opacity: .7;
+}
+.wf-opt-metric-val {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-opt-subtabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.wf-opt-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 205px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.wf-opt-group-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 8px;
+  border: 1px solid var(--wf-edge);
+  border-radius: 7px;
+  background: var(--wf-surface-subtle);
+  font-size: 11px;
+}
+.wf-opt-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--wf-edge);
+  border-radius: 999px;
+  background: var(--wf-surface);
+  color: var(--wf-muted);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.45;
+}
+.wf-opt-badge-good {
+  border-color: transparent;
+  background: var(--wf-ok-bg);
+  color: var(--wf-ok);
+}
+.wf-opt-badge-warn {
+  border-color: transparent;
+  background: var(--wf-warn-bg);
+  color: var(--wf-warn);
+}
+.wf-opt-badge-high {
+  border-color: transparent;
+  background: var(--wf-danger-bg);
+  color: var(--wf-danger);
+}
+.wf-opt-inline-loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--wf-muted);
+  font-size: 11px;
 }

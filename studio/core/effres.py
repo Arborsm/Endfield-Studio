@@ -98,7 +98,8 @@ class _MetadataReader:
 
 
 def _read_envelope(path: Path) -> tuple[int, int, int, bytes]:
-    header = path.read_bytes()[:HEADER_SIZE]
+    with path.open('rb') as stream:
+        header = stream.read(HEADER_SIZE)
     if len(header) != HEADER_SIZE:
         raise EffresError('resource header is truncated')
     magic, version, kind, metadata_bytes, payload_bytes, digest = HEADER_STRUCT.unpack(header)

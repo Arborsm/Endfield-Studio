@@ -377,6 +377,7 @@ export interface EffLodGenerateParams {
   protectHair?: boolean;
   lockBorder?: boolean;
   minTriangles?: number;
+  backup?: boolean;
   sourcePackage?: string;
 }
 
@@ -401,6 +402,117 @@ export interface EffLodGenerateResult {
   validation: string;
   dllReport?: string;
   elapsedMs: number;
+}
+
+export interface EffOptimizeRiskItem {
+  code: 'high_vram' | 'warn_vram' | 'high_renderers' | 'warn_renderers' | 'missing_mipmaps' | string;
+  level: 'warn' | 'high' | string;
+}
+
+export interface EffOptimizeHealth {
+  totalTextureMb: number;
+  textureCount: number;
+  count8k: number;
+  count4k: number;
+  mip1Count: number;
+  uncompressedCount: number;
+  lod0Parts: number;
+  estimatedRenderers: number;
+  totalMeshMb: number;
+  lod0Triangles: number;
+  riskLevel: 'ok' | 'warn' | 'high';
+  risks: EffOptimizeRiskItem[];
+}
+
+export interface EffOptimizeLosslessTarget {
+  width: number;
+  height: number;
+  scale: number;
+  estMb: number;
+  savedMb: number;
+}
+
+export interface EffOptimizeTight4kTarget {
+  width: number;
+  height: number;
+  scale: number;
+  retainedDensityPct: number;
+  estMb: number;
+  savedMb: number;
+}
+
+export interface EffOptimizeTextureGroup {
+  groupId: string;
+  label: string;
+  texturePaths: string[];
+  textureCount: number;
+  width: number;
+  height: number;
+  totalMb: number;
+  meshCount: number;
+  uvOccupancyPct: number | null;
+  wrapUnsafe: boolean;
+  losslessTarget: EffOptimizeLosslessTarget | null;
+  tight4kTarget: EffOptimizeTight4kTarget | null;
+  analysisState: 'pending' | 'ready' | 'skipped';
+}
+
+export interface EffOptimizeInspectResult {
+  packageDir: string;
+  modId: string;
+  health: EffOptimizeHealth;
+  textureGroups: EffOptimizeTextureGroup[];
+  hasTextureBackup: boolean;
+  textureBackupMb: number;
+  hasAtlasRepackMeta: boolean;
+  atlasRepackMeta: Record<string, unknown> | null;
+  uvAnalysisMode?: 'quick' | 'detailed';
+  uvAnalysisElapsedMs?: number;
+  uvAnalysisCacheHits?: number;
+  uvAnalysisCacheMisses?: number;
+}
+
+export interface EffOptimizeTexturesParams {
+  packageDir: string;
+  mode: 'lossless' | 'tight4k' | 'downscale';
+  maxDim?: number;
+  generateMips?: boolean;
+  backup?: boolean;
+  groupIds?: string[];
+  sourcePackage?: string;
+}
+
+export interface EffOptimizeTexturesResult {
+  packageDir: string;
+  mode: string;
+  repackedGroups?: number;
+  repackedTextures?: number;
+  repackedMeshes?: number;
+  optimized?: number;
+  skipped?: number;
+  failed?: number;
+  beforeMb?: number;
+  afterMb?: number;
+  savedMb?: number;
+  before_mb?: number;
+  after_mb?: number;
+  saved_mb?: number;
+  validation?: string;
+  elapsedMs?: number;
+}
+
+export interface EffOptimizeRevertResult {
+  packageDir: string;
+  reverted: boolean;
+  restoredFiles: number;
+  valid: boolean;
+  validation: string;
+}
+
+export interface EffOptimizeClearBackupResult {
+  packageDir: string;
+  cleared: boolean;
+  freedMb: number;
 }
 
 export interface EffLodRevertResult {
@@ -691,6 +803,27 @@ export interface RpcMethodMap {
   >;
   'eff.lod.generate': RpcEndpoint<EffLodGenerateParams, EffLodGenerateResult>;
   'eff.lod.revert': RpcEndpoint<{ packageDir: string }, EffLodRevertResult>;
+  'eff.optimize.inspect': RpcEndpoint<
+    {
+      packageDir: string;
+      sourcePackage?: string;
+      includeUvAnalysis?: boolean;
+      refreshUvAnalysis?: boolean;
+    },
+    EffOptimizeInspectResult
+  >;
+  'eff.optimize.textures': RpcEndpoint<
+    EffOptimizeTexturesParams,
+    EffOptimizeTexturesResult
+  >;
+  'eff.optimize.revertTextures': RpcEndpoint<
+    { packageDir: string },
+    EffOptimizeRevertResult
+  >;
+  'eff.optimize.clearBackup': RpcEndpoint<
+    { packageDir: string },
+    EffOptimizeClearBackupResult
+  >;
   'efmi.scan': RpcEndpoint<
     { dir?: string; includeArchives?: boolean } | void,
     { dir?: string; mods: EfmiModEntry[] }

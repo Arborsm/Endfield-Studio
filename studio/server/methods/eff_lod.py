@@ -4,6 +4,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from studio.ecosystems.eff.atlas_repacker import (
+    clear_texture_backup,
+    inspect_package_optimization,
+    optimize_package_textures,
+    revert_package_textures,
+)
+
 from studio.ecosystems.eff.lod_generator import (
     generate_package_lods,
     inspect_package_lods,
@@ -46,6 +53,7 @@ def register(registry: dict) -> None:
         protect_hair = params.get('protectHair', True) is not False
         lock_border = params.get('lockBorder', True) is not False
         min_triangles = int(params.get('minTriangles') or 400)
+        backup = params.get('backup', True) is not False
         explicit_source = params.get('sourcePackage') or None
 
         def _notify(evt: dict[str, Any]) -> None:
@@ -65,6 +73,7 @@ def register(registry: dict) -> None:
                 protect_hair=protect_hair,
                 lock_border=lock_border,
                 min_triangles=min_triangles,
+                backup=backup,
                 source_package=explicit_source,
                 data_root=ctx.data_root,
                 resource_root=ctx.resource_root,
@@ -76,6 +85,70 @@ def register(registry: dict) -> None:
         with ctx.lock_for(f'eff-lod:{pkg}'):
             return revert_package_lods(pkg)
 
+    def eff_optimize_inspect(ctx: ServerContext, params: Any) -> dict[str, Any]:
+        pkg = _require_pkg_dir(params)
+        explicit_source = params.get('sourcePackage') or None
+        include_uv_analysis = params.get('includeUvAnalysis', True) is not False
+        refresh_uv_analysis = params.get('refreshUvAnalysis') is True
+
+        def _run() -> dict[str, Any]:
+            return inspect_package_optimization(
+                pkg,
+                explicit_source=explicit_source,
+                data_root=ctx.data_root,
+                resource_root=ctx.resource_root,
+                include_uv_analysis=include_uv_analysis,
+                refresh_uv_analysis=refresh_uv_analysis,
+            )
+
+        if not include_uv_analysis:
+            return _run()
+        with ctx.lock_for(f'eff-opt-inspect:{pkg}'):
+            return _run()
+
+    def eff_optimize_textures(ctx: ServerContext, params: Any) -> dict[str, Any]:
+        pkg = _require_pkg_dir(params)
+        mode = str(params.get('mode') or 'lossless')
+        max_dim = int(params.get('maxDim') or 4096)
+        generate_mips = params.get('generateMips', True) is not False
+        backup = params.get('backup', True) is not False
+        group_ids = params.get('groupIds') if isinstance(params.get('groupIds'), list) else None
+        explicit_source = params.get('sourcePackage') or None
+
+        def _notify(evt: dict[str, Any]) -> None:
+            try:
+                ctx.notify('eff.optimize.progress', {'packageDir': str(pkg), **evt})
+            except OSError:
+                pass
+
+        with ctx.lock_for(f'eff-opt:{pkg}'):
+            return optimize_package_textures(
+                pkg,
+                mode=mode,
+                max_dim=max_dim,
+                generate_mips=generate_mips,
+                backup=backup,
+                group_ids=group_ids,
+                explicit_source=explicit_source,
+                data_root=ctx.data_root,
+                resource_root=ctx.resource_root,
+                progress_cb=_notify,
+            )
+
+    def eff_optimize_revert_textures(ctx: ServerContext, params: Any) -> dict[str, Any]:
+        pkg = _require_pkg_dir(params)
+        with ctx.lock_for(f'eff-opt:{pkg}'):
+            return revert_package_textures(pkg)
+
+    def eff_optimize_clear_backup(ctx: ServerContext, params: Any) -> dict[str, Any]:
+        pkg = _require_pkg_dir(params)
+        with ctx.lock_for(f'eff-opt:{pkg}'):
+            return clear_texture_backup(pkg)
+
     registry['eff.lod.inspect'] = eff_lod_inspect
     registry['eff.lod.generate'] = eff_lod_generate
     registry['eff.lod.revert'] = eff_lod_revert
+    registry['eff.optimize.inspect'] = eff_optimize_inspect
+    registry['eff.optimize.textures'] = eff_optimize_textures
+    registry['eff.optimize.revertTextures'] = eff_optimize_revert_textures
+    registry['eff.optimize.clearBackup'] = eff_optimize_clear_backup

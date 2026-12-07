@@ -113,6 +113,7 @@ def _choose_target_spec(
     max_dim: int,
     compress_rgba: bool,
     half_step: bool = False,
+    generate_mips: bool = False,
 ) -> tuple[int, int, str] | None:
     """Return (new_w, new_h, texconv_format) if file needs optimization, else None."""
     w, h = info['width'], info['height']
@@ -132,7 +133,8 @@ def _choose_target_spec(
         need_resize = max_dim > 0 and longest > max_dim
 
     need_compress = compress_rgba and info['is_uncompressed']
-    if not need_resize and not need_compress:
+    need_mips = generate_mips and info['mips'] <= 1 and max(w, h) >= 32
+    if not need_resize and not need_compress and not need_mips:
         return None
 
     if need_resize:
@@ -190,7 +192,7 @@ def analyze_packages(
                 continue
             total_dds += 1
             spec = _choose_target_spec(
-                p, md, info, lmap, max_dim, compress_rgba, half_step=half_step
+                p, md, info, lmap, max_dim, compress_rgba, half_step=half_step, generate_mips=generate_mips
             )
             if spec is not None:
                 nw, nh, _fmt = spec
@@ -218,6 +220,7 @@ def optimize_eff_packages(
     compress_rgba: bool = True,
     half_step: bool = False,
     backup: bool = False,
+    generate_mips: bool = False,
     progress_cb: Callable[[int, int, str], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
     max_workers: int = 4,
@@ -263,7 +266,7 @@ def optimize_eff_packages(
             return 'cancelled', 0, 0, ''
         md, dds_path, info, nw, nh, fmt = item
         orig_sz = info['size']
-        mips_arg = str(info['mips']) if info['mips'] == 1 else '0'
+        mips_arg = '0' if (generate_mips or info['mips'] != 1) else '1'
         with tempfile.TemporaryDirectory(prefix='eff_texopt_') as td:
             args = [
                 '-f',

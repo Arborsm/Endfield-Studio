@@ -753,6 +753,7 @@ def generate_package_lods(
     protect_hair: bool = True,
     lock_border: bool = True,
     min_triangles: int = 400,
+    backup: bool = True,
     source_package: Path | str | None = None,
     data_root: Path | None = None,
     resource_root: Path | None = None,
@@ -1144,7 +1145,7 @@ def generate_package_lods(
     # Commit atomically: save backup INI once, write updated mod.ini, run native writer + validator.
     _emit('write', f'Writing {len(typed_meshes)} Format 3 LOD meshes via eff_author_assets.dll...', 80)
     created_backup = False
-    if not backup_ini.is_file():
+    if backup and not backup_ini.is_file():
         backup_ini.write_bytes(base_ini_bytes)
         created_backup = True
 
