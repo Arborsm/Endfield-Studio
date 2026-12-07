@@ -72,6 +72,7 @@ export function TextureDiagnosticsWorkbench({
 }: TextureDiagnosticsWorkbenchProps) {
   const { t, i18n } = useTranslation();
   const jobs = useJobStore((s) => s.jobs);
+  const upsertJob = useJobStore((s) => s.upsertJob);
   const [data, setData] = useState<LibraryTextureDiagnosticsResult | null>(initialData);
   const [characters, setCharacters] = useState<CharacterEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -208,10 +209,9 @@ export function TextureDiagnosticsWorkbench({
   const modPct = Math.max(0, Math.min(100 - basePct, (activeModGb / capacityGb) * 100));
   const activeRows = rows.filter((row) => row.active);
   const activeHas8k = activeRows.some((row) => row.count8k > 0);
-  const activeHasMip1 = activeRows.some((row) => row.mip1Count > 0);
-  const overallRisk: Risk = usedGb >= capacityGb * 0.85 || activeHas8k
+  const overallRisk: Risk = usedGb >= capacityGb * 0.95 || activeHas8k
     ? 'high'
-    : usedGb >= capacityGb * 0.68 || activeHasMip1
+    : usedGb >= capacityGb * 0.85
       ? 'warn'
       : 'ok';
   const overallRiskLabel = overallRisk === 'high'
@@ -269,7 +269,13 @@ export function TextureDiagnosticsWorkbench({
         compressRgba,
       });
       setJobId(res.jobId);
-      setActionMessage(tr('library.texdiag.jobStarted', '批量优化已进入后台队列，可关闭窗口后在队列页查看。'));
+      upsertJob({
+        jobId: res.jobId,
+        kind: 'texopt',
+        label: tr('queue.texoptJob', '贴图优化'),
+        status: 'running',
+      });
+      setActionMessage(tr('library.texdiag.jobStarted', '批量优化已进入后台任务，可关闭窗口后在转换页查看。'));
     } catch (err) {
       setActionMessage(err instanceof Error ? err.message : String(err));
     }

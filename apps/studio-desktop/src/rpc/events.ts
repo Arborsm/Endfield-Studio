@@ -7,13 +7,22 @@
 import { applyLanguage, toBackendLanguage } from '../i18n';
 import { useAppStore, type FsRoot } from '../stores/appStore';
 import { initDownloadStore } from '../stores/downloadStore';
-import { useJobStore } from '../stores/jobStore';
+import { useJobStore, type JobEntry } from '../stores/jobStore';
 import { call, onAnyNotification } from './client';
 
 let booted = false;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object';
+}
+
+function normalizeJobStatus(
+  status: unknown,
+  fallback: JobEntry['status'] = 'running',
+): JobEntry['status'] {
+  return status === 'done' || status === 'error' || status === 'cancelled' || status === 'running'
+    ? status
+    : fallback;
 }
 
 export async function bootstrapRpc(): Promise<void> {
@@ -51,7 +60,13 @@ export async function bootstrapRpc(): Promise<void> {
       }
       case 'job.progress': {
         if (typeof p.jobId === 'string') {
-          jobs().upsertJob({ jobId: p.jobId, status: 'running', progress: p });
+          jobs().upsertJob({
+            jobId: p.jobId,
+            kind: typeof p.kind === 'string' ? p.kind : undefined,
+            label: typeof p.label === 'string' ? p.label : undefined,
+            status: 'running',
+            progress: p,
+          });
         }
         break;
       }
@@ -66,12 +81,11 @@ export async function bootstrapRpc(): Promise<void> {
       }
       case 'job.done': {
         if (typeof p.jobId === 'string') {
-          const status =
-            p.status === 'done' || p.status === 'error' || p.status === 'cancelled'
-              ? p.status
-              : 'done';
+          const status = normalizeJobStatus(p.status, 'done');
           jobs().upsertJob({
             jobId: p.jobId,
+            kind: typeof p.kind === 'string' ? p.kind : undefined,
+            label: typeof p.label === 'string' ? p.label : undefined,
             status,
             error: typeof p.error === 'string' ? p.error : undefined,
             artifacts: isRecord(p.artifacts)
@@ -106,6 +120,21 @@ export async function bootstrapRpc(): Promise<void> {
     );
     app().setBackendState('ready');
     initDownloadStore();
+    void call('job.status')
+      .then((res) => {
+        for (const summary of res.jobs ?? []) {
+          jobs().upsertJob({
+            jobId: summary.jobId,
+            kind: summary.kind,
+            label: summary.label,
+            status: normalizeJobStatus(summary.status),
+            progress: summary.progress,
+            error: summary.error,
+            artifacts: summary.artifacts,
+          });
+        }
+      })
+      .catch(() => undefined);
     // Prefetch character/weapon roster once into global store so Library & Workspace paint avatars immediately.
     void call('chars.list')
       .then((res) => {

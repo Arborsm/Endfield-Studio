@@ -624,6 +624,134 @@ body,
   gap: 11px;
 }
 
+.studio-jobcenter-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  margin-right: 5px;
+  border: 1px solid transparent;
+  border-radius: var(--studio-r-ctl);
+  background: transparent;
+  color: var(--studio-text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 0;
+  cursor: pointer;
+  transition: background-color 0.13s ease, color 0.13s ease, border-color 0.13s ease;
+  position: relative;
+}
+
+.studio-jobcenter-btn:hover {
+  background: rgba(128, 140, 160, 0.16);
+  color: var(--studio-text);
+}
+
+.studio-jobcenter-btn[data-active='1'] {
+  color: var(--studio-text);
+}
+
+.studio-jobcenter-count {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--studio-accent);
+  color: var(--studio-accent-ink);
+  font-size: 10.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-jobs-popover {
+  position: fixed;
+  top: 56px;
+  right: 144px;
+  width: 386px;
+  max-width: calc(100vw - 24px);
+  max-height: min(560px, calc(100vh - 70px));
+  background: var(--studio-card-bg);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-r-card);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.34);
+  padding: 13px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.studio-jobs-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.studio-jobs-empty {
+  padding: 30px 12px;
+  text-align: center;
+  color: var(--studio-text-muted);
+  font-size: 12.5px;
+}
+
+.studio-jobs-list {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.studio-job-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-r-ctl);
+  background: var(--studio-card-subtle);
+}
+
+.studio-job-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.studio-job-row-top strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+.studio-job-step {
+  color: var(--studio-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-job-error {
+  color: #f87171;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Operator Avatar Grid (3-col rail + 6-col popover) */
 .studio-op-grid {
   display: grid;

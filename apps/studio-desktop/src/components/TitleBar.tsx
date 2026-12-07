@@ -13,6 +13,7 @@ import {
 } from '../stores/appStore';
 import { activeDownloads, useDownloadStore } from '../stores/downloadStore';
 import { useJobStore } from '../stores/jobStore';
+import { BackgroundJobsButton } from './BackgroundJobsButton';
 import {
   CloseIcon,
   DepsIcon,
@@ -67,10 +68,13 @@ export function TitleBar() {
 
   const [maximized, setMaximized] = useState(false);
   const [popOpen, setPopOpen] = useState(false);
+  const [jobsOpen, setJobsOpen] = useState(false);
   const [busyEco, setBusyEco] = useState<string | null>(null);
 
   const dlActiveCount = activeDownloads(dlRecords).length;
-  const runningJobs = Object.values(jobs).filter((j) => j.status === 'running').length;
+  const runningJobs = Object.values(jobs).filter(
+    (j) => j.status === 'running' && (j.kind === 'convert' || j.kind === 'bem-convert'),
+  ).length;
   const updateCount = (updateReport?.modules ?? []).filter((m) => m.has_update).length;
   const activeTab = activeTabFromPath(pathname);
 
@@ -135,6 +139,7 @@ export function TitleBar() {
 
   const launchGame = async (mode: 'vanilla' | 'efmi' | 'bem') => {
     setPopOpen(false);
+    setJobsOpen(false);
     try {
       await call('ecosystem.launchGame', { mode });
       setDropToast({
@@ -239,6 +244,7 @@ export function TitleBar() {
                 className={active ? 'studio-nav-btn studio-nav-btn-active' : 'studio-nav-btn'}
                 onClick={() => {
                   setPopOpen(false);
+                  setJobsOpen(false);
                   void navigate({ to });
                 }}
               >
@@ -257,6 +263,13 @@ export function TitleBar() {
             onDoubleClick={onToggleMaximize}
           />
           <div className="studio-tb-right">
+          <BackgroundJobsButton
+            open={jobsOpen}
+            onOpenChange={(next) => {
+              setJobsOpen(next);
+              if (next) setPopOpen(false);
+            }}
+          />
           <div
             className={
               effOn ? 'studio-split-launch' : 'studio-split-launch studio-split-launch-muted'
@@ -276,7 +289,10 @@ export function TitleBar() {
               className="studio-split-launch-menu"
               aria-label={t('launch.loadersMenu', '加载器与实验生态')}
               title={t('launch.loadersMenu', '加载器与实验生态')}
-              onClick={() => setPopOpen((v) => !v)}
+              onClick={() => {
+                setJobsOpen(false);
+                setPopOpen((v) => !v);
+              }}
             >
               {expCount > 0 ? <span style={{ opacity: 0.9 }}>+{expCount}</span> : null}
               <svg

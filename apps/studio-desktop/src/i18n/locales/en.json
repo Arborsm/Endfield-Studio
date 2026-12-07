@@ -262,7 +262,12 @@
     "running": "Running",
     "done": "Done",
     "error": "Failed",
-    "cancelled": "Cancelled"
+    "cancelled": "Cancelled",
+    "center": "Jobs",
+    "empty": "No background jobs",
+    "openLogs": "Open job logs",
+    "cancel": "Cancel job",
+    "clearFinished": "Clear finished"
   },
   "common": {
     "confirm": "Confirm",
@@ -425,7 +430,7 @@
       "estimateNote": "The estimate excludes UV-analysis gains that have not been computed yet. The job log is authoritative.",
       "running": "Batch optimization running",
       "start": "Start batch optimization",
-      "jobStarted": "Batch optimization is running in the background queue. You can close this window and inspect it on the Queue page.",
+      "jobStarted": "Batch optimization is running as a background job. You can close this window and track it on the Convert page.",
       "revertSelected": "Restore selected backups",
       "clearSelected": "Clear backups",
       "reverting": "Restoring…",
@@ -479,7 +484,8 @@
     "colReason": "Detection",
     "colProgress": "Progress / Result",
     "autoLod": "Auto-Generate Simplified LODs (meshoptimizer)",
-    "autoLodHint": "Generate real reduced LOD1/2/3 meshes preserving normals, UVs, skinning & face protection"
+    "autoLodHint": "Generate real reduced LOD1/2/3 meshes preserving normals, UVs, skinning & face protection",
+    "texoptJob": "Texture optimization"
   },
   "workspace": {
     "efmiList": "EFMI mods",

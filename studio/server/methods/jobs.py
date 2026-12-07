@@ -24,5 +24,9 @@ def register(registry: dict) -> None:
             raise invalid_params('job.cancel requires "jobId"')
         return {'cancelled': ctx.jobs.cancel(job_id)}
 
+    def job_clear_finished(ctx: ServerContext, params):
+        return {'cleared': ctx.jobs.clear_finished()}
+
     registry['job.status'] = job_status
     registry['job.cancel'] = job_cancel
+    registry['job.clearFinished'] = job_clear_finished

@@ -23,6 +23,7 @@ interface JobState {
   logs: LogLine[];
   upsertJob: (entry: Partial<JobEntry> & { jobId: string }) => void;
   appendLogs: (jobId: string, lines: string[]) => void;
+  removeJobs: (jobIds: string[]) => void;
   clearLogs: () => void;
 }
 
@@ -53,6 +54,17 @@ export const useJobStore = create<JobState>((set) => ({
       const next = [...state.logs, ...lines.map((line) => ({ jobId, line, at }))];
       return {
         logs: next.length > LOG_LIMIT ? next.slice(next.length - LOG_LIMIT) : next,
+      };
+    }),
+  removeJobs: (jobIds) =>
+    set((state) => {
+      const remove = new Set(jobIds);
+      const jobs = Object.fromEntries(
+        Object.entries(state.jobs).filter(([jobId]) => !remove.has(jobId)),
+      );
+      return {
+        jobs,
+        order: state.order.filter((jobId) => !remove.has(jobId)),
       };
     }),
   clearLogs: () => set({ logs: [] }),

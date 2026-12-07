@@ -34,7 +34,7 @@ EXPECTED_METHODS = {
     'profile.get', 'profile.save',
     'queue.list', 'queue.add', 'queue.ingest', 'queue.update', 'queue.clear', 'queue.retryFailed', 'queue.remove', 'queue.reorder', 'queue.start', 'queue.cancel',
     'logs.list', 'logs.read', 'logs.export', 'logs.exportDiagnostic',
-    'job.status', 'job.cancel',
+    'job.status', 'job.cancel', 'job.clearFinished',
     'library.scan', 'library.activate', 'library.deactivate', 'library.archive',
     'library.delete', 'library.import', 'library.getSwitches', 'library.saveSwitches',
     'library.textureDiagnostics', 'library.optimizeTextures', 'library.drop', 'library.efmiBatch',
@@ -519,6 +519,21 @@ class JobManagerCancelTest(unittest.TestCase):
         from studio.server.jobs import JobManager
         mgr = JobManager(lambda m, p: None)
         self.assertFalse(mgr.cancel('job-404'))
+
+    def test_clear_finished_removes_terminal_jobs_only(self):
+        import time
+        from studio.server.jobs import JobManager
+        mgr = JobManager(lambda m, p: None)
+        done_job = mgr.start_callable('test', 'finished', lambda _job, _progress, _log: {})
+        running_job = mgr.start('test', [sys.executable, '-c', 'import time; time.sleep(60)'], cwd=str(REPO))
+        deadline = time.time() + 5
+        while time.time() < deadline and done_job.status == 'running':
+            time.sleep(0.05)
+        self.assertEqual(done_job.status, 'done')
+        self.assertEqual(mgr.clear_finished(), 1)
+        self.assertIsNone(mgr.get(done_job.id))
+        self.assertIsNotNone(mgr.get(running_job.id))
+        mgr.cancel(running_job.id)
 
     def test_progress_lines_are_mirrored_into_job_log(self):
         import time

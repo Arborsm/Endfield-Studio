@@ -235,6 +235,13 @@ export const ActivityIcon = (p: IconProps) => (
   </Svg>
 );
 
+export const JobCenterIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.2v5l3.4 2" />
+  </Svg>
+);
+
 export const PaletteIcon = (p: IconProps) => (
   <Svg {...p}>
     <circle cx="12" cy="12" r="9" />

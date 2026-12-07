@@ -230,6 +230,21 @@ export interface FsFileRef {
   relativePath: string;
 }
 
+export interface BackendJobSummary {
+  jobId: string;
+  kind?: string;
+  label?: string;
+  status: string;
+  created?: number;
+  finished?: number | null;
+  exitCode?: number | null;
+  error?: string;
+  artifacts?: Record<string, string>;
+  progress?: Record<string, unknown>;
+  command?: string[];
+  logTail?: string[];
+}
+
 export interface QueueItemRecord {
   queueId: string;
   name: string;
@@ -985,16 +1000,11 @@ export interface RpcMethodMap {
 
   // Jobs & Logs
   'job.status': RpcEndpoint<
-    { jobId: string },
-    {
-      jobId: string;
-      status: string;
-      progress?: Record<string, unknown>;
-      error?: string;
-      artifacts?: Record<string, string>;
-    }
+    { jobId?: string } | void,
+    { job?: BackendJobSummary; jobs?: BackendJobSummary[] }
   >;
   'job.cancel': RpcEndpoint<{ jobId: string }, { ok?: boolean }>;
+  'job.clearFinished': RpcEndpoint<void, { cleared: number }>;
   'logs.list': RpcEndpoint<void, { files: Array<{ name: string; path: string; size?: number }> }>;
   'logs.read': RpcEndpoint<{ path: string; maxBytes?: number }, { content: string }>;
   'logs.export': RpcEndpoint<

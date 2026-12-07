@@ -1146,8 +1146,9 @@ def _rewrite_meshes_format3(
 
     templates_map: dict[tuple[str, str, str], dict[str, Any]] = {}
     template_trees: dict[tuple[str, str, str], Any] = {}
-    typed_meshes: list[dict[str, Any]] = []
 
+    # Resolve source templates serially once.  The per-mesh conversion below is
+    # CPU-heavy but read-only with respect to these template trees.
     for item in mesh_updates:
         tpath = item['targetPath']
         tasset = item['targetAsset']
@@ -1168,27 +1169,37 @@ def _rewrite_meshes_format3(
             }
         if key not in template_trees:
             template_trees[key] = author_source.tree(res)
+
+    def _prepare_typed_mesh(item: dict[str, Any]) -> dict[str, Any]:
+        key = ('Mesh', item['targetPath'], item['targetAsset'])
         template_tree = template_trees[key]
         author_dict = item['author']
         author_bytes = eiem_format.encode_mesh(author_dict)
-        native_tree, _precision = np_mods['mesh'].native_mesh(template_tree, author_dict, tasset)
-        field_data = {field: encode_value(native_tree[field]) for field in geometry_fields}
-        typed_meshes.append(
-            {
-                'partId': item['partId'],
-                'meshId': item['meshId'],
-                'path': item['rel'],
-                'material': item['material'],
-                'targetPath': tpath,
-                'targetAsset': tasset,
-                'vertices': int(author_dict['vertex_count']),
-                'indices': len(author_dict['indices']),
-                'bonePaths': list(author_dict.get('bone_paths') or []),
-                'shapeNames': [ch[0] for ch in (author_dict.get('blend_channels') or [])],
-                'fieldData': field_data,
-                'authorData': author_bytes,
-            }
+        native_tree, _precision = np_mods['mesh'].native_mesh(
+            template_tree, author_dict, item['targetAsset']
         )
+        field_data = {field: encode_value(native_tree[field]) for field in geometry_fields}
+        return {
+            'partId': item['partId'],
+            'meshId': item['meshId'],
+            'path': item['rel'],
+            'material': item['material'],
+            'targetPath': item['targetPath'],
+            'targetAsset': item['targetAsset'],
+            'vertices': int(author_dict['vertex_count']),
+            'indices': len(author_dict['indices']),
+            'bonePaths': list(author_dict.get('bone_paths') or []),
+            'shapeNames': [ch[0] for ch in (author_dict.get('blend_channels') or [])],
+            'fieldData': field_data,
+            'authorData': author_bytes,
+        }
+
+    workers = max(1, min(4, os.cpu_count() or 4, len(mesh_updates)))
+    if workers == 1:
+        typed_meshes = [_prepare_typed_mesh(item) for item in mesh_updates]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            typed_meshes = list(ex.map(_prepare_typed_mesh, mesh_updates))
 
     ini_path = _package_ini_path(root)
     temp_ini_alias: Path | None = None

@@ -83,6 +83,12 @@ function classifyLine(line: string): { fg?: string; bg?: string; bold?: boolean 
   return {};
 }
 
+function clockTimestamp(ts: number): string {
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 function exportTimestamp(): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -132,14 +138,18 @@ export function LogsPage() {
   const jobIds = [...new Set(logs.map((entry) => entry.jobId))];
 
   const copyAll = async () => {
-    const text = visible.map((e) => `[${e.jobId}] ${e.line}`).join('\n');
+    const text = visible
+      .map((e) => `[${clockTimestamp(e.at)}] [${e.jobId}] ${e.line}`)
+      .join('\n');
     await navigator.clipboard?.writeText(text).catch(() => undefined);
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   };
 
   const fullConsoleText = () =>
-    logs.map((entry) => `[${entry.jobId}] ${entry.line}`).join('\n') +
+    logs
+      .map((entry) => `[${clockTimestamp(entry.at)}] [${entry.jobId}] ${entry.line}`)
+      .join('\n') +
     (logs.length ? '\n' : '');
 
   const exportFile = async (kind: 'log' | 'zip') => {
@@ -285,6 +295,7 @@ export function LogsPage() {
                     fontWeight: c.bold ? 600 : undefined,
                   }}
                 >
+                  <span style={{ opacity: 0.42 }}>[{clockTimestamp(entry.at)}]</span>{' '}
                   <span style={{ opacity: 0.48 }}>[{entry.jobId}]</span> {entry.line}
                 </div>
               );

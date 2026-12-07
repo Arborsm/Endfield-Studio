@@ -262,7 +262,12 @@
     "running": "运行中",
     "done": "完成",
     "error": "失败",
-    "cancelled": "已取消"
+    "cancelled": "已取消",
+    "center": "任务",
+    "empty": "暂无后台任务",
+    "openLogs": "打开任务日志",
+    "cancel": "取消任务",
+    "clearFinished": "清理完成"
   },
   "common": {
     "confirm": "确认",
@@ -425,7 +430,7 @@
       "estimateNote": "估算不含尚未完成的 UV 深分析收益；实际结果以任务日志为准。",
       "running": "批量优化运行中",
       "start": "开始批量优化",
-      "jobStarted": "批量优化已进入后台队列，可关闭窗口后在队列页查看。",
+      "jobStarted": "批量优化已进入后台任务，可关闭窗口后在转换页查看。",
       "revertSelected": "还原所选备份",
       "clearSelected": "清理备份",
       "reverting": "还原中…",
@@ -479,7 +484,8 @@
     "colReason": "识别依据",
     "colProgress": "进度 / 结果",
     "autoLod": "自动生成减面 LOD（meshoptimizer）",
-    "autoLodHint": "为 LOD1/2/3 生成真正减面的独立网格，保留法线/UV/骨骼并默认保护脸部"
+    "autoLodHint": "为 LOD1/2/3 生成真正减面的独立网格，保留法线/UV/骨骼并默认保护脸部",
+    "texoptJob": "贴图优化"
   },
   "workspace": {
     "efmiList": "EFMI 模组",

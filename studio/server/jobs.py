@@ -78,6 +78,13 @@ class JobManager:
         with self._lock:
             return self._jobs.get(str(job_id))
 
+    def clear_finished(self) -> int:
+        with self._lock:
+            finished_ids = [job_id for job_id, job in self._jobs.items() if job.status != 'running']
+            for job_id in finished_ids:
+                self._jobs.pop(job_id, None)
+        return len(finished_ids)
+
     def start(
         self,
         kind: str,
@@ -117,7 +124,10 @@ class JobManager:
             def emit_progress(payload: dict[str, Any]) -> None:
                 with job.lock:
                     job.progress = dict(payload)
-                self._notify('job.progress', {'jobId': job.id, **payload})
+                self._notify(
+                    'job.progress',
+                    {'jobId': job.id, 'kind': job.kind, 'label': job.label, **payload},
+                )
 
             def emit_log(line: str) -> None:
                 with job.lock:
@@ -226,7 +236,7 @@ class JobManager:
                 if progress is not None:
                     with job.lock:
                         job.progress = dict(progress)
-                    payload = {'jobId': job.id}
+                    payload = {'jobId': job.id, 'kind': job.kind, 'label': job.label}
                     payload.update(progress)
                     self._notify('job.progress', payload)
                     try:
