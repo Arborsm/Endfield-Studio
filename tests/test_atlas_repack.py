@@ -16,6 +16,7 @@ from studio.ecosystems.eff.atlas_repacker import (
     TEX_BACKUP_DIR,
     TEX_OPT_META_FILE,
     _dilate_rgba,
+    _extract_uv_clusters_from_meshes,
     _remap_image_by_placements,
     _remap_uv0_array,
     clear_texture_backup,
@@ -66,6 +67,32 @@ def _write_minimal_format3_package(root: Path) -> None:
     )
 
 
+def _write_raw_effmesh_uv_test(path: Path) -> None:
+    def floats(values: list[float]) -> bytes:
+        data = bytearray(struct.pack('<i', len(values)))
+        if values:
+            data.extend(struct.pack(f'<{len(values)}f', *values))
+        return bytes(data)
+
+    out = bytearray(b'EFFMESH' + bytes(1))
+    out.extend(struct.pack('<i', 1))
+    for text in ('eff', 'test', 'tri'):
+        encoded = text.encode('utf-8')
+        out.append(len(encoded))
+        out.extend(encoded)
+    out.extend(struct.pack('<i', 3))
+    out.extend(floats([0.0] * 9))
+    out.extend(floats([0.0] * 9))
+    out.extend(floats([0.0] * 12))
+    out.extend(floats([0.0] * 12))
+    out.extend(floats([0.0, 0.0, 0.5, 0.0, 0.0, 0.5]))
+    for _ in range(7):
+        out.extend(floats([]))
+    out.extend(struct.pack('<i', 3))
+    out.extend(struct.pack('<3I', 0, 1, 2))
+    path.write_bytes(bytes(out))
+
+
 class TestAtlasRepacker(unittest.TestCase):
     def test_rpc_registry_registers_eff_optimize_methods(self) -> None:
         reg = build_registry()
@@ -76,6 +103,27 @@ class TestAtlasRepacker(unittest.TestCase):
             'eff.optimize.clearBackup',
         ):
             self.assertIn(name, reg)
+
+    def test_uv_index_only_mesh_reader_supports_raw_effmesh(self) -> None:
+        class FailFullDecode:
+            def read_format3_mesh_resource(self, _path):
+                raise AssertionError('full mesh decode should not be needed')
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_raw_effmesh_uv_test(root / 'a.effres')
+            _write_raw_effmesh_uv_test(root / 'b.effres')
+            info = _extract_uv_clusters_from_meshes(
+                root,
+                ['a.effres', 'b.effres'],
+                FailFullDecode(),
+                grid_size=64,
+                use_backup=False,
+            )
+            self.assertFalse(info['wrapUnsafe'])
+            self.assertEqual(info['meshTris'], 2)
+            self.assertEqual(len(info['clusters']), 1)
+            self.assertGreater(info['uvOccupancyPct'], 0.0)
 
     def test_bitmap_packing_no_overlap_and_exact_uv_pixel_mapping(self) -> None:
         # Create two non-overlapping 128x128 clusters inside a 1024x1024 source texture

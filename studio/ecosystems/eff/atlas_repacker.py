@@ -33,6 +33,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import tempfile
 import time
 from pathlib import Path
@@ -436,6 +437,95 @@ def _discover_texture_groups(
     return groups, mesh_records, summary
 
 
+def _parse_effmesh_uv0_indices(data: bytes) -> tuple[np.ndarray, np.ndarray, int, int]:
+    if data[:8] != b'EFFMESH\x00':
+        raise ValueError('not an EFF mesh')
+    pos = 8
+
+    def require(size: int) -> None:
+        if size < 0 or pos + size > len(data):
+            raise ValueError('truncated EFF mesh')
+
+    def i32() -> int:
+        nonlocal pos
+        require(4)
+        value, = struct.unpack_from('<i', data, pos)
+        pos += 4
+        return value
+
+    def skip_string() -> None:
+        nonlocal pos
+        size = 0
+        shift = 0
+        while True:
+            require(1)
+            byte = data[pos]
+            pos += 1
+            size |= (byte & 0x7F) << shift
+            if not byte & 0x80:
+                break
+            shift += 7
+            if shift > 28:
+                raise ValueError('invalid EFF string length')
+        require(size)
+        pos += size
+
+    def float_array_span() -> tuple[int, int]:
+        nonlocal pos
+        count = i32()
+        if count < 0:
+            raise ValueError('invalid EFF array length')
+        start = pos
+        require(count * 4)
+        pos += count * 4
+        return start, count
+
+    i32()
+    skip_string()
+    skip_string()
+    skip_string()
+    vertex_count = i32()
+    if vertex_count < 0:
+        raise ValueError('invalid vertex count')
+
+    for _ in range(4):
+        float_array_span()
+
+    uv0: np.ndarray | None = None
+    for uv_index in range(8):
+        start, count = float_array_span()
+        if uv_index == 0:
+            if count % 2:
+                raise ValueError('invalid EFF uv0 length')
+            uv0 = np.frombuffer(data, dtype='<f4', count=count, offset=start).reshape(-1, 2)
+    if uv0 is None:
+        raise ValueError('missing EFF uv0')
+
+    index_count = i32()
+    if index_count < 0:
+        raise ValueError('invalid index count')
+    require(index_count * 4)
+    indices = np.frombuffer(data, dtype='<u4', count=index_count, offset=pos).reshape(-1, 3)
+    return uv0, indices, vertex_count, index_count
+
+
+def _read_mesh_uv0_indices(path: Path) -> tuple[np.ndarray, np.ndarray]:
+    meta = read_mesh_resource_meta(path)
+    with path.open('rb') as stream:
+        stream.seek(meta.author_offset)
+        author_data = stream.read(meta.author_bytes)
+    if len(author_data) != meta.author_bytes:
+        raise ValueError('truncated EFF mesh author snapshot')
+    if meta.author_hash and hashlib.sha256(author_data).hexdigest().upper() != meta.author_hash:
+        raise ValueError('format-3 editable Mesh snapshot checksum differs')
+    uv0, indices, vertex_count, index_count = _parse_effmesh_uv0_indices(author_data)
+    if meta.vertex_count and vertex_count != meta.vertex_count:
+        raise ValueError('format-3 editable Mesh vertex count differs from metadata')
+    if meta.index_count and index_count != meta.index_count:
+        raise ValueError('format-3 editable Mesh index count differs from metadata')
+    return uv0, indices
+
+
 def _extract_uv_clusters_from_meshes(
     root: Path,
     mesh_rels: list[str],
@@ -448,11 +538,16 @@ def _extract_uv_clusters_from_meshes(
     chart_masks: list[tuple[int, int, int, int, np.ndarray]] = []
     uv_quant = 100000.0
     total_mesh_tris = 0
+    seen_uv_topologies: set[tuple[Any, ...]] = set()
 
     for rel in mesh_rels:
         mpath = _backup_source_path(root, rel) if use_backup else (root / rel)
-        m = eiem_format.read_format3_mesh_resource(mpath)
-        uv0 = np.asarray(m['uvs'][0], dtype=np.float32).reshape(-1, 2)
+        try:
+            uv0, idx_raw = _read_mesh_uv0_indices(mpath)
+        except (EffresError, OSError, ValueError, struct.error):
+            m = eiem_format.read_format3_mesh_resource(mpath)
+            uv0 = np.asarray(m['uvs'][0], dtype=np.float32).reshape(-1, 2)
+            idx_raw = np.asarray(m['indices'], dtype=np.int64)
         if len(uv0) == 0:
             continue
         umin_all = uv0.min(axis=0)
@@ -470,10 +565,22 @@ def _extract_uv_clusters_from_meshes(
                 'meshTris': total_mesh_tris,
             }
 
-        idx = np.asarray(m['indices'], dtype=np.int64).reshape(-1, 3)
+        idx = np.ascontiguousarray(idx_raw).reshape(-1, 3)
         total_mesh_tris += len(idx)
         if len(idx) == 0:
             continue
+
+        uv_arr = np.ascontiguousarray(uv0)
+        idx_arr = np.ascontiguousarray(idx)
+        topo_key = (
+            uv0.shape,
+            idx.shape,
+            hashlib.blake2b(memoryview(uv_arr), digest_size=16).digest(),
+            hashlib.blake2b(memoryview(idx_arr), digest_size=16).digest(),
+        )
+        if topo_key in seen_uv_topologies:
+            continue
+        seen_uv_topologies.add(topo_key)
 
         uv_q = np.round(uv0 * uv_quant).astype(np.int64)
         _, inv = np.unique(uv_q, axis=0, return_inverse=True)
@@ -597,6 +704,18 @@ def _extract_uv_clusters_from_meshes(
     }
 
 
+def _mask_rows_to_bitboards(mask: np.ndarray) -> list[tuple[int, list[int]]]:
+    """Encode boolean mask rows as bitsets plus their occupied column lists."""
+    rows: list[tuple[int, list[int]]] = []
+    for row in mask:
+        columns = [int(x) for x in np.flatnonzero(row)]
+        value = 0
+        for x in columns:
+            value |= 1 << x
+        rows.append((value, columns))
+    return rows
+
+
 def pack_clusters_bitmap(
     clusters: list[dict[str, Any]],
     src_w: int,
@@ -618,7 +737,7 @@ def pack_clusters_bitmap(
         return []
     cw = max(1, dst_w // cell_px)
     ch = max(1, dst_h // cell_px)
-    canvas = np.zeros((ch, cw), dtype=bool)
+    canvas_bits = [0] * ch
 
     items: list[tuple[int, int, int, int, int, np.ndarray, dict[str, Any]]] = []
     for cl in clusters:
@@ -650,35 +769,69 @@ def pack_clusters_bitmap(
     placements: list[dict[str, Any]] = []
 
     for _cnt, pw, ph, bw_px, bh_px, mask, cl in items:
+        shape_rows = _mask_rows_to_bitboards(mask)
         placed = False
+        x_positions_mask = (1 << (cw - pw + 1)) - 1
         for ty in range(0, ch - ph + 1):
-            for tx in range(0, cw - pw + 1):
-                if not np.any(canvas[ty : ty + ph, tx : tx + pw] & mask):
-                    dst_x0 = tx * cell_px + margin_px
-                    dst_y0 = ty * cell_px + margin_px
-                    if dst_x0 + bw_px - margin_px > dst_w or dst_y0 + bh_px - margin_px > dst_h:
-                        continue
-                    canvas[ty : ty + ph, tx : tx + pw] |= mask
-                    placements.append(
-                        {
-                            'cluster': cl,
-                            'srcX0': int(round(cl['u0'] * src_w)),
-                            'srcY0': int(round(cl['v0'] * src_h)),
-                            'srcX1': int(round(cl['u1'] * src_w)),
-                            'srcY1': int(round(cl['v1'] * src_h)),
-                            'dstX0': dst_x0,
-                            'dstY0': dst_y0,
-                            'scale': scale,
-                        }
-                    )
-                    placed = True
+            valid_x = x_positions_mask
+            for yy, (bits, columns) in enumerate(shape_rows):
+                if not bits:
+                    continue
+                canvas_row = canvas_bits[ty + yy]
+                blocked = 0
+                for x in columns:
+                    blocked |= canvas_row >> x
+                valid_x &= ~blocked & x_positions_mask
+                if not valid_x:
                     break
-            if placed:
-                break
+            if not valid_x:
+                continue
+            tx = (valid_x & -valid_x).bit_length() - 1
+            dst_x0 = tx * cell_px + margin_px
+            dst_y0 = ty * cell_px + margin_px
+            if dst_x0 + bw_px - margin_px > dst_w or dst_y0 + bh_px - margin_px > dst_h:
+                continue
+            for yy, (bits, _columns) in enumerate(shape_rows):
+                canvas_bits[ty + yy] |= bits << tx
+            placements.append(
+                {
+                    'cluster': cl,
+                    'srcX0': int(round(cl['u0'] * src_w)),
+                    'srcY0': int(round(cl['v0'] * src_h)),
+                    'srcX1': int(round(cl['u1'] * src_w)),
+                    'srcY1': int(round(cl['v1'] * src_h)),
+                    'dstX0': dst_x0,
+                    'dstY0': dst_y0,
+                    'scale': scale,
+                }
+            )
+            placed = True
+            break
         if not placed:
             return None
 
     return placements
+
+
+def _clusters_content_area_px(
+    clusters: list[dict[str, Any]],
+    src_w: int,
+    src_h: int,
+) -> float:
+    """Approximate source texel area covered by extracted UV masks."""
+    area = 0.0
+    for cl in clusters:
+        mask = np.asarray(cl.get('mask'))
+        if mask.size == 0:
+            continue
+        bbox_area = (
+            (float(cl['u1']) - float(cl['u0']))
+            * float(src_w)
+            * (float(cl['v1']) - float(cl['v0']))
+            * float(src_h)
+        )
+        area += bbox_area * (float(mask.sum()) / float(mask.size))
+    return area
 
 
 def _find_max_pack_scale(
@@ -691,20 +844,30 @@ def _find_max_pack_scale(
     cell_px: int = 32,
     margin_px: int = 8,
 ) -> tuple[float, list[dict[str, Any]] | None]:
-    exact = pack_clusters_bitmap(
-        clusters, src_w, src_h, dst_w, dst_h, 1.0, cell_px=cell_px, margin_px=margin_px
-    )
+    content_area_px = _clusters_content_area_px(clusters, src_w, src_h)
+    canvas_area_px = float(dst_w) * float(dst_h)
+
+    exact = None
+    if content_area_px <= canvas_area_px:
+        exact = pack_clusters_bitmap(
+            clusters, src_w, src_h, dst_w, dst_h, 1.0, cell_px=cell_px, margin_px=margin_px
+        )
     if exact is not None:
         return 1.0, exact
 
-    lo, hi = 0.15, 0.999
+    area_scale_cap = 0.999
+    if content_area_px > 0.0:
+        area_scale_cap = min(0.999, (canvas_area_px / content_area_px) ** 0.5)
+    lo, hi = 0.15, area_scale_cap
     best_scale = 0.0
     best_placements: list[dict[str, Any]] | None = None
     for _ in range(11):
         mid = (lo + hi) * 0.5
-        res = pack_clusters_bitmap(
-            clusters, src_w, src_h, dst_w, dst_h, mid, cell_px=cell_px, margin_px=margin_px
-        )
+        res = None
+        if content_area_px * mid * mid <= canvas_area_px:
+            res = pack_clusters_bitmap(
+                clusters, src_w, src_h, dst_w, dst_h, mid, cell_px=cell_px, margin_px=margin_px
+            )
         if res is not None:
             best_scale = mid
             best_placements = res
@@ -745,7 +908,10 @@ def _plan_group_targets(
         if tw * th < cur_pixels and tw <= w and th <= h
     ]
     valid_cands.sort(key=lambda x: x[0])
+    content_area_px = _clusters_content_area_px(clusters, w, h)
     for _area, tw, th, cell in valid_cands:
+        if content_area_px > float(tw * th):
+            continue
         placed = pack_clusters_bitmap(clusters, w, h, tw, th, 1.0, cell_px=cell, margin_px=8)
         if placed is not None:
             est_mb = round(cur_mb * (tw * th) / float(cur_pixels), 1)
@@ -979,6 +1145,7 @@ def _rewrite_meshes_format3(
     geometry_fields = np_mods['delta_apply'].GEOMETRY_FIELDS
 
     templates_map: dict[tuple[str, str, str], dict[str, Any]] = {}
+    template_trees: dict[tuple[str, str, str], Any] = {}
     typed_meshes: list[dict[str, Any]] = []
 
     for item in mesh_updates:
@@ -999,7 +1166,9 @@ def _rewrite_meshes_format3(
                 'file': str(snap_file),
                 'sha256': str(cab_row['snapshot']['sha256']),
             }
-        template_tree = author_source.tree(res)
+        if key not in template_trees:
+            template_trees[key] = author_source.tree(res)
+        template_tree = template_trees[key]
         author_dict = item['author']
         author_bytes = eiem_format.encode_mesh(author_dict)
         native_tree, _precision = np_mods['mesh'].native_mesh(template_tree, author_dict, tasset)
