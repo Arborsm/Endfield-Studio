@@ -36,6 +36,8 @@ export interface ViewerPanelsProps {
   onReloadPackage?: () => void;
   variables: Record<string, number>;
   partVisibility: Record<string, boolean>;
+  diskLodPending: number | null;
+  onSelectDiskLod: (lodLevel: 0 | 1 | 2 | 3) => void;
   onSetVariable: (variable: string, value: number) => void;
   onPreviewVariable: (variable: string | null, value?: number) => void;
   onResetVariables: () => void;
@@ -259,6 +261,8 @@ export function ViewerPanels(props: ViewerPanelsProps) {
             model={props.model}
             variables={props.variables}
             partVisibility={props.partVisibility}
+            diskLodPending={props.diskLodPending}
+            onSelectDiskLod={props.onSelectDiskLod}
             onSetVariable={props.onSetVariable}
             onPreviewVariable={props.onPreviewVariable}
             onResetVariables={props.onResetVariables}

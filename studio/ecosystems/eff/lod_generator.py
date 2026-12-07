@@ -1317,7 +1317,6 @@ def generate_package_lods(
         'lodStats': {str(k): v for k, v in lod_totals.items()},
         'parts': part_results,
         'validation': val_msg,
-        'dllReport': dll_msg,
         'elapsedMs': elapsed_ms,
     }
 

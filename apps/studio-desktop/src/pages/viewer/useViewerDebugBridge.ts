@@ -12,6 +12,7 @@ export function useViewerDebugBridge({
   sceneHandle,
   latestStatsRef,
   loadPackage,
+  loadDiskLod,
   loading,
   loadProgress,
   error,
@@ -39,7 +40,8 @@ export function useViewerDebugBridge({
 }: {
   sceneHandle: RefObject<EffSceneHandle | null>;
   latestStatsRef: RefObject<PerfStats | null>;
-  loadPackage: (params: DescribePackageParams, texSize?: number) => Promise<void>;
+  loadPackage: (params: DescribePackageParams, texSize?: number) => Promise<unknown>;
+  loadDiskLod: (lodLevel: 0 | 1 | 2 | 3) => Promise<boolean>;
   loading: boolean;
   loadProgress: ViewerLoadProgress;
   error: string;
@@ -68,6 +70,7 @@ export function useViewerDebugBridge({
   const debugBridgeRef = useRef<Record<string, unknown>>({});
   debugBridgeRef.current = {
     loadPackage: (params: DescribePackageParams, texSize?: number) => loadPackage(params, texSize),
+    loadDiskLod: (lodLevel: 0 | 1 | 2 | 3) => loadDiskLod(lodLevel),
     getState: () => ({
       loading,
       loadProgress,
@@ -76,6 +79,7 @@ export function useViewerDebugBridge({
       packageId: model?.id ?? '',
       matchedCharacter,
       partsCount: parts.length,
+      activeLodLevel: model?.activeLodLevel ?? 0,
       visiblePartNames: sceneHandle.current?.getVisiblePartNames?.(),
       visiblePartsCount: parts.filter(
         (part) => partVisibility[part.name] ?? part.defaultVisible !== false,
@@ -112,6 +116,7 @@ export function useViewerDebugBridge({
       sceneHandle.current?.setCameraPreset(preset, smooth);
     },
     fitView: () => sceneHandle.current?.fitView(),
+    frameCover: () => sceneHandle.current?.frameCoverShot(),
     setHudVisible,
     setTurntable: (enabled: boolean) => changeTurntable(enabled),
     setCameraFrozen: (frozen: boolean) => freezeView(frozen),

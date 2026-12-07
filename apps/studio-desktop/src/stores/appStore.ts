@@ -56,6 +56,20 @@ export interface ViewerTarget {
   initialTab?: string;
 }
 
+export interface CoverBatchItem {
+  folder?: string;
+  inMods?: boolean;
+  path?: string;
+  ecosystem?: string;
+  name: string;
+}
+
+export interface CoverBatchRequest {
+  items: CoverBatchItem[];
+  returnTo: string;
+  nonce: number;
+}
+
 export interface DropToast {
   tone: 'success' | 'info' | 'warning' | 'error';
   message: string;
@@ -84,6 +98,7 @@ interface AppState {
   roots: FsRoot[];
   viewerTarget: ViewerTarget | null;
   viewerFullscreen: boolean;
+  coverBatchRequest: CoverBatchRequest | null;
   pendingWorkspaceMod: string | null;
   pendingBemMod: string | null;
   dropToast: DropToast | null;
@@ -100,6 +115,7 @@ interface AppState {
   setRoots: (roots: FsRoot[]) => void;
   setViewerTarget: (target: ViewerTarget | null) => void;
   setViewerFullscreen: (full: boolean) => void;
+  setCoverBatchRequest: (request: CoverBatchRequest | null) => void;
   setPendingWorkspaceMod: (path: string | null) => void;
   setPendingBemMod: (path: string | null) => void;
   setDropToast: (toast: DropToast | null) => void;
@@ -211,6 +227,7 @@ export const useAppStore = create<AppState>((set) => ({
   roots: [],
   viewerTarget: null,
   viewerFullscreen: false,
+  coverBatchRequest: null,
   pendingWorkspaceMod: null,
   pendingBemMod: null,
   dropToast: null,
@@ -260,6 +277,7 @@ export const useAppStore = create<AppState>((set) => ({
   setRoots: (roots) => set({ roots }),
   setViewerTarget: (viewerTarget) => set({ viewerTarget }),
   setViewerFullscreen: (viewerFullscreen) => set({ viewerFullscreen }),
+  setCoverBatchRequest: (coverBatchRequest) => set({ coverBatchRequest }),
   setPendingWorkspaceMod: (pendingWorkspaceMod) => set({ pendingWorkspaceMod }),
   setPendingBemMod: (pendingBemMod) => set({ pendingBemMod }),
   setDropToast: (dropToast) => set({ dropToast }),

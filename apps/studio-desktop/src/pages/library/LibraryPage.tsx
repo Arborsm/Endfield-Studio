@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Button, Spinner, Text } from '@fluentui/react-components';
-import { ConvertIcon, FolderIcon, PlusIcon, RefreshIcon } from '../../components/Icons';
+import { CameraIcon, ConvertIcon, FolderIcon, PlusIcon, RefreshIcon } from '../../components/Icons';
 import { LibraryProfileBar } from '../../components/LibraryProfileBar';
 import {
   PageContainer,
@@ -26,7 +26,7 @@ import { BemModOptionsDialog } from './BemModOptionsDialog';
 import { EffHeaderActions, EffImportCard } from './EffModActions';
 import { KeybindEditor } from './KeybindEditor';
 import './library.css';
-import { LibraryDeleteDialog, LibraryLightboxDialog } from './LibraryDialogs';
+import { LibraryCoverBatchDialog, LibraryDeleteDialog, LibraryLightboxDialog } from './LibraryDialogs';
 import { LibraryGridCard } from './LibraryGridCard';
 import { LibraryListRow } from './LibraryListRow';
 import { LibraryCharRail, LibraryToolbar } from './LibraryToolbar';
@@ -193,6 +193,16 @@ export function LibraryPage({
                 onClick={() => void openLocalPath(scanDir)}
               >
                 {t('common.openDir', '打开目录')}
+              </Button>
+            ) : null}
+            {ecosystem !== 'bem' && ctl.coverlessItems.length > 0 ? (
+              <Button
+                size="small"
+                icon={<CameraIcon size={14} />}
+                onClick={() => ctl.setCoverPromptOpen(true)}
+                title={t('library.coverBatchHint', '为无封面模组批量截图生成封面')}
+              >
+                {t('library.coverBatch', '生成封面')} ({ctl.coverlessItems.length})
               </Button>
             ) : null}
             <Button
@@ -466,6 +476,12 @@ export function LibraryPage({
       <LibraryLightboxDialog
         lightbox={ctl.lightbox}
         onClose={() => ctl.setLightbox(null)}
+      />
+      <LibraryCoverBatchDialog
+        open={ctl.coverPromptOpen}
+        count={ctl.coverlessItems.length}
+        onCancel={() => ctl.setCoverPromptOpen(false)}
+        onConfirm={ctl.startCoverGeneration}
       />
 
       {ctl.keybindTarget ? (

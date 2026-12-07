@@ -2,12 +2,14 @@
 import { FluentProvider } from '@fluentui/react-components';
 import { useNavigate } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import * as THREE from 'three';
 import { useLanguageToggle } from '../../i18n/useLanguageToggle';
 import { useAppStore } from '../../stores/appStore';
 import { studioDarkTheme, studioLightTheme } from '../../theme';
 import { EffScene, type EffSceneHandle, type PerfStats } from '../../viewer/EffScene';
 import type { ViewerTab } from './types';
+import { useCoverBatch } from './useCoverBatch';
 import { useViewerCapture } from './useViewerCapture';
 import { useViewerCatalog } from './useViewerCatalog';
 import { useViewerDebugBridge } from './useViewerDebugBridge';
@@ -23,6 +25,7 @@ import { ViewerPanels } from './ViewerPanels';
 
 export function ViewerPage() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const { isEn, toggleLanguage } = useLanguageToggle();
   const viewerFullscreen = useAppStore((s) => s.viewerFullscreen);
   const setViewerFullscreen = useAppStore((s) => s.setViewerFullscreen);
@@ -168,6 +171,15 @@ export function ViewerPage() {
     onError: pkg.setError,
   });
 
+  const coverBatch = useCoverBatch({
+    sceneHandle,
+    loadPackage: pkg.loadPackage,
+    loadProgress: pkg.loadProgress,
+    backdropCss: stage.activeBackdrop.css,
+    cameraFrozen: stage.cameraFrozen,
+    freezeView: stage.freezeView,
+  });
+
   const leftVisible = motionOpen && (!compact || !rightTab || frontPanel === 'left');
   const rightVisible = Boolean(rightTab && (!compact || !motionOpen || frontPanel === 'right'));
   const panels: ViewerTab[] = [
@@ -254,6 +266,7 @@ export function ViewerPage() {
     sceneHandle,
     latestStatsRef,
     loadPackage: pkg.loadPackage,
+    loadDiskLod: pkg.loadDiskLod,
     loading: pkg.loading,
     loadProgress: pkg.loadProgress,
     error: pkg.error,
@@ -477,6 +490,8 @@ export function ViewerPage() {
               }}
               variables={pkg.variables}
               partVisibility={pkg.partVisibility}
+              diskLodPending={pkg.diskLodPending}
+              onSelectDiskLod={(lodLevel) => void pkg.loadDiskLod(lodLevel)}
               onSetVariable={pkg.setVariableValue}
               onPreviewVariable={pkg.previewVariable}
               onResetVariables={pkg.resetVariables}
@@ -637,6 +652,85 @@ export function ViewerPage() {
           onRefreshPackages={catalog.refreshPackages}
           pickerProps={catalog.pickerProps}
         />
+
+        {coverBatch.progress ? (
+          <div className="cover-batch-hud" data-phase={coverBatch.progress.phase}>
+            {coverBatch.progress.phase === 'running' ? (
+              <>
+                <div className="cover-batch-hud-text">
+                  <span>
+                    {t('viewer.coverBatchRunning', '正在生成封面 {{index}}/{{total}}', {
+                      index: coverBatch.progress.index + 1,
+                      total: coverBatch.progress.total,
+                    })}
+                  </span>
+                  <span className="cover-batch-hud-name">{coverBatch.progress.currentName}</span>
+                </div>
+                <div className="cover-batch-hud-bar">
+                  <div
+                    className="cover-batch-hud-bar-fill"
+                    style={{
+                      width: `${Math.round(
+                        (coverBatch.progress.index / Math.max(1, coverBatch.progress.total)) * 100,
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="cover-batch-hud-btn"
+                  onClick={coverBatch.cancel}
+                >
+                  {t('viewer.coverBatchCancel', '取消')}
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="cover-batch-hud-text">
+                  <span>
+                    {coverBatch.progress.phase === 'done'
+                      ? t('viewer.coverBatchDone', '封面生成完成：成功 {{ok}} 个', {
+                          ok: coverBatch.progress.succeeded,
+                        })
+                      : t('viewer.coverBatchCanceled', '已取消：完成 {{ok}} 个', {
+                          ok: coverBatch.progress.succeeded,
+                        })}
+                    {coverBatch.progress.failed.length > 0
+                      ? t('viewer.coverBatchFailedSuffix', '，失败 {{count}} 个', {
+                          count: coverBatch.progress.failed.length,
+                        })
+                      : ''}
+                  </span>
+                </div>
+                {coverBatch.progress.failed.length > 0 ? (
+                  <div className="cover-batch-hud-failed" title={coverBatch.progress.failed.join('\n')}>
+                    {coverBatch.progress.failed.slice(0, 3).join('、')}
+                    {coverBatch.progress.failed.length > 3 ? ' …' : ''}
+                  </div>
+                ) : null}
+                <div className="cover-batch-hud-actions">
+                  <button
+                    type="button"
+                    className="cover-batch-hud-btn cover-batch-hud-btn-primary"
+                    onClick={() => {
+                      coverBatch.dismiss();
+                      void navigate({ to: coverBatch.returnTo as '/library' });
+                    }}
+                  >
+                    {t('viewer.coverBatchReturn', '返回模组库')}
+                  </button>
+                  <button
+                    type="button"
+                    className="cover-batch-hud-btn"
+                    onClick={coverBatch.dismiss}
+                  >
+                    {t('viewer.coverBatchStay', '留在查看器')}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        ) : null}
       </FluentProvider>
     </div>
   );

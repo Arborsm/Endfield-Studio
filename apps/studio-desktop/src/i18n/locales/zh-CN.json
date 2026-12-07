@@ -496,7 +496,12 @@
       "sharedLod0Badge": "共享LOD0",
       "runBatchBoth": "开始优化（贴图 + LOD）",
       "runBatchLod": "开始生成 LOD1~3"
-    }
+    },
+    "coverBatch": "生成封面",
+    "coverBatchHint": "为无封面模组批量截图生成封面",
+    "coverBatchTitle": "批量生成封面",
+    "coverBatchDesc": "将跳转到 3D 查看器，为 {{count}} 个无封面模组逐个渲染并以静止姿势截取 4:3 封面，写入各自模组目录的 preview.jpg。每个模组约需 5-15 秒，期间可随时取消。",
+    "coverBatchStart": "开始生成"
   },
   "queue": {
     "empty": "队列为空 — 可点击上方「添加目录 / 添加压缩包 / 扫描加入」，或从转换工作区添加任务",
@@ -1022,7 +1027,17 @@
     "sourceEfmi": "EFMI",
     "face": {
       "autoBlink": "自动眨眼"
-    }
+    },
+    "diskLod": "磁盘 LOD",
+    "diskLodHint": "真实网格，缺失资产回退 LOD0",
+    "diskLodMissing": "该 LOD 未包含在 Mod 内",
+    "coverBatchRunning": "正在生成封面 {{index}}/{{total}}",
+    "coverBatchCancel": "取消",
+    "coverBatchDone": "封面生成完成：成功 {{ok}} 个",
+    "coverBatchCanceled": "已取消：完成 {{ok}} 个",
+    "coverBatchFailedSuffix": "，失败 {{count}} 个",
+    "coverBatchReturn": "返回模组库",
+    "coverBatchStay": "留在查看器"
   },
   "eco": {
     "core": "核心",
@@ -1189,7 +1204,7 @@
   },
   "lod": {
     "noModel": "请先在 3D 查看器中加载一个角色或武器模型",
-    "livePreview": "实时 LOD 预览 (meshoptimizer)",
+    "livePreview": "模拟减面预览 (meshoptimizer)",
     "wireframe": "线框叠加",
     "simDistance": "模拟游戏视距",
     "presetTitle": "减面预设",

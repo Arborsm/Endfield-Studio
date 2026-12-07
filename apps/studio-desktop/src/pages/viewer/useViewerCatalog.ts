@@ -14,7 +14,7 @@ export function useViewerCatalog({
     params: DescribePackageParams,
     texSizeOverride?: number,
     displayLabel?: string,
-  ) => Promise<void>;
+  ) => Promise<unknown>;
   onError: (message: string) => void;
   onOpenInitialTab?: (tab: string) => void;
 }) {

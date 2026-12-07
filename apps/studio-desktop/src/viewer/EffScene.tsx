@@ -166,6 +166,7 @@ export interface EffSceneHandle {
   setCameraDistanceScale: (scale: number) => void;
   setWireframeOverlay: (enabled: boolean) => void;
   fitView: () => void;
+  frameCoverShot: () => void;
   screenshot: (backgroundCss?: string, scale?: 1 | 2) => string | null;
   playClip: (clip: THREE.AnimationClip, loop: boolean, frameOpening?: boolean) => void;
   stopClip: () => void;
@@ -586,6 +587,36 @@ export function EffScene({
         studioCam.setHome(stateRef.current?.skeletonRootRef, target, offset.length());
       }
       studioCam.transition(offset.add(target), target, animate);
+      camera.near = Math.max(0.005, dist / 120);
+      camera.far = Math.max(50, dist * 12);
+      camera.updateProjectionMatrix();
+      controls.update();
+    };
+
+    // Cover framing targets the 4:3 window that viewer.savePreview center-crops
+    // out of the (usually wider) canvas capture: full body inside the frame with
+    // a little headroom, character width fitted against the crop aspect so hair
+    // and wide props survive the horizontal crop.
+    const frameCoverShot = () => {
+      cachedBounds.clear();
+      const box = computeBounds(true);
+      if (box.isEmpty()) {
+        return;
+      }
+      const center = box.getCenter(new THREE.Vector3());
+      const sizeVec = box.getSize(new THREE.Vector3());
+      const height = Math.max(sizeVec.y, 0.4);
+      const halfFov = Math.max(THREE.MathUtils.degToRad(camera.fov * 0.5), 0.01);
+      const tanHalf = Math.tan(halfFov);
+      const cropAspect = Math.min(Math.max(camera.aspect, 0.1), 4 / 3);
+      const verticalDist = (height * 1.24) / (2 * tanHalf);
+      const horizontalDist =
+        (Math.max(sizeVec.x, 0.2) * 1.1) / (2 * tanHalf * cropAspect);
+      const dist = Math.max(verticalDist, horizontalDist, 0.6);
+      const target = new THREE.Vector3(center.x, center.y, center.z);
+      const offset = new THREE.Vector3(dist * 0.09, height * 0.015, dist);
+      studioCam.setHome(stateRef.current?.skeletonRootRef, target, offset.length());
+      studioCam.transition(offset.clone().add(target), target, false);
       camera.near = Math.max(0.005, dist / 120);
       camera.far = Math.max(50, dist * 12);
       camera.updateProjectionMatrix();
@@ -1142,6 +1173,7 @@ export function EffScene({
         }
       },
       fitView: () => applyPreset('portrait', true),
+      frameCoverShot,
       screenshot: (backgroundCss, scale = 1) => {
         const st = stateRef.current;
         if (!st) {

@@ -882,6 +882,25 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
         for pname in weapon_parts:
             if pname in parts:
                 parts[pname]['defaultVisible'] = False
+
+    # Non-LOD0 entries are copies made before the default-visibility pass above.
+    # Apply the same asset-level visibility rules to those copies; otherwise a
+    # real disk LOD view can incorrectly show skill/VFX or weapon parts that the
+    # normal LOD0 view hides by default.
+    has_non_weapon_lod_replacement = has_non_weapon_replacement or any(
+        (entry.get('targetAsset') or '').lower()
+        and not (entry.get('targetAsset') or '').lower().startswith('s_wpn_')
+        for lvl_parts in non_lod0_parts_by_level.values()
+        for entry in lvl_parts.values()
+    )
+    for lvl_parts in non_lod0_parts_by_level.values():
+        for entry in lvl_parts.values():
+            lower_asset = (entry.get('targetAsset') or '').lower()
+            if 'vfx' in lower_asset or 'toppotential' in lower_asset or '_skill_' in lower_asset:
+                entry['defaultVisible'] = False
+            elif has_non_weapon_lod_replacement and lower_asset.startswith('s_wpn_'):
+                entry['defaultVisible'] = False
+
     actor = _extract_actor(materials, material_payloads, replaces, renders=renders, pkg_dir=pkg_dir)
     material_props = extract_material_props(material_payloads)
     switch_groups = _build_switch_groups(constants, key_switches, parts, state_ini)
@@ -956,6 +975,7 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
         'hasRealLods': bool(non_lod0_parts_by_level),
         'hasAutoLod': (pkg_dir / '.auto-lod.json').is_file(),
         'levels': sorted({0, *non_lod0_parts_by_level.keys()}),
+        'baseParts': {name: dict(entry) for name, entry in parts.items()},
         'lodParts': {
             str(lvl): lvl_parts
             for lvl, lvl_parts in sorted(non_lod0_parts_by_level.items())

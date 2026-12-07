@@ -444,6 +444,38 @@ export function useLibraryController(ecosystem: EcosystemId) {
     void navigate({ to: '/viewer' });
   };
 
+  const setCoverBatchRequest = useAppStore((s) => s.setCoverBatchRequest);
+  const [coverPromptOpen, setCoverPromptOpen] = useState(false);
+
+  // BEM previews live inside the .bem package bytes, not as sibling image
+  // files, so batch cover generation only applies to EFF/EFMI mod folders.
+  const coverlessItems = useMemo(() => {
+    if (ecosystem === 'bem') {
+      return [];
+    }
+    return entries
+      .filter((e) => !e.preview && !e.previewFull)
+      .map((e) => ({
+        name: e.name,
+        ...(ecosystem === 'eff'
+          ? { folder: e.id, inMods: e.inActiveDir }
+          : { path: e.path, ecosystem }),
+      }));
+  }, [entries, ecosystem]);
+
+  const startCoverGeneration = useCallback(() => {
+    if (!coverlessItems.length) {
+      return;
+    }
+    setCoverBatchRequest({
+      items: coverlessItems,
+      returnTo: ecosystem === 'efmi' ? '/eco/efmi/library' : '/library',
+      nonce: Date.now(),
+    });
+    setCoverPromptOpen(false);
+    void navigate({ to: '/viewer' });
+  }, [coverlessItems, ecosystem, navigate, setCoverBatchRequest]);
+
   const sendToConvert = (item: LibraryItem, targetEco: 'eff' | 'bem') => {
     if (targetEco === 'bem') {
       setPendingBemMod(item.path);
@@ -510,5 +542,9 @@ export function useLibraryController(ecosystem: EcosystemId) {
     handleImportEco,
     openInViewer,
     sendToConvert,
+    coverlessItems,
+    coverPromptOpen,
+    setCoverPromptOpen,
+    startCoverGeneration,
   };
 }

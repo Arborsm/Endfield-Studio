@@ -210,6 +210,8 @@ class TestMeshoptAndAutoLod(unittest.TestCase):
             self.assertNotIn('A1', desc['parts'])
             self.assertTrue(desc['lodInfo']['hasRealLods'])
             self.assertEqual(desc['lodInfo']['levels'], [0, 1])
+            self.assertIn('A0', desc['lodInfo']['baseParts'])
+            self.assertNotIn('A1', desc['lodInfo']['baseParts'])
             self.assertIn('A1', desc['lodInfo']['lodParts']['1'])
 
     def test_real_package_lod_roundtrip_if_available(self) -> None:

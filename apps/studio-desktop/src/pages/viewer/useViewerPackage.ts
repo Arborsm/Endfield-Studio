@@ -15,6 +15,7 @@ import { type EffShadingConfig, measureEfmiFaceAxes } from '../../viewer/effToon
 import { evaluateVisibility } from '../../viewer/expression';
 import { MaterialFactory } from '../../viewer/materials';
 import { parseEffSkeleton, rebuildSkeleton, skeletonForMesh } from '../../viewer/skeleton';
+import { mergeLodPartsWithBase } from './diskLod';
 import type {
   DescribePackageParams,
   PackageModel,
@@ -31,6 +32,128 @@ interface DecodedPart {
   pkg: PackageModel;
   packageIndex: number;
   factory: MaterialFactory;
+}
+
+interface PackageRuntime {
+  result: PackageModel;
+  factory: MaterialFactory;
+  packageSkeletons: Map<number, RebuiltSkeleton>;
+  conflictingPackages: Set<number>;
+  perMeshSkeletons: Map<string, RebuiltSkeleton>;
+  lod0Parts: PackageModel['parts'];
+}
+
+
+async function buildSceneParts(
+  decoded: Map<string, DecodedPart>,
+  packageSkeletons: Map<number, RebuiltSkeleton>,
+  conflictingPackages: Set<number>,
+  perMeshSkeletons: Map<string, RebuiltSkeleton>,
+): Promise<ScenePart[]> {
+  const loaded: ScenePart[] = [];
+  await Promise.all(
+  [...decoded.entries()].map(
+    async ([partName, { mesh, part, pkg, packageIndex, factory }]) => {
+      const slots = Math.max(1, mesh.submeshes.length);
+      let partMaterials: THREE.Material[];
+      let extraPassMaterials: THREE.Material[] | undefined;
+      if (part.materials && part.materials.length > 1) {
+        const resolvedCount = Math.max(slots, part.materials.length);
+        const resolved: THREE.Material[] = [];
+        for (let sIdx = 0; sIdx < resolvedCount; sIdx++) {
+          const matKey = part.materials[sIdx] ?? part.material;
+          const arr = await factory.materialsForPart(
+            `${partName}_slot${sIdx}`,
+            matKey,
+            pkg.materials?.[matKey],
+            1,
+          );
+          resolved.push(arr[0]);
+        }
+        partMaterials = resolved.slice(0, slots);
+        // Unity multi-material single-submesh renderers (e.g. hair_01 + hairt_01)
+        // draw extra material passes over the same submesh 0 geometry.
+        if (resolved.length > slots) {
+          extraPassMaterials = resolved.slice(slots);
+        }
+      } else {
+        partMaterials = await factory.materialsForPart(
+          partName,
+          part.material,
+          pkg.materials?.[part.material],
+          slots,
+        );
+      }
+      const geometry = buildGeometry(mesh, packageIndex > 0 ? 'mirror-x' : 'legacy-z-up');
+      let shared = packageSkeletons.get(packageIndex) ?? null;
+      if (
+        conflictingPackages.has(packageIndex) &&
+        mesh.bonePaths.length &&
+        mesh.bindposes.length
+      ) {
+        const key = `${packageIndex}|${partName}`;
+        let perMesh = perMeshSkeletons.get(key);
+        if (!perMesh) {
+          const built = rebuildSkeleton(
+            [{ bonePaths: mesh.bonePaths, bindposes: mesh.bindposes }],
+            [],
+            packageIndex > 0 ? 'mirror-x' : 'legacy-z-up',
+          );
+          if (built) {
+            perMeshSkeletons.set(key, built);
+            perMesh = built;
+          }
+        }
+        shared = perMesh ?? null;
+      }
+      let skeleton: THREE.Skeleton | undefined;
+      const skinningEnabled = window.localStorage.getItem('viewer.skin') !== '0';
+      const skinAttrs = skinningEnabled && shared ? buildSkinAttributes(mesh) : null;
+      if (shared && skinAttrs && mesh.bonePaths.length) {
+        geometry.setAttribute('skinIndex', skinAttrs.skinIndex);
+        geometry.setAttribute('skinWeight', skinAttrs.skinWeight);
+        skeleton = skeletonForMesh(
+          shared,
+          mesh.bonePaths,
+          mesh.bindposes,
+          packageIndex > 0 ? 'mirror-x' : 'legacy-z-up',
+        );
+      }
+      for (const mat of partMaterials) {
+        const shaderMat = mat as THREE.ShaderMaterial;
+        if (shaderMat.uniforms?.roleFace?.value === 1) {
+          const axes = measureEfmiFaceAxes(geometry);
+          if (axes) {
+            shaderMat.uniforms.faceForward.value.copy(axes.forward);
+            shaderMat.uniforms.faceRight.value.copy(axes.right);
+          }
+        }
+      }
+      const morphs = buildMorphTargets(mesh);
+      let partMorphNames: string[] | undefined;
+      if (morphs) {
+        geometry.morphTargetsRelative = true;
+        geometry.morphAttributes.position = morphs.positions;
+        partMorphNames = morphs.names;
+      }
+      loaded.push({
+        name: partName,
+        targetAsset: part.targetAsset,
+        geometry,
+        materialSlotCount: mesh.submeshes.length,
+        materials: partMaterials,
+        extraPassMaterials,
+        skeleton,
+        skeletonRoot: shared?.root,
+        packageIndex,
+        morphNames: partMorphNames,
+        shapeBindings: part.shapeBindings,
+        defaultVisible: part.defaultVisible,
+      });
+    },
+  ),
+);
+  return loaded;
 }
 
 export function useViewerPackage({
@@ -79,8 +202,26 @@ export function useViewerPackage({
   const [loadingTargetName, setLoadingTargetName] = useState('');
   const [loadElapsedSec, setLoadElapsedSec] = useState(0);
   const [firstRenderMs, setFirstRenderMs] = useState<number | null>(null);
+  const [diskLodPending, setDiskLodPending] = useState<number | null>(null);
 
   const packageRequestRef = useRef(0);
+  const diskLodSeqRef = useRef(0);
+  const runtimeRef = useRef<PackageRuntime | null>(null);
+  const modelRef = useRef<PackageModel | null>(null);
+  const partsRef = useRef<ScenePart[]>([]);
+  const variablesRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    modelRef.current = model;
+  }, [model]);
+
+  useEffect(() => {
+    partsRef.current = parts;
+  }, [parts]);
+
+  useEffect(() => {
+    variablesRef.current = variables;
+  }, [variables]);
 
   useEffect(() => {
     return () => {
@@ -167,6 +308,9 @@ export function useViewerPackage({
       displayLabel?: string,
     ) => {
       const request = ++packageRequestRef.current;
+      runtimeRef.current = null;
+      ++diskLodSeqRef.current;
+      setDiskLodPending(null);
       resetPlaybackForNewPackage();
       setModel(null);
       const fallbackLabel =
@@ -206,7 +350,7 @@ export function useViewerPackage({
         const result = await call<PackageModel>('viewer.describe', describeParams);
         if (request !== packageRequestRef.current) {
           return;
-        }
+      }
         if (result.packageDir) {
           onPackageDirResolved(result.packageDir);
         }
@@ -248,7 +392,7 @@ export function useViewerPackage({
               (doneCount, startedCount) => {
                 if (request !== packageRequestRef.current) {
                   return;
-                }
+              }
                 texCounts.set(packageIndex, { done: doneCount, started: startedCount });
                 let totalDone = 0;
                 let totalStarted = 0;
@@ -325,7 +469,7 @@ export function useViewerPackage({
 
         if (request !== packageRequestRef.current) {
           return;
-        }
+      }
         const skeletonRestGroups = await Promise.all(
           packageModels.map(async (pkg) => {
             const rootId = pkg.rootId;
@@ -410,118 +554,25 @@ export function useViewerPackage({
           }
         }
 
-        const loaded: ScenePart[] = [];
-        if (request === packageRequestRef.current) {
-          setLoadProgress((prev) =>
-            prev.phase === 'materials' ? prev : { phase: 'materials', done: 0, total: 0 },
-          );
-        }
-        await Promise.all(
-          [...decoded.entries()].map(
-            async ([partName, { mesh, part, pkg, packageIndex, factory }]) => {
-              const slots = Math.max(1, mesh.submeshes.length);
-              let partMaterials: THREE.Material[];
-              let extraPassMaterials: THREE.Material[] | undefined;
-              if (part.materials && part.materials.length > 1) {
-                const resolvedCount = Math.max(slots, part.materials.length);
-                const resolved: THREE.Material[] = [];
-                for (let sIdx = 0; sIdx < resolvedCount; sIdx++) {
-                  const matKey = part.materials[sIdx] ?? part.material;
-                  const arr = await factory.materialsForPart(
-                    `${partName}_slot${sIdx}`,
-                    matKey,
-                    pkg.materials?.[matKey],
-                    1,
-                  );
-                  resolved.push(arr[0]);
-                }
-                partMaterials = resolved.slice(0, slots);
-                // Unity multi-material single-submesh renderers (e.g. hair_01 + hairt_01)
-                // draw extra material passes over the same submesh 0 geometry.
-                if (resolved.length > slots) {
-                  extraPassMaterials = resolved.slice(slots);
-                }
-              } else {
-                partMaterials = await factory.materialsForPart(
-                  partName,
-                  part.material,
-                  pkg.materials?.[part.material],
-                  slots,
-                );
-              }
-              const geometry = buildGeometry(mesh, packageIndex > 0 ? 'mirror-x' : 'legacy-z-up');
-              let shared = packageSkeletons.get(packageIndex) ?? null;
-              if (
-                conflictingPackages.has(packageIndex) &&
-                mesh.bonePaths.length &&
-                mesh.bindposes.length
-              ) {
-                const key = `${packageIndex}|${partName}`;
-                let perMesh = perMeshSkeletons.get(key);
-                if (!perMesh) {
-                  const built = rebuildSkeleton(
-                    [{ bonePaths: mesh.bonePaths, bindposes: mesh.bindposes }],
-                    [],
-                    packageIndex > 0 ? 'mirror-x' : 'legacy-z-up',
-                  );
-                  if (built) {
-                    perMeshSkeletons.set(key, built);
-                    perMesh = built;
-                  }
-                }
-                shared = perMesh ?? null;
-              }
-              let skeleton: THREE.Skeleton | undefined;
-              const skinningEnabled = window.localStorage.getItem('viewer.skin') !== '0';
-              const skinAttrs = skinningEnabled && shared ? buildSkinAttributes(mesh) : null;
-              if (shared && skinAttrs && mesh.bonePaths.length) {
-                geometry.setAttribute('skinIndex', skinAttrs.skinIndex);
-                geometry.setAttribute('skinWeight', skinAttrs.skinWeight);
-                skeleton = skeletonForMesh(
-                  shared,
-                  mesh.bonePaths,
-                  mesh.bindposes,
-                  packageIndex > 0 ? 'mirror-x' : 'legacy-z-up',
-                );
-              }
-              for (const mat of partMaterials) {
-                const shaderMat = mat as THREE.ShaderMaterial;
-                if (shaderMat.uniforms?.roleFace?.value === 1) {
-                  const axes = measureEfmiFaceAxes(geometry);
-                  if (axes) {
-                    shaderMat.uniforms.faceForward.value.copy(axes.forward);
-                    shaderMat.uniforms.faceRight.value.copy(axes.right);
-                  }
-                }
-              }
-              const morphs = buildMorphTargets(mesh);
-              let partMorphNames: string[] | undefined;
-              if (morphs) {
-                geometry.morphTargetsRelative = true;
-                geometry.morphAttributes.position = morphs.positions;
-                partMorphNames = morphs.names;
-              }
-              loaded.push({
-                name: partName,
-                targetAsset: part.targetAsset,
-                geometry,
-                materialSlotCount: mesh.submeshes.length,
-                materials: partMaterials,
-                extraPassMaterials,
-                skeleton,
-                skeletonRoot: shared?.root,
-                packageIndex,
-                morphNames: partMorphNames,
-                shapeBindings: part.shapeBindings,
-                defaultVisible: part.defaultVisible,
-              });
-            },
-          ),
+        const loaded = await buildSceneParts(
+          decoded,
+          packageSkeletons,
+          conflictingPackages,
+          perMeshSkeletons,
         );
         if (request !== packageRequestRef.current) {
           disposeSceneParts(loaded);
           return;
         }
+        runtimeRef.current = {
+          result,
+          factory: factories[0],
+          packageSkeletons,
+          conflictingPackages,
+          perMeshSkeletons,
+          lod0Parts: result.lodInfo?.baseParts ?? result.parts,
+        };
+        result.activeLodLevel = 0;
         setModel(result);
         setParts(loaded);
 
@@ -547,6 +598,7 @@ export function useViewerPackage({
             sceneHandle.current?.setShadingConfig(nextShading);
           }
         });
+        return result;
       } catch (err) {
         if (request === packageRequestRef.current) {
           setError(String(err));
@@ -567,6 +619,90 @@ export function useViewerPackage({
       resetPlaybackForNewPackage,
       sceneHandle,
     ],
+  );
+
+  const loadDiskLod = useCallback(
+    async (lodLevel: 0 | 1 | 2 | 3): Promise<boolean> => {
+      const runtime = runtimeRef.current;
+      const currentModel = modelRef.current;
+      if (!runtime || !currentModel) {
+        return false;
+      }
+      const sourceParts =
+        lodLevel === 0
+          ? runtime.lod0Parts
+          : mergeLodPartsWithBase(
+            runtime.lod0Parts,
+            runtime.result.lodInfo?.lodParts?.[String(lodLevel)],
+          );
+      if (!sourceParts || Object.keys(sourceParts).length === 0) {
+        return false;
+      }
+
+      const request = ++diskLodSeqRef.current;
+      setDiskLodPending(lodLevel);
+      try {
+        const pkg = runtime.result;
+        const decoded = new Map<string, DecodedPart>();
+        await Promise.all(
+          Object.entries(sourceParts).map(async ([partName, part]) => {
+            const meta = pkg.meshMeta[part.mesh];
+            if (!meta || meta.error || meta.authorOffset === undefined || !meta.authorLength) {
+              return;
+            }
+            const mesh = await loadEffMesh({
+              rootId: pkg.rootId,
+              relativePath: meta.path,
+              authorOffset: meta.authorOffset,
+              authorLength: meta.authorLength,
+              authorHash: meta.authorHash ?? '',
+            });
+            decoded.set(partName, {
+              mesh,
+              part,
+              pkg,
+              packageIndex: 0,
+              factory: runtime.factory,
+            });
+          }),
+        );
+        if (request !== diskLodSeqRef.current) {
+          return false;
+        }
+        const loadedPrimary = await buildSceneParts(
+          decoded,
+          runtime.packageSkeletons,
+          runtime.conflictingPackages,
+          runtime.perMeshSkeletons,
+        );
+        if (request !== diskLodSeqRef.current) {
+          disposeSceneParts(loadedPrimary);
+          return false;
+        }
+
+        const previousPrimaryNames = new Set(Object.keys(currentModel.parts));
+        const preserved = partsRef.current.filter((part) => !previousPrimaryNames.has(part.name));
+        const nextModel: PackageModel = {
+          ...currentModel,
+          parts: sourceParts,
+          activeLodLevel: lodLevel,
+        };
+        setModel(nextModel);
+        setParts([...preserved, ...loadedPrimary]);
+        evaluateAll(variablesRef.current, nextModel);
+        return true;
+      } catch (err) {
+        if (request === diskLodSeqRef.current) {
+          setError(String(err));
+        }
+        return false;
+      } finally {
+        if (request === diskLodSeqRef.current) {
+          setDiskLodPending(null);
+        }
+      }
+    },
+    [evaluateAll],
   );
 
   const cancelLoading = useCallback(() => {
@@ -754,6 +890,8 @@ export function useViewerPackage({
     loadElapsedSec,
     firstRenderMs,
     loadPackage,
+    loadDiskLod,
+    diskLodPending,
     cancelLoading,
     setVariableValue,
     previewVariable,

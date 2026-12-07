@@ -496,7 +496,12 @@
       "sharedLod0Badge": "Shared LOD0",
       "runBatchBoth": "Optimize (Textures + LOD)",
       "runBatchLod": "Generate LOD1–3"
-    }
+    },
+    "coverBatch": "Generate Covers",
+    "coverBatchHint": "Batch-capture covers for mods without one",
+    "coverBatchTitle": "Batch Cover Generation",
+    "coverBatchDesc": "Jumps to the 3D viewer and captures a 4:3 cover in the rest pose for each of the {{count}} mods without one, writing preview.jpg into each mod folder. Each mod takes about 5-15 seconds; you can cancel at any time.",
+    "coverBatchStart": "Start"
   },
   "queue": {
     "empty": "Queue is empty — click Add Folder / Add Archive / Scan EFMI above, or add from the Convert page",
@@ -1022,7 +1027,17 @@
     "sourceEfmi": "EFMI",
     "face": {
       "autoBlink": "Auto blink"
-    }
+    },
+    "diskLod": "Disk LOD",
+    "diskLodHint": "Real meshes; missing assets fall back to LOD0",
+    "diskLodMissing": "This LOD is not included in the mod",
+    "coverBatchRunning": "Generating covers {{index}}/{{total}}",
+    "coverBatchCancel": "Cancel",
+    "coverBatchDone": "Cover generation finished: {{ok}} succeeded",
+    "coverBatchCanceled": "Canceled: {{ok}} completed",
+    "coverBatchFailedSuffix": ", {{count}} failed",
+    "coverBatchReturn": "Back to Library",
+    "coverBatchStay": "Stay in Viewer"
   },
   "eco": {
     "core": "Core",
@@ -1189,7 +1204,7 @@
   },
   "lod": {
     "noModel": "Load a character or weapon model in the 3D Viewer first",
-    "livePreview": "Live LOD Preview (meshoptimizer)",
+    "livePreview": "Simulated reduction preview (meshoptimizer)",
     "wireframe": "Wireframe Overlay",
     "simDistance": "Simulate Distance",
     "presetTitle": "Decimation Preset",

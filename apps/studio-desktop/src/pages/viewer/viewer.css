@@ -2745,3 +2745,137 @@
   color: var(--wf-muted);
   font-size: 11px;
 }
+
+.wf-model-lod-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  margin-bottom: 8px;
+  border: 1px solid var(--wf-edge);
+  border-radius: 10px;
+  background: var(--wf-surface-subtle);
+  flex-shrink: 0;
+}
+
+.wf-model-lod-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--wf-ink);
+}
+
+.wf-model-lod-head small {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.58;
+}
+
+.wf-model-lod-buttons {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.wf-model-lod-buttons .wf-segment {
+  min-width: 0;
+  padding-inline: 4px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+/* Batch cover generation floating progress card. */
+.cover-batch-hud {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  background: rgba(18, 22, 30, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(14px);
+  color: #e8edf5;
+  font-size: 12.5px;
+  pointer-events: auto;
+  max-width: min(640px, calc(100% - 48px));
+}
+
+.cover-batch-hud-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cover-batch-hud-name {
+  font-size: 11px;
+  opacity: 0.66;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 380px;
+}
+
+.cover-batch-hud-bar {
+  width: 130px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.cover-batch-hud-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #5b9dff, #7c5bff);
+  transition: width 0.3s ease;
+}
+
+.cover-batch-hud-btn {
+  flex-shrink: 0;
+  padding: 5px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e8edf5;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cover-batch-hud-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.cover-batch-hud-btn-primary {
+  background: rgba(91, 157, 255, 0.28);
+  border-color: rgba(91, 157, 255, 0.55);
+}
+
+.cover-batch-hud-btn-primary:hover {
+  background: rgba(91, 157, 255, 0.42);
+}
+
+.cover-batch-hud-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.cover-batch-hud-failed {
+  font-size: 11px;
+  color: #fca5a5;
+  max-width: 260px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -83,11 +83,13 @@ export interface PackageModel {
     }
   >;
   partGroups?: PartGroup[];
+  activeLodLevel?: number;
   lodInfo?: {
     hasRealLods: boolean;
     hasAutoLod: boolean;
     levels: number[];
-    lodParts?: Record<string, Record<string, { mesh: string; targetAsset?: string }>>;
+    baseParts?: PackageModel['parts'];
+    lodParts?: Record<string, PackageModel['parts']>;
   };
   meshes: Record<string, { path: string }>;
   skeletons?: Record<string, { path: string }>;

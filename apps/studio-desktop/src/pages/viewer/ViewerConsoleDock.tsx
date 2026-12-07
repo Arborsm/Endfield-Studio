@@ -182,7 +182,6 @@ export function ViewerConsoleDock({
   }> = [
       { id: 'animation', labelKey: 'viewer.dock.animation', fb: '动画', Icon: FilmIcon },
       { id: 'packages', labelKey: 'viewer.dock.model', fb: '模型', Icon: ViewerIcon },
-      { id: 'lod', labelKey: 'viewer.dock.lod', fb: 'LOD', Icon: GridIcon },
       { id: 'backdrop', labelKey: 'viewer.dock.backdrop', fb: '背景', Icon: ImageIcon },
       { id: 'voice', labelKey: 'viewer.voiceMenu', fb: extras('游戏语音', 'Game voice'), Icon: VoiceIcon },
       { id: 'expression', labelKey: 'viewer.dock.expression', fb: '表情', Icon: SmileIcon },

@@ -103,3 +103,50 @@ export function LibraryLightboxDialog({ lightbox, onClose }: LibraryLightboxDial
     </Dialog>
   );
 }
+
+export interface LibraryCoverBatchDialogProps {
+  open: boolean;
+  count: number;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+export function LibraryCoverBatchDialog({
+  open,
+  count,
+  onCancel,
+  onConfirm,
+}: LibraryCoverBatchDialogProps) {
+  const { t } = useTranslation();
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(_ev, d) => {
+        if (!d.open) {
+          onCancel();
+        }
+      }}
+    >
+      <DialogSurface>
+        <DialogBody>
+          <DialogTitle>{t('library.coverBatchTitle', '批量生成封面')}</DialogTitle>
+          <DialogContent>
+            {t(
+              'library.coverBatchDesc',
+              '将跳转到 3D 查看器，为 {{count}} 个无封面模组逐个渲染并以静止姿势截取 4:3 封面，写入各自模组目录的 preview.jpg。每个模组约需 5-15 秒，期间可随时取消。',
+              { count },
+            )}
+          </DialogContent>
+          <DialogActions>
+            <Button appearance="secondary" onClick={onCancel}>
+              {t('common.cancel', '取消')}
+            </Button>
+            <Button appearance="primary" onClick={onConfirm}>
+              {t('library.coverBatchStart', '开始生成')}
+            </Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}

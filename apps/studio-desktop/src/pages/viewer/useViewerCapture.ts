@@ -20,7 +20,7 @@ export function useViewerCapture({
   sceneHandle: RefObject<EffSceneHandle | null>;
   model: PackageModel | null;
   backdropCss: string;
-  loadPackage: (params: DescribePackageParams) => Promise<void>;
+  loadPackage: (params: DescribePackageParams) => Promise<unknown>;
   refreshPackages: () => void;
   onError: (message: string) => void;
 }) {
