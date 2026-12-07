@@ -37,7 +37,7 @@ EXPECTED_METHODS = {
     'job.status', 'job.cancel',
     'library.scan', 'library.activate', 'library.deactivate', 'library.archive',
     'library.delete', 'library.import', 'library.getSwitches', 'library.saveSwitches',
-    'library.optimizeTextures', 'library.drop', 'library.efmiBatch',
+    'library.textureDiagnostics', 'library.optimizeTextures', 'library.drop', 'library.efmiBatch',
     'library.profiles.list', 'library.profiles.save', 'library.profiles.apply', 'library.profiles.delete',
     'viewer.describe', 'viewer.texture', 'viewer.clips', 'viewer.fetchClip', 'viewer.potential', 'viewer.motionAsset', 'viewer.stage', 'viewer.decoClip', 'viewer.saveState', 'viewer.listPackages', 'viewer.faceRig', 'viewer.savePreview',
     'gb.categories', 'gb.feed', 'gb.detail', 'gb.posts', 'gb.postReplies', 'gb.updates',

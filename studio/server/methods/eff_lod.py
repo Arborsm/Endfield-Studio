@@ -111,6 +111,7 @@ def register(registry: dict) -> None:
         mode = str(params.get('mode') or 'lossless')
         max_dim = int(params.get('maxDim') or 4096)
         generate_mips = params.get('generateMips', True) is not False
+        compress_rgba = params.get('compressRgba', True) is not False
         backup = params.get('backup', True) is not False
         group_ids = params.get('groupIds') if isinstance(params.get('groupIds'), list) else None
         explicit_source = params.get('sourcePackage') or None
@@ -127,6 +128,7 @@ def register(registry: dict) -> None:
                 mode=mode,
                 max_dim=max_dim,
                 generate_mips=generate_mips,
+                compress_rgba=compress_rgba,
                 backup=backup,
                 group_ids=group_ids,
                 explicit_source=explicit_source,

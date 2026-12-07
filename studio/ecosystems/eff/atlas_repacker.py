@@ -1250,6 +1250,7 @@ def optimize_package_textures(
     mode: str = 'lossless',
     max_dim: int = 4096,
     generate_mips: bool = True,
+    compress_rgba: bool = True,
     backup: bool = True,
     group_ids: list[str] | None = None,
     explicit_source: Path | str | None = None,
@@ -1301,7 +1302,7 @@ def optimize_package_textures(
             res_root,
             [root],
             max_dim=int(max_dim),
-            compress_rgba=True,
+            compress_rgba=compress_rgba,
             half_step=False,
             backup=False,
             generate_mips=generate_mips,
@@ -1589,7 +1590,19 @@ def revert_package_textures(package_dir: Path | str) -> dict[str, Any]:
     """Restore original DDS textures and ``.effres`` meshes from ``.studio-tex-backup/``."""
     root = Path(package_dir).resolve()
     bdir = root / TEX_BACKUP_DIR
+    legacy_bdir = root / '.orig_textures_backup'
     if not bdir.is_dir():
+        if legacy_bdir.is_dir():
+            from studio.core.texture_optimizer import restore_texture_backups
+
+            legacy = restore_texture_backups([root])
+            return {
+                'packageDir': str(root),
+                'reverted': bool(legacy.get('restored_files')),
+                'restoredFiles': int(legacy.get('restored_files') or 0),
+                'valid': True,
+                'validation': 'legacy backup restored',
+            }
         raise FileNotFoundError(f'No texture backup found in {root}')
     restored = 0
     for src in bdir.rglob('*'):
@@ -1602,6 +1615,11 @@ def revert_package_textures(package_dir: Path | str) -> dict[str, Any]:
         restored += 1
     shutil.rmtree(bdir, ignore_errors=True)
     (root / TEX_OPT_META_FILE).unlink(missing_ok=True)
+    if legacy_bdir.is_dir():
+        from studio.core.texture_optimizer import restore_texture_backups
+
+        legacy = restore_texture_backups([root])
+        restored += int(legacy.get('restored_files') or 0)
     valid, val_msg = True, 'skipped'
     try:
         valid, val_msg = validate_package_manifest(root)
@@ -1620,9 +1638,12 @@ def clear_texture_backup(package_dir: Path | str) -> dict[str, Any]:
     """Delete ``.studio-tex-backup/`` to reclaim disk space while keeping optimized files."""
     root = Path(package_dir).resolve()
     bdir = root / TEX_BACKUP_DIR
-    freed_bytes = _dir_size_bytes(bdir)
+    legacy_bdir = root / '.orig_textures_backup'
+    freed_bytes = _dir_size_bytes(bdir) + _dir_size_bytes(legacy_bdir)
     if bdir.is_dir():
         shutil.rmtree(bdir, ignore_errors=True)
+    if legacy_bdir.is_dir():
+        shutil.rmtree(legacy_bdir, ignore_errors=True)
     return {
         'packageDir': str(root),
         'cleared': True,

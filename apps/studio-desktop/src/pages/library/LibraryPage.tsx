@@ -173,6 +173,7 @@ export function LibraryPage({
                 setBusy={ctl.setBusy}
                 onNotice={ctl.setNotice}
                 onError={ctl.setError}
+                onLibraryChanged={() => ctl.refresh(true)}
               />
             ) : null}
             {ecosystem === 'bem' ? (

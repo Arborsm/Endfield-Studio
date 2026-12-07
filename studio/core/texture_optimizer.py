@@ -20,6 +20,7 @@ import re
 import shutil
 import struct
 import tempfile
+import time
 from typing import Any
 
 from studio import platform_compat as pc
@@ -169,11 +170,62 @@ def _iter_package_dds(mod_dir: Path) -> list[Path]:
     return sorted(p for p in tex_dir.rglob('*.dds') if p.is_file())
 
 
+def scan_dds_inventory(mod_dir: Path) -> list[dict[str, Any]]:
+    """Return lightweight DDS-header inventory for one EFF package."""
+    out: list[dict[str, Any]] = []
+    for path in _iter_package_dds(Path(mod_dir)):
+        info = read_dds_info(path)
+        if not info:
+            continue
+        out.append({'path': path, **info})
+    return out
+
+
+def estimate_direct_resize_mb(
+    inventory: list[dict[str, Any]],
+    *,
+    max_dim: int,
+    compress_rgba: bool = True,
+    generate_mips: bool = True,
+) -> dict[str, float]:
+    """Conservative byte estimate for direct resize/compression, without UV repacking."""
+    before = 0
+    after = 0
+    candidates = 0
+    for info in inventory:
+        size = int(info.get('size') or 0)
+        longest = max(int(info.get('width') or 0), int(info.get('height') or 0))
+        if longest <= 0 or size <= 0:
+            continue
+        scale = 1.0
+        if max_dim > 0 and longest > max_dim:
+            scale = float(max_dim) / float(longest)
+        changed = scale < 1.0
+        est = float(size) * scale * scale
+        if compress_rgba and info.get('is_uncompressed'):
+            est *= 0.25
+            changed = True
+        if generate_mips and int(info.get('mips') or 1) <= 1 and longest >= 32:
+            est *= 1.33
+            changed = True
+        if changed:
+            candidates += 1
+            before += size
+            after += est
+    return {
+        'beforeMb': round(before / 1048576, 1),
+        'afterMb': round(after / 1048576, 1),
+        'savedMb': round(max(0.0, before - after) / 1048576, 1),
+        'candidates': candidates,
+    }
+
+
 def analyze_packages(
     mod_dirs: list[Path],
     max_dim: int = 2048,
     compress_rgba: bool = True,
     half_step: bool = False,
+    generate_mips: bool = False,
 ) -> dict[str, Any]:
     """Scan packages and estimate VRAM / disk savings before running texconv."""
     total_dds = 0
@@ -241,7 +293,8 @@ def optimize_eff_packages(
                 skipped += 1
                 continue
             spec = _choose_target_spec(
-                p, md, info, lmap, max_dim, compress_rgba, half_step=half_step
+                p, md, info, lmap, max_dim, compress_rgba, half_step=half_step,
+                generate_mips=generate_mips,
             )
             if spec is not None:
                 tasks.append((md, p, info, spec[0], spec[1], spec[2]))
@@ -382,6 +435,8 @@ def run_texopt_cli(argv: list[str] | None = None) -> int:
     ap.add_argument('--no-compress', action='store_true')
     ap.add_argument('--half-step', action='store_true')
     ap.add_argument('--backup', action='store_true')
+    ap.add_argument('--generate-mips', action='store_true')
+    ap.add_argument('--sampling-tier', choices=['lossless', '4k', '2k', '1k'], default=None)
     ap.add_argument('--analyze-only', action='store_true')
     args = ap.parse_args(argv)
 
@@ -394,9 +449,140 @@ def run_texopt_cli(argv: list[str] | None = None) -> int:
             max_dim=args.max_dim,
             compress_rgba=not args.no_compress,
             half_step=args.half_step,
+            generate_mips=args.generate_mips,
         )
         print(f'ANALYSIS {json.dumps(result)}', flush=True)
         return 0
+
+    if args.sampling_tier:
+        from studio.ecosystems.eff.atlas_repacker import _save_backup_file, optimize_package_textures
+
+        cap_by_tier = {'lossless': 4096, '4k': 4096, '2k': 2048, '1k': 1024}
+        cap = cap_by_tier[args.sampling_tier]
+        total = len(mod_dirs)
+        optimized_mods = 0
+        failed_mods = 0
+        repacked_textures = 0
+        repacked_meshes = 0
+        direct_optimized = 0
+        saved_mb = 0.0
+        errors: list[str] = []
+
+        def _write_batch_meta(md: Path, direct: dict[str, Any], *, uv_mode: str | None) -> None:
+            meta_path = md / '.studio-tex-opt.json'
+            existing: dict[str, Any] = {}
+            try:
+                if meta_path.is_file():
+                    existing = json.loads(meta_path.read_text(encoding='utf-8'))
+            except (OSError, ValueError, TypeError):
+                existing = {}
+            meta = {
+                **existing,
+                'version': 1,
+                'mode': uv_mode or existing.get('mode') or 'downscale',
+                'maxDim': cap,
+                'generateMips': bool(args.generate_mips),
+                'optimizedAt': time.strftime('%Y-%m-%d %H:%M:%S'),
+                'optimized': int(direct.get('optimized') or 0),
+                'directSavedMb': float(direct.get('saved_mb') or 0.0),
+            }
+            try:
+                meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding='utf-8')
+            except OSError:
+                pass
+
+        for index, md in enumerate(mod_dirs, 1):
+            emit_texopt_progress(index - 1, total, f'{md.name} ({index}/{total})')
+            try:
+                mode = 'lossless' if args.sampling_tier == 'lossless' else 'tight4k'
+                res = optimize_package_textures(
+                    md,
+                    mode=mode,
+                    max_dim=cap,
+                    generate_mips=args.generate_mips,
+                    compress_rgba=not args.no_compress,
+                    backup=args.backup,
+                    progress_cb=None,
+                )
+                repacked = int(res.get('repackedTextures') or 0)
+                repacked_textures += repacked
+                repacked_meshes += int(res.get('repackedMeshes') or 0)
+                saved_mb += float(res.get('savedMb') or 0.0)
+
+                # If UV repacking is impossible for this package (missing official
+                # source, wrap-only UVs, or no eligible shared-UV group), use the
+                # safe direct resize path.  It only runs when no mesh UVs were
+                # rewritten, so its backup-restore prelude cannot undo an atlas.
+                if args.sampling_tier != 'lossless':
+                    if args.backup:
+                        # The atlas path backs up only files it rewrites.  Before the
+                        # non-restoring direct pass, preserve wrap/offset-only textures
+                        # as well.  This pass must never restore backup DDS because live
+                        # meshes may already carry remapped UVs from this or a prior run.
+                        tex_dir = md / 'textures'
+                        if tex_dir.is_dir():
+                            for dds in tex_dir.rglob('*.dds'):
+                                if dds.is_file():
+                                    _save_backup_file(md, dds.relative_to(md).as_posix())
+                    direct = optimize_eff_packages(
+                        root,
+                        [md],
+                        max_dim=cap,
+                        compress_rgba=not args.no_compress,
+                        half_step=False,
+                        backup=False,
+                        generate_mips=args.generate_mips,
+                        progress_cb=None,
+                    )
+                    direct_optimized += int(direct.get('optimized') or 0)
+                    saved_mb += float(direct.get('saved_mb') or direct.get('savedMb') or 0.0)
+                    if int(direct.get('optimized') or 0) > 0 or repacked > 0:
+                        _write_batch_meta(md, direct, uv_mode=mode if repacked > 0 else None)
+                optimized_mods += 1
+            except Exception as exc:  # noqa: BLE001 - batch must continue across mods
+                if args.sampling_tier != 'lossless':
+                    try:
+                        if args.backup:
+                            tex_dir = md / 'textures'
+                            if tex_dir.is_dir():
+                                for dds in tex_dir.rglob('*.dds'):
+                                    if dds.is_file():
+                                        _save_backup_file(md, dds.relative_to(md).as_posix())
+                        direct = optimize_eff_packages(
+                            root,
+                            [md],
+                            max_dim=cap,
+                            compress_rgba=not args.no_compress,
+                            half_step=False,
+                            backup=False,
+                            generate_mips=args.generate_mips,
+                            progress_cb=None,
+                        )
+                        direct_optimized += int(direct.get('optimized') or 0)
+                        saved_mb += float(direct.get('saved_mb') or direct.get('savedMb') or 0.0)
+                        if int(direct.get('optimized') or 0) > 0:
+                            _write_batch_meta(md, direct, uv_mode=None)
+                        optimized_mods += 1
+                        errors.append(f'{md.name}: UV repack unavailable, used direct resize ({exc})')
+                    except Exception as direct_exc:  # noqa: BLE001
+                        failed_mods += 1
+                        errors.append(f'{md.name}: {exc}; direct fallback failed: {direct_exc}')
+                else:
+                    failed_mods += 1
+                    errors.append(f'{md.name}: {exc}')
+            emit_texopt_progress(index, total, f'{md.name} ({index}/{total})')
+
+        print(
+            f"RESULT mods={optimized_mods} failed={failed_mods} "
+            f"repacked_textures={repacked_textures} repacked_meshes={repacked_meshes} "
+            f"direct_optimized={direct_optimized} saved_mb={saved_mb:.1f}",
+            flush=True,
+        )
+        for err in errors[:10]:
+            print(f'[texopt] {err}', file=sys.stderr, flush=True)
+        done_payload = {'stage': 'texopt', 'step': 'done', 'name': 'done', 'percent': 100}
+        print(f'[PROGRESS] {json.dumps(done_payload, ensure_ascii=False)}', flush=True)
+        return 0 if failed_mods == 0 else 1
 
     result = optimize_eff_packages(
         root,
@@ -405,6 +591,7 @@ def run_texopt_cli(argv: list[str] | None = None) -> int:
         compress_rgba=not args.no_compress,
         half_step=args.half_step,
         backup=args.backup,
+        generate_mips=args.generate_mips,
         progress_cb=emit_texopt_progress,
     )
     skipped = result.get('skipped', 0)

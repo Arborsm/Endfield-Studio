@@ -664,3 +664,1010 @@
     transform: none;
   }
 }
+
+/* Texture diagnostics workbench: fixed-size desktop utility with internal scrolling. */
+.texdiag-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3vh 2vw;
+  background: rgba(9, 9, 11, 0.42);
+  backdrop-filter: blur(2px);
+}
+
+.texdiag-workbench {
+  width: 1140px;
+  height: 760px;
+  max-width: 96vw;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--studio-border);
+  border-radius: 12px;
+  background: var(--studio-card-bg);
+  color: var(--studio-text);
+  box-shadow: 0 22px 64px rgba(0, 0, 0, 0.28);
+  font-size: 12px;
+}
+
+.texdiag-header {
+  min-height: 54px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--studio-border);
+  background: var(--studio-card-subtle);
+}
+
+.texdiag-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.texdiag-title-icon {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border-radius: 8px;
+  background: var(--studio-text);
+  color: var(--studio-card-bg);
+}
+
+.texdiag-title-wrap h2 {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.2;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.texdiag-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+}
+
+.texdiag-res-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 2px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--studio-text) 7%, transparent);
+}
+
+.texdiag-res-pills button,
+.texdiag-scope-pills button {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--studio-text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.texdiag-res-pills button {
+  height: 26px;
+  padding: 0 9px;
+}
+
+.texdiag-res-pills button[aria-pressed='true'],
+.texdiag-scope-pills button[aria-pressed='true'] {
+  background: var(--studio-card-bg);
+  color: var(--studio-text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.texdiag-gpu-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 7px 0 10px;
+  border: 1px solid var(--studio-border);
+  border-radius: 8px;
+  background: var(--studio-card-bg);
+  color: var(--studio-text-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.texdiag-gpu-select > span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.texdiag-gpu-select .studio-select-trigger {
+  min-width: 62px;
+  height: 24px;
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--studio-text);
+  font-weight: 700;
+}
+
+.texdiag-gpu-select .studio-select-trigger:hover:not(:disabled),
+.texdiag-gpu-select .studio-select-trigger:focus-visible {
+  background: transparent;
+  box-shadow: none;
+}
+
+.texdiag-header-btn {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 9px;
+  border: 1px solid var(--studio-border);
+  border-radius: 8px;
+  background: var(--studio-card-bg);
+  color: var(--studio-text);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.texdiag-header-btn:hover:not(:disabled),
+.texdiag-icon-btn:hover:not(:disabled) {
+  background: var(--studio-card-hover);
+}
+
+.texdiag-header-btn:disabled,
+.texdiag-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.texdiag-icon-btn {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--studio-border);
+  border-radius: 8px;
+  background: var(--studio-card-bg);
+  color: var(--studio-text-muted);
+  cursor: pointer;
+}
+
+.texdiag-summary-strip {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(330px, 5fr);
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--studio-border);
+  background: var(--studio-card-bg);
+}
+
+.texdiag-meter-card,
+.texdiag-kpi-card,
+.texdiag-panel-block {
+  border: 1px solid var(--studio-border);
+  border-radius: 9px;
+  background: var(--studio-card-subtle);
+}
+
+.texdiag-meter-card {
+  min-width: 0;
+  padding: 9px 11px;
+}
+
+.texdiag-meter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.texdiag-meter-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.texdiag-meter-title strong {
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.texdiag-source-pill {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--studio-text) 8%, transparent);
+  color: var(--studio-text-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.texdiag-meter-value {
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.texdiag-text-ok { color: var(--pill-ok-fg); }
+.texdiag-text-warn { color: var(--pill-warn-fg); }
+.texdiag-text-high { color: var(--pill-err-fg); }
+
+.texdiag-meter {
+  position: relative;
+  height: 10px;
+  margin-top: 8px;
+  overflow: hidden;
+  display: flex;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--studio-text) 12%, transparent);
+}
+
+.texdiag-meter-base,
+.texdiag-meter-fill {
+  position: relative;
+  flex: 0 0 auto;
+  height: 100%;
+}
+
+.texdiag-meter-base {
+  background: color-mix(in srgb, var(--studio-text) 45%, transparent);
+}
+
+.texdiag-meter-fill {
+  opacity: 0.9;
+  transition: width 0.2s ease;
+}
+
+.texdiag-risk-ok { background: var(--pill-ok-fg); }
+.texdiag-risk-warn { background: var(--pill-warn-fg); }
+.texdiag-risk-high { background: var(--pill-err-fg); }
+
+.texdiag-meter-note {
+  margin-top: 6px;
+  overflow: hidden;
+  color: var(--studio-text-muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.texdiag-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.texdiag-kpi-card {
+  min-width: 0;
+  padding: 8px 10px;
+}
+
+.texdiag-kpi-card > span {
+  display: block;
+  color: var(--studio-text-muted);
+  font-size: 10.5px;
+}
+
+.texdiag-kpi-card > strong {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.texdiag-kpi-card > small {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--studio-text-muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.texdiag-kpi-card button {
+  margin-top: 1px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--pill-info-fg);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.texdiag-good-text { color: var(--pill-ok-fg); }
+
+.texdiag-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--studio-card-bg);
+}
+
+.texdiag-list-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.texdiag-list-toolbar {
+  min-height: 42px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--studio-border);
+  background: color-mix(in srgb, var(--studio-card-subtle) 70%, transparent);
+}
+
+.texdiag-scope-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.texdiag-scope-pills button {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--studio-border);
+  background: var(--studio-card-bg);
+}
+
+.texdiag-scope-pills button[aria-pressed='true'] {
+  border-color: var(--studio-text);
+  background: var(--studio-text);
+  color: var(--studio-card-bg);
+  box-shadow: none;
+}
+
+.texdiag-list-tools {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+}
+
+.texdiag-toolbar-count {
+  color: var(--studio-text-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.texdiag-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.texdiag-empty,
+.texdiag-error {
+  margin: 12px;
+  padding: 18px 12px;
+  color: var(--studio-text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.texdiag-error {
+  border: 1px solid var(--pill-warn-bd);
+  border-radius: 8px;
+  background: var(--pill-warn-bg);
+  color: var(--pill-warn-fg);
+}
+
+.texdiag-row {
+  border-bottom: 1px solid color-mix(in srgb, var(--studio-border) 72%, transparent);
+}
+
+.texdiag-row:hover {
+  background: color-mix(in srgb, var(--studio-card-hover) 62%, transparent);
+}
+
+.texdiag-row-main {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto 28px;
+  align-items: center;
+  gap: 8px;
+  min-height: 57px;
+  padding: 6px 10px 6px 12px;
+}
+
+.texdiag-expander,
+.texdiag-mini-btn {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 5px;
+  padding: 0;
+  color: var(--studio-text-muted);
+  background: transparent;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.texdiag-expander:hover,
+.texdiag-mini-btn:hover:not(:disabled) {
+  color: var(--studio-text);
+  background: color-mix(in srgb, var(--studio-text) 8%, transparent);
+}
+
+.texdiag-mini-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.texdiag-mini-spacer {
+  width: 22px;
+  height: 22px;
+}
+
+.texdiag-mod-name {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.texdiag-name-line {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.texdiag-name-line strong {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.texdiag-state-active,
+.texdiag-state-inactive {
+  flex: 0 0 auto;
+  font-size: 10px;
+}
+
+.texdiag-state-active { color: var(--pill-ok-fg); }
+.texdiag-state-inactive { color: var(--studio-text-muted); }
+
+.texdiag-badge-line {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding-left: 26px;
+}
+
+.texdiag-char-badge,
+.texdiag-issue {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.texdiag-char-badge {
+  background: color-mix(in srgb, var(--studio-text) 8%, transparent);
+  color: var(--studio-text-muted);
+}
+
+.texdiag-issue-high { background: var(--pill-err-bg); color: var(--pill-err-fg); }
+.texdiag-issue-warn { background: var(--pill-warn-bg); color: var(--pill-warn-fg); }
+.texdiag-issue-info { background: var(--pill-info-bg); color: var(--pill-info-fg); }
+.texdiag-issue-neutral { background: var(--pill-neutral-bg); color: var(--pill-neutral-fg); }
+.texdiag-issue-ok { background: var(--pill-ok-bg); color: var(--pill-ok-fg); }
+
+.texdiag-row-metrics {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.texdiag-row-metrics strong {
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.texdiag-row-metrics span {
+  color: var(--studio-text-muted);
+  font-size: 10.5px;
+}
+
+.texdiag-row-metrics em {
+  color: var(--pill-ok-fg);
+  font-size: 10.5px;
+  font-style: normal;
+  font-weight: 750;
+}
+
+.texdiag-row-detail {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px 10px;
+  margin: 0 12px 8px 40px;
+  padding: 7px 9px;
+  border: 1px solid var(--studio-border);
+  border-radius: 7px;
+  background: var(--studio-card-subtle);
+  color: var(--studio-text-muted);
+  font-size: 10.5px;
+}
+
+.texdiag-row-detail b {
+  color: var(--studio-text);
+  font-weight: 700;
+}
+
+.texdiag-warn-text {
+  grid-column: 1 / -1;
+  color: var(--pill-warn-fg);
+}
+
+.texdiag-policy-pane {
+  width: 356px;
+  flex: 0 0 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-left: 1px solid var(--studio-border);
+  background: color-mix(in srgb, var(--studio-card-subtle) 74%, transparent);
+}
+
+.texdiag-policy-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.texdiag-policy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.texdiag-policy-head h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.texdiag-policy-head span {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--pill-info-bg);
+  color: var(--pill-info-fg);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.texdiag-panel-block {
+  padding: 10px;
+  background: var(--studio-card-bg);
+}
+
+.texdiag-panel-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.texdiag-panel-title strong {
+  font-size: 11.5px;
+}
+
+.texdiag-panel-title span {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--pill-info-bg);
+  color: var(--pill-info-fg);
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.texdiag-tier-range {
+  width: 100%;
+  height: 4px;
+  margin: 8px 0 4px;
+  appearance: none;
+  border-radius: 999px;
+  outline: none;
+  background: linear-gradient(to right, var(--studio-text) 0 33.3%, color-mix(in srgb, var(--studio-text) 14%, transparent) 33.3% 100%);
+}
+
+.texdiag-tier-range::-webkit-slider-thumb {
+  width: 15px;
+  height: 15px;
+  appearance: none;
+  border: 2px solid var(--studio-card-bg);
+  border-radius: 50%;
+  background: var(--studio-text);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+.texdiag-tier-stops {
+  position: relative;
+  height: 17px;
+  margin-top: 2px;
+}
+
+.texdiag-tier-stops button {
+  position: absolute;
+  top: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--studio-text-muted);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.texdiag-tier-stops button:nth-child(1) {
+  left: 0;
+}
+
+.texdiag-tier-stops button:nth-child(2) {
+  left: 33.333%;
+  transform: translateX(-50%);
+}
+
+.texdiag-tier-stops button:nth-child(3) {
+  left: 66.666%;
+  transform: translateX(-50%);
+}
+
+.texdiag-tier-stops button:nth-child(4) {
+  right: 0;
+}
+
+.texdiag-tier-stops button[aria-pressed='true'] {
+  color: var(--studio-text);
+  font-weight: 800;
+}
+
+.texdiag-panel-block p {
+  margin: 8px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid var(--studio-border);
+  color: var(--studio-text-muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.texdiag-option-list {
+  display: flex;
+  flex-direction: column;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.texdiag-option-list label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+.texdiag-option-list label + label {
+  border-top: 1px solid color-mix(in srgb, var(--studio-border) 72%, transparent);
+}
+
+.texdiag-option-list label > span {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.texdiag-option-list strong {
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.texdiag-option-list small {
+  color: var(--studio-text-muted);
+  font-size: 9.8px;
+}
+
+.texdiag-estimate-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.texdiag-estimate-box > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.texdiag-estimate-box span {
+  color: var(--studio-text-muted);
+}
+
+.texdiag-estimate-box strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.texdiag-estimate-total {
+  padding-top: 6px;
+  border-top: 1px solid var(--studio-border);
+}
+
+.texdiag-estimate-total strong {
+  color: var(--pill-ok-fg);
+  font-weight: 800;
+}
+
+.texdiag-estimate-box > small {
+  color: var(--studio-text-muted);
+  font-size: 9.5px;
+  line-height: 1.35;
+}
+
+.texdiag-action-zone {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--studio-border);
+}
+
+.texdiag-action-zone .fui-Button {
+  width: 100%;
+  justify-content: center;
+}
+
+.texdiag-job-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.texdiag-job-progress > div {
+  display: flex;
+  justify-content: space-between;
+  color: var(--studio-text-muted);
+  font-size: 10.5px;
+}
+
+.texdiag-action-message {
+  padding: 6px 8px;
+  border: 1px solid var(--pill-warn-bd);
+  border-radius: 7px;
+  background: var(--pill-warn-bg);
+  color: var(--pill-warn-fg);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+@media (max-width: 980px) {
+  .texdiag-workbench {
+    width: 96vw;
+    height: 92vh;
+  }
+  .texdiag-summary-strip {
+    grid-template-columns: 1fr;
+  }
+  .texdiag-main {
+    flex-direction: column;
+  }
+  .texdiag-policy-pane {
+    width: auto;
+    border-top: 1px solid var(--studio-border);
+    border-left: 0;
+  }
+}
+
+.lib-texdiag-entry {
+  position: relative;
+}
+
+/* Mock-fidelity refinements: neutral zinc light surfaces, denser diagnostic rows. */
+:root[data-studio-theme='light'] .texdiag-workbench {
+  --studio-card-bg: #ffffff;
+  --studio-card-subtle: #fafafa;
+  --studio-card-hover: #f4f4f5;
+  --studio-border: #e4e4e7;
+  --studio-border-strong: #d4d4d8;
+  --studio-text: #18181b;
+  --studio-text-muted: #71717a;
+}
+
+.texdiag-avatar {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--studio-border);
+  border-radius: 50%;
+  background: var(--studio-card-subtle);
+  color: var(--studio-text-muted);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.texdiag-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.texdiag-avatar-fallback {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.texdiag-state-active,
+.texdiag-state-inactive {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.texdiag-state-active {
+  background: var(--pill-ok-bg);
+  color: var(--pill-ok-fg);
+}
+
+.texdiag-state-inactive {
+  background: var(--pill-neutral-bg);
+  color: var(--pill-neutral-fg);
+}
+
+.texdiag-row-main {
+  min-height: 53px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.texdiag-name-line strong {
+  font-size: 11.8px;
+}
+
+.texdiag-badge-line {
+  padding-left: 0;
+}
+
+.texdiag-current-high { color: var(--pill-err-fg); }
+.texdiag-current-warn { color: var(--pill-warn-fg); }
+.texdiag-current-ok { color: var(--studio-text); }
+.texdiag-after-text { color: var(--pill-ok-fg) !important; }
+
+.texdiag-workbench .fui-Checkbox__input:checked ~ .fui-Checkbox__indicator,
+.texdiag-workbench .fui-Checkbox__input:checked + .fui-Checkbox__indicator {
+  border-color: var(--studio-text) !important;
+  background: var(--studio-text) !important;
+  color: var(--studio-card-bg) !important;
+}
+
+.texdiag-workbench .fui-Checkbox__indicator {
+  width: 15px !important;
+  height: 15px !important;
+  min-width: 15px !important;
+  border-radius: 3px !important;
+}
+
+.texdiag-workbench .fui-Checkbox__indicator svg {
+  width: 11px !important;
+  height: 11px !important;
+}
+
+.texdiag-option-list .fui-Checkbox {
+  margin-left: auto;
+}
+
+.texdiag-panel-block {
+  padding: 9px 10px;
+}
+
+.texdiag-policy-scroll {
+  gap: 8px;
+  padding-top: 10px;
+}
+
+.texdiag-action-zone {
+  padding-top: 9px;
+}
+
+.lib-texdiag-entry-pill {
+  max-width: 220px;
+  overflow: hidden;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 10px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-texdiag-entry[data-risk='ok'] .lib-texdiag-entry-pill { color: var(--pill-ok-fg); }
+.lib-texdiag-entry[data-risk='warn'] .lib-texdiag-entry-pill { color: var(--pill-warn-fg); }
+.lib-texdiag-entry[data-risk='high'] .lib-texdiag-entry-pill { color: var(--pill-err-fg); }
+
+@media (max-width: 1100px) {
+  .lib-texdiag-entry-pill { display: none; }
+}

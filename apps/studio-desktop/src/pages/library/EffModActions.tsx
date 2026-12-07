@@ -1,12 +1,14 @@
 /** EFF-specific toolbar actions, inline folder/archive import strip, and stale-export badge. */
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
 import { Button, Input } from '@fluentui/react-components';
-import { ConvertIcon, FolderIcon, PlusIcon, SparklesIcon } from '../../components/Icons';
+import { ActivityIcon, ConvertIcon, FolderIcon, PlusIcon } from '../../components/Icons';
 import { StudioCard } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
+import type { LibraryTextureDiagnosticsResult } from '../../rpc/schema';
 import type { LibraryItem } from './libraryTypes';
+import { TextureDiagnosticsWorkbench } from './TextureDiagnosticsWorkbench';
 
 export function ExportStaleBadge({ item }: { item: LibraryItem }) {
   const { t } = useTranslation();
@@ -37,44 +39,61 @@ export function ExportStaleBadge({ item }: { item: LibraryItem }) {
 }
 
 export function EffHeaderActions({
-  entries,
   busy,
   setBusy,
   onNotice,
   onError,
+  onLibraryChanged,
 }: {
   entries: LibraryItem[];
   busy: boolean;
   setBusy: (busy: boolean) => void;
   onNotice: (text: string) => void;
   onError: (text: string) => void;
+  onLibraryChanged?: () => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [diagnosticsData, setDiagnosticsData] = useState<LibraryTextureDiagnosticsResult | null>(null);
 
-  const runTextureOptimize = async () => {
-    const targets = entries.filter((e) => e.inActiveDir);
-    if (!targets.length) {
-      onNotice(t('library.texoptNone', '当前安装目录没有可优化的模组'));
-      return;
+  useEffect(() => {
+    let cancelled = false;
+    call('library.textureDiagnostics', {})
+      .then((res) => {
+        if (!cancelled) setDiagnosticsData(res);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const entryStatus = useMemo(() => {
+    if (!diagnosticsData) {
+      return {
+        risk: 'warn' as const,
+        pill: t('library.texdiag.entryLoading', '加载中'),
+      };
     }
-    setBusy(true);
-    try {
-      const result = await call('library.optimizeTextures', {
-        folders: targets.map((e) => ({ folder: e.id, inMods: e.inActiveDir })),
-      });
-      onNotice(
-        t('library.texoptStarted', '纹理优化已启动，共 {{count}} 个模组（{{job}}）', {
-          count: result.modCount,
-          job: result.jobId,
-        }),
-      );
-    } catch (err) {
-      onError(String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+    const activeRows = diagnosticsData.entries.filter((row) => row.active);
+    const activeGb = (diagnosticsData.summary.activeVramMb ?? 0) / 1024;
+    const totalGb = 7.0 + activeGb; // Mock baseline: 2K game scene ≈ 7 GB, default 12 GB GPU budget.
+    const capGb = 12;
+    const has8k = activeRows.some((row) => row.count8k > 0);
+    const hasMip1 = activeRows.some((row) => row.mip1Count > 0);
+    const risk = totalGb >= capGb * 0.85 || has8k ? 'high' as const : totalGb >= capGb * 0.68 || hasMip1 ? 'warn' as const : 'ok' as const;
+    const label = risk === 'high'
+      ? (totalGb >= capGb
+        ? t('library.texdiag.riskFull', '显存顶满/超出')
+        : has8k
+          ? t('library.texdiag.riskHigh8k', '含 8K 贴图高风险')
+          : t('library.texdiag.riskHigh', '高风险'))
+      : risk === 'warn'
+        ? t('library.texdiag.riskWarn', '偏紧')
+        : t('library.texdiag.riskOk', '充足');
+    return { risk, pill: `Mod ${activeGb.toFixed(2)} GB · ${label}` };
+  }, [diagnosticsData, t]);
 
   const runEfmiBatch = async () => {
     setBusy(true);
@@ -101,12 +120,23 @@ export function EffHeaderActions({
     <>
       <Button
         size="small"
-        icon={<SparklesIcon size={14} />}
+        appearance="secondary"
+        className="lib-texdiag-entry"
+        data-risk={entryStatus.risk}
+        icon={<ActivityIcon size={14} />}
         disabled={busy}
-        onClick={() => void runTextureOptimize()}
+        onClick={() => setDiagnosticsOpen(true)}
       >
-        {t('library.texopt', '优化纹理')}
+        {t('library.texdiag.entry', '显存诊断')}
+        <span className="lib-texdiag-entry-pill">{entryStatus.pill}</span>
       </Button>
+      <TextureDiagnosticsWorkbench
+        open={diagnosticsOpen}
+        onClose={() => setDiagnosticsOpen(false)}
+        onLibraryChanged={onLibraryChanged}
+        initialData={diagnosticsData}
+        onData={setDiagnosticsData}
+      />
       <Button
         size="small"
         icon={<ConvertIcon size={14} />}

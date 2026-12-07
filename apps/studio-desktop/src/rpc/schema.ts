@@ -477,6 +477,7 @@ export interface EffOptimizeTexturesParams {
   mode: 'lossless' | 'tight4k' | 'downscale';
   maxDim?: number;
   generateMips?: boolean;
+  compressRgba?: boolean;
   backup?: boolean;
   groupIds?: string[];
   sourcePackage?: string;
@@ -499,6 +500,64 @@ export interface EffOptimizeTexturesResult {
   saved_mb?: number;
   validation?: string;
   elapsedMs?: number;
+}
+
+
+export interface LibraryTextureEstimate {
+  beforeMb: number;
+  afterMb: number;
+  savedMb: number;
+  candidates: number;
+}
+
+export interface LibraryTextureDiagnosticsEntry {
+  folder: string;
+  name: string;
+  path: string;
+  inMods: boolean;
+  active: boolean;
+  charId: string;
+  charDisplay: string;
+  preview: { rootId: string; relativePath: string } | null;
+  diskMb: number;
+  textureCount: number;
+  textureMb: number;
+  meshMb: number;
+  vramMb: number;
+  lod0Triangles: number;
+  count8k: number;
+  count4k: number;
+  mip1Count: number;
+  uncompressedCount: number;
+  estimatedRenderers: number;
+  uvOccupancyPct: number | null;
+  uvAnalysisState: 'pending' | 'cached' | 'ready';
+  wrapUnsafeCount: number;
+  hasTextureBackup: boolean;
+  textureBackupMb: number;
+  legacyBackupMb: number;
+  optimizedMode: string | null;
+  riskLevel: 'ok' | 'warn' | 'high';
+  estimates: Partial<Record<'lossless' | '4k' | '2k' | '1k', LibraryTextureEstimate>>;
+  error: string | null;
+}
+
+export interface LibraryTextureDiagnosticsResult {
+  pluginDir: string;
+  entries: LibraryTextureDiagnosticsEntry[];
+  summary: {
+    modCount: number;
+    activeCount: number;
+    activeTextureMb: number;
+    allTextureMb: number;
+    activeVramMb: number;
+    allVramMb: number;
+    count8k: number;
+    count4k: number;
+    mip1Count: number;
+    uncompressedCount: number;
+    backupMb: number;
+  };
 }
 
 export interface EffOptimizeRevertResult {
@@ -866,8 +925,20 @@ export interface RpcMethodMap {
     },
     { ok?: boolean }
   >;
+  'library.textureDiagnostics': RpcEndpoint<
+    { force?: boolean } | void,
+    LibraryTextureDiagnosticsResult
+  >;
   'library.optimizeTextures': RpcEndpoint<
-    { folders: Array<{ folder: string; inMods: boolean }> },
+    {
+      folders: Array<{ folder: string; inMods: boolean }>;
+      maxDim?: number;
+      backup?: boolean;
+      compressRgba?: boolean;
+      halfStep?: boolean;
+      generateMips?: boolean;
+      samplingTier?: 'lossless' | '4k' | '2k' | '1k';
+    },
     { jobId: string; modCount: number }
   >;
   'library.drop': RpcEndpoint<

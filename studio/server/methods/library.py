@@ -8,6 +8,7 @@ through dynamic fs roots, never as raw paths the webview cannot read.
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
 import tempfile
@@ -27,6 +28,8 @@ from studio.core.mod_library.service import (
     thumbnail_for,
 )
 from studio.core.mod_library.switches import load_eff_mod_switches, save_eff_mod_switches
+from studio.core.texture_optimizer import estimate_direct_resize_mb, scan_dds_inventory
+from studio.ecosystems.eff.atlas_repacker import inspect_package_optimization
 from studio.core.mod_profiles import (
     delete_mod_profile,
     get_mod_profile,
@@ -219,6 +222,141 @@ def register(registry: dict) -> None:
         _changed(ctx)
         return {'saved': str(saved)}
 
+    def library_texture_diagnostics(ctx: ServerContext, params):
+        """Fast whole-library texture/VRAM diagnostics using DDS and .effres headers only."""
+        plugin = _plugin_dir(ctx, params if isinstance(params, dict) else None)
+        force = bool((params or {}).get('force')) if isinstance(params, dict) else False
+        scan = scan_raw_eff_library(ctx.resource_root, plugin, force=force)
+        entries = scan.get('entries') or []
+
+        def _backup_size(root: Path, name: str) -> float:
+            bdir = root / name
+            if not bdir.is_dir():
+                return 0.0
+            total = 0
+            for item in bdir.rglob('*'):
+                if item.is_file():
+                    try:
+                        total += item.stat().st_size
+                    except OSError:
+                        pass
+            return round(total / 1048576, 1)
+
+        def _one(entry: dict) -> dict:
+            folder = str(entry.get('folder_name') or '')
+            root = Path(str(entry.get('path') or ''))
+            row = {
+                'folder': folder,
+                'name': folder,
+                'path': str(root),
+                'inMods': bool(entry.get('in_mods')),
+                'active': bool(entry.get('active')),
+                'charId': str(entry.get('char_id') or ''),
+                'charDisplay': str(entry.get('char_display') or ''),
+                'preview': entry.get('preview') or None,
+                'diskMb': float(entry.get('size_mb') or 0.0),
+                'textureCount': 0,
+                'textureMb': 0.0,
+                'meshMb': 0.0,
+                'vramMb': 0.0,
+                'lod0Triangles': 0,
+                'count8k': 0,
+                'count4k': 0,
+                'mip1Count': 0,
+                'uncompressedCount': 0,
+                'estimatedRenderers': 0,
+                'uvOccupancyPct': None,
+                'uvAnalysisState': 'pending',
+                'wrapUnsafeCount': 0,
+                'hasTextureBackup': False,
+                'textureBackupMb': 0.0,
+                'legacyBackupMb': 0.0,
+                'optimizedMode': None,
+                'riskLevel': 'ok',
+                'estimates': {},
+                'error': None,
+            }
+            try:
+                inventory = scan_dds_inventory(root)
+                row['textureCount'] = len(inventory)
+                tex_bytes = sum(int(x.get('size') or 0) for x in inventory)
+                row['textureMb'] = round(tex_bytes / 1048576, 1)
+                row['count8k'] = sum(1 for x in inventory if max(int(x.get('width') or 0), int(x.get('height') or 0)) >= 8192)
+                row['count4k'] = sum(1 for x in inventory if 4096 <= max(int(x.get('width') or 0), int(x.get('height') or 0)) < 8192)
+                row['mip1Count'] = sum(1 for x in inventory if int(x.get('mips') or 1) <= 1 and max(int(x.get('width') or 0), int(x.get('height') or 0)) >= 32)
+                row['uncompressedCount'] = sum(1 for x in inventory if x.get('is_uncompressed'))
+                row['estimates'] = {
+                    'lossless': estimate_direct_resize_mb(inventory, max_dim=0),
+                    '4k': estimate_direct_resize_mb(inventory, max_dim=4096),
+                    '2k': estimate_direct_resize_mb(inventory, max_dim=2048),
+                    '1k': estimate_direct_resize_mb(inventory, max_dim=1024),
+                }
+            except Exception as exc:  # noqa: BLE001 - one bad package must not fail the library scan
+                row['error'] = str(exc)
+
+            try:
+                quick = inspect_package_optimization(
+                    root,
+                    include_uv_analysis=False,
+                    data_root=ctx.data_root,
+                    resource_root=ctx.resource_root,
+                )
+                health = quick.get('health') or {}
+                row['meshMb'] = float(health.get('totalMeshMb') or 0.0)
+                row['lod0Triangles'] = int(health.get('lod0Triangles') or 0)
+                row['estimatedRenderers'] = int(health.get('estimatedRenderers') or 0)
+                row['hasTextureBackup'] = bool(quick.get('hasTextureBackup'))
+                row['textureBackupMb'] = float(quick.get('textureBackupMb') or 0.0)
+                meta = quick.get('atlasRepackMeta') or {}
+                if isinstance(meta, dict) and meta.get('mode'):
+                    row['optimizedMode'] = str(meta.get('mode'))
+                groups = quick.get('textureGroups') or []
+                ready = [g for g in groups if g.get('analysisState') == 'ready' and g.get('uvOccupancyPct') is not None]
+                if ready:
+                    total_mb = sum(float(g.get('totalMb') or 0.0) for g in ready) or 1.0
+                    row['uvOccupancyPct'] = round(
+                        sum(float(g.get('uvOccupancyPct') or 0.0) * float(g.get('totalMb') or 0.0) for g in ready) / total_mb,
+                        1,
+                    )
+                    row['uvAnalysisState'] = 'cached' if len(ready) < len(groups) else 'ready'
+                row['wrapUnsafeCount'] = sum(1 for g in groups if g.get('wrapUnsafe'))
+            except Exception:
+                # Texture-only diagnostics are still useful for malformed / legacy packages.
+                pass
+
+            row['vramMb'] = round(float(row['textureMb']) + float(row['meshMb']), 1)
+            legacy_mb = _backup_size(root, '.orig_textures_backup')
+            row['legacyBackupMb'] = legacy_mb
+            row['textureBackupMb'] = round(float(row['textureBackupMb']) + legacy_mb, 1)
+            row['hasTextureBackup'] = bool(row['hasTextureBackup'] or legacy_mb > 0)
+            if row['count8k'] > 0 or row['textureMb'] >= 600 or row['estimatedRenderers'] >= 1000:
+                row['riskLevel'] = 'high'
+            elif row['textureMb'] >= 300 or row['count4k'] >= 4 or row['mip1Count'] > 0 or row['uncompressedCount'] > 0:
+                row['riskLevel'] = 'warn'
+            return row
+
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix='lib-texdiag') as pool:
+            rows = list(pool.map(_one, entries))
+
+        active_texture_mb = round(sum(float(r.get('textureMb') or 0.0) for r in rows if r.get('active')), 1)
+        all_texture_mb = round(sum(float(r.get('textureMb') or 0.0) for r in rows), 1)
+        active_vram_mb = round(sum(float(r.get('vramMb') or 0.0) for r in rows if r.get('active')), 1)
+        all_vram_mb = round(sum(float(r.get('vramMb') or 0.0) for r in rows), 1)
+        summary = {
+            'modCount': len(rows),
+            'activeCount': sum(1 for r in rows if r.get('active')),
+            'activeTextureMb': active_texture_mb,
+            'allTextureMb': all_texture_mb,
+            'activeVramMb': active_vram_mb,
+            'allVramMb': all_vram_mb,
+            'count8k': sum(int(r.get('count8k') or 0) for r in rows),
+            'count4k': sum(int(r.get('count4k') or 0) for r in rows),
+            'mip1Count': sum(int(r.get('mip1Count') or 0) for r in rows),
+            'uncompressedCount': sum(int(r.get('uncompressedCount') or 0) for r in rows),
+            'backupMb': round(sum(float(r.get('textureBackupMb') or 0.0) for r in rows), 1),
+        }
+        return {'pluginDir': str(plugin), 'entries': rows, 'summary': summary}
+
     def library_optimize_textures(ctx: ServerContext, params):
         """Run texture optimization as a job over the given mod folders."""
         if not isinstance(params, dict):
@@ -264,6 +402,11 @@ def register(registry: dict) -> None:
             cmd.append('--no-compress')
         if params.get('halfStep'):
             cmd.append('--half-step')
+        if params.get('generateMips'):
+            cmd.append('--generate-mips')
+        tier = str(params.get('samplingTier') or '').strip()
+        if tier in ('lossless', '4k', '2k', '1k'):
+            cmd += ['--sampling-tier', tier]
         job = ctx.jobs.start('texopt', cmd, cwd=ctx.resource_root, label='texture-optimize')
         return {'jobId': job.id, 'modCount': len(mod_dirs)}
 
@@ -560,6 +703,7 @@ def register(registry: dict) -> None:
     registry['library.import'] = library_import
     registry['library.getSwitches'] = library_get_switches
     registry['library.saveSwitches'] = library_save_switches
+    registry['library.textureDiagnostics'] = library_texture_diagnostics
     registry['library.optimizeTextures'] = library_optimize_textures
     registry['library.drop'] = library_drop
     registry['library.efmiBatch'] = library_efmi_batch
