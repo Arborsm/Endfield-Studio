@@ -21,6 +21,7 @@ import {
   StudioCard,
 } from '../../components/StudioPrimitives';
 import type { EcosystemId } from '../../ecosystems/types';
+import { getEnabledEcosystems, useAppStore } from '../../stores/appStore';
 import { BemModOptionsDialog } from './BemModOptionsDialog';
 import { EffHeaderActions, EffImportCard } from './EffModActions';
 import { KeybindEditor } from './KeybindEditor';
@@ -47,7 +48,15 @@ export function LibraryPage({
 } = {}) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const settings = useAppStore((s) => s.settings);
+  const enabledEcosystems = useMemo(() => getEnabledEcosystems(settings), [settings]);
   const ctl = useLibraryController(ecosystem);
+
+  const switchEcosystem = (eco: EcosystemId) => {
+    const dest =
+      eco === 'efmi' ? '/eco/efmi/library' : eco === 'bem' ? '/eco/bem/library' : '/library';
+    void navigate({ to: dest });
+  };
 
   const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
@@ -141,23 +150,11 @@ export function LibraryPage({
       <PageHeader
         title={pageTitle}
         badge={
-          ctl.scan ? (
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-              <StatusPill tone="neutral">
-                {ctl.filtered.length === ctl.entries.length
-                  ? ctl.entries.length
-                  : `${ctl.filtered.length} / ${ctl.entries.length}`}
-              </StatusPill>
-              <StatusPill tone={ctl.scan.activeCount > 0 ? 'success' : 'neutral'}>
-                {t('library.activeCount', '激活中')} {ctl.scan.activeCount}
-              </StatusPill>
-              {ctl.charFilter ? (
-                <StatusPill tone="accent" onClick={() => ctl.setCharFilter('')}>
-                  {ctl.charFilter} ×
-                </StatusPill>
-              ) : null}
-            </div>
-          ) : null
+          ctl.charFilter ? (
+            <StatusPill tone="accent" onClick={() => ctl.setCharFilter('')}>
+              {ctl.charFilter} ×
+            </StatusPill>
+          ) : undefined
         }
         actions={
           <>
@@ -237,6 +234,14 @@ export function LibraryPage({
       <LibraryToolbar
         showCharRail={ctl.showCharRail}
         onToggleCharRail={() => ctl.setShowCharRail((v) => !v)}
+        charFilter={ctl.charFilter}
+        onSelectChar={ctl.setCharFilter}
+        totalCount={ctl.entries.length}
+        charStats={ctl.charStats}
+        catalogChars={ctl.catalogChars}
+        ecosystem={ecosystem}
+        enabledEcosystems={enabledEcosystems}
+        onSwitchEcosystem={switchEcosystem}
         statusFilter={ctl.statusFilter}
         onChangeStatusFilter={ctl.setStatusFilter}
         statusCounts={ctl.statusCounts}
@@ -285,6 +290,7 @@ export function LibraryPage({
           <LibraryCharRail
             totalCount={ctl.entries.length}
             charStats={ctl.charStats}
+            catalogChars={ctl.catalogChars}
             charFilter={ctl.charFilter}
             onSelectChar={ctl.setCharFilter}
             charSearch={ctl.charSearch}

@@ -24,6 +24,7 @@ import {
 } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
 import type { GbCategoryRecord, GbFeedRecord } from '../../rpc/schema';
+import { activeDownloads, useDownloadStore } from '../../stores/downloadStore';
 import { GbFilterRail } from './GbFilterRail';
 
 const useStyles = makeStyles({
@@ -182,6 +183,10 @@ export function GamebananaPage() {
   const styles = useStyles();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const dlRecords = useDownloadStore((s) => s.records);
+  const dlPanelOpen = useDownloadStore((s) => s.panelOpen);
+  const setDlPanelOpen = useDownloadStore((s) => s.setPanelOpen);
+  const dlActiveCount = activeDownloads(dlRecords).length;
   const gridScrollRef = useRef<HTMLDivElement>(null);
 
   const [notice, setNotice] = useState<{
@@ -373,6 +378,17 @@ export function GamebananaPage() {
         }
         actions={
           <>
+            <Button
+              size="small"
+              appearance={dlPanelOpen || dlActiveCount > 0 ? 'primary' : 'secondary'}
+              icon={<DownloadIcon size={14} />}
+              onClick={() => setDlPanelOpen(!dlPanelOpen)}
+            >
+              {t('gb.dl.title', '下载管理')}
+              {Object.keys(dlRecords).length > 0
+                ? ` (${dlActiveCount || Object.keys(dlRecords).length})`
+                : ''}
+            </Button>
             <Button size="small" onClick={() => setShowRail((v) => !v)}>
               {showRail
                 ? t('gb.hideFilters', '收起分类')

@@ -66,7 +66,7 @@ const rootRoute = createRootRoute({
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
-  component: HomePage,
+  component: () => <LibraryPage ecosystem="eff" />,
 });
 const effOverviewRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -113,6 +113,9 @@ const depsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/deps',
   component: DepsPage,
+  validateSearch: (search: Record<string, unknown>): { tab?: string } => ({
+    tab: typeof search.tab === 'string' && search.tab ? search.tab : undefined,
+  }),
 });
 const workspaceRoute = createRoute({
   getParentRoute: () => rootRoute,

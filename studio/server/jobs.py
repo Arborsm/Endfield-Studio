@@ -99,17 +99,66 @@ class JobManager:
         thread.start()
         return job
 
+    def start_callable(
+        self,
+        kind: str,
+        label: str,
+        fn: Callable[[Job, Callable[[dict[str, Any]], None], Callable[[str], None]], dict[str, str] | None],
+    ) -> Job:
+        """Run an in-process Python task with the same job.progress / job.log / job.done lifecycle."""
+        job_id = f'job-{next(self._counter)}'
+        job = Job(job_id, kind, label or kind, [])
+        with self._lock:
+            self._jobs[job_id] = job
+
+        def _runner() -> None:
+            started = time.perf_counter()
+
+            def emit_progress(payload: dict[str, Any]) -> None:
+                with job.lock:
+                    job.progress = dict(payload)
+                self._notify('job.progress', {'jobId': job.id, **payload})
+
+            def emit_log(line: str) -> None:
+                with job.lock:
+                    job.log_ring.append(line)
+                    if len(job.log_ring) > _LOG_RING_LIMIT:
+                        del job.log_ring[:-_LOG_RING_LIMIT]
+                self._emit_log(job, [line])
+
+            try:
+                artifacts = fn(job, emit_progress, emit_log) or {}
+                if artifacts:
+                    with job.lock:
+                        job.artifacts.update({str(k): str(v) for k, v in artifacts.items()})
+                job.exit_code = -1 if job.cancel_requested else 0
+                job.status = 'cancelled' if job.cancel_requested else 'done'
+            except Exception as exc:  # noqa: BLE001 - Broad catch: job worker isolation boundary
+                job.exit_code = -1 if job.cancel_requested else 1
+                job.status = 'cancelled' if job.cancel_requested else 'error'
+                job.error = str(exc)
+            finally:
+                job.finished = time.time()
+                summary = job.summary()
+                summary['durationSec'] = round(time.perf_counter() - started, 3)
+                self._notify('job.done', summary)
+
+        thread = threading.Thread(target=_runner, name=f'{job_id}-callable', daemon=True)
+        thread.start()
+        return job
+
     def cancel(self, job_id: str) -> bool:
         job = self.get(job_id)
         if job is None or job.status != 'running':
             return False
         job.cancel_requested = True
-        # A cancel right after start() can land before Popen() has published the
-        # handle; the runner re-checks cancel_requested once it has it.
-        deadline = time.monotonic() + 2.0
-        while job.proc is None and job.status == 'running' and time.monotonic() < deadline:
-            time.sleep(0.01)
-        kill_process_tree(job.proc)
+        if job.cmd:
+            # A cancel right after start() can land before Popen() has published the
+            # handle; the runner re-checks cancel_requested once it has it.
+            deadline = time.monotonic() + 2.0
+            while job.proc is None and job.status == 'running' and time.monotonic() < deadline:
+                time.sleep(0.01)
+            kill_process_tree(job.proc)
         return True
 
     def _emit_log(self, job: Job, lines: list[str]) -> None:

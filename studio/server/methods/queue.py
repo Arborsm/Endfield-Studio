@@ -26,10 +26,13 @@ _METADATA_KEYS = {
     'enabled', 'detectedCharacter', 'detectionReason', 'artifacts',
 }
 _EDITABLE_KEYS = {
-    'enabled', 'character', 'installDir', 'out', 'lods',
-    'switches', 'colors', 'ttl', 'physics', 'audit',
-    'maxTextureSize', 'allowDownload', 'targetEcosystem',
-    'deploy', 'autoEnable', 'bemDir',
+    'enabled', 'character', 'eff', 'installDir', 'out', 'lods',
+    'switches', 'colors', 'ttl', 'ttlMaterialToken', 'physics',
+    'bakeShapes', 'shapeProbe', 'bodyBase', 'regenerateSource',
+    'dropParts', 'collapseSwitches', 'switchKeys', 'switchLabels',
+    'backend', 'legacyMultiprocess', 'keepBlends', 'profile',
+    'audit', 'maxTextureSize', 'allowDownload', 'targetEcosystem',
+    'deploy', 'autoEnable', 'staticOnly', 'bemName', 'bemAuthor', 'bemDir',
 }
 
 

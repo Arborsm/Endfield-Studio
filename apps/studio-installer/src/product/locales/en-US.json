@@ -45,14 +45,28 @@
     "themeLight": "Light",
     "themeDark": "Dark",
     "themeSystem": "System",
-    "factsModules": "Three ecosystem modules",
+    "presetLabel": "Color preset",
+    "presets": {
+      "obsidian": "Default Gold",
+      "tactical": "Signal Yellow",
+      "alpine": "Teal Slate",
+      "astral": "Rose Ink",
+      "cobalt": "Cobalt Blue",
+      "wasteland": "Amber",
+      "emerald": "Emerald",
+      "mono": "Monochrome"
+    },
+    "factsModules": "Ecosystems",
+    "factsModulesValue": "EFF (Core) │ EFMI · BEM (Experimental)",
     "factsData": "Custom data folder & legacy migration",
     "factsUpgrade": "In-place upgrades preserve data"
   },
   "modules": {
     "title": "Post-install dependencies",
     "kicker": "Optional Components",
-    "lede": "The core app is installed; only missing dependencies are installed here, and everything can be postponed.",
+    "lede": "Core app is installed. EFF is enabled by default; EFMI & BEM are optional experimental modules synced to Studio settings.",
+    "badgeCore": "Core",
+    "badgeExperimental": "Experimental",
     "eff": {
       "name": "EFF workflow",
       "summary": "Official EFF export, material/skeleton tooling, and in-game runtime."

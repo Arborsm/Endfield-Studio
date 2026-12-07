@@ -21,10 +21,10 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
 EXPECTED_METHODS = {
-    'app.info', 'app.shutdown', 'app.setLanguage', 'app.checkUpdates',
+    'app.info', 'app.shutdown', 'app.setLanguage', 'app.checkUpdates', 'app.downloadSelfUpdate',
     'app.launcherState', 'app.pickDirectory', 'app.pickFile', 'app.pickSaveFile', 'app.openPath',
     'app.cacheSummary', 'app.clearCache', 'fs.roots',
-    'settings.get', 'settings.set', 'settings.getDataRoot', 'settings.setDataRoot',
+    'settings.get', 'settings.set', 'settings.setWallpaper', 'settings.getDataRoot', 'settings.setDataRoot',
     'env.probe',
     'deps.list', 'deps.install', 'deps.cancel', 'deps.wineStatus',
     'chars.list', 'chars.detect',
@@ -256,6 +256,50 @@ class JobLifecycleTest(unittest.TestCase):
         s.send({'jsonrpc': '2.0', 'id': 1, 'method': 'job.cancel', 'params': {'jobId': 'job-999'}})
         resp = s.wait_response(1)
         self.assertFalse(resp['result']['cancelled'])
+
+    def test_simulated_update_and_self_update_dry_run(self):
+        s = self.session
+        s.send({'jsonrpc': '2.0', 'id': 31, 'method': 'app.checkUpdates',
+                'params': {'simulateUpdate': True}})
+        sim_resp = s.wait_response(31)['result']
+        self.assertTrue(sim_resp['simulated'])
+        self.assertGreaterEqual(sim_resp['update_count'], 1)
+        studio_mod = next(m for m in sim_resp['modules'] if m['key'] == 'studio')
+        self.assertTrue(studio_mod['has_update'])
+        self.assertTrue(studio_mod['can_in_app_update'])
+        self.assertTrue(studio_mod['simulated'])
+
+        # Reject non-GitHub URLs when dryRun is false.
+        s.send({'jsonrpc': '2.0', 'id': 32, 'method': 'app.downloadSelfUpdate',
+                'params': {'url': 'https://evil.example.com/setup.exe', 'dryRun': False}})
+        bad_resp = s.wait_response(32)
+        self.assertEqual(bad_resp['error']['code'], -32602)
+
+        # Dry-run streams job.progress and completes with verified SHA256.
+        s.send({'jsonrpc': '2.0', 'id': 33, 'method': 'app.downloadSelfUpdate',
+                'params': {'dryRun': True, 'name': studio_mod['installer_name']}})
+        start_resp = s.wait_response(33)['result']
+        self.assertTrue(start_resp['dryRun'])
+        job_id = start_resp['jobId']
+
+        seen_progress = False
+        done_params = None
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            frame = s.next_frame(timeout=max(1, deadline - time.time()))
+            method = frame.get('method')
+            params = frame.get('params') or {}
+            if method == 'job.progress' and params.get('jobId') == job_id:
+                seen_progress = True
+            elif method == 'job.done' and params.get('jobId') == job_id:
+                done_params = params
+                break
+        self.assertTrue(seen_progress)
+        self.assertIsNotNone(done_params)
+        self.assertEqual(done_params['status'], 'done')
+        self.assertEqual(done_params['artifacts']['dryRun'], '1')
+        self.assertEqual(done_params['artifacts']['launched'], '0')
+        self.assertEqual(len(done_params['artifacts']['sha256']), 64)
 
     def test_efmi_convert_missing_mod_is_invalid_params(self):
         s = self.session

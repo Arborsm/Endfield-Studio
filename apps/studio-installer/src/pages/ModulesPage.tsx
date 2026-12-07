@@ -72,7 +72,12 @@ export function ModulesPage({ controller }: { controller: InstallerController })
               <button type="button" className="module-select" aria-pressed={selected} disabled={running} onClick={() => controller.toggleModule(id)}>
                 <span className="ef-tag">{String(index + 1).padStart(2, '0')}</span>
                 <span className="module-copy">
-                  <b>{t(`modules.${id}.name`)}</b>
+                  <b>
+                    {t(`modules.${id}.name`)}
+                    <span className={`module-tier-tag ${id === 'eff' ? 'is-core' : 'is-exp'}`}>
+                      {id === 'eff' ? t('modules.badgeCore') : t('modules.badgeExperimental')}
+                    </span>
+                  </b>
                   <small>{t(`modules.${id}.summary`)}</small>
                 </span>
                 <span className="module-ready-count ef-field">{probe ? `${readyCount}/${deps.length}` : '—'}</span>

@@ -88,6 +88,49 @@ class UpdateCheckerTests(unittest.TestCase):
         unknown = self._switcher_check('')
         self.assertTrue(unknown['has_update'])
 
+    def test_pick_studio_installer_asset(self):
+        sha = 'a' * 64
+        assets = [
+            {
+                'name': 'Endfield-Studio-v2.5.0-win64-portable.zip',
+                'url': 'https://github.com/Arborsm/Endfield-Studio/releases/download/v2.5.0/Endfield-Studio-v2.5.0-win64-portable.zip',
+                'size': 80_000_000,
+                'digest': '',
+            },
+            {
+                'name': 'Endfield-Studio-Installer-v2.5.0-win64.exe',
+                'url': 'https://github.com/Arborsm/Endfield-Studio/releases/download/v2.5.0/Endfield-Studio-Installer-v2.5.0-win64.exe',
+                'size': 48_000_000,
+                'digest': f'sha256:{sha}',
+            },
+            {
+                'name': 'Endfield-Studio-v2.5.0-linux-x86_64.tar.gz',
+                'url': 'https://github.com/Arborsm/Endfield-Studio/releases/download/v2.5.0/Endfield-Studio-v2.5.0-linux-x86_64.tar.gz',
+                'size': 70_000_000,
+                'digest': '',
+            },
+        ]
+        win = uc.pick_studio_installer_asset(assets, platform_name='win32')
+        self.assertIsNotNone(win)
+        self.assertEqual(win['name'], 'Endfield-Studio-Installer-v2.5.0-win64.exe')
+        self.assertEqual(win['sha256'], sha)
+        self.assertEqual(win['size'], 48_000_000)
+
+        lin = uc.pick_studio_installer_asset(assets, platform_name='linux')
+        self.assertIsNotNone(lin)
+        self.assertEqual(lin['name'], 'Endfield-Studio-v2.5.0-linux-x86_64.tar.gz')
+        self.assertEqual(lin['sha256'], '')
+
+    def test_build_simulated_update_report_does_not_touch_cache(self):
+        report = uc.build_simulated_update_report({'eff_runtime': {'version': 'v2.0.22'}})
+        self.assertTrue(report['simulated'])
+        self.assertEqual(report['update_count'], len(report['modules']))
+        studio_mod = next(m for m in report['modules'] if m['key'] == 'studio')
+        self.assertTrue(studio_mod['has_update'])
+        self.assertTrue(studio_mod['can_in_app_update'])
+        self.assertTrue(studio_mod['simulated'])
+        self.assertTrue(studio_mod['notes'])
+
 
 if __name__ == '__main__':
     unittest.main()

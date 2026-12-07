@@ -26,13 +26,14 @@ export function StudioCard({
   children: ReactNode;
 }) {
   const palette = CARD_TONE_STYLES[tone];
+  const cls = [tone === 'default' ? 'studio-glass-card' : '', className].filter(Boolean).join(' ');
   return (
     <div
-      className={className}
+      className={cls || undefined}
       style={{
         backgroundColor: palette.bg,
         border: `1px solid ${palette.bd}`,
-        borderRadius: 10,
+        borderRadius: 'var(--studio-r-card, 12px)',
         padding,
         ...style,
       }}
@@ -140,13 +141,13 @@ export function GoldButton({
         gap: 7,
         height: 36,
         padding: '0 18px',
-        borderRadius: 8,
+        borderRadius: 'var(--studio-r-ctl, 8px)',
         fontSize: 13,
         fontWeight: 700,
         fontFamily: 'inherit',
-        border: danger ? '1px solid #B91C1C' : '1px solid #D9AD00',
-        backgroundColor: danger ? '#DC2626' : '#F2C200',
-        color: danger ? '#FFFFFF' : '#111827',
+        border: danger ? '1px solid #B91C1C' : '1px solid var(--studio-gold-border, #D9AD00)',
+        backgroundColor: danger ? '#DC2626' : 'var(--studio-gold, #F2C200)',
+        color: danger ? '#FFFFFF' : 'var(--studio-gold-ink, #111827)',
         cursor: disabled ? 'not-allowed' : 'pointer',
         opacity: disabled ? 0.52 : 1,
         transition: 'filter 0.12s ease, transform 0.08s ease',

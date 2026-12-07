@@ -69,7 +69,7 @@ export function LibraryGridCard({
 
   return (
     <div
-      className="lib-card"
+      className="lib-card studio-glass-card"
       data-active={item.enabled}
       data-selected={selected}
       onClick={onSelect}
@@ -102,12 +102,6 @@ export function LibraryGridCard({
         <div className="lib-cover-top">
           <span className="lib-cover-pill lib-cover-pill-char">{charLabel}</span>
           <div className="lib-cover-badges">
-            {item.enabled ? (
-              <span className="lib-cover-pill lib-cover-pill-active">
-                <span className="lib-cover-active-dot" aria-hidden="true" />
-                {t('library.active', '已激活')}
-              </span>
-            ) : null}
             {item.ecosystem === 'eff' ? <ExportStaleBadge item={item} /> : null}
             {item.ecosystem === 'bem' && bemVer ? (
               <span className="lib-cover-pill lib-cover-pill-char">v{bemVer}</span>

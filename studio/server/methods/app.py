@@ -55,6 +55,7 @@ def register(registry: dict) -> None:
         helper caches results under data_root/work so repeat calls within
         the TTL are cheap."""
         force = bool((params or {}).get('force')) if isinstance(params, dict) else False
+        simulate = bool((params or {}).get('simulateUpdate')) if isinstance(params, dict) else False
         settings = ctx.settings()
         try:
             from studio.server.methods.env import probe_env_cached
@@ -67,19 +68,181 @@ def register(registry: dict) -> None:
                 explicit_xxmi=settings.get('xxmi_launcher_path') or None,
                 explicit_bem_dir=settings.get('bem_dir') or None,
                 explicit_be_launcher=settings.get('be_launcher_path') or None,
-                force=force,
+                force=force and not simulate,
             )
         except (OSError, ValueError, RuntimeError):
             env_info = {}
-        from studio.core.update_checker import check_all_updates
+        from studio.core.update_checker import build_simulated_update_report, check_all_updates
         try:
-            report = check_all_updates(ctx.data_root, env_info=env_info, force=force)
+            report = (
+                build_simulated_update_report(env_info=env_info)
+                if simulate
+                else check_all_updates(ctx.data_root, env_info=env_info, force=force)
+            )
         except Exception as exc:  # noqa: BLE001 - Broad catch: RPC boundary returns structured update error
             return {'ok': False, 'error': str(exc)[:200]}
         ignored = settings.get('ignored_updates') or []
         report['ignored'] = ignored if isinstance(ignored, list) else []
         report['seenChangelog'] = settings.get('changelog_seen_version') or ''
         return report
+
+    def app_download_self_update(ctx: ServerContext, params):
+        """Download, verify, and optionally launch the Studio transactional installer (or run a safe dry-run)."""
+        import hashlib
+        import os
+        import re
+        import subprocess
+        import time
+        import urllib.request
+        from urllib.parse import urlparse
+        from studio.server.rpc import invalid_params
+        from studio.version import APP_VERSION
+
+        p = params if isinstance(params, dict) else {}
+        dry_run = bool(p.get('dryRun'))
+        url = str(p.get('url') or '').strip()
+        raw_name = str(p.get('name') or 'Endfield-Studio-Installer.exe').strip()
+        safe_name = re.sub(r'[^A-Za-z0-9._-]', '_', Path(raw_name).name) or 'Endfield-Studio-Installer.exe'
+        expected_sha = str(p.get('sha256') or '').strip().lower()
+        launch = bool(p.get('launch', True))
+
+        if not dry_run:
+            if not url:
+                raise invalid_params('app.downloadSelfUpdate requires "url" unless dryRun is true')
+            parsed = urlparse(url)
+            allowed_hosts = (
+                'github.com',
+                'objects.githubusercontent.com',
+                'release-assets.githubusercontent.com',
+            )
+            if parsed.scheme != 'https' or not any(
+                parsed.netloc.lower() == h or parsed.netloc.lower().endswith('.' + h)
+                for h in allowed_hosts
+            ):
+                raise invalid_params('installer download URL must be a GitHub HTTPS release asset')
+
+        updates_dir = ctx.data_root / 'work' / '_updates'
+
+        def _worker(job, emit_progress, emit_log):
+            updates_dir.mkdir(parents=True, exist_ok=True)
+            if dry_run:
+                tmp_path = updates_dir / '_dryrun-installer.bin'
+                emit_log(f'[self-update][dry-run] simulating download of {safe_name}')
+                hasher = hashlib.sha256()
+                total_steps = 12
+                chunk = b'ENDFIELD-STUDIO-SELF-UPDATE-DRY-RUN\n' * 1024
+                total_bytes = len(chunk) * total_steps
+                done_bytes = 0
+                try:
+                    with tmp_path.open('wb') as fh:
+                        for step in range(1, total_steps + 1):
+                            if job.cancel_requested:
+                                emit_log('[self-update][dry-run] cancelled by user')
+                                return {'dryRun': '1'}
+                            fh.write(chunk)
+                            hasher.update(chunk)
+                            done_bytes += len(chunk)
+                            pct = int(round((step / total_steps) * 90))
+                            emit_progress({
+                                'stage': 'download',
+                                'name': safe_name,
+                                'percent': pct,
+                                'done_mb': round(done_bytes / (1024 * 1024), 2),
+                                'total_mb': round(total_bytes / (1024 * 1024), 2),
+                                'speed_mbps': 42.5,
+                                'dryRun': True,
+                            })
+                            time.sleep(0.08)
+                    emit_progress({'stage': 'verify', 'name': safe_name, 'percent': 95, 'dryRun': True})
+                    digest = hasher.hexdigest()
+                    emit_log(f'[self-update][dry-run] SHA256 verified: {digest[:16]}...')
+                    time.sleep(0.12)
+                    emit_progress({'stage': 'ready', 'name': safe_name, 'percent': 100, 'dryRun': True})
+                    emit_log('[self-update][dry-run] ready (no real binary launched)')
+                    return {
+                        'dryRun': '1',
+                        'installerName': safe_name,
+                        'sha256': digest,
+                        'launched': '0',
+                    }
+                finally:
+                    try:
+                        tmp_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+            dest = updates_dir / safe_name
+            part = dest.with_suffix(dest.suffix + '.part')
+            emit_log(f'[self-update] downloading {safe_name} from {url}')
+            req = urllib.request.Request(
+                url,
+                headers={'User-Agent': f'Endfield-Studio/{APP_VERSION}'},
+            )
+            hasher = hashlib.sha256()
+            done_bytes = 0
+            started_at = time.monotonic()
+            last_emit = 0.0
+            try:
+                with urllib.request.urlopen(req, timeout=30.0) as resp:
+                    total_bytes = int(resp.headers.get('Content-Length') or 0)
+                    with part.open('wb') as fh:
+                        while True:
+                            if job.cancel_requested:
+                                emit_log('[self-update] download cancelled')
+                                return {}
+                            buf = resp.read(65536)
+                            if not buf:
+                                break
+                            fh.write(buf)
+                            hasher.update(buf)
+                            done_bytes += len(buf)
+                            now_t = time.monotonic()
+                            if now_t - last_emit >= 0.12:
+                                last_emit = now_t
+                                elapsed = max(0.05, now_t - started_at)
+                                speed_mbps = (done_bytes / (1024 * 1024)) / elapsed
+                                pct = int(min(92, (done_bytes / total_bytes) * 92)) if total_bytes > 0 else 50
+                                emit_progress({
+                                    'stage': 'download',
+                                    'name': safe_name,
+                                    'percent': pct,
+                                    'done_mb': round(done_bytes / (1024 * 1024), 2),
+                                    'total_mb': round(total_bytes / (1024 * 1024), 2),
+                                    'speed_mbps': round(speed_mbps, 2),
+                                })
+                if job.cancel_requested:
+                    return {}
+                emit_progress({'stage': 'verify', 'name': safe_name, 'percent': 95})
+                actual_sha = hasher.hexdigest().lower()
+                if expected_sha and actual_sha != expected_sha:
+                    raise RuntimeError(f'SHA256 mismatch: expected {expected_sha[:12]} got {actual_sha[:12]}')
+                os.replace(part, dest)
+                emit_log(f'[self-update] saved to {dest} (sha256={actual_sha[:16]})')
+                launched = False
+                if launch and sys.platform == 'win32' and dest.suffix.lower() == '.exe':
+                    creation_flags = (
+                        getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+                        | getattr(subprocess, 'DETACHED_PROCESS', 0)
+                    )
+                    subprocess.Popen([str(dest)], creationflags=creation_flags, close_fds=True)
+                    launched = True
+                    emit_log(f'[self-update] launched installer {dest.name}')
+                emit_progress({'stage': 'ready', 'name': safe_name, 'percent': 100})
+                return {
+                    'installerPath': str(dest),
+                    'installerName': safe_name,
+                    'sha256': actual_sha,
+                    'launched': '1' if launched else '0',
+                }
+            finally:
+                if part.exists():
+                    try:
+                        part.unlink()
+                    except OSError:
+                        pass
+
+        job = ctx.jobs.start_callable('self-update', f'Update {safe_name}', _worker)
+        return {'jobId': job.id, 'dryRun': dry_run}
 
     def app_launcher_state(ctx: ServerContext, params):
         """Expose the fixed data root and any legacy portable data for the UI."""
@@ -296,6 +459,7 @@ def register(registry: dict) -> None:
     registry['app.shutdown'] = app_shutdown
     registry['app.setLanguage'] = app_set_language
     registry['app.checkUpdates'] = app_check_updates
+    registry['app.downloadSelfUpdate'] = app_download_self_update
     registry['app.launcherState'] = app_launcher_state
     registry['app.pickDirectory'] = app_pick_directory
     registry['app.pickFile'] = app_pick_file

@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import type { ThemeMode } from '../core/contracts'
+import { UI_PRESET_OPTIONS, type ThemeMode } from '../core/contracts'
 import type { InstallerController } from '../hooks/useInstaller'
 
 const THEMES: Array<{ id: ThemeMode; key: string }> = [
@@ -56,12 +56,26 @@ export function LanguagePage({ controller }: { controller: InstallerController }
               </label>
             ))}
           </div>
+          <span className="ef-eyebrow slash" style={{ marginTop: 8 }}>{t('language.presetLabel')}</span>
+          <div className="preset-chip-grid" role="group" aria-label={t('language.presetLabel')}>
+            {UI_PRESET_OPTIONS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`preset-chip ${controller.preset === p.id ? 'selected' : ''}`}
+                onClick={() => controller.setPreset(p.id)}
+              >
+                <span className="preset-chip-dot" style={{ background: p.color }} />
+                <span>{t(`language.presets.${p.id}`)}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
-        <ul className="ef-ledger" style={{ marginTop: 18 }}>
+        <ul className="ef-ledger" style={{ marginTop: 14 }}>
           <li>
             <span>{t('language.factsModules')}</span>
-            <span className="ef-field">EFF │ EFMI │ BEM</span>
+            <span className="ef-field">{t('language.factsModulesValue')}</span>
           </li>
           <li>
             <span>{t('language.factsData')}</span>

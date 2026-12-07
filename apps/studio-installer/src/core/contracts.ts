@@ -1,5 +1,25 @@
 export type ModuleId = 'eff' | 'efmi' | 'bem'
 export type ThemeMode = 'light' | 'dark' | 'system'
+export type UiPresetId =
+  | 'obsidian'
+  | 'tactical'
+  | 'alpine'
+  | 'astral'
+  | 'cobalt'
+  | 'wasteland'
+  | 'emerald'
+  | 'mono'
+
+export const UI_PRESET_OPTIONS: ReadonlyArray<{ id: UiPresetId; color: string }> = [
+  { id: 'obsidian', color: '#e8b949' },
+  { id: 'tactical', color: '#f2d422' },
+  { id: 'alpine', color: '#2dd4bf' },
+  { id: 'astral', color: '#f472b6' },
+  { id: 'cobalt', color: '#3b82f6' },
+  { id: 'wasteland', color: '#ea580c' },
+  { id: 'emerald', color: '#10b981' },
+  { id: 'mono', color: '#888888' },
+]
 
 export interface InstallOptions {
   installPath: string
@@ -8,6 +28,7 @@ export interface InstallOptions {
   autoStart: boolean
   appLanguage: string
   appTheme?: ThemeMode
+  appPreset?: UiPresetId
   dataPath?: string
   migrateOldData?: boolean
 }
@@ -64,6 +85,8 @@ export interface LaunchContext {
   uninstallPath?: string | null
   appLanguage?: string | null
   appTheme?: ThemeMode | null
+  appPreset?: UiPresetId | null
+  enabledEcosystems?: ModuleId[] | null
   dataPath?: string | null
   defaultDataPath?: string | null
   legacyDataPath?: string | null

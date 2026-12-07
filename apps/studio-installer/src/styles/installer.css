@@ -244,6 +244,68 @@ body.ef-contours::before {
   max-width: 360px;
 }
 
+.preset-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  max-width: 440px;
+}
+
+.preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--ef-rule);
+  background: var(--ef-panel);
+  color: var(--ef-ink);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.preset-chip:hover {
+  border-color: var(--ef-ink);
+}
+
+.preset-chip.selected {
+  border-color: var(--ef-ink);
+  background: var(--ef-ink);
+  color: var(--ef-paper);
+}
+
+.preset-chip-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+}
+
+.module-tier-tag {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 1px 6px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  vertical-align: middle;
+  border: 1px solid var(--ef-rule);
+}
+
+.module-tier-tag.is-core {
+  background: var(--ef-ink);
+  color: var(--ef-paper);
+  border-color: var(--ef-ink);
+}
+
+.module-tier-tag.is-exp {
+  border-style: dashed;
+  opacity: 0.82;
+}
+
 .data-path-block {
   margin-top: 6px;
   padding-top: 10px;

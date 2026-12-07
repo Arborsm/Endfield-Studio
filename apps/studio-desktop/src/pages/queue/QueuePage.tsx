@@ -1,6 +1,7 @@
 /**
- * Queue page: Full-height StudioCard table, Add Folder/Archive/Scan EFMI/Clear/Retry,
- * shared Install Dir bar, per-row Enable + Character selector, and GoldButton batch footer.
+ * Unified Convert & Batch Queue page (2-pane frosted layout):
+ * - Left frosted column: queue list, Add Folder/Archives/Scan EFMI, Retry/Clear, installDir, Start/Cancel batch.
+ * - Right frosted pane: Per-mod detailed CLI configuration (EFF 4-tab + BEM options + ProfileEditor + live CLI preview).
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -10,34 +11,21 @@ import {
   Button,
   Checkbox,
   Input,
-  makeStyles,
   ProgressBar,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
   Text,
 } from '@fluentui/react-components';
 import {
-  CloseIcon,
   ExternalLinkIcon,
   FolderIcon,
   PlayIcon,
   PlusIcon,
   RefreshIcon,
-  SearchIcon,
   TrashIcon,
   ViewerIcon,
 } from '../../components/Icons';
 import {
   GoldButton,
-  PageContainer,
-  PageHeader,
   StatusPill,
-  StudioCard,
-  StudioSelect,
   type PillTone,
 } from '../../components/StudioPrimitives';
 import {
@@ -48,45 +36,11 @@ import {
 } from '../../files/dropFeedback';
 import { call, onNotification } from '../../rpc/client';
 import type { CharacterEntry, QueueItemRecord } from '../../rpc/schema';
-import { useAppStore } from '../../stores/appStore';
+import { isEcosystemEnabled, useAppStore } from '../../stores/appStore';
 import { useJobStore } from '../../stores/jobStore';
+import { countItemOverrides, QueueItemConfigPane } from './QueueItemConfigPane';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-
-const useStyles = makeStyles({
-  tableCard: {
-    flex: 1,
-    minHeight: 0,
-    display: 'flex',
-    flexDirection: 'column',
-  },
-  tableWrap: {
-    flex: 1,
-    minHeight: 0,
-    overflow: 'auto',
-  },
-  emptyDrop: {
-    flex: 1,
-    minHeight: '220px',
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: '10px',
-    textAlign: 'center',
-    border: '1.5px dashed var(--studio-border-strong)',
-    borderRadius: '10px',
-    backgroundColor: 'var(--studio-card-subtle)',
-    margin: '6px',
-    padding: '28px 20px',
-  },
-  footer: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '14px',
-    flexWrap: 'wrap',
-  },
-});
 
 const STATUS_TONES: Record<string, PillTone> = {
   pending: 'info',
@@ -97,9 +51,7 @@ const STATUS_TONES: Record<string, PillTone> = {
 };
 
 async function openLocalPath(path: string): Promise<void> {
-  if (!path.trim()) {
-    return;
-  }
+  if (!path.trim()) return;
   if (isTauri()) {
     try {
       await invoke('open_path', { path });
@@ -114,39 +66,58 @@ async function openLocalPath(path: string): Promise<void> {
 export function QueuePage({
   targetEcosystem = 'eff',
 }: { targetEcosystem?: 'eff' | 'bem' } = {}) {
-  const styles = useStyles();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const setViewerTarget = useAppStore((s) => s.setViewerTarget);
+  const setDropToast = useAppStore((s) => s.setDropToast);
   const jobs = useJobStore((s) => s.jobs);
 
+  const bemEnabled = isEcosystemEnabled(settings, 'bem');
+  const efmiEnabled = isEcosystemEnabled(settings, 'efmi');
+  const activeTargetEco: 'eff' | 'bem' = targetEcosystem === 'bem' && bemEnabled ? 'bem' : 'eff';
+
   const [items, setItems] = useState<QueueItemRecord[]>([]);
+  const [selectedId, setSelectedId] = useState<string>('');
   const [running, setRunning] = useState(false);
+  const [singleBusy, setSingleBusy] = useState(false);
   const [chars, setChars] = useState<CharacterEntry[]>([]);
   const [installDir, setInstallDir] = useState<string>(
     (settings.install_dir as string) || '',
   );
-  const [notice, setNotice] = useState('');
+
+  const toast = useCallback(
+    (message: string, tone: 'info' | 'success' | 'warning' | 'error' = 'info') => {
+      setDropToast({ tone, message, ts: Date.now() });
+    },
+    [setDropToast],
+  );
 
   const refresh = useCallback(() => {
     call('queue.list')
       .then((result) => {
-        setItems(result.items ?? []);
+        const list = result.items ?? [];
+        setItems(list);
         setRunning(result.running);
+        setSelectedId((prev) =>
+          prev && list.some((i) => i.queueId === prev) ? prev : list[0]?.queueId || '',
+        );
       })
       .catch(() => undefined);
   }, []);
 
   useEffect(() => {
     refresh();
-    const off = onNotification('queue.changed', (params) => {
+    return onNotification('queue.changed', (params) => {
       const p = params as { items?: QueueItemRecord[]; running?: boolean };
-      setItems(p.items ?? []);
+      const list = p.items ?? [];
+      setItems(list);
       setRunning(p.running ?? false);
+      setSelectedId((prev) =>
+        prev && list.some((i) => i.queueId === prev) ? prev : list[0]?.queueId || '',
+      );
     });
-    return off;
   }, [refresh]);
 
   useEffect(() => {
@@ -155,37 +126,19 @@ export function QueuePage({
       .catch(() => undefined);
   }, []);
 
-  const detectInstall = useCallback(
-    async (explicitToast: boolean) => {
-      try {
-        const res = await call('env.probe');
-        const preferred =
-          res.env?.game_dir?.library_dir || res.env?.game_dir?.mods_dir || '';
-        if (preferred && (explicitToast || !installDir)) {
+  useEffect(() => {
+    if (installDir) return;
+    call('env.probe')
+      .then((res) => {
+        const preferred = res.env?.game_dir?.library_dir || res.env?.game_dir?.mods_dir || '';
+        if (preferred) {
           setInstallDir(preferred);
           updateSettings({ install_dir: preferred });
-          void call('settings.set', { patch: { install_dir: preferred } }).catch(
-            () => undefined,
-          );
-          if (explicitToast) {
-            setNotice(
-              `${t('workspace.detectedInstall', '已定位安装目录')}: ${preferred}`,
-            );
-          }
+          void call('settings.set', { patch: { install_dir: preferred } }).catch(() => undefined);
         }
-      } catch {
-        // Ignore environment probe failures.
-      }
-    },
-    [installDir, t, updateSettings],
-  );
-
-  useEffect(() => {
-    if (!installDir) {
-      void detectInstall(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+      })
+      .catch(() => undefined);
+  }, [installDir, updateSettings]);
 
   const saveInstallDir = (next: string) => {
     setInstallDir(next);
@@ -198,28 +151,22 @@ export function QueuePage({
       title: t('workspace.pickInstallTitle', '选择安装目标目录'),
       initialDir: installDir || undefined,
     }).catch(() => ({ path: '' }));
-    if (res.path) {
-      saveInstallDir(res.path);
-    }
+    if (res.path) saveInstallDir(res.path);
   };
 
   const ingestPaths = async (paths: string[]) => {
-    if (!paths.length) {
-      return;
-    }
+    if (!paths.length) return;
     const res = await call('queue.ingest', {
       paths,
-      targetEcosystem,
-      deploy: targetEcosystem === 'bem' ? true : undefined,
-      installDir: targetEcosystem === 'eff' ? installDir || undefined : undefined,
+      targetEcosystem: activeTargetEco,
+      deploy: activeTargetEco === 'bem' ? true : undefined,
+      installDir: activeTargetEco === 'eff' ? installDir || undefined : undefined,
       lods: (settings.lods as string) || '0,1,2,3',
       switches: settings.switches !== false,
       colors: settings.colors !== false,
       ttl: settings.ttl !== false,
       physics:
-        (settings.physics as string) === 'inherit' || settings.physics === true
-          ? 'inherit'
-          : 'off',
+        (settings.physics as string) === 'inherit' || settings.physics === true ? 'inherit' : 'off',
       audit: Boolean(settings.audit),
       maxTextureSize: Number(settings.max_texture_size ?? 0),
       allowDownload: settings.allow_download !== false,
@@ -234,432 +181,472 @@ export function QueuePage({
     }
     const parts: string[] = [];
     if (res.added.length) {
-      parts.push(
-        t('library.batchAdded', '已入队 {{count}} 个模组', { count: res.added.length }),
-      );
+      parts.push(t('library.batchAdded', '已入队 {{count}} 个模组', { count: res.added.length }));
+      setSelectedId(res.added[0].queueId);
     }
-    if (res.duplicates?.length) {
-      parts.push(dropDuplicateSummary(t as DropTrFn, res.duplicates));
-    }
+    if (res.duplicates?.length) parts.push(dropDuplicateSummary(t as DropTrFn, res.duplicates));
     if (res.effPaths?.length) {
-      parts.push(
-        t('library.dropImported', '已导入 {{count}} 个 EFF 包', {
-          count: res.effPaths.length,
-        }),
-      );
+      parts.push(t('library.dropImported', '已导入 {{count}} 个 EFF 包', { count: res.effPaths.length }));
     }
-    if (res.unknown?.length) {
-      parts.push(dropUnknownSummary(t as DropTrFn, res.unknown));
-    }
-    if (parts.length) {
-      setNotice(parts.join(' · '));
-    }
+    if (res.unknown?.length) parts.push(dropUnknownSummary(t as DropTrFn, res.unknown));
+    if (parts.length) toast(parts.join(' · '), res.added.length ? 'success' : 'warning');
   };
 
   const addFolder = async () => {
     const res = await call('app.pickDirectory', {
-      title: t('queue.pickFolderTitle', '选择要加入队列的 EFMI 模组目录'),
+      title: t('queue.pickFolder', '选择 EFMI 模组目录'),
     }).catch(() => ({ path: '' }));
-    if (res.path) {
-      await ingestPaths([res.path]);
-    }
+    if (res.path) await ingestPaths([res.path]);
   };
 
   const addArchives = async () => {
     const res = await call('app.pickFile', {
-      title: t('queue.pickArchiveTitle', '选择要加入队列的模组压缩包'),
-      filter:
-        'Mod archives (*.zip;*.7z;*.rar)|*.zip;*.7z;*.rar|All files (*.*)|*.*',
+      title: t('queue.pickArchives', '选择模组压缩包'),
       multiple: true,
+      filter: 'Archives (*.zip;*.7z;*.rar)|*.zip;*.7z;*.rar|All files (*.*)|*.*',
     }).catch(() => ({ path: '', paths: [] as string[] }));
-    const picked = res.paths?.length ? res.paths : res.path ? [res.path] : [];
-    if (picked.length) {
-      await ingestPaths(picked);
+    const list = res.paths?.length ? res.paths : res.path ? [res.path] : [];
+    if (list.length) await ingestPaths(list);
+  };
+
+  const scanEfmiAll = async () => {
+    try {
+      const res = await call('library.efmiBatch', { installDir: installDir || undefined });
+      toast(
+        t('library.batchAdded', '已入队 {{count}} 个模组', { count: res.added?.length ?? 0 }),
+        res.added?.length ? 'success' : 'info',
+      );
+    } catch (err) {
+      toast(String(err), 'error');
     }
   };
 
-  const importAllEfmi = async () => {
-    const res = await call('library.efmiBatch', {
-      installDir: installDir || undefined,
-    }).catch(() => ({ added: [] as QueueItemRecord[] }));
-    setNotice(
-      res.added.length
-        ? t('library.batchAdded', '已入队 {{count}} 个模组', { count: res.added.length })
-        : t('library.batchNone', '没有找到可转换的 EFMI 模组'),
+  const patchItem = async (queueId: string, patch: Record<string, unknown>) => {
+    setItems((prev) =>
+      prev.map((it) => (it.queueId === queueId ? { ...it, ...patch } : it)),
     );
-  };
-
-  const updateItem = async (queueId: string, patch: Record<string, unknown>) => {
     await call('queue.update', { queueId, patch }).catch(() => undefined);
   };
 
-  const start = async () => {
-    if (installDir.trim()) {
-      await call('settings.set', {
-        patch: { install_dir: installDir.trim() },
-      }).catch(() => undefined);
+  const selectedItem = items.find((i) => i.queueId === selectedId) ?? items[0] ?? null;
+
+  const resetItemDefaults = async (item: QueueItemRecord) => {
+    await patchItem(item.queueId, {
+      lods: '0,1,2,3',
+      maxTextureSize: 0,
+      bodyBase: true,
+      bakeShapes: false,
+      shapeProbe: false,
+      physics: 'off',
+      switches: true,
+      colors: true,
+      ttl: true,
+      ttlMaterialToken: '',
+      dropParts: [],
+      collapseSwitches: [],
+      switchKeys: [],
+      switchLabels: [],
+      out: '',
+      eff: '',
+      installDir: '',
+      regenerateSource: false,
+      backend: 'blender-exe',
+      legacyMultiprocess: false,
+      audit: false,
+      keepBlends: false,
+      allowDownload: true,
+      staticOnly: false,
+      bemName: '',
+      bemAuthor: '',
+    });
+    toast(t('deps.dataRootReset', '已恢复默认'), 'info');
+  };
+
+  const syncSelectedToAll = async (source: QueueItemRecord) => {
+    const sharedPatch: Record<string, unknown> = {
+      lods: source.lods || '0,1,2,3',
+      maxTextureSize: Number(source.maxTextureSize ?? 0),
+      bodyBase: source.bodyBase !== false,
+      bakeShapes: Boolean(source.bakeShapes),
+      shapeProbe: Boolean(source.shapeProbe),
+      physics: source.physics || 'off',
+      switches: source.switches !== false,
+      colors: source.colors !== false,
+      ttl: source.ttl !== false,
+      regenerateSource: Boolean(source.regenerateSource),
+      backend: source.backend || 'blender-exe',
+      legacyMultiprocess: Boolean(source.legacyMultiprocess),
+      audit: Boolean(source.audit),
+      keepBlends: Boolean(source.keepBlends),
+      allowDownload: source.allowDownload !== false,
+      deploy: source.deploy !== false,
+      autoEnable: Boolean(source.autoEnable),
+      staticOnly: Boolean(source.staticOnly),
+    };
+    const targets = items.filter((i) => i.queueId !== source.queueId && i.status !== 'running');
+    await Promise.all(targets.map((it) => patchItem(it.queueId, sharedPatch)));
+    toast(t('queue.syncedAll', '已同步参数到其余 {{count}} 项', { count: targets.length }), 'success');
+  };
+
+  const runSingleItem = async (item: QueueItemRecord) => {
+    setSingleBusy(true);
+    try {
+      const target = item.targetEcosystem === 'bem' || activeTargetEco === 'bem' ? 'bem' : 'eff';
+      if (target === 'bem') {
+        await call('ecosystem.convert', {
+          ecosystem: 'bem',
+          modDir: item.modDir,
+          character: item.character || undefined,
+          deploy: item.deploy !== false,
+          autoEnable: Boolean(item.autoEnable),
+          out: item.out || undefined,
+        });
+      } else {
+        await call('efmi.convert', {
+          modDir: item.modDir,
+          character: item.character || undefined,
+          eff: item.eff || undefined,
+          out: item.out || undefined,
+          installDir: item.installDir || installDir || undefined,
+          lods: item.lods || '0,1,2,3',
+          switches: item.switches !== false,
+          colors: item.colors !== false,
+          ttl: item.ttl !== false,
+          physics: item.physics || 'off',
+          audit: Boolean(item.audit),
+          maxTextureSize: Number(item.maxTextureSize ?? 0),
+          allowDownload: item.allowDownload !== false,
+        });
+      }
+      toast(t('queue.startedSingle', '已启动转换：{{name}}', { name: item.name }), 'success');
+    } catch (err) {
+      toast(String(err), 'error');
+    } finally {
+      setSingleBusy(false);
     }
-    await call('queue.start').catch(() => undefined);
   };
 
-  const cancel = async () => {
-    await call('queue.cancel').catch(() => undefined);
-  };
-
-  const remove = async (queueId: string) => {
-    await call('queue.remove', { queueId }).catch(() => undefined);
-  };
-
-  const clearFinished = async () => {
-    const res = await call('queue.clear', { onlyFinished: true }).catch(() => ({
-      cleared: 0,
-    }));
-    if (res.cleared) {
-      setNotice(
-        t('queue.clearedCount', '已清理 {{count}} 项', { count: res.cleared }),
-      );
-    }
-  };
-
-  const clearAll = async () => {
-    await call('queue.clear', { onlyFinished: false }).catch(() => undefined);
-  };
-
-  const retryFailed = async () => {
-    await call('queue.retryFailed').catch(() => undefined);
-  };
-
-  const doneCount = items.filter((i) => i.status === 'done').length;
-  const failCount = items.filter((i) => i.status === 'error').length;
-  const finishedCount =
-    doneCount + failCount + items.filter((i) => i.status === 'cancelled').length;
-  const hasRunnable = items.some(
+  const enabledPendingCount = items.filter(
     (i) => i.status === 'pending' && i.enabled !== false,
-  );
-  const hasRetryable = items.some(
-    (i) => i.status === 'error' || i.status === 'cancelled',
-  );
-  const batchValue = items.length > 0 ? finishedCount / items.length : 0;
+  ).length;
+  const hasFailed = items.some((i) => i.status === 'error' || i.status === 'cancelled');
+  const hasFinished = items.some((i) => i.status === 'done' || i.status === 'error' || i.status === 'cancelled');
 
   return (
-    <PageContainer fullHeight>
-      <PageHeader
-        title={t('nav.queue')}
-        badge={<StatusPill tone="neutral">{items.length}</StatusPill>}
-        actions={
-          <>
-            <Button
-              size="small"
-              icon={<FolderIcon size={14} />}
-              onClick={() => void addFolder()}
-            >
-              {t('queue.addFolder', '添加目录')}
-            </Button>
-            <Button
-              size="small"
-              icon={<PlusIcon size={14} />}
-              onClick={() => void addArchives()}
-            >
-              {t('queue.addArchive', '添加压缩包')}
-            </Button>
-            <Button
-              size="small"
-              icon={<SearchIcon size={14} />}
-              onClick={() => void importAllEfmi()}
-            >
-              {t('queue.importAll', '扫描并加入 EFMI 模组')}
-            </Button>
-            {hasRetryable ? (
-              <Button size="small" onClick={() => void retryFailed()} disabled={running}>
-                {t('queue.retryFailed', '重试失败')}
-              </Button>
-            ) : null}
-            {finishedCount > 0 ? (
-              <Button size="small" onClick={() => void clearFinished()}>
-                {t('queue.clearFinished', '清除已完成')}
-              </Button>
-            ) : null}
-            <Button
-              size="small"
-              icon={<TrashIcon size={13} />}
-              disabled={running || !items.length}
-              onClick={() => void clearAll()}
-            >
-              {t('logs.clear', '清空')}
-            </Button>
-            <Button size="small" icon={<RefreshIcon size={14} />} onClick={refresh} />
-          </>
-        }
-      />
-
-      {/* Shared install dir bar */}
-      <StudioCard padding="8px 12px" style={{ marginBottom: 10, flexShrink: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <Text size={200} weight="semibold" style={{ flexShrink: 0 }}>
-            {t('workspace.installDir', '安装目录')}
-          </Text>
-          <Input
-            size="small"
-            style={{ flex: 1, minWidth: 220 }}
-            value={installDir}
-            placeholder={t(
-              'workspace.installDirPlaceholder',
-              '留空则仅导出到 outputs/exports',
-            )}
-            onChange={(e) => saveInstallDir(e.target.value)}
-          />
-          <Button
-            size="small"
-            icon={<SearchIcon size={13} />}
-            onClick={() => void detectInstall(true)}
-            title={t('workspace.detectInstall', '自动探测游戏 mod_library')}
-          />
-          <Button
-            size="small"
-            icon={<FolderIcon size={13} />}
-            onClick={() => void pickInstallDir()}
-          >
-            {t('deps.browse', '浏览…')}
-          </Button>
-          <Button
-            size="small"
-            icon={<ExternalLinkIcon size={13} />}
-            disabled={!installDir.trim()}
-            onClick={() => void openLocalPath(installDir)}
-            title={t('deps.openDir', '打开所在目录')}
-          />
-        </div>
-      </StudioCard>
-
-      {notice ? (
-        <StudioCard
-          tone="info"
-          padding="8px 12px"
-          style={{ marginBottom: 10, flexShrink: 0 }}
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: '332px minmax(0, 1fr)',
+        height: '100%',
+        minHeight: 0,
+        overflow: 'hidden',
+      }}
+    >
+      {/* Left Frosted Queue Column */}
+      <aside
+        className="studio-queue-left"
+        style={{
+          borderRight: '1px solid var(--studio-border)',
+          background: 'var(--studio-nav-bg)',
+          display: 'flex',
+          flexDirection: 'column',
+          minHeight: 0,
+        }}
+      >
+        <div
+          style={{
+            padding: '12px 14px',
+            borderBottom: '1px solid var(--studio-border)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 9,
+            flexShrink: 0,
+          }}
         >
-          <Text size={200}>{notice}</Text>
-        </StudioCard>
-      ) : null}
-
-      <StudioCard padding="8px" className={styles.tableCard}>
-        {items.length === 0 ? (
-          <div className={styles.emptyDrop}>
-            <Text size={400} weight="semibold">
-              {t('queue.dropTitle', '将 EFMI 模组目录或压缩包拖放到此处')}
-            </Text>
-            <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
-              {t(
-                'queue.empty',
-                '队列为空 — 可点击上方「添加目录 / 添加压缩包 / 扫描加入」，或从转换工作区添加任务',
-              )}
-            </Text>
-            <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-              <Button
-                size="small"
-                appearance="primary"
-                icon={<FolderIcon size={13} />}
-                onClick={() => void addFolder()}
-              >
-                {t('queue.addFolder', '添加目录')}
-              </Button>
-              <Button
-                size="small"
-                icon={<PlusIcon size={13} />}
-                onClick={() => void addArchives()}
-              >
-                {t('queue.addArchive', '添加压缩包')}
-              </Button>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <strong style={{ fontSize: 14.5 }}>{t('queue.title', '转换队列')}</strong>
+              <StatusPill tone="neutral">{items.length}</StatusPill>
             </div>
+            {bemEnabled ? (
+              <div className="studio-seg-group">
+                <button
+                  type="button"
+                  className={`studio-seg-btn ${activeTargetEco === 'eff' ? 'studio-seg-btn-active' : ''}`}
+                  onClick={() => void navigate({ to: '/queue' })}
+                >
+                  EFF
+                </button>
+                <button
+                  type="button"
+                  className={`studio-seg-btn ${activeTargetEco === 'bem' ? 'studio-seg-btn-active' : ''}`}
+                  onClick={() => void navigate({ to: '/eco/bem/queue' })}
+                >
+                  BEM
+                </button>
+              </div>
+            ) : (
+              <StatusPill tone="accent">EFF</StatusPill>
+            )}
           </div>
-        ) : (
-          <div className={styles.tableWrap}>
-            <Table size="small">
-              <TableHeader>
-                <TableRow>
-                  <TableHeaderCell style={{ width: 52 }}>
-                    {t('queue.colEnabled', '启用')}
-                  </TableHeaderCell>
-                  <TableHeaderCell>{t('library.colName', '模组名称')}</TableHeaderCell>
-                  <TableHeaderCell style={{ width: 180 }}>
-                    {t('workspace.character', '角色')}
-                  </TableHeaderCell>
-                  <TableHeaderCell style={{ width: 160 }}>
-                    {t('queue.colReason', '识别依据')}
-                  </TableHeaderCell>
-                  <TableHeaderCell style={{ width: 96 }}>
-                    {t('home.colStatus', '状态')}
-                  </TableHeaderCell>
-                  <TableHeaderCell>
-                    {t('queue.colProgress', '进度 / 结果')}
-                  </TableHeaderCell>
-                  <TableHeaderCell style={{ width: 92 }}>
-                    {t('home.colAction', '操作')}
-                  </TableHeaderCell>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map((item) => {
-                  const job = item.jobId ? jobs[item.jobId] : undefined;
-                  const progress = job?.progress as
-                    | { percent?: number; name?: string }
-                    | undefined;
-                  const previewTarget = item.artifacts?.installed || item.artifacts?.out;
-                  return (
-                    <TableRow key={item.queueId}>
-                      <TableCell>
-                        <Checkbox
-                          checked={item.enabled !== false}
-                          disabled={item.status === 'running'}
-                          onChange={(_ev, d) =>
-                            void updateItem(item.queueId, {
-                              enabled: d.checked === true,
-                            })
-                          }
-                        />
-                      </TableCell>
-                      <TableCell title={item.modDir}>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                          <Text
-                            size={200}
-                            weight="medium"
-                            style={{ wordBreak: 'break-all' }}
-                          >
-                            {item.name}
-                          </Text>
-                          <Text
-                            size={100}
-                            style={{
-                              color: 'var(--studio-text-muted)',
-                              wordBreak: 'break-all',
-                            }}
-                          >
-                            {item.modDir}
-                          </Text>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <StudioSelect
-                          size="small"
-                          disabled={item.status === 'running'}
-                          value={item.character || ''}
-                          onChange={(val) =>
-                            void updateItem(item.queueId, { character: val })
-                          }
-                          options={[
-                            {
-                              value: '',
-                              label: t('workspace.autoCharacter', '自动识别'),
-                            },
-                            ...chars.map((c) => ({
-                              value: c.id,
-                              label: `${c.display_name} (${c.id})`,
-                            })),
-                          ]}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <Text size={100} style={{ color: 'var(--studio-text-muted)' }}>
-                          {item.detectionReason || item.detectedCharacter || '—'}
-                        </Text>
-                      </TableCell>
-                      <TableCell>
-                        <StatusPill tone={STATUS_TONES[item.status] ?? 'neutral'}>
-                          {t(`jobs.${item.status}`, item.status)}
-                        </StatusPill>
-                      </TableCell>
-                      <TableCell>
-                        {item.status === 'running' ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                            <ProgressBar
-                              value={
-                                typeof progress?.percent === 'number'
-                                  ? progress.percent / 100
-                                  : undefined
-                              }
-                            />
-                            {progress?.name ? (
-                              <Text
-                                size={100}
-                                style={{ color: 'var(--studio-text-muted)' }}
-                              >
-                                {progress.name}
-                              </Text>
-                            ) : null}
-                          </div>
-                        ) : item.status === 'done' && previewTarget ? (
-                          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                            <Button
-                              size="small"
-                              icon={<ViewerIcon size={13} />}
-                              onClick={() => {
-                                setViewerTarget({ path: previewTarget });
-                                void navigate({ to: '/viewer' });
-                              }}
-                            >
-                              {t('library.preview3dShort', '3D 预览')}
-                            </Button>
-                            <Button
-                              size="small"
-                              icon={<ExternalLinkIcon size={12} />}
-                              onClick={() => void openLocalPath(previewTarget)}
-                              title={previewTarget}
-                            />
-                          </div>
-                        ) : (
-                          <Text
-                            size={100}
-                            style={{
-                              color: item.error ? '#F87171' : 'var(--studio-text-muted)',
-                            }}
-                          >
-                            {item.error || '—'}
-                          </Text>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {item.status !== 'running' ? (
-                          <Button
-                            size="small"
-                            icon={<TrashIcon size={13} />}
-                            onClick={() => void remove(item.queueId)}
-                          >
-                            {t('queue.remove', '移除')}
-                          </Button>
-                        ) : null}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-      </StudioCard>
 
-      <StudioCard padding="12px 16px" style={{ marginTop: 12, flexShrink: 0 }}>
-        <div className={styles.footer}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <Button size="small" icon={<PlusIcon size={13} />} onClick={() => void addFolder()}>
+              {t('queue.addFolder', '目录')}
+            </Button>
+            <Button size="small" onClick={() => void addArchives()}>
+              {t('queue.addArchives', '压缩包')}
+            </Button>
+            {efmiEnabled ? (
+              <Button size="small" onClick={() => void scanEfmiAll()}>
+                {t('queue.scanEfmi', '扫描 EFMI')}
+              </Button>
+            ) : null}
+            <Button
+              size="small"
+              appearance="subtle"
+              onClick={() => void navigate({ to: activeTargetEco === 'bem' ? '/eco/bem/convert' : '/workspace' })}
+            >
+              {t('queue.singleWorkspace', '单模组')}
+            </Button>
+          </div>
+
+          {hasFailed || hasFinished ? (
+            <div style={{ display: 'flex', gap: 6 }}>
+              {hasFailed ? (
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  icon={<RefreshIcon size={12} />}
+                  onClick={() => void call('queue.retryFailed').catch(() => undefined)}
+                >
+                  {t('queue.retryFailed', '重试失败')}
+                </Button>
+              ) : null}
+              {hasFinished ? (
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  onClick={() => void call('queue.clear', { onlyFinished: true }).catch(() => undefined)}
+                >
+                  {t('queue.clearFinished', '清已完成')}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 7 }}>
+          {items.length === 0 ? (
+            <div style={{ padding: '36px 12px', textAlign: 'center', color: 'var(--studio-text-muted)', fontSize: 12.5 }}>
+              {t('queue.emptyHint', '拖入 EFMI 模组目录或压缩包至此即可开始')}
+            </div>
+          ) : (
+            items.map((item) => {
+              const selected = selectedItem?.queueId === item.queueId;
+              const job = item.jobId ? jobs[item.jobId] : undefined;
+              const pct =
+                typeof job?.progress?.percent === 'number' ? job.progress.percent : undefined;
+              const ov = countItemOverrides(item);
+              const outDir = item.artifacts?.installed || item.artifacts?.out;
+
+              return (
+                <div
+                  key={item.queueId}
+                  className={`studio-sub-box ${selected ? 'studio-preset-card-active' : ''}`}
+                  onClick={() => setSelectedId(item.queueId)}
+                  style={{
+                    padding: '9px 10px',
+                    borderRadius: 'var(--studio-r-panel)',
+                    border: selected
+                      ? '1px solid var(--studio-accent)'
+                      : '1px solid var(--studio-border)',
+                    background: selected ? 'var(--studio-card-bg)' : 'var(--studio-card-subtle)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <Checkbox
+                        checked={item.enabled !== false}
+                        disabled={item.status === 'running'}
+                        onChange={(_e, d) =>
+                          void patchItem(item.queueId, { enabled: Boolean(d.checked) })
+                        }
+                      />
+                    </div>
+                    <strong
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        fontSize: 12.5,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                      title={item.name}
+                    >
+                      {item.name}
+                    </strong>
+                    <StatusPill tone={STATUS_TONES[item.status] ?? 'neutral'}>
+                      {t(`queue.status.${item.status}`, item.status)}
+                    </StatusPill>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', paddingLeft: 28 }}>
+                    {item.character || item.detectedCharacter ? (
+                      <StatusPill tone="neutral">{item.character || item.detectedCharacter}</StatusPill>
+                    ) : null}
+                    {ov > 0 ? (
+                      <StatusPill tone="accent">
+                        {t('queue.customShort', '自定义 {{count}}', { count: ov })}
+                      </StatusPill>
+                    ) : null}
+                    <div style={{ flex: 1 }} />
+                    {item.status === 'done' && outDir ? (
+                      <>
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          icon={<ViewerIcon size={12} />}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setViewerTarget({ path: outDir, name: item.name });
+                            void navigate({ to: '/viewer' });
+                          }}
+                        />
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          icon={<ExternalLinkIcon size={12} />}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void openLocalPath(outDir);
+                          }}
+                        />
+                      </>
+                    ) : null}
+                    {item.status !== 'running' ? (
+                      <Button
+                        size="small"
+                        appearance="subtle"
+                        icon={<TrashIcon size={12} />}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void call('queue.remove', { queueId: item.queueId }).catch(() => undefined);
+                        }}
+                      />
+                    ) : null}
+                  </div>
+
+                  {item.status === 'running' ? (
+                    <ProgressBar value={pct != null ? pct / 100 : undefined} />
+                  ) : null}
+                  {item.error ? (
+                    <Text size={100} style={{ color: '#f87171', paddingLeft: 28 }}>
+                      {item.error.slice(0, 120)}
+                    </Text>
+                  ) : null}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Left Footer: Install Dir + Batch Start */}
+        <div
+          className="queue-left-foot"
+          style={{
+            padding: '10px 12px',
+            borderTop: '1px solid var(--studio-border)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            flexShrink: 0,
+          }}
+        >
+          {activeTargetEco === 'eff' ? (
+            <div style={{ display: 'flex', gap: 5 }}>
+              <Input
+                size="small"
+                style={{ flex: 1 }}
+                value={installDir}
+                placeholder={t('workspace.installDirPlaceholder', '安装目标目录 (plugin/mod_library)')}
+                onChange={(_e, d) => saveInstallDir(d.value)}
+              />
+              <Button size="small" icon={<FolderIcon size={13} />} onClick={() => void pickInstallDir()} />
+            </div>
+          ) : null}
           {running ? (
-            <GoldButton danger icon={<CloseIcon size={14} />} onClick={() => void cancel()}>
-              {t('deps.cancel')}
+            <GoldButton danger onClick={() => void call('queue.cancel').catch(() => undefined)}>
+              {t('queue.cancelBatch', '取消批量转换')}
             </GoldButton>
           ) : (
             <GoldButton
-              icon={<PlayIcon size={14} />}
-              disabled={!hasRunnable}
-              onClick={() => void start()}
+              disabled={enabledPendingCount === 0}
+              icon={<PlayIcon size={13} />}
+              onClick={() => void call('queue.start').catch(() => undefined)}
             >
-              {t('queue.start', '开始队列')}
+              {t('queue.startBatch', '开始批量转换 ({{count}})', { count: enabledPendingCount })}
             </GoldButton>
           )}
-          <div style={{ flex: 1, minWidth: 160 }}>
-            <ProgressBar value={batchValue} />
-          </div>
-          <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
-            {finishedCount}/{items.length} · {t('jobs.done')}: {doneCount} ·{' '}
-            {t('jobs.error')}: {failCount}
-          </Text>
         </div>
-      </StudioCard>
-    </PageContainer>
+      </aside>
+
+      {/* Right Frosted Per-Mod Configurator */}
+      <section
+        className="studio-queue-right"
+        style={{
+          background: 'var(--studio-card-bg)',
+          display: 'flex',
+          flexDirection: 'column',
+          minHeight: 0,
+          minWidth: 0,
+        }}
+      >
+        {selectedItem ? (
+          <QueueItemConfigPane
+            item={selectedItem}
+            targetEco={selectedItem.targetEcosystem === 'bem' ? 'bem' : activeTargetEco}
+            chars={chars}
+            globalInstallDir={installDir}
+            busy={running || singleBusy}
+            onPatch={(patch) => void patchItem(selectedItem.queueId, patch)}
+            onResetDefaults={() => void resetItemDefaults(selectedItem)}
+            onSyncAll={() => void syncSelectedToAll(selectedItem)}
+            onRunSingle={() => void runSingleItem(selectedItem)}
+            onToast={(m) => toast(m, 'info')}
+          />
+        ) : (
+          <div
+            style={{
+              flex: 1,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 12,
+              padding: 28,
+              textAlign: 'center',
+            }}
+          >
+            <Text size={400} weight="semibold">
+              {t('queue.emptyTitle', '添加模组即可逐项配置转换参数')}
+            </Text>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <Button appearance="primary" icon={<PlusIcon size={14} />} onClick={() => void addFolder()}>
+                {t('queue.addFolder', '添加目录')}
+              </Button>
+              <Button onClick={() => void addArchives()}>
+                {t('queue.addArchives', '添加压缩包')}
+              </Button>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
   );
 }

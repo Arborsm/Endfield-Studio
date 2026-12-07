@@ -1,38 +1,23 @@
-/** Application shell: Frameless custom TitleBar, collapsible sidebar rail, global drag-drop, routed outlet. */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+/** Application shell: Wallpaper/Scrim layers, optional tri-strip, minimal frameless TitleBar, global drag-drop, routed outlet. */
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { Badge, Button, makeStyles, Spinner, Text, tokens } from '@fluentui/react-components';
-import {
-  ECOSYSTEM_ORDER,
-  ECOSYSTEM_SPECS,
-  ecosystemFromPath,
-  type StaticRoutePath,
-  type SubViewKind,
-} from '../ecosystems/registry';
-import type { EcosystemId, EcosystemStatusSnapshot } from '../ecosystems/types';
+import { Button, makeStyles, Spinner, Text, tokens } from '@fluentui/react-components';
+import { ecosystemFromPath } from '../ecosystems/registry';
+import type { EcosystemStatusSnapshot } from '../ecosystems/types';
 import {
   dropDuplicateSummary,
   dropUnknownSummary,
   type DropUnknownEntry,
 } from '../files/dropFeedback';
+import { studioFileUrl } from '../files/studioFileUrl';
 import { call, onNotification } from '../rpc/client';
 import { useAppStore } from '../stores/appStore';
 import { formatBytes } from '../stores/downloadStore';
-import { useJobStore } from '../stores/jobStore';
+import { isDarkMode, readAppearance, WALLPAPER_PRESETS } from '../theme';
 import { DownloadCenter } from './DownloadCenter';
-import {
-  CloseIcon,
-  ConvertIcon,
-  DepsIcon,
-  GlobeIcon,
-  HomeIcon,
-  LibraryIcon,
-  LogsIcon,
-  QueueIcon,
-  ViewerIcon,
-} from './Icons';
+import { CloseIcon } from './Icons';
 import { StudioCard } from './StudioPrimitives';
 import { TitleBar } from './TitleBar';
 
@@ -44,53 +29,16 @@ const useStyles = makeStyles({
     overflow: 'hidden',
     backgroundColor: 'var(--studio-bg)',
     color: 'var(--studio-text)',
+    position: 'relative',
+    zIndex: 1,
   },
   body: {
     display: 'flex',
     flex: 1,
     minHeight: 0,
     overflow: 'hidden',
-  },
-  nav: {
-    display: 'flex',
-    flexDirection: 'column',
-    backgroundColor: 'var(--studio-nav-bg)',
-    borderRight: '1px solid var(--studio-border)',
-    padding: '10px 8px',
-    gap: '4px',
-    flexShrink: 0,
-    overflowY: 'auto',
-    overflowX: 'hidden',
-    transition: 'width 0.16s ease',
-  },
-  groupHeader: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '6px',
-    padding: '8px 10px 3px',
-    fontSize: '10.5px',
-    fontWeight: 700,
-    letterSpacing: '0.06em',
-    textTransform: 'uppercase',
-    color: 'var(--studio-text-muted)',
-    userSelect: 'none',
-  },
-  navBtn: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '9px',
-    width: '100%',
-    border: 'none',
-    borderRadius: '8px',
-    background: 'transparent',
-    fontSize: '13px',
-    cursor: 'pointer',
-    textAlign: 'left',
-    transition: 'background-color 0.12s ease, color 0.12s ease',
-    ':hover': {
-      backgroundColor: 'var(--studio-card-subtle)',
-    },
+    position: 'relative',
+    zIndex: 1,
   },
   content: {
     display: 'flex',
@@ -102,9 +50,19 @@ const useStyles = makeStyles({
     backgroundColor: 'var(--studio-bg)',
     minWidth: 0,
   },
+  fullBleedContent: {
+    display: 'flex',
+    flexDirection: 'column',
+    flex: 1,
+    minHeight: 0,
+    overflow: 'hidden',
+    padding: 0,
+    position: 'relative',
+    minWidth: 0,
+  },
   dropOverlay: {
     position: 'fixed',
-    inset: '38px 0 0 0',
+    inset: '50px 0 0 0',
     zIndex: 90,
     backgroundColor: 'rgba(15, 23, 42, 0.52)',
     backdropFilter: 'blur(6px)',
@@ -124,14 +82,14 @@ const useStyles = makeStyles({
   },
   toastWrap: {
     position: 'fixed',
-    top: '48px',
+    top: '58px',
     right: '18px',
     zIndex: 95,
     maxWidth: '420px',
   },
   progressWrap: {
     position: 'fixed',
-    top: '48px',
+    top: '58px',
     right: '18px',
     zIndex: 96,
     width: '340px',
@@ -165,42 +123,7 @@ const useStyles = makeStyles({
     animationIterationCount: 'infinite',
     animationTimingFunction: 'ease-in-out',
   },
-  viewerContent: {
-    flex: 1,
-    overflow: 'hidden',
-    padding: 0,
-    position: 'relative',
-    minWidth: 0,
-  },
 });
-
-const SUBVIEW_ICONS: Record<SubViewKind, typeof HomeIcon> = {
-  overview: HomeIcon,
-  convert: ConvertIcon,
-  queue: QueueIcon,
-  library: LibraryIcon,
-};
-
-interface NavItemConfig {
-  path: StaticRoutePath;
-  key: string;
-  fallback: string;
-  Icon: typeof HomeIcon;
-  accent: string;
-  ecoLabel?: string;
-}
-
-const GLOBAL_NAV_ITEMS: ReadonlyArray<{
-  path: StaticRoutePath;
-  key: string;
-  fallback: string;
-  Icon: typeof HomeIcon;
-}> = [
-  { path: '/viewer', key: 'nav.viewer', fallback: '3D 查看器', Icon: ViewerIcon },
-  { path: '/gamebanana', key: 'nav.gamebanana', fallback: 'GameBanana', Icon: GlobeIcon },
-  { path: '/deps', key: 'nav.deps', fallback: '依赖与设置', Icon: DepsIcon },
-  { path: '/logs', key: 'nav.logs', fallback: '任务与日志', Icon: LogsIcon },
-];
 
 const DROP_PROGRESS_TERMINAL_HIDE_MS = 900;
 
@@ -210,10 +133,10 @@ export function Shell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const settings = useAppStore((s) => s.settings);
+  const wallpaperRef = useAppStore((s) => s.wallpaperRef);
   const backendState = useAppStore((s) => s.backendState);
   const activeEcosystem = useAppStore((s) => s.activeEcosystem);
   const setActiveEcosystem = useAppStore((s) => s.setActiveEcosystem);
-  const ecosystemStatus = useAppStore((s) => s.ecosystemStatus);
   const setEcosystemStatus = useAppStore((s) => s.setEcosystemStatus);
   const viewerFullscreen = useAppStore((s) => s.viewerFullscreen);
   const setViewerTarget = useAppStore((s) => s.setViewerTarget);
@@ -223,8 +146,6 @@ export function Shell({ children }: { children: ReactNode }) {
   const setDropToast = useAppStore((s) => s.setDropToast);
   const dropProgress = useAppStore((s) => s.dropProgress);
   const setDropProgress = useAppStore((s) => s.setDropProgress);
-  const jobs = useJobStore((s) => s.jobs);
-  const runningCount = Object.values(jobs).filter((j) => j.status === 'running').length;
 
   const [dragOver, setDragOver] = useState(false);
   const pathnameRef = useRef(pathname);
@@ -235,6 +156,19 @@ export function Shell({ children }: { children: ReactNode }) {
   settingsRef.current = settings;
   const tRef = useRef(t);
   tRef.current = t;
+
+  const appearance = useMemo(() => readAppearance(settings), [settings]);
+  const dark = isDarkMode(appearance.mode);
+  const wallpaperBackground = useMemo(() => {
+    if (appearance.wallpaperId === 'custom' && wallpaperRef) {
+      return `url("${studioFileUrl(wallpaperRef.rootId, wallpaperRef.relativePath)}")`;
+    }
+    const preset = WALLPAPER_PRESETS.find((w) => w.id === appearance.wallpaperId);
+    if (!preset) {
+      return '';
+    }
+    return dark ? preset.dark : preset.light;
+  }, [appearance.wallpaperId, dark, wallpaperRef]);
 
   useEffect(() => {
     if (pathname === '/') {
@@ -350,8 +284,13 @@ export function Shell({ children }: { children: ReactNode }) {
                   });
                   return;
                 }
-                if (route === '/queue') {
-                  const res = await call('queue.ingest', { paths, installDir });
+                if (route === '/queue' || route === '/eco/bem/queue') {
+                  const targetEco = route === '/eco/bem/queue' ? 'bem' : 'eff';
+                  const res = await call('queue.ingest', {
+                    paths,
+                    installDir,
+                    targetEcosystem: targetEco,
+                  });
                   let importedEff = 0;
                   if (res.effPaths?.length) {
                     const dropRes = await call('library.drop', { paths: res.effPaths });
@@ -499,29 +438,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     }),
                   );
                 }
-                if (stagedDirs.length === 1) {
-                  if (eco === 'bem') {
-                    setPendingBemMod(stagedDirs[0]);
-                    parts.push(
-                      tr('shell.dropBemOne', '已载入 BEM 转换工作台：{{name}}', {
-                        name: stagedDirs[0].replace(/.*[\\/]/, ''),
-                      }),
-                    );
-                    if (!importedBem && !importedEff) {
-                      void navigate({ to: '/eco/bem/convert' });
-                    }
-                  } else {
-                    setPendingWorkspaceMod(stagedDirs[0]);
-                    parts.push(
-                      tr('shell.dropWorkspaceOne', '已载入 EFMI 模组：{{name}}', {
-                        name: stagedDirs[0].replace(/.*[\\/]/, ''),
-                      }),
-                    );
-                    if (!importedEff) {
-                      void navigate({ to: '/workspace' });
-                    }
-                  }
-                } else if (stagedDirs.length > 1) {
+                if (stagedDirs.length >= 1) {
                   await call('queue.ingest', {
                     paths: stagedDirs,
                     installDir,
@@ -571,148 +488,9 @@ export function Shell({ children }: { children: ReactNode }) {
     };
   }, [navigate, setDropProgress, setDropToast, setPendingBemMod, setPendingWorkspaceMod, setViewerTarget]);
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('studio.sidebarCollapsed') === '1';
-    } catch {
-      return false;
-    }
-  });
-
-  const toggleSidebar = () => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem('studio.sidebarCollapsed', next ? '1' : '0');
-      } catch {
-        // Ignore storage errors.
-      }
-      return next;
-    });
-  };
-
-  const loaderGroups = ECOSYSTEM_ORDER.map((eco) => {
-    const spec = ECOSYSTEM_SPECS[eco];
-    return {
-      eco,
-      spec,
-      items: spec.nav
-        .filter((item) => item.kind !== 'overview')
-        .map(
-          (item): NavItemConfig => ({
-            path: item.path,
-            key: item.labelKey,
-            fallback: item.fallback,
-            Icon: SUBVIEW_ICONS[item.kind],
-            accent: spec.accentColor,
-            ecoLabel: spec.shortLabel,
-          }),
-        ),
-    };
-  });
-
-  const homeNavItem: NavItemConfig = {
-    path: '/',
-    key: 'nav.home',
-    fallback: '主页',
-    Icon: HomeIcon,
-    accent: tokens.colorBrandForeground1,
-    ecoLabel: '',
-  };
-  const allNavItems: NavItemConfig[] = [
-    homeNavItem,
-    ...loaderGroups.flatMap((g) => g.items),
-    ...GLOBAL_NAV_ITEMS.map((item) => ({
-      ...item,
-      accent: tokens.colorBrandForeground1,
-      ecoLabel: '',
-    })),
-  ];
-  const normalizedPath = pathname === '/eco/eff/library' ? '/library' : pathname;
-  const currentItem =
-    allNavItems.find((item) => item.path === normalizedPath) ??
-    allNavItems.find((item) => item.path !== '/' && normalizedPath.startsWith(`${item.path}/`)) ??
-    homeNavItem;
-  const selected = currentItem.path;
   const isViewer = pathname === '/viewer';
+  const isQueue = pathname === '/queue' || pathname === '/eco/bem/queue';
   const hideChrome = isViewer && viewerFullscreen;
-
-  const loaderStatusBadge = (eco: EcosystemId): { color: string; title: string } => {
-    const rt = ecosystemStatus?.ecosystems?.[eco];
-    if (!rt) {
-      return { color: 'var(--studio-text-muted)', title: '' };
-    }
-    if (eco === 'efmi') {
-      return rt.installed
-        ? { color: '#38BDF8', title: t('loader.launchMode', '启动时注入') }
-        : { color: '#64748B', title: t('loader.notInstalled', '未安装') };
-    }
-    if (!rt.installed) {
-      return { color: '#64748B', title: t('loader.notInstalled', '未安装') };
-    }
-    if (rt.enabled) {
-      return { color: '#10B981', title: t('loader.enabled', '已启用') };
-    }
-    return { color: '#F59E0B', title: t('loader.disabled', '已停用') };
-  };
-
-  const renderNavButton = (item: NavItemConfig, extraBadge?: number) => {
-    const active = selected === item.path;
-    const label = t(item.key, item.fallback);
-    const tooltip = sidebarCollapsed
-      ? item.ecoLabel
-        ? `${item.ecoLabel} · ${label}`
-        : label
-      : undefined;
-    const badgeTitle =
-      extraBadge && extraBadge > 0
-        ? t('shell.runningJobs', '{{count}} 个任务正在运行', { count: extraBadge })
-        : undefined;
-    return (
-      <button
-        key={item.path}
-        type="button"
-        aria-current={active ? 'page' : undefined}
-        title={badgeTitle ? (tooltip ? `${tooltip} · ${badgeTitle}` : badgeTitle) : tooltip}
-        className={styles.navBtn}
-        onClick={() => void navigate({ to: item.path })}
-        style={{
-          backgroundColor: active ? 'var(--studio-accent-soft)' : undefined,
-          color: active ? 'var(--studio-text)' : 'var(--studio-text-muted)',
-          fontWeight: active ? 600 : 500,
-          padding: sidebarCollapsed ? '8px 0' : '7px 10px',
-          justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
-        }}
-      >
-        <item.Icon
-          size={15}
-          style={{
-            color: active ? item.accent : 'var(--studio-text-muted)',
-            flexShrink: 0,
-          }}
-        />
-        {!sidebarCollapsed ? (
-          <>
-            <span
-              style={{
-                flex: 1,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {label}
-            </span>
-            {extraBadge && extraBadge > 0 ? (
-              <Badge appearance="filled" color="informative" size="small">
-                {extraBadge}
-              </Badge>
-            ) : null}
-          </>
-        ) : null}
-      </button>
-    );
-  };
 
   const dropPhaseLabel = (phase: string): string => {
     const key = `shell.dropPhase${phase.charAt(0).toUpperCase() + phase.slice(1)}`;
@@ -731,195 +509,110 @@ export function Shell({ children }: { children: ReactNode }) {
       : 0;
 
   return (
-    <div className={styles.frame}>
-      {!hideChrome ? (
-        <TitleBar
-          sidebarCollapsed={sidebarCollapsed}
-          onToggleSidebar={toggleSidebar}
-          routeLabel={t(currentItem.key)}
-        />
-      ) : null}
+    <>
+      <div
+        className="studio-wallpaper-layer"
+        style={{ backgroundImage: wallpaperBackground || undefined }}
+      />
+      <div className="studio-wallpaper-scrim" />
 
-      <DownloadCenter />
-
-      <div className={styles.body}>
+      <div className={`studio-shell-frame ${styles.frame}`}>
         {!hideChrome ? (
-          <nav
-            className={styles.nav}
-            aria-label={t('shell.primaryNav', '主导航')}
-            style={{ width: sidebarCollapsed ? 58 : 210 }}
-          >
-            {renderNavButton(homeNavItem)}
-
-            {loaderGroups.map(({ eco, spec, items }) => {
-              const st = loaderStatusBadge(eco);
-              return (
-                <div key={eco} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  {sidebarCollapsed ? (
-                    <div
-                      style={{ height: 1, background: 'var(--studio-border)', margin: '5px 8px' }}
-                    />
-                  ) : (
-                    <div className={styles.groupHeader} title={st.title || spec.fallbackName}>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <span
-                          style={{
-                            width: 6,
-                            height: 6,
-                            borderRadius: '50%',
-                            background: spec.accentColor,
-                            flexShrink: 0,
-                          }}
-                        />
-                        <span>{spec.shortLabel}</span>
-                      </span>
-                      {st.title ? (
-                        <span
-                          style={{
-                            width: 6,
-                            height: 6,
-                            borderRadius: '50%',
-                            background: st.color,
-                            opacity: 0.9,
-                          }}
-                        />
-                      ) : null}
-                    </div>
-                  )}
-                  {items.map((item) => renderNavButton(item))}
-                </div>
-              );
-            })}
-
-            <div
-              style={{ height: 1, background: 'var(--studio-border)', margin: '6px 6px 2px' }}
-            />
-
-            {!sidebarCollapsed ? (
-              <div className={styles.groupHeader} style={{ paddingTop: 4 }}>
-                <span>{t('shell.sharedSection', '共享工具')}</span>
-              </div>
-            ) : null}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-              {GLOBAL_NAV_ITEMS.map((item) =>
-                renderNavButton(
-                  { ...item, accent: tokens.colorBrandForeground1 },
-                  item.path === '/logs' ? runningCount : undefined,
-                ),
-              )}
+          <>
+            <div className="studio-tri-strip">
+              <i />
+              <i />
+              <i />
             </div>
-          </nav>
+            <TitleBar />
+          </>
         ) : null}
 
-        <main className={isViewer ? styles.viewerContent : styles.content}>{children}</main>
-      </div>
+        <DownloadCenter />
 
-      {dragOver ? (
-        <div className={styles.dropOverlay}>
-          <div className={styles.dropBox}>
-            <Text size={500} weight="semibold" style={{ display: 'block', marginBottom: 6 }}>
-              {t('shell.dropOverlayTitle', '释放以载入模组')}
-            </Text>
-            <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
-              {pathname === '/viewer'
-                ? t('shell.dropHintViewer', '支持 EFF / BEM (.bem) / EFMI 模组预览')
-                : pathname === '/queue' || pathname === '/eco/bem/queue'
-                  ? t(
-                      'shell.dropHintQueue',
-                      '支持 EFMI 模组目录或 .zip / .7z / .rar 压缩包，将自动识别角色并加入队列',
-                    )
-                  : t(
-                      'shell.dropHintDefault',
-                      '支持 EFMI 模组、EFF 安装包及 .bem / BEM-ZIP 包（按当前模式自动分流）',
-                    )}
-            </Text>
-          </div>
-        </div>
-      ) : null}
-
-      {dropProgress ? (
-        <div className={styles.progressWrap}>
-          <StudioCard
-            tone="info"
-            padding="10px 14px"
-            style={{ boxShadow: '0 8px 24px rgba(0,0,0,0.25)' }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-              <Spinner size="tiny" />
-              <Text
-                size={200}
-                weight="semibold"
-                style={{
-                  flex: 1,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {dropPhaseLabel(dropProgress.phase)}
-                {dropProgress.total > 1
-                  ? ` (${Math.min(dropProgress.index || 1, dropProgress.total)}/${dropProgress.total})`
-                  : ''}
-              </Text>
-            </div>
-            {dropProgress.name ? (
-              <Text
-                size={100}
-                style={{
-                  display: 'block',
-                  color: 'var(--studio-text-muted)',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                  marginBottom: 7,
-                }}
-                title={dropProgress.name}
-              >
-                {dropProgress.name}
-                {dropBytesText ? ` · ${dropBytesText}` : ''}
-              </Text>
-            ) : null}
-            <div className={styles.progressBar}>
-              {dropProgress.bytesTotal > 0 ? (
-                <div className={styles.progressFill} style={{ width: `${dropPct}%` }} />
-              ) : (
-                <div className={styles.progressSlide} />
-              )}
-            </div>
-          </StudioCard>
-        </div>
-      ) : null}
-
-      {dropToast && !dropProgress ? (
-        <div className={styles.toastWrap}>
-          <StudioCard
-            tone={
-              dropToast.tone === 'error' || dropToast.tone === 'warning'
-                ? 'warn'
-                : dropToast.tone === 'success'
-                  ? 'ok'
-                  : 'info'
+        <div className={styles.body}>
+          <main
+            className={
+              isViewer || isQueue
+                ? `studio-shell-main ${styles.fullBleedContent}`
+                : `studio-shell-main ${styles.content}`
             }
-            padding="9px 12px"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              boxShadow: '0 8px 24px rgba(0,0,0,0.25)',
-            }}
           >
-            <Text size={200} style={{ flex: 1 }}>
-              {dropToast.message}
-            </Text>
-            <Button
-              size="small"
-              appearance="subtle"
-              icon={<CloseIcon size={12} />}
-              onClick={() => setDropToast(null)}
-            />
-          </StudioCard>
+            {children}
+          </main>
         </div>
-      ) : null}
-    </div>
+
+        {dragOver ? (
+          <div className={styles.dropOverlay}>
+            <div className={styles.dropBox}>
+              <Text size={500} weight="semibold" block>
+                {t('shell.dropHintTitle', '松开以导入或加入转换队列')}
+              </Text>
+              <Text size={200} style={{ color: 'var(--studio-text-muted)', marginTop: 6 }} block>
+                {t(
+                  'shell.dropHintDesc',
+                  '支持 EFF 模组包、EFMI 模组目录或压缩包（.zip / .7z / .rar）',
+                )}
+              </Text>
+            </div>
+          </div>
+        ) : null}
+
+        {dropProgress ? (
+          <div className={styles.progressWrap}>
+            <StudioCard padding="11px 14px">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                <Spinner size="tiny" />
+                <Text size={200} weight="semibold" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {dropPhaseLabel(dropProgress.phase)}
+                  {dropProgress.name ? ` · ${dropProgress.name}` : ''}
+                </Text>
+                {dropBytesText ? (
+                  <Text size={100} style={{ color: 'var(--studio-text-muted)' }}>
+                    {dropBytesText}
+                  </Text>
+                ) : null}
+              </div>
+              <div className={styles.progressBar}>
+                {dropPct > 0 ? (
+                  <div className={styles.progressFill} style={{ width: `${dropPct}%` }} />
+                ) : (
+                  <div className={styles.progressSlide} />
+                )}
+              </div>
+            </StudioCard>
+          </div>
+        ) : null}
+
+        {dropToast ? (
+          <div className={styles.toastWrap}>
+            <StudioCard
+              tone={
+                dropToast.tone === 'error'
+                  ? 'warn'
+                  : dropToast.tone === 'success'
+                    ? 'ok'
+                    : dropToast.tone === 'warning'
+                      ? 'warn'
+                      : 'info'
+              }
+              padding="10px 12px"
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Text size={200} style={{ flex: 1 }}>
+                  {dropToast.message}
+                </Text>
+                <Button
+                  appearance="subtle"
+                  size="small"
+                  icon={<CloseIcon size={12} />}
+                  onClick={() => setDropToast(null)}
+                />
+              </div>
+            </StudioCard>
+          </div>
+        ) : null}
+      </div>
+    </>
   );
 }

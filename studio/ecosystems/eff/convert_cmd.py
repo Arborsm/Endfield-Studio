@@ -70,8 +70,36 @@ def build_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
         cmd.append('--no-colors')
     if opts.get('ttl') is False:
         cmd.append('--no-ttl')
+    ttl_token = str(opts.get('ttlMaterialToken') or '').strip()
+    if ttl_token:
+        cmd += ['--ttl-material-token', ttl_token]
     if str(opts.get('physics') or 'off') == 'inherit':
         cmd += ['--physics', 'inherit']
+    if opts.get('regenerateSource'):
+        cmd.append('--regenerate-source')
+    backend = str(opts.get('backend') or '').strip()
+    if backend in ('blender-exe', 'bpy-module') and backend != 'blender-exe':
+        cmd += ['--backend', backend]
+    if opts.get('legacyMultiprocess'):
+        cmd.append('--legacy-multiprocess')
+    if opts.get('keepBlends'):
+        cmd.append('--keep-blends')
+    for item in (opts.get('dropParts') or []):
+        glob_str = str(item or '').strip()
+        if glob_str:
+            cmd += ['--drop-part', glob_str]
+    for item in (opts.get('collapseSwitches') or []):
+        spec = str(item or '').strip()
+        if spec:
+            cmd += ['--collapse-switch', spec]
+    for item in (opts.get('switchKeys') or []):
+        spec = str(item or '').strip()
+        if spec:
+            cmd += ['--switch-key', spec]
+    for item in (opts.get('switchLabels') or []):
+        spec = str(item or '').strip()
+        if spec:
+            cmd += ['--switch-label', spec]
     if opts.get('audit'):
         cmd.append('--audit')
     max_tex = int(opts.get('maxTextureSize') or 0)

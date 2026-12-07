@@ -13,7 +13,6 @@ import { FolderIcon, RefreshIcon, TrashIcon } from '../../components/Icons';
 import {
   StatusPill,
   StudioCard,
-  StudioSelect,
 } from '../../components/StudioPrimitives';
 import { pickDirectory } from '../../native/pickers';
 import { call } from '../../rpc/client';
@@ -415,54 +414,11 @@ export function StudioPreferencesCard({
     }
   };
 
-  const resolvedLangOption = (() => {
-    const raw = (typeof settings.language === 'string' ? settings.language : '')
-      .trim()
-      .toLowerCase();
-    if (!raw || raw === 'system' || raw === 'auto') {
-      return 'system';
-    }
-    if (raw === 'en' || raw.startsWith('en-')) {
-      return 'en';
-    }
-    return 'zh-CN';
-  })();
-
   return (
     <StudioCard padding="14px 16px" style={{ marginTop: 4 }}>
       <Text weight="semibold" size={400} style={{ display: 'block', marginBottom: 6 }}>
-        {t('deps.prefsTitle', '界面与偏好设置')}
+        {t('deps.dataRootSection', '数据目录与下载')}
       </Text>
-      <div className={styles.prefRow}>
-        <Text size={300}>{t('common.theme')}</Text>
-        <StudioSelect
-          size="small"
-          style={{ width: 170 }}
-          value={typeof settings.theme === 'string' && settings.theme ? settings.theme : 'dark'}
-          onChange={(val) => onPatchSetting({ theme: val })}
-          options={[
-            { value: 'dark', label: t('common.dark') },
-            { value: 'light', label: t('common.light') },
-            { value: 'system', label: t('common.system') },
-          ]}
-        />
-      </div>
-      <div style={{ height: 1, backgroundColor: 'var(--studio-border)' }} />
-      <div className={styles.prefRow}>
-        <Text size={300}>{t('common.language')}</Text>
-        <StudioSelect
-          size="small"
-          style={{ width: 170 }}
-          value={resolvedLangOption}
-          onChange={(val) => onPatchSetting({ language: val })}
-          options={[
-            { value: 'system', label: t('common.system') },
-            { value: 'zh-CN', label: '简体中文' },
-            { value: 'en', label: 'English' },
-          ]}
-        />
-      </div>
-      <div style={{ height: 1, backgroundColor: 'var(--studio-border)' }} />
       <div className={styles.prefRow}>
         <Text size={300}>{t('deps.allowDownload', '缺少工具时自动下载')}</Text>
         <Switch

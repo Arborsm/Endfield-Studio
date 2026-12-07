@@ -23,6 +23,9 @@ pub(crate) struct InstallOptions {
     /// 首启应用主题（light / dark / system）；空串则不覆写
     #[serde(default)]
     pub app_theme: String,
+    /// 首启配色预设（obsidian / tactical / alpine / astral / cobalt / wasteland / emerald / mono）
+    #[serde(default)]
+    pub app_preset: String,
     /// 自定义数据根目录；空串则使用默认 `<config>/Endfield-Studio/data`
     #[serde(default)]
     pub data_path: String,

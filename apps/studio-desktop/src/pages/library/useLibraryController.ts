@@ -9,6 +9,7 @@ import { useExclusivePerCharacter } from '../../components/LibraryProfileBar';
 import type { EcosystemId } from '../../ecosystems/types';
 import { call, onNotification } from '../../rpc/client';
 import type {
+  CharacterEntry,
   EcosystemLibraryScanResult,
   EffLibraryScanResult,
 } from '../../rpc/schema';
@@ -35,6 +36,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
   const gameDir = typeof settings.game_dir === 'string' ? settings.game_dir : undefined;
 
   const [scan, setScan] = useState<NormalizedLibraryScan | null>(null);
+  const [catalogChars, setCatalogChars] = useState<CharacterEntry[]>([]);
   const [scanning, setScanning] = useState(false);
   const [query, setQuery] = useState('');
   const [charFilter, setCharFilter] = useState('');
@@ -84,6 +86,20 @@ export function useLibraryController(ecosystem: EcosystemId) {
     setImportOpen(false);
     refresh(false);
   }, [ecosystem, refresh]);
+
+  useEffect(() => {
+    let active = true;
+    call('chars.list')
+      .then((res) => {
+        if (active && Array.isArray(res.characters)) {
+          setCatalogChars(res.characters);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (ecosystem === 'eff') {
@@ -407,6 +423,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
   return {
     scan,
     setScan,
+    catalogChars,
     scanning,
     entries,
     filtered,

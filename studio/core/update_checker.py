@@ -17,6 +17,7 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import re
+import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -45,6 +46,17 @@ def _fetch_latest_github_release(repo: str, timeout: float = 10.0) -> dict[str, 
     html_url = str(data.get('html_url') or f'https://github.com/{repo}/releases/latest').strip()
     body = str(data.get('body') or '').strip()
     pub = str(data.get('published_at') or '')[:10]
+    raw_assets = data.get('assets') if isinstance(data.get('assets'), list) else []
+    assets: list[dict[str, Any]] = []
+    for a in raw_assets:
+        if not isinstance(a, dict):
+            continue
+        assets.append({
+            'name': str(a.get('name') or ''),
+            'url': str(a.get('browser_download_url') or ''),
+            'size': int(a.get('size') or 0),
+            'digest': str(a.get('digest') or ''),
+        })
     return {
         'ok': bool(tag),
         'repo': repo,
@@ -52,7 +64,119 @@ def _fetch_latest_github_release(repo: str, timeout: float = 10.0) -> dict[str, 
         'url': html_url,
         'published_at': pub,
         'notes': body[:6000],
+        'assets': assets,
         'error': '',
+    }
+
+
+def pick_studio_installer_asset(
+    assets: list[dict[str, Any]] | None,
+    platform_name: str | None = None,
+) -> dict[str, Any] | None:
+    """Select the self-update installer asset from a Studio GitHub Release."""
+    plat = platform_name or sys.platform
+    items = [a for a in (assets or []) if a.get('name') and a.get('url')]
+    if not items:
+        return None
+
+    def _extract_sha256(entry: dict[str, Any]) -> str:
+        digest = str(entry.get('digest') or '').strip()
+        if digest.lower().startswith('sha256:'):
+            hex_part = digest.split(':', 1)[1].strip().lower()
+            if re.fullmatch(r'[0-9a-f]{64}', hex_part):
+                return hex_part
+        return ''
+
+    if plat == 'win32':
+        exes = [a for a in items if str(a['name']).lower().endswith('.exe')]
+        preferred = [
+            a for a in exes
+            if 'installer' in str(a['name']).lower() or 'setup' in str(a['name']).lower()
+        ]
+        chosen = (preferred or exes)[0] if (preferred or exes) else None
+    else:
+        linux_pkgs = [
+            a for a in items
+            if str(a['name']).lower().endswith(('.appimage', '.tar.gz'))
+            and 'linux' in str(a['name']).lower()
+        ]
+        chosen = linux_pkgs[0] if linux_pkgs else None
+
+    if not chosen:
+        return None
+    return {
+        'name': str(chosen['name']),
+        'url': str(chosen['url']),
+        'size': int(chosen.get('size') or 0),
+        'sha256': _extract_sha256(chosen),
+    }
+
+
+def build_simulated_update_report(env_info: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Return a deterministic mock update report for end-to-end UI & dry-run updater testing."""
+    env = env_info or {}
+    rt_local = str((env.get('eff_runtime') or {}).get('version') or 'v2.0.22')
+    ad_local = str((env.get('eff_addon') or {}).get('version') or EFF_ADDON_VERSION)
+    sim_ver = 'v9.9.0-test'
+    modules = [
+        {
+            'key': 'studio',
+            'name': tr('updates.name.studio', app_name=APP_NAME),
+            'local_version': f'v{APP_VERSION}',
+            'remote_version': sim_ver,
+            'has_update': True,
+            'can_in_app_update': True,
+            'action': 'self-update',
+            'url': f'https://github.com/{GITHUB_REPO}/releases',
+            'installer_url': '',
+            'installer_name': f'Endfield-Studio-Installer-{sim_ver}-win64.exe',
+            'installer_size': 48 * 1024 * 1024,
+            'installer_sha256': '',
+            'simulated': True,
+            'notes': (
+                f'### Endfield Studio {sim_ver} (测试演练)\n'
+                '- 演示完整自更新链路：检查更新 -> 顶栏提示角标 -> 后台下载进度 -> SHA256 校验。\n'
+                '- 测试模式采用本地安全沙盒演练，不会联网下载或覆盖当前程序。'
+            ),
+            'published_at': time.strftime('%Y-%m-%d'),
+            'status_text': tr('updates.status.update_available', version=sim_ver),
+            'error': '',
+        },
+        {
+            'key': 'eff_runtime',
+            'name': tr('updates.name.eff_runtime'),
+            'local_version': rt_local,
+            'remote_version': 'v2.9.9-test',
+            'has_update': True,
+            'can_in_app_update': bool((env.get('game_dir') or {}).get('ok')),
+            'action': 'install-eff-runtime',
+            'url': 'https://github.com/ssice-a/EFF/releases',
+            'notes': 'Simulated runtime update.',
+            'published_at': time.strftime('%Y-%m-%d'),
+            'status_text': tr('updates.status.update_available', version='v2.9.9-test'),
+            'error': '',
+        },
+        {
+            'key': 'eff_addon',
+            'name': tr('updates.name.eff_addon'),
+            'local_version': f'v{ad_local}',
+            'remote_version': 'v0.99.0 (deadbeef)',
+            'has_update': True,
+            'can_in_app_update': True,
+            'action': 'update-addon',
+            'url': 'https://github.com/ssice-a/EFF-blender/releases',
+            'notes': 'Simulated continuous add-on build.',
+            'published_at': time.strftime('%Y-%m-%d'),
+            'status_text': tr('updates.status.upstream_update_available', version='v0.99.0'),
+            'error': '',
+        },
+    ]
+    return {
+        'checked_at': time.strftime('%H:%M:%S'),
+        'modules': modules,
+        'updates': modules,
+        'update_count': len(modules),
+        'simulated': True,
     }
 
 
@@ -183,15 +307,20 @@ def check_all_updates(
     st_rem = remote_results.get('studio') or {}
     st_tag = st_rem.get('tag') or ''
     st_has = bool(st_rem.get('ok') and is_newer_version(APP_VERSION, st_tag))
+    st_asset = pick_studio_installer_asset(st_rem.get('assets'))
     modules.append({
         'key': 'studio',
         'name': tr('updates.name.studio', app_name=APP_NAME),
         'local_version': f'v{APP_VERSION}',
         'remote_version': st_tag or tr('updates.status.check_failed'),
         'has_update': st_has,
-        'can_in_app_update': False,
-        'action': '',
+        'can_in_app_update': bool(st_asset and sys.platform == 'win32'),
+        'action': 'self-update' if (st_asset and sys.platform == 'win32') else '',
         'url': st_rem.get('url') or f'https://github.com/{GITHUB_REPO}/releases',
+        'installer_url': st_asset['url'] if st_asset else '',
+        'installer_name': st_asset['name'] if st_asset else '',
+        'installer_size': st_asset['size'] if st_asset else 0,
+        'installer_sha256': st_asset['sha256'] if st_asset else '',
         'notes': st_rem.get('notes') or '',
         'published_at': st_rem.get('published_at') or '',
         'status_text': tr('updates.status.update_available', version=st_tag) if st_has else (tr('updates.status.latest') if st_rem.get('ok') else tr('updates.status.network_failed')),

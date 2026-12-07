@@ -45,14 +45,28 @@
     "themeLight": "浅色",
     "themeDark": "深色",
     "themeSystem": "跟随系统",
-    "factsModules": "三个生态模块",
+    "presetLabel": "配色预设",
+    "presets": {
+      "obsidian": "默认金",
+      "tactical": "工业黄",
+      "alpine": "青灰",
+      "astral": "玫红",
+      "cobalt": "钴蓝",
+      "wasteland": "琥珀",
+      "emerald": "翠绿",
+      "mono": "黑白"
+    },
+    "factsModules": "生态支持",
+    "factsModulesValue": "EFF（核心）│ EFMI · BEM（实验可选）",
     "factsData": "支持自定义数据目录与旧版迁移",
     "factsUpgrade": "覆盖升级保留数据"
   },
   "modules": {
     "title": "安装后依赖模块",
     "kicker": "Optional Components",
-    "lede": "主程序已安装；这里只安装缺失依赖，也可以稍后补装。",
+    "lede": "主程序已安装；EFF 为默认核心，EFMI / BEM 为实验可选模块，勾选结果会同步至 Studio 设置。",
+    "badgeCore": "核心",
+    "badgeExperimental": "实验中",
     "eff": {
       "name": "EFF 工作流",
       "summary": "官方 EFF 格式导出、材质/骨骼工具与游戏内运行时。"

@@ -29,14 +29,18 @@ def build_bem_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
         cmd += ['--character', str(opts['character'])]
     if opts.get('out'):
         cmd += ['--out', str(opts['out'])]
-    if opts.get('name'):
-        cmd += ['--name', str(opts['name'])]
-    if opts.get('author'):
-        cmd += ['--author', str(opts['author'])]
+    bem_name = opts.get('bemName') or opts.get('name')
+    if bem_name:
+        cmd += ['--name', str(bem_name)]
+    bem_author = opts.get('bemAuthor') or opts.get('author')
+    if bem_author:
+        cmd += ['--author', str(bem_author)]
     if opts.get('deploy'):
         cmd.append('--deploy')
     if opts.get('autoEnable'):
         cmd.append('--auto-enable')
+    if opts.get('staticOnly'):
+        cmd.append('--static-only')
     if opts.get('bemDir'):
         cmd += ['--bem-dir', str(opts['bemDir'])]
     if opts.get('bemTools'):

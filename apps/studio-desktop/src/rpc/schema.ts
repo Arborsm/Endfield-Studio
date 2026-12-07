@@ -39,6 +39,13 @@ export interface ModuleUpdateInfo {
   status_text: string;
   url: string;
   can_in_app_update?: boolean;
+  installer_url?: string;
+  installer_name?: string;
+  installer_size?: number;
+  installer_sha256?: string;
+  notes?: string;
+  published_at?: string;
+  simulated?: boolean;
   error?: string;
 }
 
@@ -46,6 +53,7 @@ export interface UpdateCheckReport {
   modules?: ModuleUpdateInfo[];
   checked_at?: string;
   update_count?: number;
+  simulated?: boolean;
   ok?: boolean;
   error?: string;
 }
@@ -214,6 +222,11 @@ export interface PreparedEfmiItem {
   reason: string;
 }
 
+export interface FsFileRef {
+  rootId: string;
+  relativePath: string;
+}
+
 export interface QueueItemRecord {
   queueId: string;
   name: string;
@@ -223,6 +236,36 @@ export interface QueueItemRecord {
   detectedCharacter?: string;
   detectionReason?: string;
   targetEcosystem?: 'eff' | 'bem';
+  eff?: string;
+  installDir?: string;
+  out?: string;
+  lods?: string;
+  switches?: boolean;
+  colors?: boolean;
+  ttl?: boolean;
+  ttlMaterialToken?: string;
+  physics?: string;
+  bakeShapes?: boolean;
+  shapeProbe?: boolean;
+  bodyBase?: boolean;
+  regenerateSource?: boolean;
+  dropParts?: string[];
+  collapseSwitches?: string[];
+  switchKeys?: string[];
+  switchLabels?: string[];
+  backend?: string;
+  legacyMultiprocess?: boolean;
+  keepBlends?: boolean;
+  profile?: string;
+  audit?: boolean;
+  maxTextureSize?: number;
+  allowDownload?: boolean;
+  deploy?: boolean;
+  autoEnable?: boolean;
+  staticOnly?: boolean;
+  bemName?: string;
+  bemAuthor?: string;
+  bemDir?: string;
   status: 'pending' | 'running' | 'done' | 'error' | 'cancelled';
   jobId?: string;
   error?: string;
@@ -389,7 +432,20 @@ export interface RpcMethodMap {
   'app.info': RpcEndpoint<void, AppInfo>;
   'app.shutdown': RpcEndpoint<void, { ok?: boolean }>;
   'app.setLanguage': RpcEndpoint<{ language: string }, { language?: string; ok?: boolean }>;
-  'app.checkUpdates': RpcEndpoint<{ force?: boolean } | void, UpdateCheckReport>;
+  'app.checkUpdates': RpcEndpoint<
+    { force?: boolean; simulateUpdate?: boolean } | void,
+    UpdateCheckReport
+  >;
+  'app.downloadSelfUpdate': RpcEndpoint<
+    {
+      url?: string;
+      name?: string;
+      sha256?: string;
+      launch?: boolean;
+      dryRun?: boolean;
+    },
+    { jobId: string; dryRun?: boolean }
+  >;
   'app.launcherState': RpcEndpoint<void, LauncherState>;
   'app.pickDirectory': RpcEndpoint<PickerOptions | void, { path: string }>;
   'app.pickFile': RpcEndpoint<PickerOptions | void, PickedFiles>;
@@ -403,10 +459,17 @@ export interface RpcMethodMap {
   'fs.roots': RpcEndpoint<void, { roots: FsRoot[] }>;
 
   // Settings & Environment
-  'settings.get': RpcEndpoint<void, { settings: Record<string, unknown> }>;
+  'settings.get': RpcEndpoint<
+    void,
+    { settings: Record<string, unknown>; wallpaperRef?: FsFileRef | null }
+  >;
   'settings.set': RpcEndpoint<
     { patch: Record<string, unknown> },
     { settings?: Record<string, unknown>; ok?: boolean }
+  >;
+  'settings.setWallpaper': RpcEndpoint<
+    { sourcePath?: string | null },
+    { settings: Record<string, unknown>; wallpaperRef: FsFileRef | null }
   >;
   'settings.getDataRoot': RpcEndpoint<
     void,

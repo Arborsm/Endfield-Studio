@@ -1,32 +1,56 @@
-import { StrictMode, useEffect } from 'react';
+import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from '@tanstack/react-router';
 import { FluentProvider } from '@fluentui/react-components';
 import './i18n';
+import { studioFileUrl } from './files/studioFileUrl';
 import { router } from './router';
 import { initRpc } from './rpc/client';
 import { bootstrapRpc } from './rpc/events';
 import { useAppStore } from './stores/appStore';
 import './styles/studio.css';
-import { isDarkMode, resolveTheme, type ThemeMode } from './theme';
+import {
+  applyAppearanceToDocument,
+  isDarkMode,
+  readAppearance,
+  resolveTheme,
+} from './theme';
 
 function Root() {
-  const rawTheme = useAppStore((s) => s.settings.theme);
-  const themeSetting: ThemeMode | undefined =
-    rawTheme === 'light' || rawTheme === 'dark' || rawTheme === 'auto' || rawTheme === 'system'
-      ? rawTheme
-      : undefined;
-  const dark = isDarkMode(themeSetting);
+  const settings = useAppStore((s) => s.settings);
+  const wallpaperRef = useAppStore((s) => s.wallpaperRef);
+  const [, setSystemTick] = useState(0);
+
+  const appearance = useMemo(() => readAppearance(settings), [settings]);
+  const dark = isDarkMode(appearance.mode);
+  const customWallpaperUrl = useMemo(
+    () => (wallpaperRef ? studioFileUrl(wallpaperRef.rootId, wallpaperRef.relativePath) : null),
+    [wallpaperRef],
+  );
+  const fluentTheme = useMemo(
+    () => resolveTheme(appearance.mode, appearance),
+    [appearance],
+  );
 
   useEffect(() => {
-    const root = document.documentElement;
-    root.dataset.studioTheme = dark ? 'dark' : 'light';
-    root.style.backgroundColor = dark ? '#13161c' : '#f3f5f9';
-    root.style.colorScheme = dark ? 'dark' : 'light';
-  }, [dark]);
+    if (appearance.mode !== 'system' && appearance.mode !== 'auto') {
+      return;
+    }
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (!mq) {
+      return;
+    }
+    const onChange = () => setSystemTick((n) => n + 1);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, [appearance.mode]);
+
+  useEffect(() => {
+    applyAppearanceToDocument(appearance, dark, customWallpaperUrl);
+  }, [appearance, dark, customWallpaperUrl]);
 
   return (
-    <FluentProvider theme={resolveTheme(themeSetting)} style={{ height: '100%' }}>
+    <FluentProvider theme={fluentTheme} style={{ height: '100%', background: 'transparent' }}>
       <RouterProvider router={router} />
     </FluentProvider>
   );

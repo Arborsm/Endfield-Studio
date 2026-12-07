@@ -16,7 +16,7 @@ import {
 import { CloseIcon, DownloadIcon } from '../../components/Icons';
 import { StatusPill } from '../../components/StudioPrimitives';
 import type { GbDetailRecord, GbFileRecord } from '../../rpc/schema';
-import { useAppStore } from '../../stores/appStore';
+import { isEcosystemEnabled, useAppStore } from '../../stores/appStore';
 import {
   cancelDownload,
   completionMessage,
@@ -166,8 +166,18 @@ function GbFileCard({
         ? null
         : 0;
 
+  const settings = useAppStore((s) => s.settings);
+  const efmiEnabled = isEcosystemEnabled(settings, 'efmi');
+  const bemEnabled = isEcosystemEnabled(settings, 'bem');
   const isBemFile = file.file.toLowerCase().endsWith('.bem');
-  const defaultTarget: DeployTarget = isBemFile ? 'bem' : activeEcosystem;
+  const defaultTarget: DeployTarget =
+    isBemFile && bemEnabled
+      ? 'bem'
+      : activeEcosystem === 'efmi' && efmiEnabled
+        ? 'efmi'
+        : activeEcosystem === 'bem' && bemEnabled
+          ? 'bem'
+          : 'eff';
   const triggerDeploy = (target: DeployTarget) =>
     void startDownload({
       downloadUrl: file.downloadUrl,
@@ -262,15 +272,19 @@ function GbFileCard({
           </MenuTrigger>
           <MenuPopover>
             <MenuList>
-              <MenuItem onClick={() => triggerDeploy('efmi')}>
-                {t('gb.deployToEfmi', '部署到 EFMI')}
-              </MenuItem>
               <MenuItem onClick={() => triggerDeploy('eff')}>
                 {t('gb.deployToEff', '部署到 EFF')}
               </MenuItem>
-              <MenuItem onClick={() => triggerDeploy('bem')}>
-                {t('gb.deployToBem', '部署到 BEM')}
-              </MenuItem>
+              {efmiEnabled ? (
+                <MenuItem onClick={() => triggerDeploy('efmi')}>
+                  {t('gb.deployToEfmi', '部署到 EFMI')} ({t('eco.experimental', '实验中')})
+                </MenuItem>
+              ) : null}
+              {bemEnabled ? (
+                <MenuItem onClick={() => triggerDeploy('bem')}>
+                  {t('gb.deployToBem', '部署到 BEM')} ({t('eco.experimental', '实验中')})
+                </MenuItem>
+              ) : null}
               <MenuItem onClick={() => triggerDeploy('none')}>
                 {t('gb.downloadOnly', '仅下载保存')}
               </MenuItem>

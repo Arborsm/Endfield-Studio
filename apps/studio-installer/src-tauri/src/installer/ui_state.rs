@@ -305,3 +305,92 @@ pub(crate) fn apply_game_dir(config: &ProductConfig, game_dir: &Path) -> Result<
     );
     write_settings(&settings_file, &root)
 }
+
+pub(crate) fn normalize_ui_preset(preset: &str) -> Option<&'static str> {
+    match preset.trim().to_ascii_lowercase().as_str() {
+        "obsidian" => Some("obsidian"),
+        "tactical" => Some("tactical"),
+        "alpine" => Some("alpine"),
+        "astral" => Some("astral"),
+        "cobalt" => Some("cobalt"),
+        "wasteland" => Some("wasteland"),
+        "emerald" => Some("emerald"),
+        "mono" => Some("mono"),
+        _ => None,
+    }
+}
+
+pub(crate) fn read_saved_ui_preset(config: &ProductConfig) -> Option<String> {
+    let settings_file = effective_data_root(config)
+        .ok()?
+        .join("work")
+        .join("gui-settings.json");
+    let content = std::fs::read_to_string(settings_file).ok()?;
+    let root: Value = serde_json::from_str(&content).ok()?;
+    normalize_ui_preset(root.get("ui_preset")?.as_str()?).map(str::to_string)
+}
+
+/// 把安装器选择的配色预设合并进 Studio 持久设置（工业黄自动同步三色顶条与切角）。
+pub(crate) fn apply_first_launch_preset(
+    config: &ProductConfig,
+    app_preset: &str,
+) -> Result<(), String> {
+    let Some(preset) = normalize_ui_preset(app_preset) else {
+        return Ok(());
+    };
+    let settings_file = ensure_gui_settings_path(config)?;
+    let mut root = read_or_create_settings(&settings_file)?;
+    let obj = root
+        .as_object_mut()
+        .ok_or_else(|| "Invalid gui-settings root".to_string())?;
+    obj.insert("ui_preset".to_string(), Value::String(preset.to_string()));
+    if preset == "tactical" {
+        obj.insert("ui_tri_strip".to_string(), Value::Bool(true));
+        obj.insert("ui_radius".to_string(), Value::String("sharp".to_string()));
+    }
+    write_settings(&settings_file, &root)
+}
+
+pub(crate) fn read_saved_enabled_ecosystems(config: &ProductConfig) -> Option<Vec<String>> {
+    let settings_file = effective_data_root(config)
+        .ok()?
+        .join("work")
+        .join("gui-settings.json");
+    let content = std::fs::read_to_string(settings_file).ok()?;
+    let root: Value = serde_json::from_str(&content).ok()?;
+    let arr = root.get("enabled_ecosystems")?.as_array()?;
+    let mut out = vec!["eff".to_string()];
+    for item in arr {
+        if let Some(s) = item.as_str()
+            && (s == "efmi" || s == "bem")
+            && !out.iter().any(|x| x == s)
+        {
+            out.push(s.to_string());
+        }
+    }
+    Some(out)
+}
+
+/// 把安装器勾选的生态模块同步写入 `enabled_ecosystems`（EFF 核心常驻，EFMI/BEM 按需启用）。
+pub(crate) fn apply_enabled_ecosystems(
+    config: &ProductConfig,
+    modules: &[String],
+) -> Result<(), String> {
+    let mut enabled = vec!["eff".to_string()];
+    for raw in modules {
+        let low = raw.trim().to_ascii_lowercase();
+        if (low == "efmi" || low == "bem") && !enabled.iter().any(|x| x == &low) {
+            enabled.push(low);
+        }
+    }
+    let settings_file = ensure_gui_settings_path(config)?;
+    let mut root = read_or_create_settings(&settings_file)?;
+    let obj = root
+        .as_object_mut()
+        .ok_or_else(|| "Invalid gui-settings root".to_string())?;
+    obj.insert(
+        "enabled_ecosystems".to_string(),
+        Value::Array(enabled.into_iter().map(Value::String).collect()),
+    );
+    write_settings(&settings_file, &root)
+}

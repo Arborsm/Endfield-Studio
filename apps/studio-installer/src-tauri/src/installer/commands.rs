@@ -43,6 +43,8 @@ pub(crate) struct LaunchContext {
     pub uninstall_path: Option<String>,
     pub app_language: Option<String>,
     pub app_theme: Option<String>,
+    pub app_preset: Option<String>,
+    pub enabled_ecosystems: Option<Vec<String>>,
     pub data_path: String,
     pub default_data_path: String,
     pub legacy_data_path: Option<String>,
@@ -402,6 +404,8 @@ pub(crate) fn get_launch_context(ctx: State<'_, InstallerContext>) -> LaunchCont
     let args: Vec<String> = std::env::args().collect();
     let app_language = ui_state::read_saved_app_language(config);
     let app_theme = ui_state::read_saved_app_theme(config);
+    let app_preset = ui_state::read_saved_ui_preset(config);
+    let enabled_ecosystems = ui_state::read_saved_enabled_ecosystems(config);
     let default_data_path = ui_state::default_data_root(config)
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
@@ -420,6 +424,8 @@ pub(crate) fn get_launch_context(ctx: State<'_, InstallerContext>) -> LaunchCont
             uninstall_path,
             app_language,
             app_theme,
+            app_preset,
+            enabled_ecosystems,
             data_path,
             default_data_path,
             legacy_data_path,
@@ -432,6 +438,8 @@ pub(crate) fn get_launch_context(ctx: State<'_, InstallerContext>) -> LaunchCont
             uninstall_path: guess_uninstall_path_from_exe(),
             app_language,
             app_theme,
+            app_preset,
+            enabled_ecosystems,
             data_path,
             default_data_path,
             legacy_data_path,
@@ -443,6 +451,8 @@ pub(crate) fn get_launch_context(ctx: State<'_, InstallerContext>) -> LaunchCont
         uninstall_path: None,
         app_language,
         app_theme,
+        app_preset,
+        enabled_ecosystems,
         data_path,
         default_data_path,
         legacy_data_path,
@@ -694,7 +704,8 @@ pub(crate) async fn start_installation(
                     skipped
                 );
             }
-            if prev_data_root.is_dir() && !paths_equal_for_platform(&prev_data_root, &target_data_root)
+            if prev_data_root.is_dir()
+                && !paths_equal_for_platform(&prev_data_root, &target_data_root)
             {
                 let same_as_legacy = ui_state::legacy_data_root()
                     .map(|l| paths_equal_for_platform(&l, &prev_data_root))
@@ -721,6 +732,8 @@ pub(crate) async fn start_installation(
             .map_err(|e| format!("Failed to apply startup preferences: {e}"))?;
         ui_state::apply_first_launch_theme(config, &options.app_theme)
             .map_err(|e| format!("Failed to apply theme preference: {e}"))?;
+        ui_state::apply_first_launch_preset(config, &options.app_preset)
+            .map_err(|e| format!("Failed to apply preset preference: {e}"))?;
 
         emit_progress(&window, "complete", 100, "Installation complete!");
         Ok(())
@@ -794,6 +807,7 @@ pub(crate) async fn start_dependency_installation(
             ui_state::apply_game_dir(config, game_path)?;
         }
     }
+    ui_state::apply_enabled_ecosystems(config, &options.modules)?;
 
     emit_progress(&window, "deps", 1, "Preparing dependency installation...");
     let (dependency_warnings, dependency_actions_run, dependency_actions_ready) =

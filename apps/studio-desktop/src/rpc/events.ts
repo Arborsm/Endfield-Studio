@@ -87,6 +87,7 @@ export async function bootstrapRpc(): Promise<void> {
     ]);
     app().setInfo(info);
     app().setSettings(settings.settings);
+    app().setWallpaperRef(settings.wallpaperRef ?? null);
     app().setRoots(roots.roots);
     const lang =
       typeof settings.settings.language === 'string'
@@ -98,6 +99,14 @@ export async function bootstrapRpc(): Promise<void> {
     );
     app().setBackendState('ready');
     initDownloadStore();
+    // Silent startup update check (15-min disk cache; non-blocking)
+    void call('app.checkUpdates', { force: false })
+      .then((report) => {
+        if (report && Array.isArray(report.modules)) {
+          app().setUpdateReport(report);
+        }
+      })
+      .catch(() => undefined);
   } catch (error) {
     console.error('backend bootstrap failed', error);
     app().setBackendState('degraded');

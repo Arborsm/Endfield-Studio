@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
+import time
 
 from studio import paths as studio_paths
 from studio.core import settings as core_settings
 from studio.server.context import ServerContext
 from studio.server.rpc import invalid_params
+
+_WALLPAPER_EXTS = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.avif', '.gif'}
 
 # Keys the frontend owns; everything else is inherited from the legacy schema.
 _KNOWN_KEYS = {
@@ -17,13 +21,89 @@ _KNOWN_KEYS = {
     'animestudio_path', 'eff_addon_path', 'xxmi_launcher_path',
     'bem_dir', 'be_launcher_path',
     'wine_prefix', 'wine_binary',
+    # Multi-ecosystem gating & appearance/wallpaper studio settings
+    'enabled_ecosystems',
+    'ui_preset', 'ui_accent', 'ui_radius', 'ui_density', 'ui_font_size',
+    'ui_tri_strip', 'ui_reduced_motion',
+    'ui_wallpaper_id', 'ui_wallpaper_path', 'ui_wallpaper_name',
+    'ui_wp_fit', 'ui_wp_pos_x', 'ui_wp_pos_y', 'ui_wp_scale',
+    'ui_wp_blur', 'ui_wp_bright', 'ui_wp_sat', 'ui_wp_scrim',
+    'ui_wp_alpha', 'ui_wp_glass',
 }
+
+
+def _wallpaper_ref(ctx: ServerContext, settings: dict) -> dict | None:
+    rel = str(settings.get('ui_wallpaper_path') or '').strip()
+    if not rel:
+        return None
+    work_dir = ctx.data_root / 'work'
+    candidate = (work_dir / rel).resolve()
+    try:
+        candidate.relative_to(work_dir.resolve())
+    except ValueError:
+        return None
+    if not candidate.is_file():
+        return None
+    ctx.register_root('work', work_dir)
+    return ctx.roots.ref_for_path(candidate)
 
 
 def register(registry: dict) -> None:
 
     def settings_get(ctx: ServerContext, params):
-        return {'settings': ctx.settings()}
+        cur = ctx.settings()
+        return {'settings': cur, 'wallpaperRef': _wallpaper_ref(ctx, cur)}
+
+    def settings_set_wallpaper(ctx: ServerContext, params):
+        if not isinstance(params, dict):
+            raise invalid_params('settings.setWallpaper expects an object')
+        raw = str(params.get('sourcePath') or '').strip()
+        work_dir = ctx.data_root / 'work'
+        wp_dir = work_dir / 'wallpaper'
+        if not raw:
+            if wp_dir.is_dir():
+                for child in wp_dir.iterdir():
+                    if child.is_file():
+                        try:
+                            child.unlink()
+                        except OSError:
+                            pass
+            patch: dict = {
+                'ui_wallpaper_path': None,
+                'ui_wallpaper_name': None,
+            }
+            if ctx.settings().get('ui_wallpaper_id') == 'custom':
+                patch['ui_wallpaper_id'] = 'none'
+            merged = ctx.merge_settings(patch)
+            return {'settings': merged, 'wallpaperRef': None}
+
+        src = Path(raw).expanduser()
+        if not src.is_file():
+            raise invalid_params(f'wallpaper file not found: {src}')
+        ext = src.suffix.lower()
+        if ext not in _WALLPAPER_EXTS:
+            raise invalid_params(f'unsupported wallpaper format: {ext or "(none)"}')
+        wp_dir.mkdir(parents=True, exist_ok=True)
+        for child in wp_dir.iterdir():
+            if child.is_file():
+                try:
+                    child.unlink()
+                except OSError:
+                    pass
+        fname = f'custom-{int(time.time() * 1000)}{ext}'
+        dst = wp_dir / fname
+        shutil.copy2(src, dst)
+        ctx.register_root('work', work_dir)
+        rel = f'wallpaper/{fname}'
+        merged = ctx.merge_settings({
+            'ui_wallpaper_id': 'custom',
+            'ui_wallpaper_path': rel,
+            'ui_wallpaper_name': src.name,
+        })
+        return {
+            'settings': merged,
+            'wallpaperRef': ctx.roots.ref_for_path(dst),
+        }
 
     def settings_set(ctx: ServerContext, params):
         if not isinstance(params, dict):
@@ -105,5 +185,6 @@ def register(registry: dict) -> None:
 
     registry['settings.get'] = settings_get
     registry['settings.set'] = settings_set
+    registry['settings.setWallpaper'] = settings_set_wallpaper
     registry['settings.getDataRoot'] = settings_get_data_root
     registry['settings.setDataRoot'] = settings_set_data_root

@@ -2,10 +2,39 @@
 import { create } from 'zustand';
 import { isEcosystemId } from '../ecosystems/registry';
 import type { EcosystemId, EcosystemStatusSnapshot } from '../ecosystems/types';
+import type { UpdateCheckReport } from '../rpc/schema';
 
 export interface FsRoot {
   id: string;
   path: string;
+}
+
+export interface WallpaperRef {
+  rootId: string;
+  relativePath: string;
+}
+
+export function getEnabledEcosystems(settings: Record<string, unknown>): EcosystemId[] {
+  const raw = settings.enabled_ecosystems;
+  const set = new Set<EcosystemId>(['eff']);
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (isEcosystemId(item)) {
+        set.add(item);
+      }
+    }
+  }
+  return Array.from(set);
+}
+
+export function isEcosystemEnabled(
+  settings: Record<string, unknown>,
+  eco: EcosystemId,
+): boolean {
+  if (eco === 'eff') {
+    return true;
+  }
+  return getEnabledEcosystems(settings).includes(eco);
 }
 
 export interface AppInfo {
@@ -47,6 +76,8 @@ interface AppState {
   ecosystemStatus: EcosystemStatusSnapshot | null;
   info: AppInfo | null;
   settings: Record<string, unknown>;
+  wallpaperRef: WallpaperRef | null;
+  updateReport: UpdateCheckReport | null;
   roots: FsRoot[];
   viewerTarget: ViewerTarget | null;
   viewerFullscreen: boolean;
@@ -60,6 +91,8 @@ interface AppState {
   setInfo: (info: AppInfo) => void;
   setSettings: (settings: Record<string, unknown>) => void;
   updateSettings: (patch: Record<string, unknown>) => void;
+  setWallpaperRef: (ref: WallpaperRef | null) => void;
+  setUpdateReport: (report: UpdateCheckReport | null) => void;
   setRoots: (roots: FsRoot[]) => void;
   setViewerTarget: (target: ViewerTarget | null) => void;
   setViewerFullscreen: (full: boolean) => void;
@@ -92,11 +125,40 @@ function readBootSettings(): Record<string, unknown> {
     if (lang) {
       out.language = lang;
     }
+    const uiJson = window.localStorage.getItem('studio.uiPrefs');
+    if (uiJson) {
+      const parsed = JSON.parse(uiJson);
+      if (parsed && typeof parsed === 'object') {
+        Object.assign(out, parsed);
+      }
+    }
   } catch {
     // Ignore storage errors.
   }
   return out;
 }
+
+const BOOT_UI_KEYS = [
+  'ui_preset',
+  'ui_accent',
+  'ui_radius',
+  'ui_density',
+  'ui_font_size',
+  'ui_tri_strip',
+  'ui_reduced_motion',
+  'ui_wallpaper_id',
+  'ui_wp_fit',
+  'ui_wp_pos_x',
+  'ui_wp_pos_y',
+  'ui_wp_scale',
+  'ui_wp_blur',
+  'ui_wp_bright',
+  'ui_wp_sat',
+  'ui_wp_scrim',
+  'ui_wp_alpha',
+  'ui_wp_glass',
+  'enabled_ecosystems',
+] as const;
 
 function persistBootPrefs(settings: Record<string, unknown>): void {
   try {
@@ -109,6 +171,13 @@ function persistBootPrefs(settings: Record<string, unknown>): void {
     if (isEcosystemId(settings.active_ecosystem)) {
       window.localStorage.setItem('studio.activeEcosystem', settings.active_ecosystem);
     }
+    const uiSnap: Record<string, unknown> = {};
+    for (const k of BOOT_UI_KEYS) {
+      if (settings[k] !== undefined) {
+        uiSnap[k] = settings[k];
+      }
+    }
+    window.localStorage.setItem('studio.uiPrefs', JSON.stringify(uiSnap));
   } catch {
     // Ignore storage errors.
   }
@@ -120,6 +189,8 @@ export const useAppStore = create<AppState>((set) => ({
   ecosystemStatus: null,
   info: null,
   settings: readBootSettings(),
+  wallpaperRef: null,
+  updateReport: null,
   roots: [],
   viewerTarget: null,
   viewerFullscreen: false,
@@ -158,6 +229,8 @@ export const useAppStore = create<AppState>((set) => ({
           : state.activeEcosystem,
       };
     }),
+  setWallpaperRef: (wallpaperRef) => set({ wallpaperRef }),
+  setUpdateReport: (updateReport) => set({ updateReport }),
   setRoots: (roots) => set({ roots }),
   setViewerTarget: (viewerTarget) => set({ viewerTarget }),
   setViewerFullscreen: (viewerFullscreen) => set({ viewerFullscreen }),

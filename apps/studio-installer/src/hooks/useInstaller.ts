@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import i18n from '../core/i18n'
 import {
-  MODULE_ORDER,
+  UI_PRESET_OPTIONS,
   type DiskSpaceInfo,
   type ExistingInstallation,
   type InstallCompletion,
@@ -9,6 +9,7 @@ import {
   type DependencyProbeResult,
   type ModuleId,
   type ThemeMode,
+  type UiPresetId,
 } from '../core/contracts'
 import {
   rpcCloseInstaller,
@@ -33,9 +34,14 @@ export function useInstaller() {
   const [language, setLanguageState] = useState(i18n.language === 'en-US' ? 'en-US' : 'zh-CN')
   const [theme, setThemeState] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem('endfield.studio.installer.theme')
-    return saved === 'dark' || saved === 'light' || saved === 'system' ? saved : 'light'
+    return saved === 'dark' || saved === 'light' || saved === 'system' ? saved : 'dark'
   })
-  const [modules, setModules] = useState<ModuleId[]>(MODULE_ORDER)
+  const [preset, setPresetState] = useState<UiPresetId>(() => {
+    const saved = localStorage.getItem('endfield.studio.installer.preset')
+    return UI_PRESET_OPTIONS.some((p) => p.id === saved) ? (saved as UiPresetId) : 'obsidian'
+  })
+  // EFF Core is default ON; experimental EFMI / BEM are optional (default OFF)
+  const [modules, setModules] = useState<ModuleId[]>(['eff'])
   const [gameDir, setGameDir] = useState('')
   const [installGameRuntime, setInstallGameRuntime] = useState(true)
   const [installPath, setInstallPath] = useState('')
@@ -79,6 +85,17 @@ export function useInstaller() {
       if (launch.appTheme === 'light' || launch.appTheme === 'dark' || launch.appTheme === 'system') {
         setTheme(launch.appTheme, false)
       }
+      if (launch.appPreset && UI_PRESET_OPTIONS.some((p) => p.id === launch.appPreset)) {
+        setPreset(launch.appPreset, false)
+      }
+      if (Array.isArray(launch.enabledEcosystems) && launch.enabledEcosystems.length > 0) {
+        const valid = launch.enabledEcosystems.filter(
+          (m): m is ModuleId => m === 'eff' || m === 'efmi' || m === 'bem',
+        )
+        if (valid.length > 0) {
+          setModules(valid.includes('eff') ? valid : ['eff', ...valid])
+        }
+      }
       if (launch.defaultDataPath) setDefaultDataPath(launch.defaultDataPath)
       if (launch.dataPath) setDataPath(launch.dataPath)
       else if (launch.defaultDataPath) setDataPath(launch.defaultDataPath)
@@ -120,6 +137,11 @@ export function useInstaller() {
     applyThemeAttr(next)
     if (persist) localStorage.setItem('endfield.studio.installer.theme', next)
   }, [applyThemeAttr])
+
+  const setPreset = useCallback((next: UiPresetId, persist = true) => {
+    setPresetState(next)
+    if (persist) localStorage.setItem('endfield.studio.installer.preset', next)
+  }, [])
 
   useEffect(() => {
     applyThemeAttr(theme)
@@ -183,6 +205,7 @@ export function useInstaller() {
         autoStart,
         appLanguage: language,
         appTheme: theme,
+        appPreset: preset,
         dataPath: dataPath.trim() || undefined,
         migrateOldData,
       })
@@ -193,7 +216,7 @@ export function useInstaller() {
     } catch (error) {
       setInstallError(String(error))
     }
-  }, [autoStart, dataPath, desktopShortcut, installPath, language, migrateOldData, refreshDependencyProbe, startMenu, theme])
+  }, [autoStart, dataPath, desktopShortcut, installPath, language, migrateOldData, preset, refreshDependencyProbe, startMenu, theme])
 
   const confirmOptions = useCallback(async () => {
     if (!(await validatePath())) return
@@ -264,6 +287,8 @@ export function useInstaller() {
     setLanguage,
     theme,
     setTheme,
+    preset,
+    setPreset,
     modules,
     moduleSet,
     toggleModule,

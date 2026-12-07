@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { EcosystemId, EcosystemStatusSnapshot } from '../../ecosystems/types';
 import { applyLanguage, toBackendLanguage } from '../../i18n';
 import { call } from '../../rpc/client';
@@ -11,7 +12,6 @@ import type {
   CacheSummary,
   DepProbeEntry,
   ModuleUpdateInfo,
-  UpdateCheckReport,
   WineStatusInfo,
 } from '../../rpc/schema';
 import { useAppStore } from '../../stores/appStore';
@@ -28,12 +28,15 @@ export function useDepsController() {
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const activeEcosystem = useAppStore((s) => s.activeEcosystem);
+  const updateReport = useAppStore((s) => s.updateReport);
+  const setUpdateReport = useAppStore((s) => s.setUpdateReport);
+  const setDropToast = useAppStore((s) => s.setDropToast);
   const [tab, setTab] = useState<EcosystemId>(() => readStoredDepsTab(activeEcosystem));
   const [deps, setDeps] = useState<Record<string, DepProbeEntry> | null>(null);
   const [wine, setWine] = useState<WineStatusInfo | null>(null);
   const [runtimes, setRuntimes] = useState<EcosystemStatusSnapshot | null>(null);
-  const [updateReport, setUpdateReport] = useState<UpdateCheckReport | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [selfUpdateJobId, setSelfUpdateJobId] = useState<string | null>(null);
   const [installJobs, setInstallJobs] = useState<Record<string, string>>({});
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [pathDraft, setPathDraft] = useState('');
@@ -92,20 +95,106 @@ export function useDepsController() {
       .catch(() => setWine(null));
   }, []);
 
-  const checkUpdates = useCallback((force: boolean) => {
+  const checkUpdates = useCallback(
+    (force: boolean) => {
+      setCheckingUpdates(true);
+      setSelfUpdateJobId(null);
+      call('app.checkUpdates', { force })
+        .then((result) => setUpdateReport(result))
+        .catch(() => undefined)
+        .finally(() => setCheckingUpdates(false));
+    },
+    [setUpdateReport],
+  );
+
+  const simulateUpdates = useCallback(() => {
     setCheckingUpdates(true);
-    call('app.checkUpdates', { force })
-      .then((result) => setUpdateReport(result))
-      .catch(() => undefined)
+    setSelfUpdateJobId(null);
+    call('app.checkUpdates', { simulateUpdate: true })
+      .then((result) => {
+        setUpdateReport(result);
+        setDropToast({
+          tone: 'info',
+          message: t('deps.simUpdateActive', '已进入更新流程模拟模式（不会覆盖本地程序）'),
+          ts: Date.now(),
+        });
+      })
+      .catch((err) => setDropToast({ tone: 'error', message: String(err), ts: Date.now() }))
       .finally(() => setCheckingUpdates(false));
-  }, []);
+  }, [setDropToast, setUpdateReport, t]);
+
+  const selfUpdateJob = selfUpdateJobId ? jobs[selfUpdateJobId] : undefined;
+
+  useEffect(() => {
+    if (!selfUpdateJob || selfUpdateJob.status === 'running') {
+      return;
+    }
+    if (selfUpdateJob.status === 'done') {
+      const isDry = selfUpdateJob.artifacts?.dryRun === '1';
+      const launched = selfUpdateJob.artifacts?.launched === '1';
+      if (isDry) {
+        setDropToast({
+          tone: 'success',
+          message: t(
+            'deps.selfUpdateDryDone',
+            '自更新演练完成：下载与 SHA256 校验通过（未启动安装器）',
+          ),
+          ts: Date.now(),
+        });
+      } else if (launched) {
+        setDropToast({
+          tone: 'success',
+          message: t('deps.selfUpdateLaunching', '安装器已启动，即将关闭当前窗口以完成覆盖升级…'),
+          ts: Date.now(),
+        });
+        if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+          window.setTimeout(() => {
+            void getCurrentWindow().close();
+          }, 1200);
+        }
+      }
+    } else if (selfUpdateJob.status === 'error') {
+      setDropToast({
+        tone: 'error',
+        message: selfUpdateJob.error || t('deps.selfUpdateFailed', '自更新失败'),
+        ts: Date.now(),
+      });
+    }
+  }, [selfUpdateJob?.status, selfUpdateJob, setDropToast, t]);
+
+  const startSelfUpdate = useCallback(
+    async (mod: ModuleUpdateInfo) => {
+      const dryRun = Boolean(mod.simulated || !mod.installer_url);
+      try {
+        const res = await call('app.downloadSelfUpdate', {
+          url: mod.installer_url || undefined,
+          name: mod.installer_name || `Endfield-Studio-Installer-${mod.remote_version}.exe`,
+          sha256: mod.installer_sha256 || undefined,
+          launch: !dryRun,
+          dryRun,
+        });
+        setSelfUpdateJobId(res.jobId);
+      } catch (err) {
+        setDropToast({ tone: 'error', message: String(err), ts: Date.now() });
+      }
+    },
+    [setDropToast],
+  );
+
+  const cancelSelfUpdate = useCallback(async () => {
+    if (!selfUpdateJobId) return;
+    await call('job.cancel', { jobId: selfUpdateJobId }).catch(() => undefined);
+  }, [selfUpdateJobId]);
 
   useEffect(() => {
     probe();
-    checkUpdates(false);
+    if (!updateReport) {
+      checkUpdates(false);
+    }
     refreshWine();
     refreshCache();
-  }, [probe, checkUpdates, refreshWine, refreshCache]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [probe, refreshWine, refreshCache]);
 
   const updatesByKey: Record<string, ModuleUpdateInfo> = {};
   for (const m of updateReport?.modules ?? []) {
@@ -310,6 +399,7 @@ export function useDepsController() {
     runtimes,
     updateReport,
     checkingUpdates,
+    selfUpdateJob,
     installJobs,
     editingKey,
     setEditingKey,
@@ -329,6 +419,9 @@ export function useDepsController() {
     refreshCache,
     clearCache,
     checkUpdates,
+    simulateUpdates,
+    startSelfUpdate,
+    cancelSelfUpdate,
     runAction,
     installAll,
     cancel,
