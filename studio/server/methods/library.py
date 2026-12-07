@@ -12,6 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
 import tempfile
+import threading
+import time
 
 from studio.core.mod_library.activation import (
     activate_mod_in_library,
@@ -36,11 +38,20 @@ from studio.core.mod_profiles import (
     list_mod_profiles,
     save_mod_profile,
 )
+from studio.i18n import current_language
 from studio.server.context import ServerContext
 from studio.server.rpc import invalid_params
 
 _MUTATION_LOCK = LIBRARY_MUTATION_LOCK
 _thumbnail_for = thumbnail_for
+_TEXDIAG_CACHE_LOCK = threading.Lock()
+_TEXDIAG_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
+_TEXDIAG_CACHE_TTL_SECONDS = 20.0
+
+
+def _invalidate_texture_diagnostics_cache() -> None:
+    with _TEXDIAG_CACHE_LOCK:
+        _TEXDIAG_CACHE.clear()
 
 
 def _plugin_dir(ctx: ServerContext, params: dict | None) -> Path:
@@ -58,6 +69,7 @@ def _scan(ctx: ServerContext, params: dict | None) -> dict:
 
 
 def _changed(ctx: ServerContext) -> dict:
+    _invalidate_texture_diagnostics_cache()
     try:
         snap = _scan(ctx, None)
         ctx.notify('mods.changed', snap)
@@ -226,6 +238,13 @@ def register(registry: dict) -> None:
         """Fast whole-library texture/VRAM diagnostics using DDS and .effres headers only."""
         plugin = _plugin_dir(ctx, params if isinstance(params, dict) else None)
         force = bool((params or {}).get('force')) if isinstance(params, dict) else False
+        cache_key = (str(plugin), current_language())
+        now = time.monotonic()
+        if not force:
+            with _TEXDIAG_CACHE_LOCK:
+                hit = _TEXDIAG_CACHE.get(cache_key)
+                if hit is not None and (now - hit[0]) < _TEXDIAG_CACHE_TTL_SECONDS:
+                    return hit[1]
         scan = scan_raw_eff_library(ctx.resource_root, plugin, force=force)
         entries = scan.get('entries') or []
 
@@ -355,7 +374,10 @@ def register(registry: dict) -> None:
             'uncompressedCount': sum(int(r.get('uncompressedCount') or 0) for r in rows),
             'backupMb': round(sum(float(r.get('textureBackupMb') or 0.0) for r in rows), 1),
         }
-        return {'pluginDir': str(plugin), 'entries': rows, 'summary': summary}
+        result = {'pluginDir': str(plugin), 'entries': rows, 'summary': summary}
+        with _TEXDIAG_CACHE_LOCK:
+            _TEXDIAG_CACHE[cache_key] = (time.monotonic(), result)
+        return result
 
     def library_optimize_textures(ctx: ServerContext, params):
         """Run texture optimization as a job over the given mod folders."""

@@ -2,7 +2,7 @@
  * State, RPC synchronization, filtering/sorting, and action handlers for the
  * Unified Mod Library across EFF, EFMI, and BEM ecosystems.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
 import { useExclusivePerCharacter } from '../../components/LibraryProfileBar';
@@ -23,6 +23,8 @@ import {
   type StatusFilter,
 } from './libraryTypes';
 
+const LIBRARY_SCAN_CACHE = new Map<string, NormalizedLibraryScan>();
+
 export function useLibraryController(ecosystem: EcosystemId) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -36,7 +38,20 @@ export function useLibraryController(ecosystem: EcosystemId) {
   const setActiveEcosystem = useAppStore((s) => s.setActiveEcosystem);
   const gameDir = typeof settings.game_dir === 'string' ? settings.game_dir : undefined;
 
-  const [scan, setScan] = useState<NormalizedLibraryScan | null>(null);
+  const scanCacheKey = `${ecosystem}:${gameDir ?? ''}:${i18n.language}`;
+  const [scan, setScanState] = useState<NormalizedLibraryScan | null>(
+    () => LIBRARY_SCAN_CACHE.get(scanCacheKey) ?? null,
+  );
+  const scanRequestSeq = useRef(0);
+  const setScan = useCallback(
+    (next: NormalizedLibraryScan | null) => {
+      if (next) {
+        LIBRARY_SCAN_CACHE.set(scanCacheKey, next);
+      }
+      setScanState(next);
+    },
+    [scanCacheKey],
+  );
   const [scanning, setScanning] = useState(false);
   const [query, setQuery] = useState('');
   const [charFilter, setCharFilter] = useState('');
@@ -61,31 +76,45 @@ export function useLibraryController(ecosystem: EcosystemId) {
 
   const refresh = useCallback(
     (force = false) => {
+      const requestId = ++scanRequestSeq.current;
+      const isCurrent = () => scanRequestSeq.current === requestId;
       setScanning(true);
       setError('');
       if (ecosystem === 'eff') {
         call('library.scan', force ? { force: true } : {})
-          .then((result) => setScan(normalizeEffScan(result)))
-          .catch((err) => setError(String(err)))
-          .finally(() => setScanning(false));
+          .then((result) => {
+            if (isCurrent()) setScan(normalizeEffScan(result));
+          })
+          .catch((err) => {
+            if (isCurrent()) setError(String(err));
+          })
+          .finally(() => {
+            if (isCurrent()) setScanning(false);
+          });
       } else {
         call('ecosystem.mods.scan', { ecosystem, force })
-          .then((res) => setScan(normalizeEcoScan(res)))
-          .catch((err) => setError(String(err)))
-          .finally(() => setScanning(false));
+          .then((res) => {
+            if (isCurrent()) setScan(normalizeEcoScan(res));
+          })
+          .catch((err) => {
+            if (isCurrent()) setError(String(err));
+          })
+          .finally(() => {
+            if (isCurrent()) setScanning(false);
+          });
       }
     },
-    [ecosystem, gameDir],
+    [ecosystem, gameDir, setScan],
   );
 
   useEffect(() => {
-    setScan(null);
+    setScanState(LIBRARY_SCAN_CACHE.get(scanCacheKey) ?? null);
     setCharFilter('');
     setNotice('');
     setError('');
     setImportOpen(false);
     refresh(false);
-  }, [ecosystem, refresh]);
+  }, [ecosystem, refresh, scanCacheKey]);
 
   useEffect(() => {
     if (catalogChars.length > 0) {

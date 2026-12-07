@@ -40,6 +40,7 @@ export function ExportStaleBadge({ item }: { item: LibraryItem }) {
 
 export function EffHeaderActions({
   busy,
+  scanLoaded,
   setBusy,
   onNotice,
   onError,
@@ -47,6 +48,7 @@ export function EffHeaderActions({
 }: {
   entries: LibraryItem[];
   busy: boolean;
+  scanLoaded: boolean;
   setBusy: (busy: boolean) => void;
   onNotice: (text: string) => void;
   onError: (text: string) => void;
@@ -58,6 +60,9 @@ export function EffHeaderActions({
   const [diagnosticsData, setDiagnosticsData] = useState<LibraryTextureDiagnosticsResult | null>(null);
 
   useEffect(() => {
+    if (!scanLoaded || diagnosticsData) {
+      return undefined;
+    }
     let cancelled = false;
     call('library.textureDiagnostics', {})
       .then((res) => {
@@ -67,7 +72,7 @@ export function EffHeaderActions({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [scanLoaded, diagnosticsData]);
 
   const entryStatus = useMemo(() => {
     if (!diagnosticsData) {

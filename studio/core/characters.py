@@ -477,7 +477,12 @@ def list_characters(root: Path | None = None) -> list[dict[str, Any]]:
     return ordered
 
 
-def resolve_character(root: Path | None, name_or_path: str | None) -> dict[str, Any]:
+def resolve_character(
+    root: Path | None,
+    name_or_path: str | None,
+    *,
+    roster: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Resolve a character or weapon identifier, alias, internal code, or JSON path."""
     if not name_or_path:
         return {}
@@ -519,7 +524,8 @@ def resolve_character(root: Path | None, name_or_path: str | None) -> dict[str, 
         raw = p.stem
 
     needle = raw.lower()
-    roster = list_characters(root)
+    if roster is None:
+        roster = list_characters(root)
     for entry in roster:
         if needle in (
             entry['id'].lower(),

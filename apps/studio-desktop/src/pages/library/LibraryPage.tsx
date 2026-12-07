@@ -170,6 +170,7 @@ export function LibraryPage({
               <EffHeaderActions
                 entries={ctl.entries}
                 busy={ctl.busy}
+                scanLoaded={ctl.scan != null}
                 setBusy={ctl.setBusy}
                 onNotice={ctl.setNotice}
                 onError={ctl.setError}

@@ -62,9 +62,12 @@ FORM_SPECIFIC_TOKENS: dict[str, tuple[str, ...]] = {
 }
 
 
-def build_char_token_map(root: Path) -> list[tuple[str, str, str]]:
+def build_char_token_map(
+    root: Path,
+    characters: list[dict[str, Any]] | None = None,
+) -> list[tuple[str, str, str]]:
     """Return list of (lowercase_token, char_id, display_name) sorted longest-first."""
-    chars = list_characters(root)
+    chars = list_characters(root) if characters is None else characters
     tokens: list[tuple[str, str, str]] = []
     seen: set[str] = set()
     for ch in chars:
@@ -91,7 +94,11 @@ def build_char_token_map(root: Path) -> list[tuple[str, str, str]]:
     return tokens
 
 
-def _manifest_character(root: Path, folder: Path) -> tuple[str, str] | None:
+def _manifest_character(
+    root: Path,
+    folder: Path,
+    roster: list[dict[str, Any]] | None = None,
+) -> tuple[str, str] | None:
     """Resolve the official character recorded in a Studio export manifest.
 
     Ultimate/alternate prefabs reuse the base character's asset names (for
@@ -121,7 +128,7 @@ def _manifest_character(root: Path, folder: Path) -> tuple[str, str] | None:
             if raw.endswith('_postmodel'):
                 raw = raw[: -len('_postmodel')]
         try:
-            entry = resolve_character(root, raw)
+            entry = resolve_character(root, raw, roster=roster)
         except (FileNotFoundError, TypeError, ValueError):
             continue
         cid = str(entry.get('id') or '').strip()
@@ -135,9 +142,10 @@ def match_package_character(
     folder: Path,
     ini_path: Path,
     token_map: list[tuple[str, str, str]],
+    roster: list[dict[str, Any]] | None = None,
 ) -> tuple[str, str, int]:
     """Resolve a package's character, preferring its export manifest over INI tokens."""
-    manifest_char = _manifest_character(root, folder)
+    manifest_char = _manifest_character(root, folder, roster=roster)
     _cid, _disp, switch_count = match_char_from_ini(ini_path, token_map)
     if manifest_char is not None:
         return manifest_char[0], manifest_char[1], switch_count
@@ -321,6 +329,7 @@ def scan_eff_library(root: Path, plugin_dir: Path, *, force: bool = False) -> di
     mods_dir = plugin_dir / 'mods'
     lib_dir = plugin_dir / 'mod_library'
     token_map: list[tuple[str, str, str]] | None = None
+    roster: list[dict[str, Any]] | None = None
     switcher_selected = load_switcher_selected_folders(plugin_dir)
     lang = current_language()
 
@@ -390,9 +399,10 @@ def scan_eff_library(root: Path, plugin_dir: Path, *, force: bool = False) -> di
                 continue
             ini_for_parse = live[0] if live else off[0]
             if token_map is None:
-                token_map = build_char_token_map(root)
+                roster = list_characters(root)
+                token_map = build_char_token_map(root, characters=roster)
             char_id, char_disp, sw_cnt = match_package_character(
-                root, ent, ini_for_parse, token_map
+                root, ent, ini_for_parse, token_map, roster=roster
             )
             prev = find_preview_in_dir(ent)
             is_managed = bool(
