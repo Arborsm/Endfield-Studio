@@ -27,7 +27,7 @@ from typing import Any
 from studio import platform_compat as pc
 from studio.deps.resolver import DependencyResolver
 from studio.i18n import tr
-from studio.paths import resource_root
+from studio.paths import data_root as default_data_root, resource_root
 
 BACKUP_DIR_NAME = '.orig_textures_backup'
 
@@ -277,19 +277,31 @@ def optimize_eff_packages(
     progress_cb: Callable[[int, int, str], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
     max_workers: int = 4,
+    skip_rel_paths: set[str] | None = None,
+    backup_source_dir: str | None = None,
 ) -> dict[str, Any]:
     """Optimize oversized/uncompressed DDS textures across one or more EFF packages."""
     texconv = find_texconv(root)
     if texconv is None:
         raise RuntimeError(tr('texture_optimizer.errors.texconv_missing'))
 
-    tasks: list[tuple[Path, Path, dict[str, Any], int, int, str]] = []
+    skip_low = {s.replace('\\', '/').lower() for s in (skip_rel_paths or ())}
+    tasks: list[tuple[Path, Path, Path, dict[str, Any], int, int, str]] = []
     skipped = 0
     for md in mod_dirs:
         md = Path(md).resolve()
         lmap = parse_ini_texture_linear_map(md)
         for p in _iter_package_dds(md):
-            info = read_dds_info(p)
+            rel_posix = p.relative_to(md).as_posix().lower()
+            if rel_posix in skip_low:
+                skipped += 1
+                continue
+            src_p = p
+            if backup_source_dir:
+                cand = md / backup_source_dir / p.relative_to(md)
+                if cand.is_file():
+                    src_p = cand
+            info = read_dds_info(src_p)
             if not info:
                 skipped += 1
                 continue
@@ -298,7 +310,7 @@ def optimize_eff_packages(
                 generate_mips=generate_mips,
             )
             if spec is not None:
-                tasks.append((md, p, info, spec[0], spec[1], spec[2]))
+                tasks.append((md, p, src_p, info, spec[0], spec[1], spec[2]))
             else:
                 skipped += 1
 
@@ -314,12 +326,12 @@ def optimize_eff_packages(
         }
 
     def _run_one(
-        item: tuple[Path, Path, dict[str, Any], int, int, str],
+        item: tuple[Path, Path, Path, dict[str, Any], int, int, str],
     ) -> tuple[str, int, int, str]:
         if cancel_check and cancel_check():
             return 'cancelled', 0, 0, ''
-        md, dds_path, info, nw, nh, fmt = item
-        orig_sz = info['size']
+        md, dds_path, src_path, info, nw, nh, fmt = item
+        orig_sz = dds_path.stat().st_size if dds_path.is_file() else info['size']
         mips_arg = '0' if (generate_mips or info['mips'] != 1) else '1'
         with tempfile.TemporaryDirectory(prefix='eff_texopt_') as td:
             args = [
@@ -336,10 +348,10 @@ def optimize_eff_packages(
                 '-nologo',
                 '-o',
                 td,
-                str(dds_path),
+                str(src_path),
             ]
             cp = pc.run_tool(texconv, args, capture=True)
-            out_file = Path(td) / (dds_path.stem + '.dds')
+            out_file = Path(td) / (src_path.stem + '.dds')
             if cp.returncode != 0 or not out_file.is_file():
                 tail = (cp.stdout or '').strip()[-160:]
                 return 'failed', orig_sz, orig_sz, f'{dds_path.name}: {tail}'
@@ -438,11 +450,24 @@ def run_texopt_cli(argv: list[str] | None = None) -> int:
     ap.add_argument('--backup', action='store_true')
     ap.add_argument('--generate-mips', action='store_true')
     ap.add_argument('--sampling-tier', choices=['lossless', '4k', '2k', '1k'], default=None)
+    ap.add_argument('--skip-textures', action='store_true')
+    ap.add_argument('--generate-lods', action='store_true')
+    ap.add_argument('--lod-preset', choices=['quality', 'balanced', 'performance'], default='quality')
+    ap.add_argument('--no-lod-protect-face', action='store_true')
+    ap.add_argument('--no-lod-protect-hair', action='store_true')
+    ap.add_argument('--data-root', default=None, help='Optional data root containing official .eff sources')
     ap.add_argument('--analyze-only', action='store_true')
+    ap.add_argument('--delete-mods-file', action='store_true')
     args = ap.parse_args(argv)
 
-    mod_dirs = [Path(p) for p in json.loads(Path(args.mods).read_text(encoding='utf-8'))]
+    mods_file = Path(args.mods)
+    try:
+        mod_dirs = [Path(p) for p in json.loads(mods_file.read_text(encoding='utf-8'))]
+    finally:
+        if args.delete_mods_file:
+            mods_file.unlink(missing_ok=True)
     root = resource_root()
+    d_root = Path(args.data_root).resolve() if args.data_root else default_data_root()
 
     if args.analyze_only:
         result = analyze_packages(
@@ -455,17 +480,21 @@ def run_texopt_cli(argv: list[str] | None = None) -> int:
         print(f'ANALYSIS {json.dumps(result)}', flush=True)
         return 0
 
-    if args.sampling_tier:
+    if args.sampling_tier or args.generate_lods:
         from studio.ecosystems.eff.atlas_repacker import _save_backup_file, optimize_package_textures
 
+        tier = args.sampling_tier or '4k'
         cap_by_tier = {'lossless': 4096, '4k': 4096, '2k': 2048, '1k': 1024}
-        cap = cap_by_tier[args.sampling_tier]
+        cap = cap_by_tier[tier]
         total = len(mod_dirs)
         optimized_mods = 0
         failed_mods = 0
         repacked_textures = 0
         repacked_meshes = 0
         direct_optimized = 0
+        lod_mods = 0
+        lod_meshes = 0
+        lod_skipped = 0
         saved_mb = 0.0
         errors: list[str] = []
 
@@ -494,61 +523,48 @@ def run_texopt_cli(argv: list[str] | None = None) -> int:
 
         for index, md in enumerate(mod_dirs, 1):
             emit_texopt_progress(index - 1, total, f'{md.name} ({index}/{total})')
-            try:
-                mode = 'lossless' if args.sampling_tier == 'lossless' else 'tight4k'
-                res = optimize_package_textures(
-                    md,
-                    mode=mode,
-                    max_dim=cap,
-                    generate_mips=args.generate_mips,
-                    compress_rgba=not args.no_compress,
-                    backup=args.backup,
-                    progress_cb=None,
-                )
-                repacked = int(res.get('repackedTextures') or 0)
-                repacked_textures += repacked
-                repacked_meshes += int(res.get('repackedMeshes') or 0)
-                saved_mb += float(res.get('savedMb') or 0.0)
-
-                # If UV repacking is impossible for this package (missing official
-                # source, wrap-only UVs, or no eligible shared-UV group), use the
-                # safe direct resize path.  It only runs when no mesh UVs were
-                # rewritten, so its backup-restore prelude cannot undo an atlas.
-                if args.sampling_tier != 'lossless':
-                    if args.backup:
-                        # The atlas path backs up only files it rewrites.  Before the
-                        # non-restoring direct pass, preserve wrap/offset-only textures
-                        # as well.  This pass must never restore backup DDS because live
-                        # meshes may already carry remapped UVs from this or a prior run.
-                        tex_dir = md / 'textures'
-                        if tex_dir.is_dir():
-                            for dds in tex_dir.rglob('*.dds'):
-                                if dds.is_file():
-                                    _save_backup_file(md, dds.relative_to(md).as_posix())
-                    direct = optimize_eff_packages(
-                        root,
-                        [md],
+            mod_ok = True
+            if not args.skip_textures and args.sampling_tier:
+                try:
+                    mode = 'lossless' if tier == 'lossless' else 'tight4k'
+                    res = optimize_package_textures(
+                        md,
+                        mode=mode,
                         max_dim=cap,
-                        compress_rgba=not args.no_compress,
-                        half_step=False,
-                        backup=False,
                         generate_mips=args.generate_mips,
+                        compress_rgba=not args.no_compress,
+                        backup=args.backup,
+                        data_root=d_root,
+                        resource_root=root,
                         progress_cb=None,
                     )
-                    direct_optimized += int(direct.get('optimized') or 0)
-                    saved_mb += float(direct.get('saved_mb') or direct.get('savedMb') or 0.0)
-                    if int(direct.get('optimized') or 0) > 0 or repacked > 0:
-                        _write_batch_meta(md, direct, uv_mode=mode if repacked > 0 else None)
-                optimized_mods += 1
-            except Exception as exc:  # noqa: BLE001 - batch must continue across mods
-                if args.sampling_tier != 'lossless':
-                    try:
+                    repacked = int(res.get('repackedTextures') or 0)
+                    repacked_paths = {
+                        str(p).replace('\\', '/').lower()
+                        for p in (res.get('repackedTexturePaths') or [])
+                    }
+                    repacked_textures += repacked
+                    repacked_meshes += int(res.get('repackedMeshes') or 0)
+                    saved_mb += float(res.get('savedMb') or 0.0)
+
+                    # For textures not handled by UV repacking (wrap/offset UVs or
+                    # single-mesh non-atlas textures), run the direct hardware pass
+                    # while skipping just-repacked textures. Only read from the backup
+                    # directory when no meshes were backed up (meaning meshes stay in
+                    # original UV space) so generational quality is preserved safely.
+                    if tier != 'lossless':
                         if args.backup:
                             tex_dir = md / 'textures'
                             if tex_dir.is_dir():
                                 for dds in tex_dir.rglob('*.dds'):
                                     if dds.is_file():
                                         _save_backup_file(md, dds.relative_to(md).as_posix())
+                        has_mesh_backup = (md / '.studio-tex-backup' / 'meshes').is_dir()
+                        direct_backup_src = (
+                            '.studio-tex-backup'
+                            if (md / '.studio-tex-backup').is_dir() and not has_mesh_backup
+                            else None
+                        )
                         direct = optimize_eff_packages(
                             root,
                             [md],
@@ -558,31 +574,136 @@ def run_texopt_cli(argv: list[str] | None = None) -> int:
                             backup=False,
                             generate_mips=args.generate_mips,
                             progress_cb=None,
+                            skip_rel_paths=repacked_paths,
+                            backup_source_dir=direct_backup_src,
                         )
                         direct_optimized += int(direct.get('optimized') or 0)
                         saved_mb += float(direct.get('saved_mb') or direct.get('savedMb') or 0.0)
-                        if int(direct.get('optimized') or 0) > 0:
-                            _write_batch_meta(md, direct, uv_mode=None)
-                        optimized_mods += 1
-                        errors.append(f'{md.name}: UV repack unavailable, used direct resize ({exc})')
-                    except Exception as direct_exc:  # noqa: BLE001
-                        failed_mods += 1
-                        errors.append(f'{md.name}: {exc}; direct fallback failed: {direct_exc}')
-                else:
-                    failed_mods += 1
-                    errors.append(f'{md.name}: {exc}')
+                        if int(direct.get('optimized') or 0) > 0 or repacked > 0:
+                            _write_batch_meta(md, direct, uv_mode=mode if repacked > 0 else None)
+                except Exception as exc:  # noqa: BLE001 - batch must continue across mods
+                    if tier != 'lossless':
+                        try:
+                            if args.backup:
+                                tex_dir = md / 'textures'
+                                if tex_dir.is_dir():
+                                    for dds in tex_dir.rglob('*.dds'):
+                                        if dds.is_file():
+                                            _save_backup_file(md, dds.relative_to(md).as_posix())
+                            has_mesh_backup = (md / '.studio-tex-backup' / 'meshes').is_dir()
+                            direct_backup_src = (
+                                '.studio-tex-backup'
+                                if (md / '.studio-tex-backup').is_dir() and not has_mesh_backup
+                                else None
+                            )
+                            direct = optimize_eff_packages(
+                                root,
+                                [md],
+                                max_dim=cap,
+                                compress_rgba=not args.no_compress,
+                                half_step=False,
+                                backup=False,
+                                generate_mips=args.generate_mips,
+                                progress_cb=None,
+                                backup_source_dir=direct_backup_src,
+                            )
+                            direct_optimized += int(direct.get('optimized') or 0)
+                            saved_mb += float(direct.get('saved_mb') or direct.get('savedMb') or 0.0)
+                            if int(direct.get('optimized') or 0) > 0:
+                                _write_batch_meta(md, direct, uv_mode=None)
+                            errors.append(f'{md.name}: UV repack unavailable, used direct resize ({exc})')
+                        except Exception as direct_exc:  # noqa: BLE001
+                            mod_ok = False
+                            errors.append(f'{md.name}: {exc}; direct fallback failed: {direct_exc}')
+                    else:
+                        if total == 1 and not args.generate_lods:
+                            mod_ok = False
+                        errors.append(f'{md.name}: {exc}')
+
+            if args.generate_lods:
+                try:
+                    from studio.ecosystems.eff.lod_generator import (
+                        generate_package_lods,
+                        inspect_package_lods,
+                    )
+
+                    lod_info = inspect_package_lods(md, data_root=d_root, resource_root=root)
+                    current_stats = lod_info.get('currentLodStats') or {}
+                    has_real_lods = bool(lod_info.get('hasRealLods')) or any(
+                        int(k) > 0 and not bool(v.get('sharedWithLod0'))
+                        for k, v in current_stats.items()
+                        if str(k).isdigit()
+                    )
+                    has_custom_lods = has_real_lods and not bool(lod_info.get('hasAutoLod'))
+                    target_levels = [
+                        int(lvl)
+                        for lvl in (
+                            lod_info.get('targetLodLevels')
+                            or [
+                                x
+                                for x in (lod_info.get('availableLodLevels') or [])
+                                if int(x) > 0
+                            ]
+                        )
+                        if int(lvl) in (1, 2, 3)
+                    ]
+                    if has_custom_lods:
+                        lod_skipped += 1
+                        print(f'[lod] skip {md.name}: already has authored multi-LOD', flush=True)
+                    elif not lod_info.get('hasOfficialSource'):
+                        lod_skipped += 1
+                        errors.append(f'{md.name}: LOD skipped (official .eff source not found)')
+                    elif not target_levels:
+                        lod_skipped += 1
+                        print(f'[lod] skip {md.name}: no target LOD1~3 levels available', flush=True)
+                    else:
+                        emit_texopt_progress(
+                            index - 1,
+                            total,
+                            f'{md.name} LOD ({args.lod_preset}) ({index}/{total})',
+                        )
+                        lod_res = generate_package_lods(
+                            md,
+                            levels=target_levels,
+                            preset=args.lod_preset,
+                            protect_face=not args.no_lod_protect_face,
+                            protect_hair=not args.no_lod_protect_hair,
+                            backup=args.backup,
+                            data_root=d_root,
+                            resource_root=root,
+                        )
+                        gen_cnt = int(lod_res.get('generatedMeshes') or 0)
+                        if gen_cnt > 0:
+                            lod_mods += 1
+                            lod_meshes += gen_cnt
+                            print(
+                                f'[lod] ok {md.name}: generated {gen_cnt} LOD meshes ({args.lod_preset})',
+                                flush=True,
+                            )
+                        else:
+                            lod_skipped += 1
+                except Exception as lod_exc:  # noqa: BLE001 - continue batch on per-mod LOD error
+                    if args.skip_textures:
+                        mod_ok = False
+                    errors.append(f'{md.name}: LOD failed ({lod_exc})')
+
+            if mod_ok:
+                optimized_mods += 1
+            else:
+                failed_mods += 1
             emit_texopt_progress(index, total, f'{md.name} ({index}/{total})')
 
         print(
             f"RESULT mods={optimized_mods} failed={failed_mods} "
             f"repacked_textures={repacked_textures} repacked_meshes={repacked_meshes} "
-            f"direct_optimized={direct_optimized} saved_mb={saved_mb:.1f}",
+            f"direct_optimized={direct_optimized} saved_mb={saved_mb:.1f} "
+            f"lod_mods={lod_mods} lod_meshes={lod_meshes} lod_skipped={lod_skipped}",
             flush=True,
         )
-        for err in errors[:10]:
-            print(f'[texopt] {err}', file=sys.stderr, flush=True)
         done_payload = {'stage': 'texopt', 'step': 'done', 'name': 'done', 'percent': 100}
         print(f'[PROGRESS] {json.dumps(done_payload, ensure_ascii=False)}', flush=True)
+        for err in errors[:10]:
+            print(f'[texopt] {err}', file=sys.stderr, flush=True)
         return 0 if failed_mods == 0 else 1
 
     result = optimize_eff_packages(
@@ -603,4 +724,6 @@ def run_texopt_cli(argv: list[str] | None = None) -> int:
     )
     done_payload = {'stage': 'texopt', 'step': 'done', 'name': 'done', 'percent': 100}
     print(f'[PROGRESS] {json.dumps(done_payload, ensure_ascii=False)}', flush=True)
+    for err in (result.get('errors') or [])[:10]:
+        print(f'[texopt] {err}', file=sys.stderr, flush=True)
     return 0 if result['failed'] == 0 else 1

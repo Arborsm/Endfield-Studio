@@ -1,5 +1,5 @@
 /** EFF-specific toolbar actions, inline folder/archive import strip, and stale-export badge. */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
 import { Button, Input } from '@fluentui/react-components';
@@ -7,6 +7,7 @@ import { ActivityIcon, ConvertIcon, FolderIcon, PlusIcon } from '../../component
 import { StudioCard } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
 import type { LibraryTextureDiagnosticsResult } from '../../rpc/schema';
+import { useJobStore } from '../../stores/jobStore';
 import type { LibraryItem } from './libraryTypes';
 import { TextureDiagnosticsWorkbench } from './TextureDiagnosticsWorkbench';
 
@@ -58,6 +59,8 @@ export function EffHeaderActions({
   const navigate = useNavigate();
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [diagnosticsData, setDiagnosticsData] = useState<LibraryTextureDiagnosticsResult | null>(null);
+  const jobs = useJobStore((s) => s.jobs);
+  const seenFinishedTexoptRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!scanLoaded || diagnosticsData) {
@@ -74,6 +77,26 @@ export function EffHeaderActions({
     };
   }, [scanLoaded, diagnosticsData]);
 
+  // Refresh diagnostics summary automatically whenever a background texopt job finishes.
+  useEffect(() => {
+    const finishedTexopt = Object.values(jobs).filter(
+      (j) =>
+        (j.kind === 'texopt' || j.progress?.stage === 'texopt') &&
+        (j.status === 'done' || j.status === 'error' || j.status === 'cancelled'),
+    );
+    let hasNew = false;
+    for (const j of finishedTexopt) {
+      if (!seenFinishedTexoptRef.current.has(j.jobId)) {
+        seenFinishedTexoptRef.current.add(j.jobId);
+        hasNew = true;
+      }
+    }
+    if (!hasNew || !scanLoaded || diagnosticsOpen) return;
+    call('library.textureDiagnostics', { force: true })
+      .then((res) => setDiagnosticsData(res))
+      .catch(() => undefined);
+  }, [jobs, scanLoaded, diagnosticsOpen]);
+
   const entryStatus = useMemo(() => {
     if (!diagnosticsData) {
       return {
@@ -86,8 +109,7 @@ export function EffHeaderActions({
     const totalGb = 7.0 + activeGb; // Mock baseline: 2K game scene ≈ 7 GB, default 12 GB GPU budget.
     const capGb = 12;
     const has8k = activeRows.some((row) => row.count8k > 0);
-    const hasMip1 = activeRows.some((row) => row.mip1Count > 0);
-    const risk = totalGb >= capGb * 0.85 || has8k ? 'high' as const : totalGb >= capGb * 0.68 || hasMip1 ? 'warn' as const : 'ok' as const;
+    const risk = totalGb >= capGb * 0.95 || has8k ? 'high' as const : totalGb >= capGb * 0.85 ? 'warn' as const : 'ok' as const;
     const label = risk === 'high'
       ? (totalGb >= capGb
         ? t('library.texdiag.riskFull', '显存顶满/超出')

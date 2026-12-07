@@ -1,0 +1,825 @@
+/* VRAM & LOD batch optimizer workbench — aligned natively with Endfield Studio tokens. */
+
+.texdiag-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 24px;
+  background: rgba(10, 14, 23, 0.46);
+  backdrop-filter: blur(4px);
+}
+
+.texdiag-workbench {
+  width: min(1280px, 94vw);
+  height: min(820px, 88vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-r-card, 12px);
+  background: var(--studio-card-bg);
+  color: var(--studio-text);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.34);
+  font-size: 12.5px;
+}
+
+.texdiag-header {
+  min-height: 54px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--studio-border);
+  background: var(--studio-nav-bg);
+}
+
+.texdiag-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.texdiag-title-icon {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border-radius: var(--studio-r-sm, 6px);
+  background: var(--studio-accent);
+  color: var(--studio-accent-ink, #111827);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%);
+}
+
+.texdiag-title-wrap h2 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+
+.texdiag-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.texdiag-gpu-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-r-ctl, 8px);
+  background: var(--studio-card-bg);
+  color: var(--studio-text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.texdiag-gpu-select > span {
+  flex: 0 0 auto;
+}
+
+.texdiag-gpu-select .studio-select-trigger {
+  min-width: 62px;
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--studio-text);
+  font-weight: 600;
+}
+
+.texdiag-gpu-select .studio-select-trigger:hover:not(:disabled),
+.texdiag-gpu-select .studio-select-trigger:focus-visible {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Unified horizontal summary band (no card-in-card nesting). */
+.texdiag-summary-strip {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(150px, 1fr) minmax(130px, 0.85fr) minmax(170px, 1fr);
+  border-bottom: 1px solid var(--studio-border);
+  background: var(--studio-card-subtle);
+}
+
+.texdiag-meter-cell,
+.texdiag-kpi-cell {
+  min-width: 0;
+  padding: 11px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+}
+
+.texdiag-kpi-cell {
+  border-left: 1px solid var(--studio-border);
+}
+
+.texdiag-meter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.texdiag-meter-title strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--studio-text-muted);
+}
+
+.texdiag-meter-value {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.texdiag-text-ok { color: var(--pill-ok-fg); }
+.texdiag-text-warn { color: var(--pill-warn-fg); }
+.texdiag-text-high { color: var(--pill-err-fg); }
+.texdiag-good-text { color: var(--pill-ok-fg); }
+
+.texdiag-meter {
+  position: relative;
+  height: 8px;
+  margin: 2px 0;
+  overflow: hidden;
+  display: flex;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--studio-text) 12%, transparent);
+}
+
+.texdiag-meter-base,
+.texdiag-meter-fill {
+  flex: 0 0 auto;
+  height: 100%;
+}
+
+.texdiag-meter-base {
+  background: color-mix(in srgb, var(--studio-text) 36%, transparent);
+}
+
+.texdiag-meter-fill {
+  transition: width 0.2s ease;
+}
+
+.texdiag-risk-ok { background: var(--pill-ok-fg); }
+.texdiag-risk-warn { background: var(--pill-warn-fg); }
+.texdiag-risk-high { background: var(--pill-err-fg); }
+
+.texdiag-meter-note {
+  color: var(--studio-text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.texdiag-kpi-cell > span {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--studio-text-muted);
+}
+
+.texdiag-kpi-cell > strong,
+.texdiag-backup-val-row > strong {
+  font-size: 14.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.texdiag-kpi-cell > small {
+  font-size: 11px;
+  color: var(--studio-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.texdiag-backup-val-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Main two-column split */
+.texdiag-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--studio-card-bg);
+}
+
+.texdiag-list-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.texdiag-list-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--studio-border);
+  background: var(--studio-card-bg);
+  flex-wrap: wrap;
+}
+
+.texdiag-list-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.texdiag-scope-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+.texdiag-list-tools {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+}
+
+.texdiag-search-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-r-ctl, 8px);
+  background: var(--studio-card-subtle);
+  color: var(--studio-text-muted);
+  width: 152px;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.texdiag-search-box:focus-within {
+  border-color: var(--studio-accent);
+  background: var(--studio-card-bg);
+  color: var(--studio-text);
+}
+
+.texdiag-search-box input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--studio-text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.texdiag-search-box input::placeholder {
+  color: var(--studio-text-muted);
+}
+
+.texdiag-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.texdiag-empty,
+.texdiag-error {
+  margin: 14px;
+  padding: 20px 14px;
+  color: var(--studio-text-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.texdiag-error {
+  border: 1px solid var(--pill-warn-bd);
+  border-radius: var(--studio-r-ctl, 8px);
+  background: var(--pill-warn-bg);
+  color: var(--pill-warn-fg);
+}
+
+.texdiag-row {
+  border-bottom: 1px solid var(--studio-border);
+  transition: background-color 0.12s ease;
+}
+
+.texdiag-row:hover {
+  background: var(--studio-card-hover);
+}
+
+.texdiag-row[data-open='1'] {
+  background: color-mix(in srgb, var(--studio-card-subtle) 58%, var(--studio-card-bg));
+}
+
+.texdiag-row-main {
+  display: grid;
+  grid-template-columns: 26px 30px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 8px 14px;
+}
+
+.texdiag-avatar-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.texdiag-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.texdiag-expander,
+.texdiag-mini-btn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--studio-r-sm, 6px);
+  padding: 0;
+  color: var(--studio-text-muted);
+  background: transparent;
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.texdiag-expander:hover,
+.texdiag-mini-btn:hover:not(:disabled) {
+  color: var(--studio-text);
+  background: color-mix(in srgb, var(--studio-text) 8%, transparent);
+}
+
+.texdiag-mini-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.texdiag-mini-spacer {
+  width: 26px;
+  height: 26px;
+}
+
+.texdiag-mod-name {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.texdiag-name-line {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.texdiag-name-line strong {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.texdiag-avatar {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-r-ctl, 8px);
+  background: var(--studio-card-subtle);
+  color: var(--studio-text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.texdiag-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.texdiag-avatar-fallback {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.texdiag-state-active,
+.texdiag-state-inactive {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--studio-r-sm, 5px);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.texdiag-state-active {
+  background: var(--pill-ok-bg);
+  color: var(--pill-ok-fg);
+}
+
+.texdiag-state-inactive {
+  background: var(--pill-neutral-bg);
+  color: var(--pill-neutral-fg);
+}
+
+.texdiag-badge-line {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.texdiag-issue {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: var(--studio-r-sm, 5px);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.texdiag-issue-high { background: var(--pill-err-bg); color: var(--pill-err-fg); }
+.texdiag-issue-warn { background: var(--pill-warn-bg); color: var(--pill-warn-fg); }
+.texdiag-issue-info { background: var(--pill-info-bg); color: var(--pill-info-fg); }
+.texdiag-issue-neutral { background: var(--pill-neutral-bg); color: var(--pill-neutral-fg); }
+.texdiag-issue-ok { background: var(--pill-ok-bg); color: var(--pill-ok-fg); }
+
+.texdiag-row-metrics {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.texdiag-row-metrics strong {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.texdiag-current-high { color: var(--pill-err-fg); }
+.texdiag-current-warn { color: var(--pill-warn-fg); }
+.texdiag-current-ok { color: var(--studio-text); }
+.texdiag-after-text { color: var(--pill-ok-fg); font-size: 11px; }
+
+.texdiag-row-metrics em {
+  color: var(--pill-ok-fg);
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.texdiag-metric-sub {
+  color: var(--studio-text-muted);
+  font-size: 11px;
+}
+
+.texdiag-row-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 20px;
+  padding: 8px 16px 10px 90px;
+  border-top: 1px dashed var(--studio-border);
+  color: var(--studio-text-muted);
+  font-size: 11.5px;
+}
+
+.texdiag-row-detail b {
+  color: var(--studio-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.texdiag-warn-text {
+  flex-basis: 100%;
+  color: var(--pill-warn-fg);
+}
+
+/* Right policy rail: hairline sections matching QueuePage's exec/config panel */
+.texdiag-policy-pane {
+  width: 348px;
+  flex: 0 0 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-left: 1px solid var(--studio-border);
+  background: color-mix(in srgb, var(--studio-card-subtle) 72%, var(--studio-card-bg));
+}
+
+.texdiag-policy-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+}
+
+.texdiag-policy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 16px 10px;
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.texdiag-policy-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.texdiag-meta-tag {
+  padding: 2px 7px;
+  border-radius: var(--studio-r-sm, 6px);
+  border: 1px solid var(--studio-border);
+  background: var(--studio-card-bg);
+  color: var(--studio-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.texdiag-section {
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.texdiag-section[data-disabled='1'] > :not(.texdiag-section-head) {
+  opacity: 0.45;
+}
+
+.texdiag-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.texdiag-section-head strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.texdiag-section-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.texdiag-policy-pane .fui-Switch__indicator {
+  margin: 0;
+}
+
+.texdiag-tier-range {
+  width: 100%;
+  height: 4px;
+  margin: 6px 0 4px;
+  appearance: none;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+}
+
+.texdiag-tier-range::-webkit-slider-thumb {
+  width: 15px;
+  height: 15px;
+  appearance: none;
+  border: 2px solid var(--studio-card-bg);
+  border-radius: 50%;
+  background: var(--studio-accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+.texdiag-tier-stops {
+  position: relative;
+  height: 18px;
+  margin-top: 2px;
+}
+
+.texdiag-tier-stops button {
+  position: absolute;
+  top: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--studio-text-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.texdiag-tier-stops button:nth-child(1) { left: 0; }
+.texdiag-tier-stops button:nth-child(2) { left: 33.333%; transform: translateX(-50%); }
+.texdiag-tier-stops button:nth-child(3) { left: 66.666%; transform: translateX(-50%); }
+.texdiag-tier-stops button:nth-child(4) { right: 0; }
+
+.texdiag-tier-stops button[aria-pressed='true'] {
+  color: var(--studio-text);
+  font-weight: 700;
+}
+
+.texdiag-lod-seg {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.texdiag-lod-seg .studio-seg-btn {
+  justify-content: center;
+}
+
+.texdiag-lod-subopts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.texdiag-lod-subopts label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--studio-text);
+  cursor: pointer;
+}
+
+.texdiag-switch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.texdiag-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  font-size: 12.5px;
+  color: var(--studio-text);
+}
+
+.texdiag-estimate-compact {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 11px 16px;
+}
+
+.texdiag-estimate-compact > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.texdiag-estimate-compact span {
+  font-size: 11px;
+  color: var(--studio-text-muted);
+}
+
+.texdiag-estimate-compact strong {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.texdiag-action-zone {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 16px 14px;
+  border-top: 1px solid var(--studio-border);
+  background: var(--studio-card-bg);
+}
+
+.texdiag-action-zone .fui-Button {
+  width: 100%;
+  justify-content: center;
+}
+
+.texdiag-job-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.texdiag-job-progress > div {
+  display: flex;
+  justify-content: space-between;
+  color: var(--studio-text-muted);
+  font-size: 11px;
+}
+
+.texdiag-action-message {
+  padding: 7px 10px;
+  border: 1px solid var(--pill-warn-bd);
+  border-radius: var(--studio-r-ctl, 8px);
+  background: var(--pill-warn-bg);
+  color: var(--pill-warn-fg);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+@media (max-width: 980px) {
+  .texdiag-workbench {
+    width: 96vw;
+    height: 92vh;
+  }
+  .texdiag-summary-strip {
+    grid-template-columns: 1fr 1fr;
+  }
+  .texdiag-meter-cell {
+    grid-column: 1 / -1;
+    border-bottom: 1px solid var(--studio-border);
+  }
+  .texdiag-kpi-cell:nth-child(2) {
+    border-left: 0;
+  }
+  .texdiag-main {
+    flex-direction: column;
+  }
+  .texdiag-policy-pane {
+    width: auto;
+    border-top: 1px solid var(--studio-border);
+    border-left: 0;
+  }
+}

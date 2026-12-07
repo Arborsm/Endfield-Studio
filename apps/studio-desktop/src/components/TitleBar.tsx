@@ -11,7 +11,6 @@ import {
   isEcosystemEnabled,
   useAppStore,
 } from '../stores/appStore';
-import { activeDownloads, useDownloadStore } from '../stores/downloadStore';
 import { useJobStore } from '../stores/jobStore';
 import { BackgroundJobsButton } from './BackgroundJobsButton';
 import {
@@ -63,7 +62,6 @@ export function TitleBar() {
   const setEcosystemStatus = useAppStore((s) => s.setEcosystemStatus);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const setDropToast = useAppStore((s) => s.setDropToast);
-  const dlRecords = useDownloadStore((s) => s.records);
   const jobs = useJobStore((s) => s.jobs);
 
   const [maximized, setMaximized] = useState(false);
@@ -71,7 +69,6 @@ export function TitleBar() {
   const [jobsOpen, setJobsOpen] = useState(false);
   const [busyEco, setBusyEco] = useState<string | null>(null);
 
-  const dlActiveCount = activeDownloads(dlRecords).length;
   const runningJobs = Object.values(jobs).filter(
     (j) => j.status === 'running' && (j.kind === 'convert' || j.kind === 'bem-convert'),
   ).length;
@@ -202,7 +199,6 @@ export function TitleBar() {
       to: '/gamebanana',
       label: t('nav.gamebanana', 'GameBanana'),
       Icon: GlobeIcon,
-      badge: dlActiveCount || undefined,
     },
     {
       id: 'settings',

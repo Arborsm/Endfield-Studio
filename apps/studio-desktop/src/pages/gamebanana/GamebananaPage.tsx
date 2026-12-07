@@ -1,7 +1,7 @@
 /**
  * GameBanana browser: locked full-viewport split workspace — independent scrollable
- * category/operator rail on the left, pinned sort/NSFW segmented toolbar, independent
- * scrollable modern 16:9 card grid, and pinned bottom pager with back-to-top.
+ * category/operator rail on the left, pinned sort/NSFW segmented toolbar, smooth
+ * race-free infinite stream 16:9 card grid, and compact status footer with back-to-top.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -24,8 +24,11 @@ import {
 } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
 import type { GbCategoryRecord, GbFeedRecord } from '../../rpc/schema';
-import { activeDownloads, useDownloadStore } from '../../stores/downloadStore';
 import { GbFilterRail } from './GbFilterRail';
+
+const FEED_PAGE_SIZE = 24;
+const TARGET_INITIAL_VISIBLE = 20;
+const MAX_AUTO_TOPUP_PAGES = 2;
 
 const useStyles = makeStyles({
   layout: {
@@ -58,9 +61,9 @@ const useStyles = makeStyles({
   },
   grid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(248px, 1fr))',
-    gap: '14px',
-    paddingBottom: '6px',
+    gridTemplateColumns: 'repeat(auto-fill, minmax(276px, 1fr))',
+    gap: '16px',
+    paddingBottom: '8px',
   },
   thumbWrap: {
     position: 'relative',
@@ -83,25 +86,26 @@ const useStyles = makeStyles({
     bottom: 0,
     height: '44px',
     background:
-      'linear-gradient(to top, rgba(10, 14, 23, 0.78) 0%, rgba(10, 14, 23, 0) 100%)',
+      'linear-gradient(to top, rgba(10, 14, 23, 0.8) 0%, rgba(10, 14, 23, 0) 100%)',
     display: 'flex',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
-    padding: '0 9px 6px',
+    padding: '0 10px 7px',
     color: '#F1F5F9',
-    fontSize: '11px',
+    fontSize: '11.5px',
     fontWeight: 600,
+    fontVariantNumeric: 'tabular-nums',
     pointerEvents: 'none',
   },
   catPill: {
     position: 'absolute',
     top: '8px',
     left: '8px',
-    background: 'rgba(15, 23, 42, 0.78)',
+    background: 'rgba(15, 23, 42, 0.8)',
     backdropFilter: 'blur(6px)',
     color: '#F8FAFC',
     borderRadius: '6px',
-    padding: '2px 7px',
+    padding: '2px 8px',
     fontSize: '11px',
     fontWeight: 600,
     maxWidth: '72%',
@@ -113,10 +117,10 @@ const useStyles = makeStyles({
     position: 'absolute',
     top: '8px',
     right: '8px',
-    background: 'rgba(220, 38, 38, 0.9)',
+    background: 'rgba(220, 38, 38, 0.92)',
     color: '#FFFFFF',
     borderRadius: '6px',
-    padding: '2px 6px',
+    padding: '2px 7px',
     fontSize: '10.5px',
     fontWeight: 700,
   },
@@ -132,7 +136,7 @@ const useStyles = makeStyles({
     color: '#F8FAFC',
   },
   cardBody: {
-    padding: '10px 12px',
+    padding: '11px 13px 12px',
     display: 'flex',
     flexDirection: 'column',
     gap: '8px',
@@ -140,16 +144,21 @@ const useStyles = makeStyles({
   },
   cardTitle: {
     fontWeight: 600,
-    fontSize: '13px',
+    fontSize: '13.5px',
+    lineHeight: '1.35',
+    minHeight: '36px',
+    display: '-webkit-box',
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: 'vertical',
     overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
+    cursor: 'pointer',
   },
   cardBottom: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '8px',
+    marginTop: 'auto',
   },
   author: {
     flex: 1,
@@ -159,6 +168,14 @@ const useStyles = makeStyles({
     whiteSpace: 'nowrap',
     color: 'var(--studio-text-muted)',
     fontSize: '12px',
+  },
+  streamFooter: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '10px',
+    padding: '14px 0 10px',
+    minHeight: '44px',
   },
   pagerBar: {
     display: 'flex',
@@ -183,20 +200,23 @@ export function GamebananaPage() {
   const styles = useStyles();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const dlRecords = useDownloadStore((s) => s.records);
-  const dlPanelOpen = useDownloadStore((s) => s.panelOpen);
-  const setDlPanelOpen = useDownloadStore((s) => s.setPanelOpen);
-  const dlActiveCount = activeDownloads(dlRecords).length;
   const gridScrollRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  // Request sequencing & streaming refs to eliminate append/replace races.
+  const reqSeqRef = useRef(0);
+  const loadedPageRef = useRef(0);
+  const fetchingRef = useRef(false);
+  const autoTopupCountRef = useRef(0);
 
   const [notice, setNotice] = useState<{
     kind: 'ok' | 'warn' | 'info';
     message: string;
   } | null>(null);
   const [records, setRecords] = useState<GbFeedRecord[]>([]);
-  const [page, setPage] = useState(1);
+  const [loadedPage, setLoadedPage] = useState(0);
   const [total, setTotal] = useState(0);
-  const [perPage, setPerPage] = useState(30);
+  const [perPage, setPerPage] = useState(FEED_PAGE_SIZE);
   const [isComplete, setIsComplete] = useState(false);
   const [sort, setSort] = useState<string>('default');
   const [categoryId, setCategoryId] = useState(0);
@@ -233,6 +253,7 @@ export function GamebananaPage() {
 
   const changeNsfwMode = (mode: NsfwMode) => {
     setNsfwMode(mode);
+    autoTopupCountRef.current = 0;
     try {
       window.localStorage.setItem('gb.nsfwMode', mode);
     } catch {
@@ -240,44 +261,86 @@ export function GamebananaPage() {
     }
   };
 
-  const load = useCallback(async (pg: number, srt: string, catId: number, append = false) => {
-    if (append) {
-      setLoadingMore(true);
-    } else {
-      setLoading(true);
-    }
-    try {
-      const res = await call('gb.feed', {
-        page: pg,
-        sort: srt,
-        categoryId: catId,
-        perPage: 30,
-      });
-      const incoming = res.records ?? [];
-      setRecords((prev) => {
-        if (!append) {
-          return incoming;
-        }
-        const seen = new Set(prev.map((r) => `${r.model}-${r.id}`));
-        return [...prev, ...incoming.filter((r) => !seen.has(`${r.model}-${r.id}`))];
-      });
-      setTotal(res.totalRecords);
-      setPerPage(res.perPage || 30);
-      setIsComplete(Boolean(res.isComplete));
-      if (!append) {
-        gridScrollRef.current?.scrollTo({ top: 0 });
+  const fetchFeedPage = useCallback(
+    async (pg: number, srt: string, catId: number, append: boolean) => {
+      if (append && fetchingRef.current) {
+        return;
       }
-    } catch (err) {
-      setNotice({ kind: 'warn', message: `gb.feed: ${String(err).slice(0, 120)}` });
-    } finally {
-      setLoading(false);
-      setLoadingMore(false);
-    }
-  }, []);
+      const seq = append ? reqSeqRef.current : ++reqSeqRef.current;
+      fetchingRef.current = true;
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setLoading(true);
+        setNotice(null);
+        autoTopupCountRef.current = 0;
+      }
+      try {
+        const res = await call('gb.feed', {
+          page: pg,
+          sort: srt,
+          categoryId: catId,
+          perPage: FEED_PAGE_SIZE,
+        });
+        if (seq !== reqSeqRef.current) {
+          return;
+        }
+        const incoming = res.records ?? [];
+        const effPerPage = res.perPage || FEED_PAGE_SIZE;
+        const totalCount = res.totalRecords ?? incoming.length;
+        const reachedEnd =
+          Boolean(res.isComplete) ||
+          incoming.length === 0 ||
+          pg * effPerPage >= totalCount;
 
+        loadedPageRef.current = pg;
+        setLoadedPage(pg);
+        setTotal(totalCount);
+        setPerPage(effPerPage);
+        setIsComplete(reachedEnd);
+        setRecords((prev) => {
+          if (!append) {
+            return incoming;
+          }
+          const seen = new Set(prev.map((r) => `${r.model}-${r.id}`));
+          const fresh = incoming.filter((r) => !seen.has(`${r.model}-${r.id}`));
+          if (fresh.length === 0) {
+            setIsComplete(true);
+          }
+          return [...prev, ...fresh];
+        });
+        if (!append) {
+          gridScrollRef.current?.scrollTo({ top: 0 });
+        }
+      } catch (err) {
+        if (seq === reqSeqRef.current) {
+          setNotice({ kind: 'warn', message: `gb.feed: ${String(err).slice(0, 120)}` });
+        }
+      } finally {
+        if (seq === reqSeqRef.current) {
+          fetchingRef.current = false;
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      }
+    },
+    [],
+  );
+
+  // Reset and load page 1 whenever sort or category changes.
   useEffect(() => {
-    void load(page, sort, categoryId, false);
-  }, [page, sort, categoryId, load]);
+    loadedPageRef.current = 0;
+    setLoadedPage(0);
+    setIsComplete(false);
+    void fetchFeedPage(1, sort, categoryId, false);
+  }, [sort, categoryId, fetchFeedPage]);
+
+  const loadMore = useCallback(() => {
+    if (fetchingRef.current || isComplete || loadedPageRef.current < 1) {
+      return;
+    }
+    void fetchFeedPage(loadedPageRef.current + 1, sort, categoryId, true);
+  }, [fetchFeedPage, isComplete, sort, categoryId]);
 
   const openDetail = useCallback(
     (rec: GbFeedRecord) => {
@@ -310,6 +373,54 @@ export function GamebananaPage() {
     return { visibleRecords: out, hiddenNsfwCount: hidden };
   }, [records, nsfwMode, searchText]);
 
+  // Auto top-up when NSFW hiding leaves the first viewport sparse (< TARGET_INITIAL_VISIBLE).
+  useEffect(() => {
+    if (
+      loading ||
+      loadingMore ||
+      isComplete ||
+      loadedPageRef.current < 1 ||
+      searchText.trim().length > 0
+    ) {
+      return;
+    }
+    if (
+      visibleRecords.length < TARGET_INITIAL_VISIBLE &&
+      autoTopupCountRef.current < MAX_AUTO_TOPUP_PAGES
+    ) {
+      autoTopupCountRef.current += 1;
+      void fetchFeedPage(loadedPageRef.current + 1, sort, categoryId, true);
+    }
+  }, [
+    visibleRecords.length,
+    loading,
+    loadingMore,
+    isComplete,
+    searchText,
+    fetchFeedPage,
+    sort,
+    categoryId,
+  ]);
+
+  // Smooth infinite scroll via IntersectionObserver inside gridViewport.
+  useEffect(() => {
+    const rootEl = gridScrollRef.current;
+    const sentinel = sentinelRef.current;
+    if (!rootEl || !sentinel || isComplete || loading) {
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          loadMore();
+        }
+      },
+      { root: rootEl, rootMargin: '280px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [isComplete, loading, loadMore, visibleRecords.length]);
+
   const filteredOperators = useMemo(() => {
     const q = charSearch.trim().toLowerCase();
     if (!q) {
@@ -334,7 +445,6 @@ export function GamebananaPage() {
 
   const selectCategory = (id: number) => {
     setCategoryId(id);
-    setPage(1);
   };
 
   const nsfwShortLabels: Record<NsfwMode, string> = {
@@ -378,17 +488,6 @@ export function GamebananaPage() {
         }
         actions={
           <>
-            <Button
-              size="small"
-              appearance={dlPanelOpen || dlActiveCount > 0 ? 'primary' : 'secondary'}
-              icon={<DownloadIcon size={14} />}
-              onClick={() => setDlPanelOpen(!dlPanelOpen)}
-            >
-              {t('gb.dl.title', '下载管理')}
-              {Object.keys(dlRecords).length > 0
-                ? ` (${dlActiveCount || Object.keys(dlRecords).length})`
-                : ''}
-            </Button>
             <Button size="small" onClick={() => setShowRail((v) => !v)}>
               {showRail
                 ? t('gb.hideFilters', '收起分类')
@@ -397,7 +496,12 @@ export function GamebananaPage() {
             <Button
               size="small"
               icon={<RefreshIcon size={14} />}
-              onClick={() => void load(page, sort, categoryId, false)}
+              title={t('common.refresh', '刷新')}
+              onClick={() => {
+                loadedPageRef.current = 0;
+                setIsComplete(false);
+                void fetchFeedPage(1, sort, categoryId, false);
+              }}
               disabled={loading}
             />
           </>
@@ -446,7 +550,6 @@ export function GamebananaPage() {
                   onClick={() => {
                     if (sort !== s) {
                       setSort(s);
-                      setPage(1);
                     }
                   }}
                 >
@@ -549,7 +652,13 @@ export function GamebananaPage() {
                         </div>
 
                         <div className={styles.cardBody}>
-                          <div className={styles.cardTitle} title={rec.name}>
+                          <div
+                            className={styles.cardTitle}
+                            title={rec.name}
+                            onClick={() => {
+                              if (rec.hasFiles) openDetail(rec);
+                            }}
+                          >
                             {rec.name}
                           </div>
                           <div className={styles.cardBottom}>
@@ -591,60 +700,41 @@ export function GamebananaPage() {
                   })}
                 </div>
 
-                {!isComplete && page < pageCount ? (
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'center',
-                      padding: '12px 0 6px',
-                    }}
-                  >
+                <div ref={sentinelRef} className={styles.streamFooter}>
+                  {loadingMore ? (
+                    <>
+                      <Spinner size="tiny" />
+                      <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
+                        {t('common.loading', '加载中…')}
+                      </Text>
+                    </>
+                  ) : !isComplete && loadedPage > 0 ? (
                     <Button
                       size="small"
                       appearance="secondary"
-                      disabled={loadingMore || loading}
-                      onClick={() => {
-                        const next = page + 1;
-                        setPage(next);
-                        void load(next, sort, categoryId, true);
-                      }}
+                      disabled={loading}
+                      onClick={() => loadMore()}
                     >
-                      {loadingMore
-                        ? t('common.loading', '加载中…')
-                        : t('gb.loadMore', '追加下一页')}
+                      {t('gb.loadMore', '加载更多')}
                     </Button>
-                  </div>
-                ) : null}
+                  ) : records.length > 0 ? (
+                    <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
+                      {t('gb.allLoaded', '已加载全部模组')}
+                    </Text>
+                  ) : null}
+                </div>
               </>
             )}
           </div>
 
           <StudioCard padding="7px 12px" className={styles.pagerBar}>
-            <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
+            <Text size={200} style={{ color: 'var(--studio-text-muted)', fontVariantNumeric: 'tabular-nums' }}>
               {t('gb.loadedSummary', '已显示 {{shown}} / {{total}}', {
                 shown: visibleRecords.length,
                 total,
               })}
+              {loadedPage > 0 ? ` · ${t('gb.streamPages', '已加载 {{loaded}} / {{pages}} 页', { loaded: loadedPage, pages: pageCount })}` : ''}
             </Text>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Button
-                size="small"
-                disabled={page <= 1 || loading}
-                onClick={() => setPage(page - 1)}
-              >
-                ‹
-              </Button>
-              <Text size={200} weight="semibold">
-                {page} / {pageCount}
-              </Text>
-              <Button
-                size="small"
-                disabled={page >= pageCount || loading}
-                onClick={() => setPage(page + 1)}
-              >
-                ›
-              </Button>
-            </div>
             <Button
               size="small"
               appearance="subtle"

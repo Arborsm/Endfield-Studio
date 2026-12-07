@@ -94,6 +94,7 @@ export interface CharacterEntry {
   base_id?: string;
   variant_kind?: 'ult' | 'boss' | 'alt' | string;
   has_source?: boolean;
+  aliases?: string[];
   icon?: { rootId: string; relativePath: string } | null;
 }
 
@@ -277,9 +278,15 @@ export interface QueueItemRecord {
   profile?: string;
   audit?: boolean;
   maxTextureSize?: number;
+  optimizeTextures?: boolean;
+  textureTier?: 'lossless' | '4k' | '2k' | '1k';
+  textureGenerateMips?: boolean;
+  textureCompressRgba?: boolean;
   autoLod?: boolean;
   autoLodPreset?: 'quality' | 'balanced' | 'performance';
   autoLodProtectFace?: boolean;
+  autoLodProtectHair?: boolean;
+  autoLodLockBorder?: boolean;
   allowDownload?: boolean;
   deploy?: boolean;
   autoEnable?: boolean;
@@ -316,9 +323,15 @@ export interface QueueAddItemInput {
   physics?: string;
   audit?: boolean;
   maxTextureSize?: number;
+  optimizeTextures?: boolean;
+  textureTier?: 'lossless' | '4k' | '2k' | '1k';
+  textureGenerateMips?: boolean;
+  textureCompressRgba?: boolean;
   autoLod?: boolean;
   autoLodPreset?: 'quality' | 'balanced' | 'performance';
   autoLodProtectFace?: boolean;
+  autoLodProtectHair?: boolean;
+  autoLodLockBorder?: boolean;
   allowDownload?: boolean;
   enabled?: boolean;
 }
@@ -335,9 +348,15 @@ export interface QueueIngestParams {
   physics?: string;
   audit?: boolean;
   maxTextureSize?: number;
+  optimizeTextures?: boolean;
+  textureTier?: 'lossless' | '4k' | '2k' | '1k';
+  textureGenerateMips?: boolean;
+  textureCompressRgba?: boolean;
   autoLod?: boolean;
   autoLodPreset?: 'quality' | 'balanced' | 'performance';
   autoLodProtectFace?: boolean;
+  autoLodProtectHair?: boolean;
+  autoLodLockBorder?: boolean;
   allowDownload?: boolean;
 }
 
@@ -434,6 +453,7 @@ export interface EffOptimizeHealth {
   lod0Parts: number;
   estimatedRenderers: number;
   totalMeshMb: number;
+  totalMeshGpuMb?: number;
   lod0Triangles: number;
   riskLevel: 'ok' | 'warn' | 'high';
   risks: EffOptimizeRiskItem[];
@@ -538,8 +558,13 @@ export interface LibraryTextureDiagnosticsEntry {
   textureCount: number;
   textureMb: number;
   meshMb: number;
+  meshGpuMb?: number;
   vramMb: number;
   lod0Triangles: number;
+  hasRealLods?: boolean;
+  hasAutoLod?: boolean;
+  hasLodBackup?: boolean;
+  lodLevels?: number[];
   count8k: number;
   count4k: number;
   mip1Count: number;
@@ -571,6 +596,12 @@ export interface LibraryTextureDiagnosticsResult {
     count4k: number;
     mip1Count: number;
     uncompressedCount: number;
+    activeCount8k?: number;
+    activeCount4k?: number;
+    activeMip1Count?: number;
+    activeUncompressedCount?: number;
+    sharedLod0Count?: number;
+    activeSharedLod0Count?: number;
     backupMb: number;
   };
 }
@@ -953,6 +984,11 @@ export interface RpcMethodMap {
       halfStep?: boolean;
       generateMips?: boolean;
       samplingTier?: 'lossless' | '4k' | '2k' | '1k';
+      optimizeTextures?: boolean;
+      generateLods?: boolean;
+      lodPreset?: 'quality' | 'balanced' | 'performance';
+      lodProtectFace?: boolean;
+      lodProtectHair?: boolean;
     },
     { jobId: string; modCount: number }
   >;

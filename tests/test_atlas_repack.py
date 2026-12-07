@@ -15,12 +15,14 @@ from PIL import Image
 from studio.ecosystems.eff.atlas_repacker import (
     TEX_BACKUP_DIR,
     TEX_OPT_META_FILE,
+    _cell_px_for_dim,
     _dilate_rgba,
     _extract_uv_clusters_from_meshes,
     _remap_image_by_placements,
     _remap_uv0_array,
     clear_texture_backup,
     inspect_package_optimization,
+    optimize_package_textures,
     pack_clusters_bitmap,
     revert_package_textures,
 )
@@ -207,7 +209,7 @@ class TestAtlasRepacker(unittest.TestCase):
             root.mkdir()
             _write_minimal_format3_package(root)
 
-            mesh_meta = SimpleNamespace(index_count=300)
+            mesh_meta = SimpleNamespace(vertex_count=100, index_count=300)
             extract_calls = []
 
             def fake_extract(*args, **kwargs):
@@ -259,6 +261,39 @@ class TestAtlasRepacker(unittest.TestCase):
                 changed = inspect_package_optimization(root, include_uv_analysis=True, data_root=data_root)
                 self.assertEqual(changed['uvAnalysisCacheMisses'], 1)
                 self.assertEqual(len(extract_calls), 3)
+
+                # Quick inspect reuses an already-populated cache without loading authoring runtime
+                runtime_before = runtime_mock.call_count
+                quick_cached = inspect_package_optimization(root, include_uv_analysis=False, data_root=data_root)
+                self.assertEqual(runtime_mock.call_count, runtime_before)
+                self.assertEqual(quick_cached['textureGroups'][0]['analysisState'], 'ready')
+                self.assertEqual(quick_cached['textureGroups'][0]['uvOccupancyPct'], 42.5)
+
+    def test_cell_px_scales_with_target_dimension(self) -> None:
+        self.assertEqual(_cell_px_for_dim(8192, 4096), 64)
+        self.assertEqual(_cell_px_for_dim(4096, 4096), 32)
+        self.assertEqual(_cell_px_for_dim(2048, 2048), 16)
+        self.assertEqual(_cell_px_for_dim(1024, 1024), 8)
+
+    def test_downscale_mode_restores_backed_up_meshes_and_textures(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_minimal_format3_package(root)
+            (root / 'textures' / 'a.dds').write_bytes(b'REPACKED_DDS')
+            (root / 'meshes' / 'm.effres').write_bytes(b'REPACKED_UV_MESH')
+            (root / TEX_BACKUP_DIR / 'textures').mkdir(parents=True)
+            (root / TEX_BACKUP_DIR / 'meshes').mkdir(parents=True)
+            (root / TEX_BACKUP_DIR / 'textures' / 'a.dds').write_bytes(b'ORIG_DDS')
+            (root / TEX_BACKUP_DIR / 'meshes' / 'm.effres').write_bytes(b'ORIG_MESH')
+
+            with patch(
+                'studio.ecosystems.eff.atlas_repacker.optimize_eff_packages',
+                return_value={'optimized': 1, 'skipped': 0, 'failed': 0, 'before_mb': 1.0, 'after_mb': 0.5, 'saved_mb': 0.5},
+            ):
+                optimize_package_textures(root, mode='downscale', max_dim=2048, backup=True)
+
+            self.assertEqual((root / 'textures' / 'a.dds').read_bytes(), b'ORIG_DDS')
+            self.assertEqual((root / 'meshes' / 'm.effres').read_bytes(), b'ORIG_MESH')
 
     def test_backup_revert_and_clear_backup(self) -> None:
         with tempfile.TemporaryDirectory() as td:

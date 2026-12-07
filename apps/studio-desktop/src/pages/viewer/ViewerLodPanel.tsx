@@ -88,11 +88,11 @@ export function ViewerLodPanel({
   const isEn = i18n.language.toLowerCase().startsWith('en');
 
   const [activeLod, setActiveLod] = useState<0 | 1 | 2 | 3>(0);
-  const [preset, setPreset] = useState<LodPresetId>('balanced');
+  const [preset, setPreset] = useState<LodPresetId>('quality');
   const [ratios, setRatios] = useState<{ 1: number; 2: number; 3: number }>({
-    ...LOD_PRESETS.balanced.ratios,
+    ...LOD_PRESETS.quality.ratios,
   });
-  const [targetError, setTargetError] = useState<number>(LOD_PRESETS.balanced.targetError);
+  const [targetError, setTargetError] = useState<number>(LOD_PRESETS.quality.targetError);
   const [protectFace, setProtectFace] = useState(true);
   const [protectHair, setProtectHair] = useState(true);
   const [lockBorder, setLockBorder] = useState(true);

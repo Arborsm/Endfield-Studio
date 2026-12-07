@@ -705,8 +705,83 @@ def run_conversion(
             copied_skeletons = copy_official_skeletons(eff, out, dry=False)
             if copied_skeletons:
                 print(f'[EXPORT] copied official skeletons: {copied_skeletons}', flush=True)
+        run_tex_opt = bool(getattr(args, 'optimize_textures', False) or opts.get('optimize_textures'))
         tex_cap = int(getattr(args, 'max_texture_size', 0) or 0)
-        if tex_cap != 0:
+        if run_tex_opt:
+            tex_tier = str(
+                getattr(args, 'texture_tier', None)
+                or opts.get('texture_tier')
+                or '4k'
+            ).strip()
+            if tex_tier not in ('lossless', '4k', '2k', '1k'):
+                tex_tier = '4k'
+            cap_by_tier = {'lossless': 4096, '4k': 4096, '2k': 2048, '1k': 1024}
+            cap = cap_by_tier[tex_tier]
+            gen_mips = not bool(
+                getattr(args, 'no_texture_mips', False)
+                or opts.get('texture_generate_mips') is False
+            )
+            compress_rgba = not bool(
+                getattr(args, 'no_texture_compress', False)
+                or opts.get('texture_compress_rgba') is False
+            )
+            emit_progress(
+                stage='pipeline',
+                step='export',
+                name=tr('cli.progress.optimize_textures', label=tex_tier),
+                percent=90,
+            )
+            from studio.core.texture_optimizer import optimize_eff_packages
+            from studio.ecosystems.eff.atlas_repacker import optimize_package_textures
+
+            repacked_paths: set[str] = set()
+            repacked_cnt = 0
+            repacked_saved = 0.0
+            try:
+                atlas_mode = 'lossless' if tex_tier == 'lossless' else 'tight4k'
+                atlas_res = optimize_package_textures(
+                    out,
+                    mode=atlas_mode,
+                    max_dim=cap,
+                    generate_mips=gen_mips,
+                    compress_rgba=compress_rgba,
+                    backup=False,
+                    explicit_source=eff,
+                    resource_root=root,
+                )
+                repacked_cnt = int(atlas_res.get('repackedTextures') or 0)
+                repacked_saved = float(atlas_res.get('savedMb') or 0.0)
+                repacked_paths = {
+                    str(p).replace('\\', '/').lower()
+                    for p in (atlas_res.get('repackedTexturePaths') or [])
+                }
+            except Exception as exc:  # noqa: BLE001 - fall back to direct resize if UV repack unavailable
+                print(f'[texopt] UV repack skipped ({exc})', flush=True)
+
+            direct_cnt = 0
+            direct_saved = 0.0
+            if tex_tier != 'lossless':
+                try:
+                    opt_res = optimize_eff_packages(
+                        data_dir,
+                        [out],
+                        max_dim=cap,
+                        compress_rgba=compress_rgba,
+                        half_step=False,
+                        backup=False,
+                        generate_mips=gen_mips,
+                        skip_rel_paths=repacked_paths,
+                    )
+                    direct_cnt = int(opt_res.get('optimized') or 0)
+                    direct_saved = float(opt_res.get('saved_mb') or 0.0)
+                except Exception as exc:  # noqa: BLE001 - do not abort conversion on texture pass error
+                    print(f'[texopt] direct optimize skipped ({exc})', flush=True)
+            print(
+                f'[texopt] tier={tex_tier} repacked={repacked_cnt} '
+                f'direct={direct_cnt} saved={repacked_saved + direct_saved:.1f}MB',
+                flush=True,
+            )
+        elif tex_cap != 0:
             half_step = tex_cap < 0
             label = (
                 tr('cli.progress.smart_half_step')
@@ -738,7 +813,7 @@ def run_conversion(
             auto_lod_preset = str(
                 getattr(args, 'auto_lod_preset', None)
                 or opts.get('auto_lod_preset')
-                or 'balanced'
+                or 'quality'
             )
             raw_lods = str(args.lods or opts.get('lods', '0,1,2,3'))
             lod_targets = [
@@ -761,6 +836,15 @@ def run_conversion(
                     getattr(args, 'auto_lod_no_protect_face', False)
                     or opts.get('auto_lod_protect_face') is False
                 ),
+                protect_hair=not bool(
+                    getattr(args, 'auto_lod_no_protect_hair', False)
+                    or opts.get('auto_lod_protect_hair') is False
+                ),
+                lock_border=not bool(
+                    getattr(args, 'auto_lod_no_lock_border', False)
+                    or opts.get('auto_lod_lock_border') is False
+                ),
+                backup=False,
                 source_package=eff,
                 resource_root=root,
             )

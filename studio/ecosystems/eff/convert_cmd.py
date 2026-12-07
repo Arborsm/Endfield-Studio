@@ -103,15 +103,28 @@ def build_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
     if opts.get('audit'):
         cmd.append('--audit')
     max_tex = int(opts.get('maxTextureSize') or 0)
-    if max_tex != 0:
+    if opts.get('optimizeTextures'):
+        cmd.append('--optimize-textures')
+        tex_tier = str(opts.get('textureTier') or '4k').strip()
+        if tex_tier in ('lossless', '4k', '2k', '1k') and tex_tier != '4k':
+            cmd += ['--texture-tier', tex_tier]
+        if opts.get('textureGenerateMips') is False:
+            cmd.append('--no-texture-mips')
+        if opts.get('textureCompressRgba') is False:
+            cmd.append('--no-texture-compress')
+    elif max_tex != 0:
         cmd += ['--max-texture-size', str(max_tex)]
     if opts.get('autoLod'):
         cmd.append('--auto-lod')
-        preset = str(opts.get('autoLodPreset') or 'balanced').strip()
-        if preset in ('quality', 'balanced', 'performance') and preset != 'balanced':
+        preset = str(opts.get('autoLodPreset') or 'quality').strip()
+        if preset in ('quality', 'balanced', 'performance') and preset != 'quality':
             cmd += ['--auto-lod-preset', preset]
         if opts.get('autoLodProtectFace') is False:
             cmd.append('--auto-lod-no-protect-face')
+        if opts.get('autoLodProtectHair') is False:
+            cmd.append('--auto-lod-no-protect-hair')
+        if opts.get('autoLodLockBorder') is False:
+            cmd.append('--auto-lod-no-lock-border')
     if opts.get('allowDownload') is False:
         cmd.append('--no-download')
     if opts.get('profile'):

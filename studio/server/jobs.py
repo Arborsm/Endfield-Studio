@@ -260,8 +260,15 @@ class JobManager:
             job.exit_code = -1 if job.cancel_requested else code
             job.status = 'cancelled' if job.cancel_requested else ('done' if code == 0 else 'error')
             if code != 0 and not job.cancel_requested:
-                tail = job.log_ring[-5:] if job.log_ring else []
-                job.error = f'exit code {code}' + ((': ' + tail[-1][:200]) if tail else '')
+                meaningful = [
+                    ln.strip()
+                    for ln in job.log_ring[-30:]
+                    if ln.strip()
+                    and not ln.lstrip().startswith('[progress]')
+                    and not ln.lstrip().startswith('RESULT ')
+                ]
+                err_line = meaningful[-1] if meaningful else (job.log_ring[-1] if job.log_ring else '')
+                job.error = f'exit code {code}' + ((': ' + err_line[:200]) if err_line else '')
         except Exception as exc:  # noqa: BLE001 - Broad catch: job worker isolation boundary
             job.exit_code = -1 if job.cancel_requested else 1
             job.status = 'cancelled' if job.cancel_requested else 'error'

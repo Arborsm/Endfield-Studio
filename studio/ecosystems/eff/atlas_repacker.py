@@ -55,7 +55,7 @@ from studio.core.texture_optimizer import (
     read_dds_info,
 )
 from studio.ecosystems.eff.lod_generator import (
-    _build_typed_author_input,
+    _export_typed_meshes_chunked,
     _kv,
     _load_assets_dll,
     _load_eff_authoring_runtime,
@@ -254,6 +254,7 @@ def _discover_texture_groups(
     part_target: dict[str, tuple[str, str]] = {}
     lod0_parts = 0
     estimated_renderers = 0
+    lod_levels: set[int] = {0}
     for sec in sections:
         if not sec.name.startswith('Replace') or _kv(sec, 'handling') == 'skip':
             continue
@@ -265,7 +266,10 @@ def _discover_texture_groups(
         ta = _kv(sec, 'target.asset')
         lod_cnt = _parse_replace_lod_count(sec)
         estimated_renderers += len(part_ids) * lod_cnt
-        if not re.search(r'(?<![a-z0-9])lod[1-9](?![a-z0-9])', ta, re.I):
+        lod_m = re.search(r'(?<![a-z0-9])lod([1-9]\d*)(?![a-z0-9])', ta, re.I)
+        if lod_m:
+            lod_levels.add(int(lod_m.group(1)))
+        else:
             lod0_parts += len(part_ids)
         for pid in part_ids:
             part_target.setdefault(pid, (tp, ta))
@@ -432,6 +436,8 @@ def _discover_texture_groups(
     summary = {
         'lod0Parts': lod0_parts,
         'estimatedRenderers': estimated_renderers,
+        'hasRealLods': len(lod_levels) > 1,
+        'lodLevels': sorted(lod_levels),
         'texById': tex_by_id,
     }
     return groups, mesh_records, summary
@@ -877,6 +883,18 @@ def _find_max_pack_scale(
     return best_scale, best_placements
 
 
+def _cell_px_for_dim(tw: int, th: int) -> int:
+    """Choose contour bitboard cell size appropriate for target atlas resolution."""
+    longest = max(tw, th)
+    if longest >= 8192:
+        return 64
+    if longest >= 4096:
+        return 32
+    if longest >= 2048:
+        return 16
+    return 8
+
+
 def _plan_group_targets(
     grp: dict[str, Any],
     clusters_info: dict[str, Any],
@@ -891,20 +909,20 @@ def _plan_group_targets(
     cur_pixels = max(1, w * h)
 
     lossless_candidates = [
-        (4096, 4096, 32),
-        (4096, 2048, 32),
-        (2048, 4096, 32),
-        (2048, 2048, 16),
-        (2048, 1024, 16),
-        (1024, 2048, 16),
-        (1024, 1024, 8),
-        (8192, 4096, 64),
-        (4096, 8192, 64),
+        (4096, 4096),
+        (4096, 2048),
+        (2048, 4096),
+        (2048, 2048),
+        (2048, 1024),
+        (1024, 2048),
+        (1024, 1024),
+        (8192, 4096),
+        (4096, 8192),
     ]
     lossless_target: dict[str, Any] | None = None
     valid_cands = [
-        (tw * th, tw, th, cell)
-        for tw, th, cell in lossless_candidates
+        (tw * th, tw, th, _cell_px_for_dim(tw, th))
+        for tw, th in lossless_candidates
         if tw * th < cur_pixels and tw <= w and th <= h
     ]
     valid_cands.sort(key=lambda x: x[0])
@@ -1208,21 +1226,13 @@ def _rewrite_meshes_format3(
         temp_ini_alias.write_bytes(ini_path.read_bytes())
     try:
         assets_dll = _load_assets_dll(runtime['assets_dll'])
-        if assets_dll.EFF_AuthorAssetsAbi() != 3:
-            raise RuntimeError('Unsupported eff_author_assets.dll ABI')
-        payload = _build_typed_author_input(mod_id, list(templates_map.values()), typed_meshes)
-        payload_buf = ctypes.create_string_buffer(payload, len(payload))
-        resp = ctypes.create_string_buffer(65536)
-        status = assets_dll.EFF_AuthorAssets_ExportTypedW(
-            ctypes.cast(payload_buf, ctypes.POINTER(ctypes.c_ubyte)),
-            len(payload),
-            str(root),
-            resp,
-            len(resp),
+        _export_typed_meshes_chunked(
+            assets_dll,
+            mod_id,
+            list(templates_map.values()),
+            typed_meshes,
+            root,
         )
-        dll_msg = resp.value.decode('utf-8', 'replace')
-        if status != 0:
-            raise RuntimeError(dll_msg or 'eff_author_assets.dll failed')
     finally:
         if temp_ini_alias is not None and temp_ini_alias.exists():
             temp_ini_alias.unlink(missing_ok=True)
@@ -1277,6 +1287,7 @@ def inspect_package_optimization(
             uncompressed_count += 1
 
     total_mesh_bytes = 0
+    total_mesh_gpu_bytes = 0
     lod0_tris = 0
     for rel in mesh_records:
         mp = root / rel
@@ -1285,6 +1296,9 @@ def inspect_package_optimization(
                 total_mesh_bytes += mp.stat().st_size
                 meta = read_mesh_resource_meta(mp)
                 lod0_tris += meta.index_count // 3
+                # GPU vertex+index buffers (pos/norm/tan/uv/skin ~64 B/vert + 4 B/idx),
+                # excluding the uncompressed Format-3 EFFMESH author snapshot on disk.
+                total_mesh_gpu_bytes += int(meta.vertex_count or 0) * 64 + int(meta.index_count or 0) * 4
             except (EffresError, OSError):
                 pass
 
@@ -1296,13 +1310,16 @@ def inspect_package_optimization(
     cache_groups: dict[str, Any] = {}
     cache_dirty = False
     eiem_format = None
+    cache_path = _uv_analysis_cache_path(root, data_root)
 
     if include_uv_analysis:
         runtime = _load_eff_authoring_runtime()
         eiem_format = runtime['eiem_format']
-        cache_path = _uv_analysis_cache_path(root, data_root)
         cache_doc = _read_uv_analysis_cache(cache_path)
         cache_groups = cache_doc.setdefault('groups', {})
+    elif cache_path.is_file():
+        cache_doc = _read_uv_analysis_cache(cache_path)
+        cache_groups = cache_doc.get('groups') if isinstance(cache_doc.get('groups'), dict) else {}
 
     public_groups: list[dict[str, Any]] = []
     for grp in groups:
@@ -1337,6 +1354,26 @@ def inspect_package_optimization(
                 cache_groups[cache_key] = {'signature': signature, 'result': dict(analysis)}
                 cache_dirty = True
                 cache_misses += 1
+        elif eligible and cache_groups:
+            cache_key = _uv_group_cache_key(grp)
+            signature = _uv_group_signature(root, ini_path, grp)
+            cached = cache_groups.get(cache_key)
+            cached_result = cached.get('result') if isinstance(cached, dict) else None
+            if (
+                isinstance(cached, dict)
+                and cached.get('signature') == signature
+                and isinstance(cached_result, dict)
+            ):
+                analysis = dict(cached_result)
+                cache_hits += 1
+            else:
+                analysis = {
+                    'uvOccupancyPct': None,
+                    'wrapUnsafe': bool(grp['wrapUnsafe']),
+                    'losslessTarget': None,
+                    'tight4kTarget': None,
+                    'analysisState': 'pending',
+                }
         else:
             analysis = {
                 'uvOccupancyPct': None,
@@ -1407,7 +1444,12 @@ def inspect_package_optimization(
             'uncompressedCount': uncompressed_count,
             'lod0Parts': lod0_parts,
             'estimatedRenderers': est_renderers,
+            'hasRealLods': bool(summary.get('hasRealLods')),
+            'lodLevels': list(summary.get('lodLevels') or [0]),
+            'hasAutoLod': (root / '.auto-lod.json').is_file(),
+            'hasLodBackup': (root / '.auto-lod-backup.ini').is_file(),
             'totalMeshMb': round(total_mesh_bytes / 1048576, 1),
+            'totalMeshGpuMb': round(total_mesh_gpu_bytes / 1048576, 1),
             'lod0Triangles': lod0_tris,
             'riskLevel': risk_level,
             'risks': risks,
@@ -1465,14 +1507,21 @@ def optimize_package_textures(
                 for dds in tex_dir.rglob('*.dds'):
                     if dds.is_file():
                         _save_backup_file(root, dds.relative_to(root).as_posix())
-        bdir = root / TEX_BACKUP_DIR / 'textures'
-        if bdir.is_dir():
-            for src in bdir.rglob('*.dds'):
-                if src.is_file():
-                    rel = src.relative_to(root / TEX_BACKUP_DIR)
-                    dst = root / rel
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(src, dst)
+        # Restore both backed-up textures and meshes when switching from a prior
+        # UV-repack run to direct downscale so mesh UVs never drift out of sync
+        # with the original un-repacked texture layout.
+        backup_root = root / TEX_BACKUP_DIR
+        if backup_root.is_dir():
+            for sub_name in ('textures', 'meshes'):
+                sub_dir = backup_root / sub_name
+                if not sub_dir.is_dir():
+                    continue
+                for src in sub_dir.rglob('*'):
+                    if src.is_file():
+                        rel = src.relative_to(backup_root)
+                        dst = root / rel
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src, dst)
 
         def _ds_prog(done: int, total: int, msg: str) -> None:
             pct = 15 + int(80 * done / max(1, total))
@@ -1568,7 +1617,7 @@ def optimize_package_textures(
                     continue
                 tw, th = lossless_target['width'], lossless_target['height']
                 scale = 1.0
-                cell = 32 if max(tw, th) <= 4096 else 64
+                cell = _cell_px_for_dim(tw, th)
                 placements = pack_clusters_bitmap(
                     clusters, w, h, tw, th, scale, cell_px=cell, margin_px=8
                 )
@@ -1579,14 +1628,15 @@ def optimize_package_textures(
                 if lossless_target and max(lossless_target['width'], lossless_target['height']) <= cap:
                     tw, th = lossless_target['width'], lossless_target['height']
                     scale = 1.0
-                    cell = 32 if max(tw, th) <= 4096 else 64
+                    cell = _cell_px_for_dim(tw, th)
                     placements = pack_clusters_bitmap(
                         clusters, w, h, tw, th, scale, cell_px=cell, margin_px=8
                     )
                 else:
                     tw, th = cap, cap
+                    cell = _cell_px_for_dim(tw, th)
                     scale, placements = _find_max_pack_scale(
-                        clusters, w, h, tw, th, cell_px=32, margin_px=8
+                        clusters, w, h, tw, th, cell_px=cell, margin_px=8
                     )
 
             if not placements:
@@ -1645,6 +1695,7 @@ def optimize_package_textures(
                 'repackedGroups': 0,
                 'repackedTextures': 0,
                 'repackedMeshes': 0,
+                'repackedTexturePaths': [],
                 'beforeMb': 0.0,
                 'afterMb': 0.0,
                 'savedMb': 0.0,
@@ -1758,6 +1809,7 @@ def optimize_package_textures(
         'repackedGroups': repacked_groups,
         'repackedTextures': repacked_textures,
         'repackedMeshes': repacked_meshes,
+        'repackedTexturePaths': sorted({rel for rel, *_ in dds_jobs}),
         'beforeMb': before_mb,
         'afterMb': after_mb,
         'savedMb': saved_mb,

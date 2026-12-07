@@ -1,6 +1,7 @@
 """Tests for native meshoptimizer bindings and EFF Format 3 auto-LOD generator."""
 from __future__ import annotations
 
+import json
 import math
 import shutil
 import tempfile
@@ -119,15 +120,28 @@ class TestMeshoptAndAutoLod(unittest.TestCase):
             _DummyCtx(),
             {
                 'modDir': 'C:/mods/sample',
+                'optimizeTextures': True,
+                'textureTier': '2k',
+                'textureGenerateMips': False,
+                'textureCompressRgba': False,
                 'autoLod': True,
                 'autoLodPreset': 'performance',
                 'autoLodProtectFace': False,
+                'autoLodProtectHair': False,
+                'autoLodLockBorder': False,
             },
         )
+        self.assertIn('--optimize-textures', cmd)
+        self.assertIn('--texture-tier', cmd)
+        self.assertIn('2k', cmd)
+        self.assertIn('--no-texture-mips', cmd)
+        self.assertIn('--no-texture-compress', cmd)
         self.assertIn('--auto-lod', cmd)
         self.assertIn('--auto-lod-preset', cmd)
         self.assertIn('performance', cmd)
         self.assertIn('--auto-lod-no-protect-face', cmd)
+        self.assertIn('--auto-lod-no-protect-hair', cmd)
+        self.assertIn('--auto-lod-no-lock-border', cmd)
 
     def test_rpc_registry_registers_eff_lod_methods(self) -> None:
         reg = build_registry()
@@ -223,6 +237,203 @@ class TestMeshoptAndAutoLod(unittest.TestCase):
             rev = revert_package_lods(pkg)
             self.assertTrue(rev['reverted'])
             self.assertTrue(rev['valid'])
+
+    def test_queue_defaults_enable_optimization_and_quality_lod(self) -> None:
+        from types import SimpleNamespace
+        from studio.server.methods.queue import SessionQueue
+
+        queue = SessionQueue(SimpleNamespace(notify=lambda *_a, **_kw: None))
+        added, _duplicates = queue.add_detailed([
+            {'modDir': '/mods/a', 'targetEcosystem': 'eff'},
+            {'modDir': '/mods/b', 'targetEcosystem': 'bem'},
+            {
+                'modDir': '/mods/c',
+                'targetEcosystem': 'eff',
+                'optimizeTextures': False,
+                'autoLod': False,
+                'autoLodPreset': 'performance',
+            },
+        ])
+        by_dir = {item['modDir']: item for item in added}
+
+        eff_item = by_dir['/mods/a']
+        self.assertTrue(eff_item['optimizeTextures'])
+        self.assertEqual(eff_item['textureTier'], '4k')
+        self.assertTrue(eff_item['textureGenerateMips'])
+        self.assertTrue(eff_item['textureCompressRgba'])
+        self.assertTrue(eff_item['autoLod'])
+        self.assertEqual(eff_item['autoLodPreset'], 'quality')
+        self.assertTrue(eff_item['autoLodProtectFace'])
+        self.assertTrue(eff_item['autoLodProtectHair'])
+        self.assertTrue(eff_item['autoLodLockBorder'])
+
+        bem_item = by_dir['/mods/b']
+        self.assertNotIn('optimizeTextures', bem_item)
+        self.assertNotIn('autoLod', bem_item)
+
+        custom_item = by_dir['/mods/c']
+        self.assertFalse(custom_item['optimizeTextures'])
+        self.assertFalse(custom_item['autoLod'])
+        self.assertEqual(custom_item['autoLodPreset'], 'performance')
+
+    def test_texopt_cli_batch_lod_invokes_generator_and_skips_authored_lods(self) -> None:
+        from unittest import mock
+        from studio.core.texture_optimizer import run_texopt_cli
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mod_shared = Path(tmp) / 'mod_shared'
+            mod_authored = Path(tmp) / 'mod_authored'
+            mod_shared.mkdir()
+            mod_authored.mkdir()
+            spec = Path(tmp) / 'mods.json'
+            spec.write_text(json.dumps([str(mod_shared), str(mod_authored)]), encoding='utf-8')
+
+            def fake_inspect(md, **_kw):
+                if Path(md).name == 'mod_authored':
+                    return {
+                        'hasOfficialSource': True,
+                        'hasAutoLod': False,
+                        'hasRealLods': True,
+                        'availableLodLevels': [0, 1, 2],
+                        'targetLodLevels': [1, 2],
+                        'currentLodStats': {
+                            '0': {'sharedWithLod0': False},
+                            '1': {'sharedWithLod0': False},
+                        },
+                    }
+                return {
+                    'hasOfficialSource': True,
+                    'hasAutoLod': False,
+                    'hasRealLods': False,
+                    'availableLodLevels': [0, 1, 2, 3],
+                    'targetLodLevels': [1, 2, 3],
+                    'currentLodStats': {
+                        '0': {'sharedWithLod0': False},
+                        '1': {'sharedWithLod0': True},
+                    },
+                }
+
+            generated: list[tuple[str, dict]] = []
+
+            def fake_generate(md, **kw):
+                generated.append((Path(md).name, kw))
+                return {'generatedMeshes': 6}
+
+            with (
+                mock.patch('studio.ecosystems.eff.lod_generator.inspect_package_lods', side_effect=fake_inspect),
+                mock.patch('studio.ecosystems.eff.lod_generator.generate_package_lods', side_effect=fake_generate),
+            ):
+                rc = run_texopt_cli([
+                    '--mods', str(spec),
+                    '--skip-textures',
+                    '--generate-lods',
+                    '--lod-preset', 'quality',
+                    '--no-lod-protect-hair',
+                    '--delete-mods-file',
+                ])
+
+            self.assertEqual(rc, 0)
+            self.assertFalse(spec.exists())
+            self.assertEqual(len(generated), 1)
+            self.assertEqual(generated[0][0], 'mod_shared')
+            self.assertEqual(generated[0][1]['levels'], [1, 2, 3])
+            self.assertEqual(generated[0][1]['preset'], 'quality')
+            self.assertTrue(generated[0][1]['protect_face'])
+            self.assertFalse(generated[0][1]['protect_hair'])
+
+    def test_texopt_cli_batch_lod_real_package_if_available(self) -> None:
+        sample = Path('outputs/exports/gilberta-formal-fixed2')
+        if not (sample / 'mod.ini').is_file() or not is_meshopt_available():
+            self.skipTest('local gilberta-formal-fixed2 sample or eff_meshopt unavailable')
+        from studio.core.texture_optimizer import run_texopt_cli
+        from studio.ecosystems.eff.lod_generator import inspect_package_lods
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp) / 'gilberta-batch-lod'
+            shutil.copytree(sample, pkg)
+            spec = Path(tmp) / 'mods.json'
+            spec.write_text(json.dumps([str(pkg)]), encoding='utf-8')
+            rc = run_texopt_cli([
+                '--mods', str(spec),
+                '--skip-textures',
+                '--generate-lods',
+                '--lod-preset', 'quality',
+                '--backup',
+            ])
+            self.assertEqual(rc, 0)
+            after = inspect_package_lods(pkg)
+            self.assertTrue(after['hasAutoLod'])
+            self.assertTrue(after['hasRealLods'])
+            self.assertFalse(after['currentLodStats']['1']['sharedWithLod0'])
+
+    def test_typed_mesh_export_chunks_large_batches_below_limit(self) -> None:
+        from studio.ecosystems.eff.lod_generator import (
+            _chunk_typed_meshes,
+            _export_typed_meshes_chunked,
+        )
+
+        def _make_mesh(idx: int, blob_size: int) -> dict:
+            return {
+                'partId': f'PartA{idx}',
+                'meshId': f'MeshA{idx}',
+                'path': f'meshes/a{idx}.effres',
+                'material': 'MaterialA',
+                'targetPath': 'assets/chr',
+                'targetAsset': f'body_LOD{(idx % 2) + 1}',
+                'vertices': 10,
+                'indices': 12,
+                'bonePaths': [],
+                'shapeNames': [],
+                'fieldData': {'m_VertexData': b'x' * blob_size},
+                'authorData': b'y' * blob_size,
+            }
+
+        templates = [
+            {
+                'kind': 'Mesh',
+                'path': 'assets/chr',
+                'asset': 'body_LOD1',
+                'cab': 'CAB-1',
+                'pathId': 1,
+                'file': 'snap1',
+                'sha256': 'aa',
+            },
+            {
+                'kind': 'Mesh',
+                'path': 'assets/chr',
+                'asset': 'body_LOD2',
+                'cab': 'CAB-2',
+                'pathId': 2,
+                'file': 'snap2',
+                'sha256': 'bb',
+            },
+        ]
+        meshes = [_make_mesh(i, 50_000) for i in range(5)]
+        chunks = _chunk_typed_meshes(meshes, max_chunk_bytes=220_000)
+        self.assertEqual([len(c) for c in chunks], [2, 2, 1])
+
+        calls: list[int] = []
+
+        class FakeDll:
+            def EFF_AuthorAssetsAbi(self) -> int:
+                return 3
+
+            def EFF_AuthorAssets_ExportTypedW(self, _ptr, size, _out, resp, _cap) -> int:
+                calls.append(int(size))
+                resp.value = b'OK'
+                return 0
+
+        written = _export_typed_meshes_chunked(
+            FakeDll(),
+            'test_mod',
+            templates,
+            meshes,
+            Path('.'),
+            max_chunk_bytes=220_000,
+        )
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(written), 5)
+        self.assertTrue(all(sz < 250_000 for sz in calls))
 
 
 if __name__ == '__main__':

@@ -16,7 +16,6 @@ import { call, onNotification } from '../rpc/client';
 import { isEcosystemEnabled, useAppStore } from '../stores/appStore';
 import { formatBytes } from '../stores/downloadStore';
 import { isDarkMode, readAppearance, WALLPAPER_PRESETS } from '../theme';
-import { DownloadCenter } from './DownloadCenter';
 import { CloseIcon } from './Icons';
 import { StudioCard } from './StudioPrimitives';
 import { TitleBar } from './TitleBar';
@@ -525,8 +524,6 @@ export function Shell({ children }: { children: ReactNode }) {
             <TitleBar />
           </>
         ) : null}
-
-        <DownloadCenter />
 
         <div className={styles.body}>
           <main

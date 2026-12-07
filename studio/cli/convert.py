@@ -271,13 +271,44 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         '--auto-lod-preset',
         choices=['quality', 'balanced', 'performance'],
-        default='balanced',
-        help='target triangle budget preset for --auto-lod (default balanced)',
+        default='quality',
+        help='target triangle budget preset for --auto-lod (default quality)',
     )
     ap.add_argument(
         '--auto-lod-no-protect-face',
         action='store_true',
         help='allow --auto-lod to simplify face/eye parts as well',
+    )
+    ap.add_argument(
+        '--auto-lod-no-protect-hair',
+        action='store_true',
+        help='disable gentle hair triangle retention boost for --auto-lod',
+    )
+    ap.add_argument(
+        '--auto-lod-no-lock-border',
+        action='store_true',
+        help='allow --auto-lod to collapse open UV/mesh boundary edges',
+    )
+    ap.add_argument(
+        '--optimize-textures',
+        action='store_true',
+        help='run post-export UV atlas repacking and hardware texture optimization',
+    )
+    ap.add_argument(
+        '--texture-tier',
+        choices=['lossless', '4k', '2k', '1k'],
+        default='4k',
+        help='target tier for --optimize-textures (default 4k)',
+    )
+    ap.add_argument(
+        '--no-texture-mips',
+        action='store_true',
+        help='skip generating full mipmap chains during --optimize-textures',
+    )
+    ap.add_argument(
+        '--no-texture-compress',
+        action='store_true',
+        help='skip compressing uncompressed RGBA textures during --optimize-textures',
     )
     ap.add_argument(
         '--ttl-material-token',

@@ -560,6 +560,32 @@ class JobManagerCancelTest(unittest.TestCase):
         self.assertIn('ordinary output', log_lines)
         self.assertFalse(any(line.startswith('[PROGRESS]') for line in log_lines))
 
+    def test_failed_job_error_skips_progress_and_result_lines(self):
+        import threading
+        from studio.server.jobs import JobManager
+
+        events: list[tuple[str, dict]] = []
+        done = threading.Event()
+
+        def notify(method: str, params: dict) -> None:
+            events.append((method, params))
+            if method == 'job.done':
+                done.set()
+
+        jm = JobManager(notify)
+        script = (
+            'import sys;'
+            'print("[texopt] mod_a: Official source missing", file=sys.stderr, flush=True);'
+            'print("RESULT mods=0 failed=1", flush=True);'
+            'print(\'[PROGRESS] {"stage":"texopt","percent":100,"name":"done"}\', flush=True);'
+            'sys.exit(1)'
+        )
+        job = jm.start('texopt', [sys.executable, '-c', script], label='texopt')
+        self.assertTrue(done.wait(timeout=5.0), 'job did not finish')
+        self.assertEqual(job.status, 'error')
+        self.assertIn('Official source missing', job.error)
+        self.assertNotIn('[progress]', job.error)
+
 
 if __name__ == '__main__':
     unittest.main()

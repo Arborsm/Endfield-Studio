@@ -96,6 +96,60 @@ export async function bootstrapRpc(): Promise<void> {
         }
         break;
       }
+      case 'eff.lod.progress': {
+        const pkg = typeof p.packageDir === 'string' ? p.packageDir : '';
+        if (pkg) {
+          const folder = pkg.replace(/\\/g, '/').split('/').filter(Boolean).pop() || pkg;
+          const pct = typeof p.percent === 'number' ? p.percent : 0;
+          const stage = typeof p.stage === 'string' ? p.stage : '';
+          const msg = typeof p.message === 'string' ? p.message : stage;
+          jobs().upsertJob({
+            jobId: `local-lod:${pkg}`,
+            kind: 'lod',
+            label: folder,
+            status: stage === 'error' ? 'error' : pct >= 100 || stage === 'done' ? 'done' : 'running',
+            error: stage === 'error' ? msg : undefined,
+            progress: { stage: 'lod', name: msg, percent: pct },
+          });
+        }
+        break;
+      }
+      case 'eff.optimize.progress': {
+        const pkg = typeof p.packageDir === 'string' ? p.packageDir : '';
+        if (pkg) {
+          const folder = pkg.replace(/\\/g, '/').split('/').filter(Boolean).pop() || pkg;
+          const pct = typeof p.percent === 'number' ? p.percent : 0;
+          const stage = typeof p.stage === 'string' ? p.stage : '';
+          const msg = typeof p.message === 'string' ? p.message : stage;
+          jobs().upsertJob({
+            jobId: `local-texopt:${pkg}`,
+            kind: 'texrepack',
+            label: folder,
+            status: stage === 'error' ? 'error' : pct >= 100 || stage === 'done' ? 'done' : 'running',
+            error: stage === 'error' ? msg : undefined,
+            progress: { stage: 'texrepack', name: msg, percent: pct },
+          });
+        }
+        break;
+      }
+      case 'drop.progress': {
+        const rawPath = typeof p.path === 'string' ? p.path : '';
+        const name = typeof p.name === 'string' ? p.name : rawPath.split(/[\\/]/).pop() || '';
+        const phase = typeof p.phase === 'string' ? p.phase : '';
+        if (rawPath || name) {
+          const doneBytes = typeof p.bytesDone === 'number' ? p.bytesDone : 0;
+          const totalBytes = typeof p.bytesTotal === 'number' ? p.bytesTotal : 0;
+          const pct = totalBytes > 0 ? Math.min(100, Math.round((doneBytes / totalBytes) * 100)) : phase === 'done' ? 100 : undefined;
+          jobs().upsertJob({
+            jobId: `local-drop:${rawPath || name}`,
+            kind: 'drop',
+            label: name || rawPath,
+            status: phase === 'done' ? 'done' : phase === 'error' ? 'error' : 'running',
+            progress: { stage: 'drop', name: phase, percent: pct },
+          });
+        }
+        break;
+      }
     }
   });
 

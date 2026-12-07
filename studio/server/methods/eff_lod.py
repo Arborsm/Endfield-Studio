@@ -17,6 +17,7 @@ from studio.ecosystems.eff.lod_generator import (
     revert_package_lods,
 )
 from studio.server.context import ServerContext
+from studio.server.methods.library import _invalidate_texture_diagnostics_cache
 from studio.server.rpc import invalid_params
 
 
@@ -44,7 +45,7 @@ def register(registry: dict) -> None:
         pkg = _require_pkg_dir(params)
         levels_raw = params.get('levels')
         levels = [int(x) for x in levels_raw] if isinstance(levels_raw, list) and levels_raw else [1, 2, 3]
-        preset = str(params.get('preset') or 'balanced')
+        preset = str(params.get('preset') or 'quality')
         ratios = params.get('ratios') if isinstance(params.get('ratios'), dict) else None
         target_error = params.get('targetError')
         if target_error is not None:
@@ -63,7 +64,7 @@ def register(registry: dict) -> None:
                 pass
 
         with ctx.lock_for(f'eff-lod:{pkg}'):
-            return generate_package_lods(
+            res = generate_package_lods(
                 pkg,
                 levels=levels,
                 preset=preset,
@@ -79,11 +80,15 @@ def register(registry: dict) -> None:
                 resource_root=ctx.resource_root,
                 progress_cb=_notify,
             )
+        _invalidate_texture_diagnostics_cache()
+        return res
 
     def eff_lod_revert(ctx: ServerContext, params: Any) -> dict[str, Any]:
         pkg = _require_pkg_dir(params)
         with ctx.lock_for(f'eff-lod:{pkg}'):
-            return revert_package_lods(pkg)
+            res = revert_package_lods(pkg)
+        _invalidate_texture_diagnostics_cache()
+        return res
 
     def eff_optimize_inspect(ctx: ServerContext, params: Any) -> dict[str, Any]:
         pkg = _require_pkg_dir(params)
@@ -123,7 +128,7 @@ def register(registry: dict) -> None:
                 pass
 
         with ctx.lock_for(f'eff-opt:{pkg}'):
-            return optimize_package_textures(
+            res = optimize_package_textures(
                 pkg,
                 mode=mode,
                 max_dim=max_dim,
@@ -136,16 +141,22 @@ def register(registry: dict) -> None:
                 resource_root=ctx.resource_root,
                 progress_cb=_notify,
             )
+        _invalidate_texture_diagnostics_cache()
+        return res
 
     def eff_optimize_revert_textures(ctx: ServerContext, params: Any) -> dict[str, Any]:
         pkg = _require_pkg_dir(params)
         with ctx.lock_for(f'eff-opt:{pkg}'):
-            return revert_package_textures(pkg)
+            res = revert_package_textures(pkg)
+        _invalidate_texture_diagnostics_cache()
+        return res
 
     def eff_optimize_clear_backup(ctx: ServerContext, params: Any) -> dict[str, Any]:
         pkg = _require_pkg_dir(params)
         with ctx.lock_for(f'eff-opt:{pkg}'):
-            return clear_texture_backup(pkg)
+            res = clear_texture_backup(pkg)
+        _invalidate_texture_diagnostics_cache()
+        return res
 
     registry['eff.lod.inspect'] = eff_lod_inspect
     registry['eff.lod.generate'] = eff_lod_generate

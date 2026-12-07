@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Button,
+  Checkbox,
   Drawer,
   DrawerBody,
   DrawerHeader,
@@ -88,8 +89,24 @@ function logLineColor(line: string): string | undefined {
 export function countItemOverrides(item: QueueItemRecord): number {
   let n = 0;
   if ((item.lods || '0,1,2,3') !== '0,1,2,3') n++;
-  if (item.autoLod) n++;
-  if (Number(item.maxTextureSize || 0) !== 0) n++;
+  if (item.optimizeTextures === false) n++;
+  else if (
+    (item.textureTier && item.textureTier !== '4k') ||
+    item.textureGenerateMips === false ||
+    item.textureCompressRgba === false
+  ) {
+    n++;
+  }
+  if (item.autoLod === false) n++;
+  else if (
+    (item.autoLodPreset && item.autoLodPreset !== 'quality') ||
+    item.autoLodProtectFace === false ||
+    item.autoLodProtectHair === false ||
+    item.autoLodLockBorder === false
+  ) {
+    n++;
+  }
+  if (item.optimizeTextures === false && Number(item.maxTextureSize || 0) !== 0) n++;
   if (item.bodyBase === false) n++;
   if (item.bakeShapes || item.shapeProbe) n++;
   if (item.physics === 'inherit') n++;
@@ -132,16 +149,31 @@ export function buildCliPreview(item: QueueItemRecord, targetEco: 'eff' | 'bem')
   const a = ['efmi2eff-cli', `--mod "${item.modDir || item.name}"`];
   if (item.character) a.push(`--character ${item.character}`);
   if ((item.lods || '0,1,2,3') !== '0,1,2,3') a.push(`--lods ${item.lods}`);
-  if (item.autoLod) {
+  if (item.optimizeTextures !== false) {
+    a.push('--optimize-textures');
+    if (item.textureTier && item.textureTier !== '4k') {
+      a.push(`--texture-tier ${item.textureTier}`);
+    }
+    if (item.textureGenerateMips === false) a.push('--no-texture-mips');
+    if (item.textureCompressRgba === false) a.push('--no-texture-compress');
+  } else if (Number(item.maxTextureSize || 0) !== 0) {
+    a.push(`--max-texture-size ${item.maxTextureSize}`);
+  }
+  if (item.autoLod !== false) {
     a.push('--auto-lod');
-    if (item.autoLodPreset && item.autoLodPreset !== 'balanced') {
+    if (item.autoLodPreset && item.autoLodPreset !== 'quality') {
       a.push(`--auto-lod-preset ${item.autoLodPreset}`);
     }
     if (item.autoLodProtectFace === false) {
       a.push('--auto-lod-no-protect-face');
     }
+    if (item.autoLodProtectHair === false) {
+      a.push('--auto-lod-no-protect-hair');
+    }
+    if (item.autoLodLockBorder === false) {
+      a.push('--auto-lod-no-lock-border');
+    }
   }
-  if (Number(item.maxTextureSize || 0) !== 0) a.push(`--max-texture-size ${item.maxTextureSize}`);
   if (item.bodyBase === false) a.push('--no-body-base');
   if (item.bakeShapes) a.push('--bake-shapes');
   if (item.shapeProbe) a.push('--shape-probe');
@@ -580,82 +612,150 @@ export function QueueItemConfigPane({
                         />
                       </div>
                       <div>
-                        <Text size={200} style={{ color: 'var(--studio-text-muted)', display: 'block', marginBottom: 5 }}>
-                          {t('workspace.maxTextureSize', '纹理尺寸上限 (--max-texture-size)')}
+                        <Text size={200} style={{ color: 'var(--studio-text-muted)', display: 'block', marginBottom: 6 }}>
+                          {t('workspace.lods', '目标 LOD (--lods)')}
                         </Text>
-                        <StudioSelect
-                          value={String(item.maxTextureSize ?? 0)}
-                          disabled={isLocked}
-                          size="medium"
-                          style={{ height: 38 }}
-                          onChange={(v) => onPatch({ maxTextureSize: Number(v) })}
-                          options={[
-                            { value: '0', label: t('workspace.texOriginal', '保持原始尺寸 (0)') },
-                            { value: '4096', label: '4096 (4K)' },
-                            { value: '-1', label: t('workspace.texHalfOver2k', '超 2K 减半 (-1)') },
-                            { value: '2048', label: '2048 (2K)' },
-                            { value: '1024', label: '1024 (1K)' },
-                          ]}
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <Text size={200} style={{ color: 'var(--studio-text-muted)', display: 'block', marginBottom: 6 }}>
-                        {t('workspace.lods', '目标 LOD (--lods)')}
-                      </Text>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                        {['0', '1', '2', '3'].map((l) => (
-                          <button
-                            key={l}
-                            type="button"
-                            disabled={isLocked}
-                            className="studio-lod-chip"
-                            data-active={lodList.includes(l) ? '1' : undefined}
-                            onClick={() => toggleLod(l)}
-                          >
-                            LOD{l}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="studio-cfg-row" style={{ flexWrap: 'wrap', gap: 10 }}>
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontSize: 12.5, fontWeight: 500 }}>
-                          {t('queue.autoLod', '自动生成减面 LOD（meshoptimizer）')}
-                        </div>
-                        <div style={{ fontSize: 11, color: 'var(--studio-text-muted)' }}>
-                          {t(
-                            'queue.autoLodHint',
-                            '为 LOD1/2/3 生成真正减面的独立网格，保留法线/UV/骨骼并默认保护脸部',
-                          )}
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', minHeight: 38 }}>
+                          {['0', '1', '2', '3'].map((l) => (
+                            <button
+                              key={l}
+                              type="button"
+                              disabled={isLocked}
+                              className="studio-lod-chip"
+                              data-active={lodList.includes(l) ? '1' : undefined}
+                              onClick={() => toggleLod(l)}
+                            >
+                              LOD{l}
+                            </button>
+                          ))}
                         </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        {item.autoLod ? (
-                          <StudioSelect
-                            value={item.autoLodPreset || 'balanced'}
+                    </div>
+                  </div>
+
+                  <div className="studio-cfg-card">
+                    <strong style={{ fontSize: 13 }}>{t('queue.sectionOptimize', '显存与 LOD 优化')}</strong>
+
+                    <div className="studio-cfg-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 9 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                        <strong style={{ fontSize: 12.5 }}>{t('library.texdiag.samplingTier', '贴图优化')}</strong>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <div className="studio-seg-group" role="group">
+                            {(
+                              [
+                                ['lossless', t('library.texdiag.tierLosslessShort', '无损')],
+                                ['4k', '4K'],
+                                ['2k', '2K'],
+                                ['1k', '1K'],
+                              ] as const
+                            ).map(([id, label]) => {
+                              const curTier = item.textureTier || '4k';
+                              const active = item.optimizeTextures !== false && curTier === id;
+                              return (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  disabled={isLocked}
+                                  className={`studio-seg-btn ${active ? 'studio-seg-btn-active' : ''}`}
+                                  onClick={() => onPatch({ optimizeTextures: true, textureTier: id })}
+                                >
+                                  {label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <Switch
                             disabled={isLocked}
-                            size="small"
-                            style={{ width: 158 }}
-                            onChange={(v) => onPatch({ autoLodPreset: v })}
-                            options={[
-                              { value: 'balanced', label: t('lod.presetBalanced', '均衡 (55/30/15%)') },
-                              { value: 'quality', label: t('lod.presetQuality', '高质量 (75/50/28%)') },
-                              { value: 'performance', label: t('lod.presetPerformance', '性能优先 (40/20/10%)') },
-                            ]}
+                            checked={item.optimizeTextures !== false}
+                            onChange={(_, d) =>
+                              onPatch({
+                                optimizeTextures: d.checked,
+                                textureTier: item.textureTier || '4k',
+                              })
+                            }
                           />
-                        ) : null}
-                        <Switch
-                          disabled={isLocked}
-                          checked={Boolean(item.autoLod)}
-                          onChange={(_, d) =>
-                            onPatch({
-                              autoLod: d.checked,
-                              autoLodPreset: item.autoLodPreset || 'balanced',
-                            })
-                          }
-                        />
+                        </div>
                       </div>
+                      {item.optimizeTextures !== false ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+                          <Checkbox
+                            disabled={isLocked}
+                            checked={item.textureGenerateMips !== false}
+                            label={t('library.texdiag.generateMips', '补全 Mipmap')}
+                            onChange={(_, d) => onPatch({ textureGenerateMips: Boolean(d.checked) })}
+                          />
+                          <Checkbox
+                            disabled={isLocked}
+                            checked={item.textureCompressRgba !== false}
+                            label={t('library.texdiag.compressBc', '压缩未压缩贴图')}
+                            onChange={(_, d) => onPatch({ textureCompressRgba: Boolean(d.checked) })}
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="studio-cfg-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 9 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                        <strong style={{ fontSize: 12.5 }}>{t('library.texdiag.lodSection', '生成 LOD1~3')}</strong>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <div className="studio-seg-group" role="group">
+                            {(
+                              [
+                                ['quality', t('lod.presetQualityShort', '质量'), '75% / 50% / 28%'],
+                                ['balanced', t('lod.presetBalancedShort', '均衡'), '55% / 30% / 15%'],
+                                ['performance', t('lod.presetPerformanceShort', '性能'), '40% / 20% / 10%'],
+                              ] as const
+                            ).map(([id, label, tip]) => {
+                              const curPreset = item.autoLodPreset || 'quality';
+                              const active = item.autoLod !== false && curPreset === id;
+                              return (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  disabled={isLocked}
+                                  title={tip}
+                                  className={`studio-seg-btn ${active ? 'studio-seg-btn-active' : ''}`}
+                                  onClick={() => onPatch({ autoLod: true, autoLodPreset: id })}
+                                >
+                                  {label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <Switch
+                            disabled={isLocked}
+                            checked={item.autoLod !== false}
+                            onChange={(_, d) =>
+                              onPatch({
+                                autoLod: d.checked,
+                                autoLodPreset: item.autoLodPreset || 'quality',
+                              })
+                            }
+                          />
+                        </div>
+                      </div>
+                      {item.autoLod !== false ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+                          <Checkbox
+                            disabled={isLocked}
+                            checked={item.autoLodProtectFace !== false}
+                            label={t('library.texdiag.lodProtectFaceShort', '保护脸部')}
+                            onChange={(_, d) => onPatch({ autoLodProtectFace: Boolean(d.checked) })}
+                          />
+                          <Checkbox
+                            disabled={isLocked}
+                            checked={item.autoLodProtectHair !== false}
+                            label={t('library.texdiag.lodProtectHairShort', '保护头发')}
+                            onChange={(_, d) => onPatch({ autoLodProtectHair: Boolean(d.checked) })}
+                          />
+                          <Checkbox
+                            disabled={isLocked}
+                            checked={item.autoLodLockBorder !== false}
+                            label={t('queue.autoLodLockBorder', '锁定接缝')}
+                            onChange={(_, d) => onPatch({ autoLodLockBorder: Boolean(d.checked) })}
+                          />
+                        </div>
+                      ) : null}
                     </div>
                   </div>
 

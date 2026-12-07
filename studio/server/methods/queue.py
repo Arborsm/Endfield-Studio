@@ -32,7 +32,8 @@ _EDITABLE_KEYS = {
     'dropParts', 'collapseSwitches', 'switchKeys', 'switchLabels',
     'backend', 'legacyMultiprocess', 'keepBlends', 'profile',
     'audit', 'maxTextureSize', 'allowDownload', 'targetEcosystem',
-    'autoLod', 'autoLodPreset', 'autoLodProtectFace',
+    'optimizeTextures', 'textureTier', 'textureGenerateMips', 'textureCompressRgba',
+    'autoLod', 'autoLodPreset', 'autoLodProtectFace', 'autoLodProtectHair', 'autoLodLockBorder',
     'deploy', 'autoEnable', 'staticOnly', 'bemName', 'bemAuthor', 'bemDir',
 }
 
@@ -91,6 +92,17 @@ class SessionQueue:
                 item['queueId'] = f'q{next(self._counter)}'
                 item.setdefault('name', Path(str(item.get('modDir') or 'mod')).name)
                 item.setdefault('enabled', True)
+                # Enable texture optimization (4K UV repack + mips + BC7) and quality auto-LOD by default for EFF conversions.
+                if item.get('targetEcosystem') != 'bem':
+                    item.setdefault('optimizeTextures', True)
+                    item.setdefault('textureTier', '4k')
+                    item.setdefault('textureGenerateMips', True)
+                    item.setdefault('textureCompressRgba', True)
+                    item.setdefault('autoLod', True)
+                    item.setdefault('autoLodPreset', 'quality')
+                    item.setdefault('autoLodProtectFace', True)
+                    item.setdefault('autoLodProtectHair', True)
+                    item.setdefault('autoLodLockBorder', True)
                 item['status'] = 'pending'
                 item['addedAt'] = time.time()
                 self._items.append(item)
@@ -372,6 +384,8 @@ def register(registry: dict) -> None:
         for key in (
             'installDir', 'lods', 'switches', 'colors', 'ttl', 'physics',
             'audit', 'maxTextureSize', 'allowDownload', 'targetEcosystem',
+            'optimizeTextures', 'textureTier', 'textureGenerateMips', 'textureCompressRgba',
+            'autoLod', 'autoLodPreset', 'autoLodProtectFace', 'autoLodProtectHair', 'autoLodLockBorder',
             'deploy', 'autoEnable', 'bemDir',
         ):
             if key in params and params[key] not in (None, ''):

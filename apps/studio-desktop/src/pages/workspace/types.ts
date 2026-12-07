@@ -54,6 +54,15 @@ export interface ConvertOptions {
   physics?: string;
   audit?: boolean;
   maxTextureSize?: number;
+  optimizeTextures?: boolean;
+  textureTier?: 'lossless' | '4k' | '2k' | '1k';
+  textureGenerateMips?: boolean;
+  textureCompressRgba?: boolean;
+  autoLod?: boolean;
+  autoLodPreset?: 'quality' | 'balanced' | 'performance';
+  autoLodProtectFace?: boolean;
+  autoLodProtectHair?: boolean;
+  autoLodLockBorder?: boolean;
   allowDownload?: boolean;
   profile?: string;
   blender?: string;

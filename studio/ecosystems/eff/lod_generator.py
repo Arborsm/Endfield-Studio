@@ -278,6 +278,77 @@ def _build_typed_author_input(
     return bytes(writer.data)
 
 
+_TYPED_EXPORT_MAX_CHUNK_BYTES = 512 * 1024 * 1024  # 512 MiB (DLL hard cap is 2 GiB)
+
+
+def _estimate_typed_mesh_bytes(mesh: dict[str, Any]) -> int:
+    total = len(mesh.get('authorData') or b'')
+    for blob in (mesh.get('fieldData') or {}).values():
+        total += len(blob) + 64
+    return total + 4096
+
+
+def _chunk_typed_meshes(
+    meshes: list[dict[str, Any]],
+    *,
+    max_chunk_bytes: int = _TYPED_EXPORT_MAX_CHUNK_BYTES,
+) -> list[list[dict[str, Any]]]:
+    chunks: list[list[dict[str, Any]]] = []
+    cur: list[dict[str, Any]] = []
+    cur_bytes = 0
+    for mesh in meshes:
+        est = _estimate_typed_mesh_bytes(mesh)
+        if cur and cur_bytes + est > max_chunk_bytes:
+            chunks.append(cur)
+            cur = [mesh]
+            cur_bytes = est
+        else:
+            cur.append(mesh)
+            cur_bytes += est
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def _export_typed_meshes_chunked(
+    assets_dll: Any,
+    mod_id: str,
+    templates: list[dict[str, Any]],
+    typed_meshes: list[dict[str, Any]],
+    root: Path,
+    *,
+    max_chunk_bytes: int = _TYPED_EXPORT_MAX_CHUNK_BYTES,
+) -> list[str]:
+    """Invoke ``EFF_AuthorAssets_ExportTypedW`` in <=512 MiB batches to avoid the 2 GiB DLL cap."""
+    if assets_dll.EFF_AuthorAssetsAbi() != 3:
+        raise RuntimeError('Unsupported eff_author_assets.dll ABI')
+    template_by_key = {(t['kind'], t['path'], t['asset']): t for t in templates}
+    written_paths: list[str] = []
+    resp = ctypes.create_string_buffer(65536)
+    for chunk in _chunk_typed_meshes(typed_meshes, max_chunk_bytes=max_chunk_bytes):
+        chunk_templates: list[dict[str, Any]] = []
+        seen_tpl: set[tuple[str, str, str]] = set()
+        for mesh in chunk:
+            key = ('Mesh', mesh['targetPath'], mesh['targetAsset'])
+            if key not in seen_tpl and key in template_by_key:
+                seen_tpl.add(key)
+                chunk_templates.append(template_by_key[key])
+        payload = _build_typed_author_input(mod_id, chunk_templates, chunk)
+        payload_buf = ctypes.create_string_buffer(payload, len(payload))
+        status = assets_dll.EFF_AuthorAssets_ExportTypedW(
+            ctypes.cast(payload_buf, ctypes.POINTER(ctypes.c_ubyte)),
+            len(payload),
+            str(root),
+            resp,
+            len(resp),
+        )
+        dll_msg = resp.value.decode('utf-8', 'replace')
+        if status != 0:
+            raise RuntimeError(dll_msg or 'eff_author_assets.dll failed')
+        written_paths.extend(str(m['path']) for m in chunk)
+    return written_paths
+
+
 def validate_package_manifest(package_dir: Path | str) -> tuple[bool, str]:
     """Validate a Format 3 mod directory using ``EFF_AuthorAssets_ValidateManifestW``."""
     root = Path(package_dir).resolve()
@@ -645,6 +716,13 @@ def inspect_package_lods(
         }
 
     auto_meta = _read_auto_lod_meta(root)
+    sorted_levels = sorted(available_levels)
+    target_lod_levels = [lvl for lvl in sorted_levels if lvl > 0]
+    has_real_lods = any(
+        int(k) > 0 and not bool(v.get('sharedWithLod0'))
+        for k, v in current_lod_stats.items()
+        if str(k).isdigit()
+    )
     return {
         'packageDir': str(root),
         'modId': mod_id,
@@ -656,8 +734,10 @@ def inspect_package_lods(
         'meshoptVersion': meshopt_version() if is_meshopt_available() else 0,
         'hasAutoLod': auto_meta is not None,
         'autoLodMeta': auto_meta,
+        'hasRealLods': has_real_lods,
         'hasBackup': (root / AUTO_LOD_BACKUP_INI).is_file(),
-        'availableLodLevels': sorted(available_levels),
+        'availableLodLevels': sorted_levels,
+        'targetLodLevels': target_lod_levels,
         'currentLodStats': current_lod_stats,
         'parts': parts_report,
         'presets': LOD_PRESETS,
@@ -746,7 +826,7 @@ def generate_package_lods(
     package_dir: Path | str,
     *,
     levels: list[int] | tuple[int, ...] = (1, 2, 3),
-    preset: str = 'balanced',
+    preset: str = 'quality',
     ratios: dict[int, float] | dict[str, float] | None = None,
     target_error: float | None = None,
     protect_face: bool = True,
@@ -777,7 +857,7 @@ def generate_package_lods(
             'Native meshoptimizer (eff_meshopt.dll / libeff_meshopt.so) is not available.'
         )
 
-    preset_cfg = LOD_PRESETS.get(preset, LOD_PRESETS['balanced'])
+    preset_cfg = LOD_PRESETS.get(preset, LOD_PRESETS['quality'])
     resolved_ratios: dict[int, float] = dict(preset_cfg['ratios'])
     if ratios:
         for k, v in ratios.items():
@@ -1161,24 +1241,14 @@ def generate_package_lods(
             temp_ini_alias.write_bytes(ini_path.read_bytes())
         try:
             assets_dll = _load_assets_dll(runtime['assets_dll'])
-            if assets_dll.EFF_AuthorAssetsAbi() != 3:
-                raise RuntimeError('Unsupported eff_author_assets.dll ABI')
-            payload = _build_typed_author_input(
-                mod_id, list(templates_map.values()), typed_meshes
-            )
-            payload_buf = ctypes.create_string_buffer(payload, len(payload))
-            resp = ctypes.create_string_buffer(65536)
-            status = assets_dll.EFF_AuthorAssets_ExportTypedW(
-                ctypes.cast(payload_buf, ctypes.POINTER(ctypes.c_ubyte)),
-                len(payload),
-                str(root),
-                resp,
-                len(resp),
-            )
-            dll_msg = resp.value.decode('utf-8', 'replace')
-            if status != 0:
-                raise RuntimeError(dll_msg or 'eff_author_assets.dll failed')
             written_files = [root / rel for rel in generated_files]
+            _export_typed_meshes_chunked(
+                assets_dll,
+                mod_id,
+                list(templates_map.values()),
+                typed_meshes,
+                root,
+            )
         finally:
             if temp_ini_alias is not None and temp_ini_alias.exists():
                 temp_ini_alias.unlink(missing_ok=True)
