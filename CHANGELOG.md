@@ -2,13 +2,22 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)；正式 GitHub Release 的发布说明从本文件对应版本章节提取。
 
-## [Unreleased]
+## [1.2.0] - 2026-12-08
 
 ### 新增与优化
 - **自动 LOD 生成与 3D 查看器 LOD 工作室（`meshoptimizer v1.3`）**：
   - 集成 MIT 协议 `zeux/meshoptimizer v1.3` 原生动态库（`plugins/eff-meshopt/` → `studio/native/eff_meshopt.dll`，同步打包进 PyInstaller specs）与 `studio/pipeline/shared/meshopt.py`，采用 `meshopt_simplifyWithAttributes` + `LockBorder` 完整保留自定义法线、切线、UV 与 4 骨骼蒙皮权重；
   - 新增免 Blender 的 Format 3 LOD1~3 生成器（`studio/ecosystems/eff/lod_generator.py`）与 `eff.lod.{inspect,generate,revert}` RPC，复用 `eiem_format` + `nativepack` + `eff_author_assets.dll` 导出并通过 `EFF_AuthorAssets_ValidateManifestW` 校验，支持一键备份还原与幂等重生成，同步接入转换 CLI / 转换队列（`--auto-lod`、`--auto-lod-preset`、`--auto-lod-no-protect-face`）；
-  - 3D 查看器新增客户端 WASM 实时 LOD0~3 预览面板（`ViewerLodPanel.tsx` + `lodPreview.ts`，支持线框叠加、模拟游戏视距、脸/发/边界保护与逐部件面数统计），在左上角工具栏加入「LOD 优化」入口，并调整打开模组时默认展开「部件与变量」侧栏、查看器描述符自动分离非 LOD0 规则避免多级 LOD 叠加渲染。
+  - 3D 查看器新增客户端 WASM 实时 LOD0~3 预览面板（`ViewerLodPanel.tsx` + `lodPreview.ts`，支持线框叠加、模拟游戏视距、脸/发/边界保护与逐部件面数统计），在左上角工具栏加入「LOD 优化」入口，并调整打开模组时默认展开「部件与变量」侧栏、查看器描述符自动分离非 LOD0 规则避免多级 LOD 叠加渲染；
+  - 查看器 LOD 面板新增「磁盘 LOD」切换：直接读取 Mod 包内真实 LOD1~3 网格（作者自制或 `auto-lod` 生成）并显示逐级别面数对比，缺失资产（脸/虹膜等仅 LOD0 存在的部件）自动回退 LOD0 合并显示，非 LOD0 层级套用与 LOD0 一致的技能/VFX/武器默认隐藏规则；原「实时 LOD 预览」更名为「模拟减面预览」以区分两种模式。
+- **模组库批量封面生成**：模组库右上角新增「生成封面 (N)」按钮（自动统计无封面模组，EFF/EFMI 库可用），确认后跳转 3D 查看器逐个加载模组（1K 贴图加速解码）、抑制动画自动播放并以静止姿势配合专用 4:3 全身取景自动截图，经 `viewer.savePreview` 管线写入各模组目录的 `preview.jpg`；批量期间相机锁定防止误触，底部浮层实时显示进度与当前模组名，支持随时取消，单个损坏/加载失败的模组跳过不中断批次，完成后可直接返回模组库查看效果。
+- **贴图优化与显存健康诊断**：
+  - 模组库新增「显存诊断」工作台（`library.textureDiagnostics` RPC），扫描各模组贴图显存占用、缺失 mipmap、过大贴图与 UV 利用率，并按场景汇总显存风险，支持一键批量贴图优化；
+  - LOD 工作室新增 UV atlas 重打包（无损 / 紧凑 4K / 直接降分辨率三档，基于拓扑 chart 提取与位图轮廓装箱）与模组健康检查面板（VRAM、renderer 数、LOD0 占比）；
+  - UV 重打包性能优化：直接解析 EFFMESH 原始缓冲的 uv0 与索引替代完整 Format 3 解码、相同 UV 拓扑去重、行位图装箱掩码与内容区边界裁剪，大图集重排提速显著。
+- **标题栏后台任务中心**：后台任务与下载中心合并为标题栏单一浮层（全部 / 下载 / 任务分栏），LOD、贴图重排、导入、依赖与更新类任务具备更明确的标题，支持逐任务取消、清理已完成、下载进度展示与失败回退重新部署，配套新增 `job.clearFinished` RPC。
+- **设置中心统一与外观工作室**：依赖与偏好设置收拢为 4 栏设置页（生态 / 外观 / 存储 / 日志），新增完整的主题与壁纸工作室（多款预设主题、自定义颜色与壁纸），并改用顶栏 Tab 式导航。
+- **模组库扫描缓存与刷新竞态修复**：跨页面挂载复用各生态扫描结果、刷新请求序列化防竞态、头部贴图诊断 RPC 增加 TTL 缓存（模组变更时失效）、角色名册每次扫描仅加载一次，模组库打开与切换明显提速。
 - **转换队列工作台重做与实时流式日志**：
   - 转换队列默认路由至 EFF，收拢为左上角单一 EFF/BEM 切换器；新增多目录选择器与支持嵌套 `.zip`/`.7z`/`.rar` 的「扫描选择」对话框（`QueueScanDialog`）；
   - 全面替换原生控件为自定义浮层 `StudioSelect` 与带头像缩略图的 `CharacterAvatarPicker`，重构为三栏工作台（队列 / 配置 / 8 阶段进度条 + 常驻实时日志终端），并修复子进程日志中途截断与单会话转换进度停在 45% 的问题（`source_gen.py`、`blender_runner.py`、`fast_pipeline.py` 实时透传日志与分阶段 `[PROGRESS]`）。
