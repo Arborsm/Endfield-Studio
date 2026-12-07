@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -32,25 +33,42 @@ def run_subprocess(
     env: dict[str, str] | None = None,
     cwd: Path | None = None,
 ) -> None:
-    """Run an external command, redirecting output to ``log`` and raising on error."""
+    """Run an external command, teeing output live to stdout + ``log`` and raising on error."""
     print('+', ' '.join(str(x) for x in cmd), flush=True)
     if dry:
         return
     work_cwd = cwd or app_root()
     log.parent.mkdir(parents=True, exist_ok=True)
+    run_env = dict(os.environ if env is None else env)
+    run_env.setdefault('PYTHONUNBUFFERED', '1')
+    run_env.setdefault('PYTHONIOENCODING', 'utf-8')
     with log.open('w', encoding='utf-8', errors='replace') as stream:
-        cp = subprocess.run(
+        proc = subprocess.Popen(
             [str(x) for x in cmd],
             cwd=work_cwd,
-            env=env,
-            stdout=stream,
+            env=run_env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            check=False,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            bufsize=1,
         )
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            stream.write(raw_line)
+            stripped = raw_line.rstrip('\r\n')
+            if stripped:
+                try:
+                    print(stripped, flush=True)
+                except OSError:
+                    pass
+        returncode = proc.wait()
     text = log.read_text(encoding='utf-8', errors='replace') if log.exists() else ''
-    if cp.returncode or 'Traceback (most recent call last)' in text:
+    if returncode or 'Traceback (most recent call last)' in text:
         tail = text[-3000:]
-        raise RuntimeError(f'command failed ({cp.returncode}): {log}\n{tail}')
+        raise RuntimeError(f'command failed ({returncode}): {log}\n{tail}')
 
 
 def run_windows_tool(

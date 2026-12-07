@@ -1,0 +1,522 @@
+"""Native meshoptimizer v1.3 bindings and EFFMESH v6 attribute-aware simplifier.
+
+Loads ``studio/native/eff_meshopt.dll`` (Windows) or ``libeff_meshopt.so``
+(Linux) compiled from MIT-licensed ``zeux/meshoptimizer`` v1.3. Because
+``meshopt_simplifyWithAttributes`` reuses original vertices rather than
+synthesizing new ones, surviving vertices retain their exact hand-authored
+custom normals, octahedral tangents, UVs, and 4-bone skin weights.
+"""
+from __future__ import annotations
+
+import copy
+import ctypes
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+MESHOPT_SIMPLIFY_LOCK_BORDER = 1 << 0
+MESHOPT_SIMPLIFY_ERROR_ABSOLUTE = 1 << 2
+
+LOD_PRESETS: dict[str, dict[str, Any]] = {
+    'quality': {
+        'ratios': {1: 0.75, 2: 0.50, 3: 0.28},
+        'target_error': 0.015,
+        'hair_boost': 1.15,
+    },
+    'balanced': {
+        'ratios': {1: 0.55, 2: 0.30, 3: 0.15},
+        'target_error': 0.025,
+        'hair_boost': 1.20,
+    },
+    'performance': {
+        'ratios': {1: 0.40, 2: 0.20, 3: 0.10},
+        'target_error': 0.04,
+        'hair_boost': 1.15,
+    },
+}
+
+_FACE_RE = re.compile(
+    r'(?:face|iris|eye(?:brow|lash|shadow|white|ball)?|brow|mouth|teeth|tongue|head_face)',
+    re.I,
+)
+_HAIR_RE = re.compile(r'(?:hair|hs_\d|bangs|ponytail|braid)', re.I)
+_BODY_RE = re.compile(r'(?:body|skin|hand|leg|foot|arm)', re.I)
+_EFFECT_RE = re.compile(r'(?:vfx|effect|fx_|toppotential|_skill_)', re.I)
+_WEAPON_RE = re.compile(r'(?:^s_wpn_|wpn_|weapon)', re.I)
+
+_LIB_CACHE: ctypes.CDLL | None = None
+_LIB_PATH_CACHE: Path | None = None
+
+
+def find_meshopt_library() -> Path | None:
+    """Locate the bundled native ``eff_meshopt`` shared library."""
+    filename = 'eff_meshopt.dll' if os.name == 'nt' else 'libeff_meshopt.so'
+    candidates: list[Path] = []
+    env_override = os.environ.get('EFF_MESHOPT_LIB', '').strip()
+    if env_override:
+        candidates.append(Path(env_override))
+    meipass = getattr(sys, '_MEIPASS', None)
+    if meipass:
+        candidates.append(Path(meipass) / 'studio' / 'native' / filename)
+        candidates.append(Path(meipass) / filename)
+    repo_root = Path(__file__).resolve().parents[3]
+    candidates.append(repo_root / 'studio' / 'native' / filename)
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _load_library() -> ctypes.CDLL:
+    global _LIB_CACHE, _LIB_PATH_CACHE
+    path = find_meshopt_library()
+    if path is None:
+        raise FileNotFoundError(
+            'Native meshoptimizer library (eff_meshopt) not found in studio/native/. '
+            'Run plugins/eff-meshopt/build.bat (Windows) or build.sh (Linux).'
+        )
+    if _LIB_CACHE is not None and _LIB_PATH_CACHE == path:
+        return _LIB_CACHE
+    lib = ctypes.CDLL(str(path.resolve()))
+    lib.eff_meshopt_version.argtypes = []
+    lib.eff_meshopt_version.restype = ctypes.c_int
+    lib.eff_meshopt_simplify_with_attributes.argtypes = [
+        ctypes.POINTER(ctypes.c_uint32),  # destination
+        ctypes.POINTER(ctypes.c_uint32),  # indices
+        ctypes.c_size_t,  # index_count
+        ctypes.POINTER(ctypes.c_float),  # vertex_positions
+        ctypes.c_size_t,  # vertex_count
+        ctypes.c_size_t,  # vertex_positions_stride
+        ctypes.POINTER(ctypes.c_float),  # vertex_attributes
+        ctypes.c_size_t,  # vertex_attributes_stride
+        ctypes.POINTER(ctypes.c_float),  # attribute_weights
+        ctypes.c_size_t,  # attribute_count
+        ctypes.POINTER(ctypes.c_uint8),  # vertex_lock
+        ctypes.c_size_t,  # target_index_count
+        ctypes.c_float,  # target_error
+        ctypes.c_uint32,  # options
+        ctypes.POINTER(ctypes.c_float),  # result_error
+    ]
+    lib.eff_meshopt_simplify_with_attributes.restype = ctypes.c_size_t
+    _LIB_CACHE = lib
+    _LIB_PATH_CACHE = path
+    return lib
+
+
+def meshopt_version() -> int:
+    """Return the linked meshoptimizer version integer (e.g. 1030 for v1.3)."""
+    return int(_load_library().eff_meshopt_version())
+
+
+def is_meshopt_available() -> bool:
+    """True when the native meshoptimizer library is present and loadable."""
+    try:
+        return meshopt_version() >= 1000
+    except OSError:
+        return False
+
+
+def classify_part_category(target_asset: str, part_name: str = '') -> str:
+    """Categorize an Endfield part for LOD protection heuristics."""
+    combined = f'{target_asset or ""} {part_name or ""}'
+    if _EFFECT_RE.search(combined):
+        return 'effect'
+    if _WEAPON_RE.search(target_asset or ''):
+        return 'weapon'
+    if _FACE_RE.search(combined):
+        return 'face'
+    if _HAIR_RE.search(combined):
+        return 'hair'
+    if _BODY_RE.search(combined):
+        return 'body'
+    if 'cloth' in combined.lower() or 'skirt' in combined.lower() or 'dress' in combined.lower():
+        return 'cloth'
+    return 'cloth'
+
+
+def effective_part_ratio(
+    category: str,
+    level: int,
+    base_ratio: float,
+    *,
+    protect_face: bool = True,
+    protect_hair: bool = True,
+    hair_boost: float = 1.20,
+) -> float:
+    """Return the target triangle ratio for one part category at a LOD level."""
+    ratio = max(0.05, min(1.0, float(base_ratio)))
+    if category == 'effect':
+        return 1.0
+    if protect_face and category == 'face':
+        return 1.0
+    if protect_hair and category == 'hair':
+        return min(0.95, ratio * hair_boost)
+    return ratio
+
+
+def simplify_indexed_mesh(
+    positions: np.ndarray,
+    indices: np.ndarray,
+    *,
+    target_index_count: int,
+    target_error: float = 0.025,
+    attributes: np.ndarray | None = None,
+    attribute_weights: np.ndarray | None = None,
+    vertex_lock: np.ndarray | None = None,
+    lock_border: bool = True,
+) -> tuple[np.ndarray, float]:
+    """Run ``meshopt_simplifyWithAttributes`` on contiguous numpy arrays."""
+    lib = _load_library()
+    pos = np.ascontiguousarray(positions, dtype=np.float32)
+    idx = np.ascontiguousarray(indices, dtype=np.uint32).reshape(-1)
+    if pos.ndim != 2 or pos.shape[1] != 3:
+        raise ValueError(f'positions must have shape (N, 3), got {pos.shape}')
+    if idx.size == 0 or idx.size % 3 != 0:
+        raise ValueError(f'indices length must be a positive multiple of 3, got {idx.size}')
+    vertex_count = int(pos.shape[0])
+    index_count = int(idx.size)
+    target_idx = max(3, min(index_count, int(target_index_count) // 3 * 3))
+
+    attr_ptr = ctypes.POINTER(ctypes.c_float)()
+    attr_stride = 0
+    weights_ptr = ctypes.POINTER(ctypes.c_float)()
+    attr_count = 0
+    attr_arr = None
+    weights_arr = None
+    if attributes is not None and attribute_weights is not None:
+        attr_arr = np.ascontiguousarray(attributes, dtype=np.float32)
+        weights_arr = np.ascontiguousarray(attribute_weights, dtype=np.float32).reshape(-1)
+        if attr_arr.ndim != 2 or attr_arr.shape[0] != vertex_count:
+            raise ValueError('attributes shape mismatch')
+        if attr_arr.shape[1] != weights_arr.size:
+            raise ValueError('attribute_weights length mismatch')
+        attr_count = int(weights_arr.size)
+        if attr_count > 0:
+            attr_ptr = attr_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
+            attr_stride = attr_count * 4
+            weights_ptr = weights_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
+
+    lock_ptr = ctypes.POINTER(ctypes.c_uint8)()
+    lock_arr = None
+    if vertex_lock is not None:
+        lock_arr = np.ascontiguousarray(vertex_lock, dtype=np.uint8).reshape(-1)
+        if lock_arr.size != vertex_count:
+            raise ValueError('vertex_lock length mismatch')
+        lock_ptr = lock_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8))
+
+    dest = np.empty(index_count, dtype=np.uint32)
+    result_error = ctypes.c_float(0.0)
+    options = MESHOPT_SIMPLIFY_LOCK_BORDER if lock_border else 0
+
+    out_count = lib.eff_meshopt_simplify_with_attributes(
+        dest.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
+        idx.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
+        index_count,
+        pos.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        vertex_count,
+        12,
+        attr_ptr,
+        attr_stride,
+        weights_ptr,
+        attr_count,
+        lock_ptr,
+        target_idx,
+        float(target_error),
+        options,
+        ctypes.byref(result_error),
+    )
+    return dest[: int(out_count)].copy(), float(result_error.value)
+
+
+def _sanitize_normals_and_tangents(
+    normals: np.ndarray,
+    tangents: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Ensure finite unit normals and orthogonal unit tangents for EFF pack_frames."""
+    n = np.asarray(normals, dtype=np.float64).copy()
+    if n.size == 0:
+        return n.astype(np.float32), np.asarray(tangents, dtype=np.float32)
+    bad_n = ~np.all(np.isfinite(n), axis=1)
+    n[bad_n] = (0.0, 0.0, 1.0)
+    n_len = np.linalg.norm(n, axis=1)
+    zero_n = n_len < 1e-8
+    n[zero_n] = (0.0, 0.0, 1.0)
+    n_len[zero_n] = 1.0
+    n /= n_len[:, None]
+
+    t = np.asarray(tangents, dtype=np.float64).copy()
+    if t.size == 0 or t.shape[0] != n.shape[0]:
+        return n.astype(np.float32), t.astype(np.float32)
+    t_xyz = t[:, :3]
+    handed = t[:, 3]
+    bad_t = ~np.all(np.isfinite(t_xyz), axis=1)
+    t_xyz[bad_t] = (1.0, 0.0, 0.0)
+    # Gram-Schmidt orthogonalize tangent against normal
+    dot = np.sum(t_xyz * n, axis=1, keepdims=True)
+    ortho = t_xyz - dot * n
+    o_len = np.linalg.norm(ortho, axis=1)
+    degenerate = o_len < 1e-6
+    if np.any(degenerate):
+        nd = n[degenerate]
+        up = np.where(np.abs(nd[:, 2:3]) < 0.9, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        fallback = np.cross(up, nd)
+        fb_len = np.linalg.norm(fallback, axis=1, keepdims=True)
+        fb_len = np.where(fb_len < 1e-8, 1.0, fb_len)
+        ortho[degenerate] = fallback / fb_len
+        o_len[degenerate] = 1.0
+    ortho /= o_len[:, None]
+    handed = np.where(np.isfinite(handed) & (handed >= 0.0), 1.0, -1.0)
+    out_t = np.empty((n.shape[0], 4), dtype=np.float32)
+    out_t[:, :3] = ortho.astype(np.float32)
+    out_t[:, 3] = handed.astype(np.float32)
+    return n.astype(np.float32), out_t
+
+
+def _build_vertex_attributes(
+    vertex_count: int,
+    normals: np.ndarray | None,
+    uvs: list[list[float]],
+    normal_weight: float,
+    uv_weight: float,
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    cols: list[np.ndarray] = []
+    weights: list[float] = []
+    if normals is not None and normals.shape == (vertex_count, 3) and normal_weight > 0:
+        n = normals.astype(np.float32, copy=True)
+        bad = ~np.all(np.isfinite(n), axis=1)
+        n[bad] = 0.0
+        cols.append(n)
+        weights.extend([float(normal_weight)] * 3)
+    if uvs and uvs[0] and uv_weight > 0:
+        uv0_raw = np.asarray(uvs[0], dtype=np.float32)
+        if vertex_count > 0 and uv0_raw.size % vertex_count == 0:
+            stride = uv0_raw.size // vertex_count
+            if stride >= 2:
+                uv0 = uv0_raw.reshape(vertex_count, stride)[:, :2].copy()
+                bad_uv = ~np.all(np.isfinite(uv0), axis=1)
+                uv0[bad_uv] = 0.0
+                cols.append(uv0)
+                weights.extend([float(uv_weight)] * 2)
+    if not cols:
+        return None, None
+    return np.hstack(cols).astype(np.float32, copy=False), np.asarray(weights, dtype=np.float32)
+
+
+def simplify_effmesh_dict(
+    author: dict[str, Any],
+    target_ratio: float,
+    *,
+    target_error: float = 0.025,
+    lock_border: bool = True,
+    normal_weight: float = 0.5,
+    uv_weight: float = 1.0,
+    min_triangles: int = 400,
+    strip_shapes: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Simplify an ``EFFMESH v6`` author dict while preserving normals, UVs and skinning.
+
+    Returns ``(result_author, stats)``. If the mesh is below ``min_triangles`` or
+    ``target_ratio >= 0.995``, returns a shallow-safe copy unchanged with
+    ``stats['simplified'] = False``.
+    """
+    vertex_count = int(author.get('vertex_count') or 0)
+    raw_indices = np.asarray(author.get('indices') or [], dtype=np.uint32)
+    orig_tris = int(raw_indices.size // 3)
+    base_stats: dict[str, Any] = {
+        'orig_verts': vertex_count,
+        'orig_tris': orig_tris,
+        'new_verts': vertex_count,
+        'new_tris': orig_tris,
+        'ratio': 1.0,
+        'error': 0.0,
+        'simplified': False,
+        'skipped_reason': '',
+    }
+    if vertex_count <= 0 or orig_tris <= 0:
+        base_stats['skipped_reason'] = 'empty'
+        return copy.deepcopy(author), base_stats
+    if target_ratio >= 0.995:
+        base_stats['skipped_reason'] = 'protected'
+        return copy.deepcopy(author), base_stats
+    if orig_tris <= min_triangles:
+        base_stats['skipped_reason'] = 'below_min_triangles'
+        return copy.deepcopy(author), base_stats
+
+    positions = np.asarray(author['vertices'], dtype=np.float32).reshape(vertex_count, 3)
+    normals = (
+        np.asarray(author['normals'], dtype=np.float32).reshape(vertex_count, 3)
+        if author.get('normals')
+        else None
+    )
+    uvs = author.get('uvs') or []
+    attrs, attr_weights = _build_vertex_attributes(
+        vertex_count, normals, uvs, normal_weight, uv_weight
+    )
+
+    submeshes = list(author.get('submeshes') or [])
+    if not submeshes:
+        submeshes = [(0, 0, int(raw_indices.size), 0, 0, vertex_count)]
+
+    # Lock vertices shared across multiple submeshes so submesh seams never tear.
+    vertex_lock = np.zeros(vertex_count, dtype=np.uint8)
+    if len(submeshes) > 1:
+        sub_owner = np.full(vertex_count, -1, dtype=np.int32)
+        for slot, row in enumerate(submeshes):
+            start = int(row[1])
+            count = int(row[2])
+            sub_idx = raw_indices[start : start + count]
+            if sub_idx.size == 0:
+                continue
+            uniq = np.unique(sub_idx)
+            shared = (sub_owner[uniq] >= 0) & (sub_owner[uniq] != slot)
+            vertex_lock[uniq[shared]] = 1
+            sub_owner[uniq[sub_owner[uniq] < 0]] = slot
+
+    new_index_chunks: list[np.ndarray] = []
+    new_submesh_specs: list[tuple[int, int, int]] = []  # (topology, start, count)
+    max_error = 0.0
+    cursor = 0
+
+    for row in submeshes:
+        topology = int(row[0])
+        start = int(row[1])
+        count = int(row[2])
+        sub_idx = raw_indices[start : start + count]
+        if topology != 0 or count < 3:
+            new_index_chunks.append(sub_idx)
+            new_submesh_specs.append((topology, cursor, int(sub_idx.size)))
+            cursor += int(sub_idx.size)
+            continue
+        sub_tris = count // 3
+        if sub_tris <= max(12, min_triangles // max(1, len(submeshes))):
+            simplified_sub = sub_idx
+            err = 0.0
+        else:
+            target_sub_tris = max(12, int(round(sub_tris * target_ratio)))
+            simplified_sub, err = simplify_indexed_mesh(
+                positions,
+                sub_idx,
+                target_index_count=target_sub_tris * 3,
+                target_error=target_error,
+                attributes=attrs,
+                attribute_weights=attr_weights,
+                vertex_lock=vertex_lock if np.any(vertex_lock) else None,
+                lock_border=lock_border,
+            )
+            if simplified_sub.size < 3:
+                simplified_sub = sub_idx
+                err = 0.0
+        max_error = max(max_error, err)
+        new_index_chunks.append(simplified_sub)
+        new_submesh_specs.append((topology, cursor, int(simplified_sub.size)))
+        cursor += int(simplified_sub.size)
+
+    combined_indices = (
+        np.concatenate(new_index_chunks).astype(np.uint32, copy=False)
+        if new_index_chunks
+        else np.empty(0, dtype=np.uint32)
+    )
+    new_tris = int(combined_indices.size // 3)
+    if new_tris <= 0 or new_tris >= orig_tris:
+        base_stats['skipped_reason'] = 'no_reduction'
+        return copy.deepcopy(author), base_stats
+
+    # Compact surviving vertices while preserving original vertex ordering.
+    used_verts, inverse = np.unique(combined_indices, return_inverse=True)
+    remapped_indices = inverse.astype(np.uint32, copy=False)
+    new_vcount = int(used_verts.size)
+
+    new_positions = positions[used_verts]
+    new_normals = (
+        normals[used_verts] if normals is not None else np.empty((0, 3), dtype=np.float32)
+    )
+    raw_tangents = author.get('tangents') or []
+    new_tangents = (
+        np.asarray(raw_tangents, dtype=np.float32).reshape(vertex_count, 4)[used_verts]
+        if raw_tangents
+        else np.empty((0, 4), dtype=np.float32)
+    )
+    if new_normals.size:
+        new_normals, new_tangents = _sanitize_normals_and_tangents(new_normals, new_tangents)
+
+    raw_colors = author.get('colors') or []
+    if raw_colors and len(raw_colors) % vertex_count == 0:
+        c_stride = len(raw_colors) // vertex_count
+        new_colors = (
+            np.asarray(raw_colors, dtype=np.float32)
+            .reshape(vertex_count, c_stride)[used_verts]
+            .reshape(-1)
+            .tolist()
+        )
+    else:
+        new_colors = []
+
+    new_uvs: list[list[float]] = []
+    for channel in uvs:
+        if channel and len(channel) % vertex_count == 0:
+            uv_stride = len(channel) // vertex_count
+            arr = np.asarray(channel, dtype=np.float32).reshape(vertex_count, uv_stride)
+            new_uvs.append(arr[used_verts].reshape(-1).tolist())
+        else:
+            new_uvs.append([])
+
+    raw_skin = author.get('skin') or []
+    new_skin = []
+    if raw_skin and len(raw_skin) == vertex_count:
+        palette = len(author.get('bone_paths') or [])
+        for old_vi in used_verts.tolist():
+            w, b = raw_skin[old_vi]
+            wf = [float(v) if np.isfinite(v) and v > 0.0 else 0.0 for v in w]
+            s = sum(wf)
+            if s <= 1e-8:
+                wf = [1.0, 0.0, 0.0, 0.0]
+            else:
+                wf = [v / s for v in wf]
+            bi = [
+                int(idx_v) if (palette <= 0 or 0 <= int(idx_v) < palette) else 0
+                for idx_v in b
+            ]
+            new_skin.append((wf, bi))
+
+    new_submeshes = []
+    for topology, start, count in new_submesh_specs:
+        if count > 0:
+            seg = remapped_indices[start : start + count]
+            fv = int(seg.min())
+            vc = int(seg.max()) - fv + 1
+        else:
+            fv = 0
+            vc = 0
+        new_submeshes.append((topology, start, count, 0, fv, vc))
+
+    out = dict(author)
+    out['vertex_count'] = new_vcount
+    out['vertices'] = new_positions.reshape(-1).tolist()
+    out['normals'] = new_normals.reshape(-1).tolist() if new_normals.size else []
+    out['tangents'] = new_tangents.reshape(-1).tolist() if new_tangents.size else []
+    out['colors'] = new_colors
+    out['uvs'] = new_uvs
+    out['indices'] = remapped_indices.tolist()
+    out['submeshes'] = new_submeshes
+    out['skin'] = new_skin
+    if strip_shapes:
+        out['blend_vertices'] = []
+        out['blend_frames'] = []
+        out['blend_channels'] = []
+        out['blend_weights'] = []
+
+    stats = {
+        'orig_verts': vertex_count,
+        'orig_tris': orig_tris,
+        'new_verts': new_vcount,
+        'new_tris': new_tris,
+        'ratio': round(new_tris / orig_tris, 4),
+        'error': round(max_error, 6),
+        'simplified': True,
+        'skipped_reason': '',
+    }
+    return out, stats

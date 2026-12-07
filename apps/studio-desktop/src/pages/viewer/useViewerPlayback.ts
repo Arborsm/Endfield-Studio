@@ -130,7 +130,6 @@ export function useViewerPlayback({
   }, []);
 
   const [faceEmotionNames, setFaceEmotionNames] = useState<string[]>([]);
-  const [animOffline, setAnimOffline] = useState<boolean | null>(null);
   const [loadingClips, setLoadingClips] = useState(false);
   const [selectedExpression, setSelectedExpression] = useState<string | null>(null);
   const [autoBlink, setAutoBlink] = useViewerPreference<boolean>('autoBlink', true);
@@ -339,7 +338,6 @@ export function useViewerPlayback({
     setClips([]);
     setFeaturedClips([]);
     setMatchedCharacter('');
-    setAnimOffline(null);
     setLoadingClips(false);
     setSelectedClip('');
     setClipStatus('');
@@ -380,7 +378,6 @@ export function useViewerPlayback({
             sceneHandle.current?.setFollowClipFace(followClipFaceRef.current);
           }
           if (clipResult) {
-            setAnimOffline(Boolean(clipResult.offline));
             const fetched = clipResult.clips ?? [];
             setClips(fetched);
             setFeaturedClips(clipResult.featured ?? []);
@@ -513,7 +510,6 @@ export function useViewerPlayback({
     progressTimeRef,
     handleProgressFrame,
     faceEmotionNames,
-    animOffline,
     loadingClips,
     selectedExpression,
     setSelectedExpression,

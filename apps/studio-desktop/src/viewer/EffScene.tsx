@@ -38,6 +38,7 @@ import {
 export interface ScenePart {
   catalogMesh?: THREE.Mesh;
   name: string;
+  targetAsset?: string;
   geometry: THREE.BufferGeometry;
   materialSlotCount: number;
   materials?: THREE.Material[];
@@ -162,6 +163,8 @@ export interface EffSceneHandle {
   playProgram: (program: MotionPlayback) => void;
   setTurntable: (enabled: boolean, speed?: number) => void;
   setCameraPreset: (preset: CameraPreset, smooth?: boolean) => void;
+  setCameraDistanceScale: (scale: number) => void;
+  setWireframeOverlay: (enabled: boolean) => void;
   fitView: () => void;
   screenshot: (backgroundCss?: string, scale?: 1 | 2) => string | null;
   playClip: (clip: THREE.AnimationClip, loop: boolean, frameOpening?: boolean) => void;
@@ -270,6 +273,9 @@ export function EffScene({
     shadowPlane: THREE.Mesh;
     meshes: Map<string, THREE.Mesh>;
     outlines: Map<string, THREE.Mesh>;
+    wireframes: Map<string, THREE.Mesh>;
+    wireframeMat: THREE.MeshBasicMaterial;
+    wireframeOverlay: boolean;
     extraPasses: Map<string, THREE.Mesh[]>;
     preDepths: Map<string, THREE.Mesh>;
     eyeClearHairMats: Set<THREE.Material>;
@@ -421,6 +427,18 @@ export function EffScene({
 
     const meshes = new Map<string, THREE.Mesh>();
     const outlines = new Map<string, THREE.Mesh>();
+    const wireframes = new Map<string, THREE.Mesh>();
+    const wireframeMat = new THREE.MeshBasicMaterial({
+      color: 0x0ea5e9,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.45,
+      depthTest: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
     const extraPasses = new Map<string, THREE.Mesh[]>();
     const preDepths = new Map<string, THREE.Mesh>();
     const eyeClearHairMats = new Set<THREE.Material>();
@@ -475,6 +493,9 @@ export function EffScene({
       shadowPlane,
       meshes,
       outlines,
+      wireframes,
+      wireframeMat,
+      wireframeOverlay: false,
       extraPasses,
       preDepths,
       eyeClearHairMats,
@@ -626,6 +647,10 @@ export function EffScene({
           const outline = st.outlines.get(partName);
           if (outline) {
             outline.visible = effective && st.shading.outlineEnabled;
+          }
+          const wf = st.wireframes.get(partName);
+          if (wf) {
+            wf.visible = effective && st.wireframeOverlay;
           }
           const extras = st.extraPasses.get(partName);
           if (extras) {
@@ -934,6 +959,10 @@ export function EffScene({
         if (outline) {
           outline.visible = visible && st.shading.outlineEnabled;
         }
+        const wf = st.wireframes.get(name);
+        if (wf) {
+          wf.visible = visible && st.wireframeOverlay;
+        }
         const extras = st.extraPasses.get(name);
         if (extras) {
           for (const extra of extras) {
@@ -1081,6 +1110,37 @@ export function EffScene({
       setTurntable: (enabled, speed = 0.6) => studioCam.setTurntable(enabled, speed),
       setCameraFrozen: value => studioCam.setFrozen(value),
       setCameraPreset: (preset, smooth = true) => applyPreset(preset, smooth),
+      setCameraDistanceScale: (scale) => {
+        const box = computeBounds(true);
+        if (box.isEmpty()) return;
+        const center = box.getCenter(new THREE.Vector3());
+        const sizeVec = box.getSize(new THREE.Vector3());
+        const height = Math.max(sizeVec.y, 0.4);
+        const halfFov = Math.max(THREE.MathUtils.degToRad(camera.fov * 0.5), 0.01);
+        const verticalDist = (height * 1.12) / (2 * Math.tan(halfFov));
+        const horizontalDist =
+          (Math.max(sizeVec.x, 0.2) * 1.12) /
+          (2 * Math.tan(halfFov) * Math.max(camera.aspect, 0.1));
+        const baseDist = Math.max(verticalDist, horizontalDist, 0.6);
+        const s = Math.max(0.5, Math.min(8, scale));
+        const target = new THREE.Vector3(center.x, box.min.y + height * 0.54, center.z);
+        const offset = new THREE.Vector3(baseDist * 0.14 * s, height * 0.04, baseDist * 0.85 * s);
+        studioCam.transition(offset.add(target), target, true);
+        camera.near = Math.max(0.005, (baseDist * s) / 140);
+        camera.far = Math.max(80, baseDist * s * 14);
+        camera.updateProjectionMatrix();
+        controls.update();
+      },
+      setWireframeOverlay: (enabled) => {
+        const st = stateRef.current;
+        if (!st) return;
+        st.wireframeOverlay = enabled;
+        for (const [partName, wf] of st.wireframes) {
+          const base = st.meshes.get(partName);
+          const vis = st.partVisibility.get(partName) ?? (base ? base.visible : true);
+          wf.visible = enabled && vis;
+        }
+      },
       fitView: () => applyPreset('portrait', true),
       screenshot: (backgroundCss, scale = 1) => {
         const st = stateRef.current;
@@ -1287,6 +1347,10 @@ export function EffScene({
       for (const outline of outlines.values()) {
         scene.remove(outline);
       }
+      for (const wf of wireframes.values()) {
+        scene.remove(wf);
+      }
+      wireframeMat.dispose();
       for (const extras of extraPasses.values()) {
         for (const extra of extras) {
           scene.remove(extra);
@@ -1301,6 +1365,7 @@ export function EffScene({
       }
       meshes.clear();
       outlines.clear();
+      wireframes.clear();
       extraPasses.clear();
       preDepths.clear();
       eyeClearHairMats.clear();
@@ -1347,6 +1412,9 @@ export function EffScene({
         m.dispose();
       }
     }
+    for (const wf of st.wireframes.values()) {
+      st.scene.remove(wf);
+    }
     for (const extras of st.extraPasses.values()) {
       for (const extra of extras) {
         st.scene.remove(extra);
@@ -1361,6 +1429,7 @@ export function EffScene({
     }
     st.meshes.clear();
     st.outlines.clear();
+    st.wireframes.clear();
     st.extraPasses.clear();
     st.preDepths.clear();
     st.eyeClearHairMats.clear();
@@ -1589,6 +1658,28 @@ export function EffScene({
         outlineMesh.visible = initialVisible && st.shading.outlineEnabled;
         st.scene.add(outlineMesh);
         st.outlines.set(part.name, outlineMesh);
+      }
+
+      // Lightweight wireframe overlay companion sharing part.geometry + skeleton
+      if (!part.packageIndex) {
+        let wfMesh: THREE.Mesh;
+        if (part.skeleton) {
+          const skinnedWf = new THREE.SkinnedMesh(part.geometry, st.wireframeMat);
+          skinnedWf.bind(part.skeleton, new THREE.Matrix4());
+          wfMesh = skinnedWf;
+        } else {
+          wfMesh = new THREE.Mesh(part.geometry, st.wireframeMat);
+        }
+        if (mesh.morphTargetInfluences) {
+          wfMesh.morphTargetDictionary = mesh.morphTargetDictionary;
+          wfMesh.morphTargetInfluences = mesh.morphTargetInfluences;
+        }
+        wfMesh.frustumCulled = mesh.frustumCulled;
+        wfMesh.renderOrder = 3200;
+        wfMesh.name = `${part.name}__wireframe`;
+        wfMesh.visible = initialVisible && st.wireframeOverlay;
+        st.scene.add(wfMesh);
+        st.wireframes.set(part.name, wfMesh);
       }
 
       // Extra Unity multi-material passes over the same geometry (e.g. transparent hairt_01

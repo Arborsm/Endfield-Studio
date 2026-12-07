@@ -215,21 +215,18 @@ export function TitleBar() {
     <>
       <header className="studio-titlebar" data-testid="studio-titlebar">
         <div
-          className="studio-tb-brand"
+          className="studio-tb-left"
           data-tauri-drag-region
           onDoubleClick={onToggleMaximize}
         >
-          <span className="studio-brand-mark">E</span>
-          <strong style={{ fontSize: 13.5, fontWeight: 700, letterSpacing: '-0.015em' }}>
-            Endfield Studio
-          </strong>
+          <div className="studio-tb-brand" data-tauri-drag-region>
+            <span className="studio-brand-mark">E</span>
+            <strong style={{ fontSize: 13.5, fontWeight: 700, letterSpacing: '-0.015em' }}>
+              Endfield Studio
+            </strong>
+          </div>
+          <div className="studio-tb-drag" data-tauri-drag-region />
         </div>
-
-        <div
-          className="studio-tb-drag"
-          data-tauri-drag-region
-          onDoubleClick={onToggleMaximize}
-        />
 
         <nav className="studio-nav-capsule" aria-label={t('shell.primaryNav', '主导航')}>
           {navItems.map(({ id, to, label, Icon, badge }) => {
@@ -253,13 +250,13 @@ export function TitleBar() {
           })}
         </nav>
 
-        <div
-          className="studio-tb-drag"
-          data-tauri-drag-region
-          onDoubleClick={onToggleMaximize}
-        />
-
-        <div className="studio-tb-right">
+        <div className="studio-tb-right-wrap">
+          <div
+            className="studio-tb-drag"
+            data-tauri-drag-region
+            onDoubleClick={onToggleMaximize}
+          />
+          <div className="studio-tb-right">
           <div
             className={
               effOn ? 'studio-split-launch' : 'studio-split-launch studio-split-launch-muted'
@@ -325,6 +322,7 @@ export function TitleBar() {
           >
             <CloseIcon size={13} />
           </button>
+          </div>
         </div>
       </header>
 

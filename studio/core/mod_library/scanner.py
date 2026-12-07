@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from studio.core.characters import list_characters, resolve_character
+from studio.core.characters import character_variant_info, list_characters, resolve_character
 from studio.core.export_manifest import (
     EXPORT_MANIFEST_NAME,
     mod_export_status,
@@ -30,6 +30,38 @@ SKIP_INI_TOKENS = (
 )
 
 
+# Form-specific target asset/path markers for alternate prefabs that reuse the
+# base character's texture paths (e.g. Zhuang Fangyi ultimate uses *_02 meshes
+# while normal Zhuang Fangyi uses *_01; Si Boss uses monster/boss/jsspsi meshes
+# while reusing actor/girl/jsspsi textures). Never include cloth_02 for
+# zhuangfangyi_ult because base zhuangfangyi also ships s_actor_zhuangfy_cloth_02.
+FORM_SPECIFIC_TOKENS: dict[str, tuple[str, ...]] = {
+    'zhuangfangyi_ult': (
+        'chr_0030_zhuangfy_ult',
+        'zhuangfy_ult',
+        'zhuangfangyi_ult',
+        'sk_actor_zhuangfy_02',
+        'zhuangfy_body_02',
+        'zhuangfy_body_03',
+        'zhuangfy_face_02',
+        'zhuangfy_hair_02',
+        'zhuangfy_vfxbody',
+        'zhuangfy_eyebrow_02',
+        'zhuangfy_eyeshadow_02',
+        'zhuangfy_hairshadow_02',
+        'zhuangfy_iris_02',
+        'zhuangfy_tail_02',
+    ),
+    'si_boss': (
+        'eny_0134_jsspsi',
+        'monster_boss_jsspsi',
+        'monster/boss/jsspsi',
+        'boss_jsspsi',
+        'boss/jsspsi',
+    ),
+}
+
+
 def build_char_token_map(root: Path) -> list[tuple[str, str, str]]:
     """Return list of (lowercase_token, char_id, display_name) sorted longest-first."""
     chars = list_characters(root)
@@ -40,8 +72,9 @@ def build_char_token_map(root: Path) -> list[tuple[str, str, str]]:
         disp = str(ch.get('display_name') or cid)
         internal = str(ch.get('internal') or '').lower()
         prefab = str(ch.get('prefab') or '').lower()
-        cands = [internal] if internal else []
+        cands = list(FORM_SPECIFIC_TOKENS.get(cid.lower(), ()))
         if internal:
+            cands.append(internal)
             m = re.match(r'^chr_\d+_([a-z0-9_]+)$', internal)
             if m:
                 cands.append(f'actor_{m.group(1)}')
@@ -142,6 +175,15 @@ def match_char_from_ini(
     chosen = target_votes or source_votes
     if chosen:
         best_cid = max(chosen.items(), key=lambda kv: kv[1])[0]
+        # Variant forms (ult/boss) share base-character textures; if any target
+        # mesh explicitly hits a variant whose base won the raw vote, prefer the variant.
+        for cand_cid in chosen:
+            if cand_cid == best_cid:
+                continue
+            vinfo = character_variant_info(cand_cid)
+            if vinfo is not None and vinfo[0] == best_cid and vinfo[1] in ('ult', 'boss'):
+                best_cid = cand_cid
+                break
         return best_cid, disp_map.get(best_cid, best_cid), switch_count
     return 'other', tr('library.other_group'), switch_count
 

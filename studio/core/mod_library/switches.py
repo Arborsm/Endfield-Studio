@@ -5,39 +5,35 @@ from pathlib import Path
 import re
 from typing import Any
 
+from studio.core.effkeys import (
+    EFF_KEY_ALIASES,
+    EFF_SPECIAL_KEYS,
+    canonical_primary_eff_key,
+)
 from studio.core.mod_library.scanner import find_mod_inis
 from studio.i18n import tr
 
 EFF_RESERVED_KEYS = {'F9', 'F10', 'F11', 'F12', 'INSERT', 'INS', 'HOME', 'END', 'ESCAPE', 'ESC', 'ALT+F4'}
 
-
-EFF_SPECIAL_KEYS = {
-    'INSERT', 'DELETE', 'HOME', 'END', 'PAGEUP', 'PAGEDOWN',
-    'LEFT', 'RIGHT', 'UP', 'DOWN', 'SPACE', 'ENTER', 'ESC',
-    'TAB', 'BACKSPACE', 'CAPSLOCK', 'TILDE', '/', 'SLASH',
-    'NUMPADPLUS', 'NUMPADMINUS', 'NUMPADMULTIPLY',
-    'NUMPADDIVIDE', 'NUMPADDECIMAL',
-}
+_MODIFIER_ORDER = ('CTRL', 'SHIFT', 'ALT', 'WIN')
 
 
 def validate_eff_key_expr(raw: str) -> str | None:
-    parts = [p.strip().upper() for p in re.split(r'[\s+]+', str(raw or '').strip()) if p.strip()]
+    parts = [
+        EFF_KEY_ALIASES.get(p.strip().upper(), p.strip().upper())
+        for p in re.split(r'[\s+]+', str(raw or '').strip())
+        if p.strip()
+    ]
     if not parts:
         return None
     mods = parts[:-1]
-    if any(m not in {'CTRL', 'SHIFT', 'ALT'} for m in mods) or len(set(mods)) != len(mods):
+    if any(m not in _MODIFIER_ORDER for m in mods) or len(set(mods)) != len(mods):
         return None
-    key = parts[-1]
-    if not (
-        re.fullmatch(r'[A-Z0-9]', key)
-        or re.fullmatch(r'NUMPAD[0-9]', key)
-        or key in EFF_SPECIAL_KEYS
-        or re.fullmatch(r'F(?:[1-9]|1[0-9]|2[0-4])', key)
-    ):
+    canonical = canonical_primary_eff_key(parts[-1])
+    if canonical is None:
         return None
-    ordered = [m for m in ('CTRL', 'SHIFT', 'ALT') if m in mods]
-    # EFF_Blender accepts both spellings but canonicalizes SLASH to `/`.
-    return '+'.join(ordered + ['/' if key == 'SLASH' else key])
+    ordered = [m for m in _MODIFIER_ORDER if m in mods]
+    return '+'.join(ordered + [canonical])
 
 
 def load_eff_mod_switches(mod_dir: Path) -> dict[str, Any]:
@@ -56,18 +52,21 @@ def load_eff_mod_switches(mod_dir: Path) -> dict[str, Any]:
     def flush() -> None:
         nonlocal cur
         if cur is not None:
-            switches.append(cur)
+            if cur['section'].startswith('KeySwitch') or cur['variable']:
+                switches.append(cur)
             cur = None
 
     for raw in text.splitlines():
+        if raw[:1] in (' ', '\t'):
+            continue
         s = raw.strip()
         if s.startswith('[') and s.endswith(']'):
             flush()
             cur_sec = s[1:-1].strip()
-            if cur_sec.startswith('KeySwitch'):
+            if cur_sec.startswith('Key'):
                 cur = {'section': cur_sec, 'key': '', 'label': cur_sec, 'type': 'cycle', 'variable': '', 'values': ''}
             continue
-        if '=' not in s or s.startswith(';'):
+        if '=' not in s or s.startswith((';', '#')):
             continue
         k, v = s.split('=', 1)
         k = k.strip()

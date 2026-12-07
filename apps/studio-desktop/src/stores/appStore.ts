@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import { isEcosystemId } from '../ecosystems/registry';
 import type { EcosystemId, EcosystemStatusSnapshot } from '../ecosystems/types';
-import type { UpdateCheckReport } from '../rpc/schema';
+import type { CharacterEntry, UpdateCheckReport } from '../rpc/schema';
 
 export interface FsRoot {
   id: string;
@@ -53,6 +53,7 @@ export interface ViewerTarget {
   inMods?: boolean;
   name?: string;
   ecosystem?: EcosystemId | 'official';
+  initialTab?: string;
 }
 
 export interface DropToast {
@@ -78,6 +79,8 @@ interface AppState {
   settings: Record<string, unknown>;
   wallpaperRef: WallpaperRef | null;
   updateReport: UpdateCheckReport | null;
+  catalogChars: CharacterEntry[];
+  catalogLanguage: string;
   roots: FsRoot[];
   viewerTarget: ViewerTarget | null;
   viewerFullscreen: boolean;
@@ -93,6 +96,7 @@ interface AppState {
   updateSettings: (patch: Record<string, unknown>) => void;
   setWallpaperRef: (ref: WallpaperRef | null) => void;
   setUpdateReport: (report: UpdateCheckReport | null) => void;
+  setCatalogChars: (chars: CharacterEntry[], language?: string) => void;
   setRoots: (roots: FsRoot[]) => void;
   setViewerTarget: (target: ViewerTarget | null) => void;
   setViewerFullscreen: (full: boolean) => void;
@@ -102,10 +106,19 @@ interface AppState {
   setDropProgress: (progress: DropProgress | null) => void;
 }
 
-function readBootEcosystem(): EcosystemId {
+function resolveActiveEcosystem(
+  settings: Record<string, unknown>,
+  candidate: unknown,
+  fallback: EcosystemId,
+): EcosystemId {
+  const chosen: EcosystemId = isEcosystemId(candidate) ? candidate : fallback;
+  return isEcosystemEnabled(settings, chosen) ? chosen : 'eff';
+}
+
+function readBootEcosystem(bootSettings: Record<string, unknown>): EcosystemId {
   try {
     const saved = window.localStorage.getItem('studio.activeEcosystem');
-    if (isEcosystemId(saved)) {
+    if (isEcosystemId(saved) && isEcosystemEnabled(bootSettings, saved)) {
       return saved;
     }
   } catch {
@@ -183,14 +196,18 @@ function persistBootPrefs(settings: Record<string, unknown>): void {
   }
 }
 
+const initialBootSettings = readBootSettings();
+
 export const useAppStore = create<AppState>((set) => ({
   backendState: 'connecting',
-  activeEcosystem: readBootEcosystem(),
+  activeEcosystem: readBootEcosystem(initialBootSettings),
   ecosystemStatus: null,
   info: null,
-  settings: readBootSettings(),
+  settings: initialBootSettings,
   wallpaperRef: null,
   updateReport: null,
+  catalogChars: [],
+  catalogLanguage: '',
   roots: [],
   viewerTarget: null,
   viewerFullscreen: false,
@@ -213,9 +230,11 @@ export const useAppStore = create<AppState>((set) => ({
     persistBootPrefs(settings);
     set((state) => ({
       settings,
-      activeEcosystem: isEcosystemId(settings.active_ecosystem)
-        ? settings.active_ecosystem
-        : state.activeEcosystem,
+      activeEcosystem: resolveActiveEcosystem(
+        settings,
+        settings.active_ecosystem,
+        state.activeEcosystem,
+      ),
     }));
   },
   updateSettings: (patch) =>
@@ -224,13 +243,20 @@ export const useAppStore = create<AppState>((set) => ({
       persistBootPrefs(next);
       return {
         settings: next,
-        activeEcosystem: isEcosystemId(next.active_ecosystem)
-          ? next.active_ecosystem
-          : state.activeEcosystem,
+        activeEcosystem: resolveActiveEcosystem(
+          next,
+          next.active_ecosystem,
+          state.activeEcosystem,
+        ),
       };
     }),
   setWallpaperRef: (wallpaperRef) => set({ wallpaperRef }),
   setUpdateReport: (updateReport) => set({ updateReport }),
+  setCatalogChars: (catalogChars, language) =>
+    set((state) => ({
+      catalogChars,
+      catalogLanguage: language ?? state.catalogLanguage,
+    })),
   setRoots: (roots) => set({ roots }),
   setViewerTarget: (viewerTarget) => set({ viewerTarget }),
   setViewerFullscreen: (viewerFullscreen) => set({ viewerFullscreen }),

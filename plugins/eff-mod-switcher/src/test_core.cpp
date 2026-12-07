@@ -346,6 +346,80 @@ int wmain() {
   SwitcherI18n::SetConfiguredLanguage("auto");
   SwitcherI18n::SetHostLanguage("auto");
 
+  std::printf("== Ultimate & Boss form separation (no mutex collision with base character) ==\n");
+  fs::remove_all(sandbox, ec);
+  {
+    // Base Zhuang Fangyi (note: base also has cloth_02!) + Ult Zhuang Fangyi (no manifest)
+    WriteFile(pluginDir / L"mods" / L"fangyi_base" / L"mod.ini",
+              "[Mod]\nid=fangyi_base\n"
+              "[Part0]\ntarget.path=assets/beyond/arts/entity/actor/lady/zhuangfy/models/"
+              "s_actor_zhuangfy_body_01_lod0.asset\n"
+              "target.asset=S_actor_zhuangfy_body_01_lod0\n"
+              "[Part1]\ntarget.path=assets/beyond/arts/entity/actor/lady/zhuangfy/models/"
+              "s_actor_zhuangfy_cloth_02_lod0.asset\n"
+              "target.asset=S_actor_zhuangfy_cloth_02_lod0\n"
+              "[Part2]\ntarget.path=assets/beyond/arts/entity/actor/lady/zhuangfy/models/"
+              "sk_actor_zhuangfy_01.fbx\n");
+    WriteFile(pluginDir / L"mods" / L"fangyi_ult" / L"mod.ini",
+              "[Mod]\nid=fangyi_ult\n"
+              "[Tex0]\ntarget.path=assets/beyond/arts/entity/actor/lady/zhuangfy/textures/"
+              "t_actor_zhuangfy_cloth_02_d.tga\n"
+              "[Tex1]\ntarget.path=assets/beyond/arts/entity/actor/lady/zhuangfy/textures/"
+              "t_actor_zhuangfy_hair_02_d.tga\n"
+              "[Tex2]\ntarget.path=assets/beyond/arts/entity/actor/lady/zhuangfy/textures/"
+              "t_actor_zhuangfy_face_02_d.tga\n"
+              "[Part0]\ntarget.path=assets/beyond/arts/entity/actor/lady/zhuangfy/models/"
+              "s_actor_zhuangfy_body_02_lod0.asset\n"
+              "target.asset=S_actor_zhuangfy_body_02_lod0\n");
+
+    // Base Si (jsspsi) + Boss Si (si_boss, no manifest, more shared base textures than boss meshes)
+    WriteFile(pluginDir / L"mods" / L"si_base" / L"mod.ini",
+              "[Mod]\nid=si_base\n"
+              "[Part0]\ntarget.path=assets/beyond/arts/entity/actor/girl/jsspsi/models/"
+              "s_actor_jsspsi_body_01_lod0.asset\n");
+    WriteFile(pluginDir / L"mods" / L"si_boss_mod" / L"mod.ini",
+              "[Mod]\nid=si_boss_mod\n"
+              "[Tex0]\ntarget.path=assets/beyond/arts/entity/actor/girl/jsspsi/textures/"
+              "t_actor_jsspsi_body_01_d.tga\n"
+              "[Tex1]\ntarget.path=assets/beyond/arts/entity/actor/girl/jsspsi/textures/"
+              "t_actor_jsspsi_cloth_01_d.tga\n"
+              "[Tex2]\ntarget.path=assets/beyond/arts/entity/actor/girl/jsspsi/textures/"
+              "t_actor_jsspsi_face_01_d.tga\n"
+              "[Part0]\ntarget.path=assets/beyond/arts/entity/monster/boss/jsspsi/models/"
+              "sk_monster_boss_jsspsi_01.fbx\n"
+              "target.asset=S_monster_boss_jsspsi_body_01_lod0\n");
+
+    // Nested mod.ini whose root carries .eff-studio-export.json with empty character + eny_0134_jsspsi
+    WriteFile(pluginDir / L"mod_library" / L"si_boss_nested" / L"sub" / L"mod.ini.off",
+              "[Mod]\nid=si_boss_nested\n"
+              "[Tex0]\nsource.path=assets/beyond/arts/entity/actor/girl/jsspsi/textures/"
+              "t_actor_jsspsi_body_01_d.tga\n");
+    WriteFile(pluginDir / L"mod_library" / L"si_boss_nested" / L".eff-studio-export.json",
+              "{\"character\": \"\", \"source_package\": \"eny_0134_jsspsi_postmodel.eff\"}");
+
+    SwitcherCore::Manager mgrForm;
+    mgrForm.Init(pluginDir);
+
+    int baseFangyi = 0, ultFangyi = 0, baseSi = 0, bossSi = 0, bossSiTotal = 0;
+    for (const auto& g : mgrForm.groups) {
+      if (g.charKey == "zhuangfangyi") baseFangyi = g.activeCount;
+      if (g.charKey == "zhuangfangyi_ult") ultFangyi = g.activeCount;
+      if (g.charKey == "jsspsi") baseSi = g.activeCount;
+      if (g.charKey == "si_boss") {
+        bossSi = g.activeCount;
+        bossSiTotal = static_cast<int>(g.mods.size());
+      }
+    }
+    CHECK(baseFangyi == 1, "base zhuangfangyi stays active alongside ult form");
+    CHECK(ultFangyi == 1, "zhuangfangyi_ult stays active alongside base form (no mutex conflict)");
+    CHECK(baseSi == 1, "base jsspsi stays active alongside boss form");
+    CHECK(bossSi == 1, "si_boss stays active alongside base form (boss beats shared base textures)");
+    CHECK(bossSiTotal == 2, "nested mod.ini with root manifest eny_0134_jsspsi groups under si_boss");
+    CHECK(SwitcherChars::BaseCharKeyForVariant("zhuangfangyi_ult") == "zhuangfangyi" &&
+              SwitcherChars::BaseCharKeyForVariant("si_boss") == "jsspsi",
+          "variant avatar fallback resolves ult/boss to base character icon");
+  }
+
   std::printf("\n==== %d passed, %d failed ====\n", g_pass, g_fail);
   fs::remove_all(sandbox, ec);
   return g_fail == 0 ? 0 : 1;

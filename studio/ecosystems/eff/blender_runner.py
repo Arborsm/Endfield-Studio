@@ -111,6 +111,31 @@ def load_bpy_with_eff(addon_path: str | Path | None = None):
     return bpy
 
 
+class _TeeTextStream:
+    """Write text simultaneously to a stage log file and the parent stdout."""
+
+    def __init__(self, file_stream: Any, mirror_stream: Any) -> None:
+        self._file = file_stream
+        self._mirror = mirror_stream
+
+    def write(self, data: str) -> int:
+        written = self._file.write(data)
+        try:
+            self._mirror.write(data)
+            if '\n' in data:
+                self._mirror.flush()
+        except OSError:
+            pass
+        return written
+
+    def flush(self) -> None:
+        self._file.flush()
+        try:
+            self._mirror.flush()
+        except OSError:
+            pass
+
+
 def run_python_stage(
     script: Path,
     args: list[Any],
@@ -132,7 +157,8 @@ def run_python_stage(
         try:
             sys.argv = [str(script), *[str(x) for x in args]]
             with log.open('w', encoding='utf-8', errors='replace') as stream:
-                with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
+                tee = _TeeTextStream(stream, sys.stdout)
+                with contextlib.redirect_stdout(tee), contextlib.redirect_stderr(tee):
                     runpy.run_path(str(script), run_name='__main__')
         except SystemExit as exc:
             if int(exc.code or 0):
@@ -178,7 +204,8 @@ def run_blender_stage(
         expose_disk_pkg()
     try:
         with log.open('w', encoding='utf-8', errors='replace') as stream:
-            with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
+            tee = _TeeTextStream(stream, sys.stdout)
+            with contextlib.redirect_stdout(tee), contextlib.redirect_stderr(tee):
                 bpy = load_bpy_with_eff(addon_path)
                 if factory:
                     bpy.ops.wm.read_factory_settings(use_empty=True)

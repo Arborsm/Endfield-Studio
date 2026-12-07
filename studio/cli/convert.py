@@ -264,6 +264,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument('--lods', help='comma separated LOD targets (default 0,1,2,3)')
     ap.add_argument(
+        '--auto-lod',
+        action='store_true',
+        help='automatically simplify LOD1/LOD2/LOD3 meshes using meshoptimizer instead of sharing LOD0',
+    )
+    ap.add_argument(
+        '--auto-lod-preset',
+        choices=['quality', 'balanced', 'performance'],
+        default='balanced',
+        help='target triangle budget preset for --auto-lod (default balanced)',
+    )
+    ap.add_argument(
+        '--auto-lod-no-protect-face',
+        action='store_true',
+        help='allow --auto-lod to simplify face/eye parts as well',
+    )
+    ap.add_argument(
         '--ttl-material-token',
         help='explicit official transparent mesh token (auto-detected when omitted)',
     )

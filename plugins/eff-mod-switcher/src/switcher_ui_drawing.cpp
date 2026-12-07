@@ -67,10 +67,16 @@ Gdiplus::Bitmap* OverlayWindow::GetAvatarBitmap(const std::string& charKey) {
   if (charKey.empty() || charKey == "other" || !mgr) return nullptr;
   auto it = avatarCache.find(charKey);
   if (it != avatarCache.end()) return it->second;
-  fs::path iconPath =
-      mgr->pluginDir / L"eff_mod_switcher_icons" / (SwitcherCore::Utf8ToWide(charKey) + L".png");
+  const fs::path iconsDir = mgr->pluginDir / L"eff_mod_switcher_icons";
+  fs::path iconPath = iconsDir / (SwitcherCore::Utf8ToWide(charKey) + L".png");
   Gdiplus::Bitmap* bmp = nullptr;
   std::error_code ec;
+  if (!fs::is_regular_file(iconPath, ec)) {
+    const std::string baseKey = SwitcherChars::BaseCharKeyForVariant(charKey);
+    if (!baseKey.empty()) {
+      iconPath = iconsDir / (SwitcherCore::Utf8ToWide(baseKey) + L".png");
+    }
+  }
   if (fs::is_regular_file(iconPath, ec)) {
     bmp = LoadBitmapUnlocked(iconPath, 128);
   }

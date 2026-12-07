@@ -13,6 +13,7 @@ import {
   ConvertIcon,
   ExternalLinkIcon,
   FolderIcon,
+  GridIcon,
   KeyIcon,
   SlidersIcon,
   TrashIcon,
@@ -77,6 +78,7 @@ export function LibraryListRow({
   pending,
   onToggle,
   onPreview3d,
+  onOptimizeLod,
   onKeybind,
   onOpenBemOptions,
   onSendToConvert,
@@ -91,6 +93,7 @@ export function LibraryListRow({
   pending: boolean;
   onToggle: () => void;
   onPreview3d: () => void;
+  onOptimizeLod?: () => void;
   onKeybind?: () => void;
   onOpenBemOptions?: () => void;
   onSendToConvert: (targetEco: 'eff' | 'bem') => void;
@@ -188,16 +191,29 @@ export function LibraryListRow({
           <ViewerIcon size={14} />
         </button>
         {item.ecosystem === 'eff' ? (
-          <button
-            type="button"
-            className="lib-icon-action"
-            disabled={item.switchCount <= 0}
-            onClick={onKeybind}
-            title={t('library.keybinds', '键位')}
-            aria-label={t('library.keybinds', '键位')}
-          >
-            <KeyIcon size={14} />
-          </button>
+          <>
+            {onOptimizeLod ? (
+              <button
+                type="button"
+                className="lib-icon-action"
+                onClick={onOptimizeLod}
+                title={t('library.optimizeLod', 'LOD 预览与自动生成')}
+                aria-label={t('library.optimizeLod', 'LOD 预览与自动生成')}
+              >
+                <GridIcon size={14} />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="lib-icon-action"
+              disabled={item.switchCount <= 0}
+              onClick={onKeybind}
+              title={t('library.keybinds', '键位')}
+              aria-label={t('library.keybinds', '键位')}
+            >
+              <KeyIcon size={14} />
+            </button>
+          </>
         ) : item.ecosystem === 'bem' ? (
           <button
             type="button"

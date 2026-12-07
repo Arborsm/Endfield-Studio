@@ -195,10 +195,52 @@ def register(registry: dict) -> None:
             base = settings.get('efmi_mods_dir')
         if not base:
             base = str(ctx.data_root / 'inputs' / 'efmi-mods')
-        mods = scan_efmi_mods_dir(Path(str(base)))
+        base_path = Path(str(base))
+        mods = scan_efmi_mods_dir(base_path)
+        if not mods and base_path.is_dir():
+            from studio.core.mod_library.efmi_scan import looks_like_efmi_character_mod
+            hit = looks_like_efmi_character_mod(base_path)
+            if hit is not None:
+                mods = [{
+                    'name': base_path.name,
+                    'folder_name': base_path.name,
+                    'path': str(base_path.resolve()),
+                    'ini': hit.name,
+                    'already_in_library': False,
+                    'enabled': True,
+                    'disabled': False,
+                    'kind': 'folder',
+                }]
+        for m in mods:
+            m.setdefault('kind', 'folder')
+        if params.get('includeArchives') and base_path.is_dir():
+            mod_roots = {Path(str(m['path'])).resolve() for m in mods}
+            seen_archives: set[str] = set()
+            for pat in ('*.zip', '*.7z', '*.rar'):
+                for cand in sorted(base_path.glob(pat), key=lambda p: p.name.lower()):
+                    if not cand.is_file():
+                        continue
+                    resolved = cand.resolve()
+                    if any(r == resolved.parent or r in resolved.parents for r in mod_roots):
+                        continue
+                    key = str(resolved).casefold()
+                    if key in seen_archives:
+                        continue
+                    seen_archives.add(key)
+                    mods.append({
+                        'name': cand.stem,
+                        'folder_name': cand.name,
+                        'path': str(resolved),
+                        'ini': cand.suffix.lower(),
+                        'already_in_library': False,
+                        'enabled': True,
+                        'disabled': False,
+                        'kind': 'archive',
+                    })
+            mods.sort(key=lambda m: (str(m.get('kind') or 'folder') != 'folder', str(m.get('name') or '').lower()))
         root_id = (
             ctx.roots.register_dynamic('efmi', str(base))
-            if Path(str(base)).is_dir()
+            if base_path.is_dir()
             else None
         )
         return {'dir': str(base), 'rootId': root_id, 'mods': mods}

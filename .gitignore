@@ -35,7 +35,9 @@ release/
 # *.spec files are build sources, tracked explicitly
 
 # C++ plugin build intermediates (keep eff_mod_switcher.dll bundled for out-of-the-box Studio install)
+plugins/eff-mod-switcher/bin/*.o
 plugins/eff-mod-switcher/bin/*.obj
+plugins/eff-meshopt/obj/
 plugins/eff-mod-switcher/bin/*.exp
 plugins/eff-mod-switcher/bin/*.lib
 plugins/eff-mod-switcher/bin/*.pdb
@@ -55,4 +57,3 @@ apps/studio-installer/src-tauri/payload/
 
 # Tauri generated schemas
 apps/*/src-tauri/gen/
-plugins/eff-mod-switcher/bin/*.o

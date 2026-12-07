@@ -105,6 +105,13 @@ def build_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
     max_tex = int(opts.get('maxTextureSize') or 0)
     if max_tex != 0:
         cmd += ['--max-texture-size', str(max_tex)]
+    if opts.get('autoLod'):
+        cmd.append('--auto-lod')
+        preset = str(opts.get('autoLodPreset') or 'balanced').strip()
+        if preset in ('quality', 'balanced', 'performance') and preset != 'balanced':
+            cmd += ['--auto-lod-preset', preset]
+        if opts.get('autoLodProtectFace') is False:
+            cmd.append('--auto-lod-no-protect-face')
     if opts.get('allowDownload') is False:
         cmd.append('--no-download')
     if opts.get('profile'):

@@ -131,6 +131,33 @@ def _split_roots(root: Path | None) -> tuple[Path, Path]:
     return unified, unified
 
 
+CHARACTER_VARIANTS: dict[str, tuple[str, str]] = {
+    'zhuangfangyi_ult': ('zhuangfangyi', 'ult'),
+    'si_boss': ('jsspsi', 'boss'),
+    'endminfink': ('endminf', 'alt'),
+    'endminfunmasked': ('endminf', 'alt'),
+    'endminmink': ('endminm', 'alt'),
+    'endminmunmasked': ('endminm', 'alt'),
+    'chenpast': ('chen', 'alt'),
+}
+
+
+def character_variant_info(char_id: str, known_ids: set[str] | None = None) -> tuple[str, str] | None:
+    """Return ``(base_char_id, variant_kind)`` for alternate/ult/boss character forms."""
+    cid = str(char_id or '').strip().lower()
+    if not cid:
+        return None
+    mapped = CHARACTER_VARIANTS.get(cid)
+    if mapped is not None:
+        return mapped
+    for suffix, kind in (('_ult', 'ult'), ('_boss', 'boss')):
+        if cid.endswith(suffix) and len(cid) > len(suffix):
+            base = cid[: -len(suffix)]
+            if known_ids is None or base in known_ids:
+                return base, kind
+    return None
+
+
 PIPELINE_DEFAULTS: dict[str, Any] = {
     'efmi_materials': True,
     'ttl_transparent': True,
@@ -359,9 +386,20 @@ def list_characters(root: Path | None = None) -> list[dict[str, Any]]:
                     'weapon',
                 )
 
-    # Resolve existing unpacked official packages across canonical, viewer-official, and eff-source.
+    # Single-pass scan of all unpacked official packages across canonical, viewer-official, and eff-source.
+    discovered_dirs = iter_official_source_dirs(data_root, resource_root=res_root)
+    discovered_by_stem: dict[str, Path] = {}
+    for eff_dir in discovered_dirs:
+        low_name = eff_dir.name.lower()
+        stem = low_name[:-4] if low_name.endswith('.eff') else low_name
+        discovered_by_stem.setdefault(stem, eff_dir)
+        if stem.endswith('_postmodel'):
+            discovered_by_stem.setdefault(stem[: -len('_postmodel')], eff_dir)
+
     for entry in ordered:
-        if not entry.get('has_source'):
+        if entry.get('has_source'):
+            continue
+        if entry.get('official_source_dir'):
             found = find_official_character_source(
                 data_root,
                 internal=entry['internal'],
@@ -373,9 +411,20 @@ def list_characters(root: Path | None = None) -> list[dict[str, Any]]:
             if found is not None:
                 entry['official_package'] = str(found)
                 entry['has_source'] = True
+                continue
+        prefab_stem = Path(str(entry.get('prefab') or '')).stem.lower()
+        internal_low = str(entry.get('internal') or '').lower()
+        matched = (
+            discovered_by_stem.get(prefab_stem)
+            or discovered_by_stem.get(internal_low)
+            or discovered_by_stem.get(f'{internal_low}_postmodel')
+        )
+        if matched is not None:
+            entry['official_package'] = str(matched)
+            entry['has_source'] = True
 
     # Auto-discover any extra local chr_*_postmodel.eff or wpn_*.eff packages on disk.
-    for eff_dir in iter_official_source_dirs(data_root, resource_root=res_root):
+    for eff_dir in discovered_dirs:
         low_name = eff_dir.name.lower()
         if not low_name.endswith('.eff'):
             continue
@@ -418,6 +467,12 @@ def list_characters(root: Path | None = None) -> list[dict[str, Any]]:
             }
             by_internal[internal] = entry
             ordered.append(entry)
+
+    known_ids = {str(e.get('id') or '').lower() for e in ordered}
+    for entry in ordered:
+        vinfo = character_variant_info(str(entry.get('id') or ''), known_ids)
+        if vinfo is not None:
+            entry['base_id'], entry['variant_kind'] = vinfo
 
     return ordered
 

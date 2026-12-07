@@ -169,6 +169,39 @@ class BlenderIntegrityTests(unittest.TestCase):
         dll = repo / 'plugins' / 'eff-mod-switcher' / 'bin' / 'eff_mod_switcher.dll'
         self.assertEqual(DependencyResolver.read_switcher_version(dll), SWITCHER_VERSION)
 
+    def test_switcher_resolves_bundled_dll_and_icons_from_resource_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / 'appdata' / 'data'
+            res_dir = root / 'install'
+            data_dir.mkdir(parents=True)
+            bundled = res_dir / 'plugins' / 'eff-mod-switcher' / 'bin' / 'eff_mod_switcher.dll'
+            bundled.parent.mkdir(parents=True)
+            bundled.write_bytes(b'bundled\0EFF_MOD_SWITCHER_VERSION=1.1.4\0')
+            icons = res_dir / 'assets' / 'character_icons'
+            icons.mkdir(parents=True)
+            (icons / 'ardelia.png').write_bytes(b'\x89PNG')
+            game = root / 'game'
+            (game / 'Endfield_Data').mkdir(parents=True)
+            (game / 'Endfield.exe').write_bytes(b'MZ')
+
+            resolver = DependencyResolver(
+                data_dir,
+                interactive=False,
+                assume_yes=True,
+                allow_download=False,
+                resource_root=res_dir,
+            )
+            self.assertEqual(resolver.find_bundled_switcher_dll(), bundled.resolve())
+            self.assertEqual(resolver.find_bundled_character_icons(), icons.resolve())
+            sw = resolver.probe_all(explicit_game=str(game))['eff_switcher']
+            self.assertTrue(sw['installable'])
+            self.assertEqual(sw['bundled_version'], '1.1.4')
+
+            dst = resolver.install_eff_switcher(str(game))
+            self.assertTrue(dst.is_file())
+            self.assertTrue((game / 'plugin' / 'eff_mod_switcher_icons' / 'ardelia.png').is_file())
+
     def test_install_archive_replaces_atomically_without_copying_staging_tree(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

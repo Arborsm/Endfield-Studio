@@ -49,6 +49,11 @@ _extra_hidden = [
     'studio.core.official_sources',
 ]
 _extra_datas = []
+_native_dir = os.path.join(ROOT, 'studio', 'native')
+if os.path.isdir(_native_dir):
+    for _fname in os.listdir(_native_dir):
+        if _fname.endswith(('.dll', '.so', '.dylib')):
+            _extra_datas.append((os.path.join(_native_dir, _fname), os.path.join('studio', 'native')))
 try:
     from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 

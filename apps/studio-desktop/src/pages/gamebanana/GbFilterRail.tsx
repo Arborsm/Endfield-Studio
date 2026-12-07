@@ -191,25 +191,28 @@ export function GbFilterRail({
                   title={`${op.name} (${op.count})`}
                   onClick={() => onSelectCategory(op.id)}
                 >
-                  {op.iconUrl ? (
-                    <img
-                      src={op.iconUrl}
-                      alt=""
-                      loading="lazy"
-                      className="studio-op-tile-img"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <div
-                      className="studio-op-tile-mono"
-                      style={{ background: 'linear-gradient(145deg, #334155, #0f172a)' }}
-                    >
-                      {op.name.slice(0, 1)}
-                    </div>
-                  )}
-                  <div className="studio-op-tile-scrim" />
-                  <span className="studio-op-tile-cnt">{op.count}</span>
-                  <span className="studio-op-tile-name">{op.name}</span>
+                  <div className="studio-op-tile-media">
+                    {op.iconUrl ? (
+                      <img
+                        src={op.iconUrl}
+                        alt=""
+                        loading="lazy"
+                        className="studio-op-tile-img"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <div
+                        className="studio-op-tile-mono"
+                        style={{ background: 'linear-gradient(145deg, #334155, #0f172a)' }}
+                      >
+                        {op.name.slice(0, 1)}
+                      </div>
+                    )}
+                    <span className="studio-op-tile-cnt">{op.count}</span>
+                  </div>
+                  <span className="studio-op-tile-name">
+                    <span className="studio-op-tile-name-text">{op.name}</span>
+                  </span>
                 </button>
               ))}
             </div>

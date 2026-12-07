@@ -81,5 +81,23 @@ class AddonMixin:
                 self.log(f'mirrored EFF_Blender {tag} -> {user_addon}')
             except OSError as exc:
                 self.log(f'warning: could not mirror EFF_Blender to {user_addon}: {exc}')
+        # EFF_Blender v0.50.42+ always writes script_version=1 and requires matching
+        # shared native tools (eff_author_assets.dll with EFF_ControlProgram_ScriptVersion).
+        # Auto-refresh shared_tools when missing or outdated so exports never fail.
+        try:
+            from studio.deps import native_tools
+            existing_tools = self.find_eff_native_tools()
+            if existing_tools is None or native_tools.script_version(existing_tools) < 1:
+                self.log('EFF_Blender update requires INI v1 shared native tools; refreshing...')
+                tools_root = self.eff_resource_root() / 'tools'
+                native_tools.cleanup_staging(tools_root)
+                native_tools.install_native_tools(
+                    tools_root,
+                    emit=emit_progress,
+                    name=tr('deps.progress.shared_tools_package'),
+                    log=self.log,
+                )
+        except Exception as exc:  # noqa: BLE001 - best-effort sync; addon install itself succeeded
+            self.log(f'warning: could not auto-refresh shared native tools: {exc}')
         emit_progress(stage='addon', name=tr('deps.progress.eff_addon_updated', tag=tag), percent=100)
         return install_dir, tag

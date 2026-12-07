@@ -3,10 +3,10 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Input, makeStyles, Spinner, Text } from '@fluentui/react-components';
 import { FolderIcon, PlusIcon, SlidersIcon } from '../../components/Icons';
+import { CharacterAvatarPicker } from '../../components/CharacterAvatarPicker';
 import {
   StatusPill,
   StudioCard,
-  StudioSelect,
 } from '../../components/StudioPrimitives';
 import { studioFileUrl } from '../../files/studioFileUrl';
 import type { CharacterEntry } from '../../rpc/schema';
@@ -254,19 +254,14 @@ export function WorkspaceSourceCard({
                   : inspect?.detected_character || '-'}
               </Text>
             </div>
-            <div style={{ width: 220 }}>
+            <div style={{ width: 236 }}>
               {chars.length > 0 ? (
-                <StudioSelect
-                  size="small"
+                <CharacterAvatarPicker
+                  compact
                   value={selectedCharacter ?? ''}
+                  detectedId={inspect?.detected_character ?? undefined}
+                  chars={chars}
                   onChange={(val) => onChangeCharacter(val || undefined)}
-                  options={[
-                    { value: '', label: t('workspace.autoCharacter', '自动识别') },
-                    ...chars.map((c) => ({
-                      value: c.id,
-                      label: `${c.display_name} (${c.id})`,
-                    })),
-                  ]}
                 />
               ) : (
                 <Input

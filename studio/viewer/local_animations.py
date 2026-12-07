@@ -20,6 +20,7 @@ from studio.paths import resolve_deps_dir
 from studio.paths import resource_root as default_resource_root
 from studio.viewer.local_anim_glb import (
     clip_file_id,
+    ensure_clip_cache_version,
     ensure_local_clip_glb,
     get_bundle,
     parse_ui_controller_menu,
@@ -316,7 +317,7 @@ def list_local_character_clips(
 
     raw_clips = _filter_character_clips(list_local_clips_for_character(index, chr_key, actor), actor)
     clips_dir = data_root / 'work' / 'local-clips' / chr_key / 'clips'
-    clips_dir.mkdir(parents=True, exist_ok=True)
+    ensure_clip_cache_version(clips_dir)
     cached_glbs = {f.name: f.stat().st_size for f in clips_dir.iterdir() if f.is_file() and f.suffix == '.glb'}
 
     # Load cached per-character clip durations/loops & facial anim index
@@ -508,6 +509,7 @@ def ensure_local_character_clip(
 
     # Fast hit if already synthesized on disk
     clips_dir = data_root / 'work' / 'local-clips' / chr_key / 'clips'
+    ensure_clip_cache_version(clips_dir)
     direct = clips_dir / Path(clip_file).name
     if direct.is_file() and direct.stat().st_size > 64:
         return direct, chr_key
@@ -535,7 +537,14 @@ def ensure_local_character_clip(
     if target is None:
         return None
 
-    out_path, meta = ensure_local_clip_glb(exporter, data_root, chr_key, postmodel_bundle, target)
+    out_path, meta = ensure_local_clip_glb(
+        exporter,
+        data_root,
+        chr_key,
+        postmodel_bundle,
+        target,
+        deps_dir=deps_dir,
+    )
     # Persist discovered duration/loop into clip-meta.json
     if meta.get('duration'):
         meta_file = data_root / 'work' / 'local-clips' / chr_key / 'clip-meta.json'

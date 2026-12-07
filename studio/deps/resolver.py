@@ -54,12 +54,18 @@ class DependencyResolver(
         interactive: bool = True,
         assume_yes: bool = False,
         allow_download: bool = True,
+        resource_root: str | Path | None = None,
     ) -> None:
         self.root = Path(root).resolve()
+        from studio.paths import resource_root as default_resource_root, resolve_deps_dir
+        self.resource_root = (
+            Path(resource_root).resolve()
+            if resource_root is not None
+            else default_resource_root().resolve()
+        )
         self.interactive = interactive
         self.assume_yes = assume_yes
         self.allow_download = allow_download
-        from studio.paths import resolve_deps_dir
         self.deps_dir = resolve_deps_dir(self.root)
         self.downloads = self.deps_dir / '_downloads'
 

@@ -186,7 +186,6 @@
       "checkUpdate": "检查更新",
       "downloadLaunchSetup": "下载并运行安装程序"
     },
-
     "xxmiLauncherCard": "XXMI Launcher (EFMI 启动器)",
     "beRuntimeCard": "Better Endfield Next (BEM 运行时 / 启动器)",
     "allUpToDate": "组件均为最新",
@@ -362,7 +361,8 @@
     "dropImportedEfmi": "已部署 {{count}} 个 EFMI 模组",
     "importOk": "导入完成",
     "otherChar": "未归类",
-    "totalMods": "总数"
+    "totalMods": "总数",
+    "optimizeLod": "LOD 预览与自动生成"
   },
   "queue": {
     "empty": "队列为空 — 可点击上方「添加目录 / 添加压缩包 / 扫描加入」，或从转换工作区添加任务",
@@ -380,7 +380,9 @@
     "pickArchiveTitle": "选择要加入队列的模组压缩包",
     "colEnabled": "启用",
     "colReason": "识别依据",
-    "colProgress": "进度 / 结果"
+    "colProgress": "进度 / 结果",
+    "autoLod": "自动生成减面 LOD（meshoptimizer）",
+    "autoLodHint": "为 LOD1/2/3 生成真正减面的独立网格，保留法线/UV/骨骼并默认保护脸部"
   },
   "workspace": {
     "efmiList": "EFMI 模组",
@@ -685,7 +687,8 @@
       "lighting": "环境光",
       "camera": "摄影",
       "lockCamera": "锁定镜头",
-      "resetView": "重置视角"
+      "resetView": "重置视角",
+      "lod": "LOD 优化"
     },
     "shading": {
       "sectionShading": "着色",
@@ -760,8 +763,6 @@
     },
     "anim": {
       "autoPlayDefault": "加载后自动播放默认动作",
-      "sourceLocal": "本地离线",
-      "sourceOnline": "Warfarin 在线",
       "tabFeatured": "精选",
       "all": "全部动画",
       "group": {
@@ -885,18 +886,13 @@
     }
   },
   "eco": {
-    "efmi": {
-      "name": "EFMI (XXMI)",
-      "tagline": "原生态源模组管理、XXMI 启动与一键转码入口"
-    },
-    "eff": {
-      "name": "EFF",
-      "tagline": "Blender 完整重建管线、键位开关与游戏内切换器"
-    },
-    "bem": {
-      "name": "BEM (Better Endfield)",
-      "tagline": "免 Blender 纯 Python 快速转换与 Better Endfield 模组库"
-    }
+    "core": "核心",
+    "experimental": "实验中",
+    "experimentalShort": "实验",
+    "experimentalSwitch": "实验生态",
+    "effShort": "默认模组格式，支持键位切换与 3D 预览。",
+    "efmiShort": "开启后显示 XXMI 模组管理与注入启动入口。",
+    "bemShort": "开启后支持转换 .bem 与管理 Better Endfield 模组。"
   },
   "loader": {
     "matrixTitle": "三生态加载器与运行时控制",
@@ -978,15 +974,6 @@
     "manageDeps": "生态与依赖 →",
     "xxmi": "XXMI 启动"
   },
-  "eco": {
-    "core": "核心",
-    "experimental": "实验中",
-    "experimentalShort": "实验",
-    "experimentalSwitch": "实验生态",
-    "effShort": "默认模组格式，支持键位切换与 3D 预览。",
-    "efmiShort": "开启后显示 XXMI 模组管理与注入启动入口。",
-    "bemShort": "开启后支持转换 .bem 与管理 Better Endfield 模组。"
-  },
   "settings": {
     "tabEco": "生态与依赖",
     "tabAppearance": "外观",
@@ -1060,5 +1047,40 @@
       "balanced": "柔和",
       "mist": "雾化"
     }
+  },
+  "lod": {
+    "noModel": "请先在 3D 查看器中加载一个角色或武器模型",
+    "livePreview": "实时 LOD 预览 (meshoptimizer)",
+    "wireframe": "线框叠加",
+    "simDistance": "模拟游戏视距",
+    "presetTitle": "减面预设",
+    "presetBalanced": "均衡 (55/30/15%)",
+    "presetQuality": "高质量 (75/50/28%)",
+    "presetPerformance": "性能优先 (40/20/10%)",
+    "presetBalancedShort": "均衡",
+    "presetQualityShort": "高质量",
+    "presetPerformanceShort": "性能",
+    "errorLimit": "误差上限",
+    "protectFace": "保护脸部 / 眼部拓扑",
+    "protectHair": "头发温和减面 (+20%)",
+    "lockBorder": "锁定开放边界防裂口",
+    "partStats": "逐部件面数",
+    "diskStatus": "模组磁盘状态",
+    "statusApplied": "已生成自动 LOD",
+    "statusReal": "独立 LOD",
+    "statusShared": "共享 LOD0",
+    "statusError": "检测失败",
+    "staleBackend": "后端服务尚未加载 LOD 接口（请重启桌面端 / 重新启动 dev 服务），实时预览仍可正常使用。",
+    "inspectFailed": "读取模组 LOD 状态失败：",
+    "missingMeshopt": "未找到原生 eff_meshopt 动态库，无法写入磁盘 LOD 网格。",
+    "missingSource": "未找到该角色的官方解包 .eff 源包，无法写入原生 Format 3 LOD 网格（仍可实时预览）。",
+    "noTargetLods": "官方源包中该模型仅包含 LOD0，无 LOD1~3 目标槽位。",
+    "retryInspect": "重试",
+    "generateBtn": "生成并写入 LOD1~3",
+    "regenerateBtn": "重新生成并写入 LOD",
+    "revertBtn": "还原",
+    "generating": "正在使用 meshoptimizer 生成 Format 3 LOD1/2/3…",
+    "noChanges": "所有部件均受保护或面数较低，无需生成额外 LOD 网格。",
+    "previewOnlyHint": "当前为官方源包或非 EFF Format 3 模组，仅提供 3D 实时减面预览。打开任意 EFF 模组即可一键写入 LOD1~3。"
   }
 }

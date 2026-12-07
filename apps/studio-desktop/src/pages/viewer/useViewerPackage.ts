@@ -503,6 +503,7 @@ export function useViewerPackage({
               }
               loaded.push({
                 name: partName,
+                targetAsset: part.targetAsset,
                 geometry,
                 materialSlotCount: mesh.submeshes.length,
                 materials: partMaterials,

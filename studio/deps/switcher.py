@@ -24,22 +24,33 @@ class SwitcherMixin:
             return ''
         match = _SWITCHER_VERSION_RE.search(data)
         return match.group(1).decode('ascii') if match else ''
+    def _bundled_resource_roots(self) -> list[Path]:
+        roots: list[Path] = [self.root]
+        res_root = getattr(self, 'resource_root', None)
+        if res_root is not None:
+            resolved = Path(res_root).resolve()
+            if resolved not in roots:
+                roots.append(resolved)
+        return roots
+
     def find_bundled_switcher_dll(self) -> Path | None:
-        for cand in (
-            self.root / 'plugins' / 'eff-mod-switcher' / 'bin' / 'eff_mod_switcher.dll',
-            self.root / 'plugins' / 'eff-mod-switcher' / 'eff_mod_switcher.dll',
-            self.root / 'plugins' / 'eff_mod_switcher.dll',
-        ):
-            if cand.is_file():
-                return cand.resolve()
+        for base in self._bundled_resource_roots():
+            for cand in (
+                base / 'plugins' / 'eff-mod-switcher' / 'bin' / 'eff_mod_switcher.dll',
+                base / 'plugins' / 'eff-mod-switcher' / 'eff_mod_switcher.dll',
+                base / 'plugins' / 'eff_mod_switcher.dll',
+            ):
+                if cand.is_file():
+                    return cand.resolve()
         return None
     def find_bundled_character_icons(self) -> Path | None:
-        for cand in (
-            self.root / 'assets' / 'character_icons',
-            self.root / 'plugins' / 'eff-mod-switcher' / 'icons',
-        ):
-            if cand.is_dir() and any(cand.glob('*.png')):
-                return cand.resolve()
+        for base in self._bundled_resource_roots():
+            for cand in (
+                base / 'assets' / 'character_icons',
+                base / 'plugins' / 'eff-mod-switcher' / 'icons',
+            ):
+                if cand.is_dir() and any(cand.glob('*.png')):
+                    return cand.resolve()
         return None
     def install_eff_switcher(self, explicit_game=None) -> Path:
         bundled_dll = self.find_bundled_switcher_dll()

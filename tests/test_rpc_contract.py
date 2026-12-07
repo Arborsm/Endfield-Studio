@@ -29,6 +29,7 @@ EXPECTED_METHODS = {
     'deps.list', 'deps.install', 'deps.cancel', 'deps.wineStatus',
     'chars.list', 'chars.detect',
     'efmi.detectDirs', 'efmi.scan', 'efmi.inspect', 'efmi.convert', 'efmi.preparePaths',
+    'eff.lod.inspect', 'eff.lod.generate', 'eff.lod.revert',
     'profile.get', 'profile.save',
     'queue.list', 'queue.add', 'queue.ingest', 'queue.update', 'queue.clear', 'queue.retryFailed', 'queue.remove', 'queue.reorder', 'queue.start', 'queue.cancel',
     'logs.list', 'logs.read', 'logs.export', 'logs.exportDiagnostic',

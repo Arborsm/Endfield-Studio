@@ -443,6 +443,11 @@ def bind_switch_driven_shapes_in_ini(
         (k[8:] if k.startswith('persist ') else k).casefold()
         for k in (cp['Constants'] if 'Constants' in cp else ())
     }
+    for sec in cp.sections():
+        if sec.startswith('Parameter'):
+            pvar = (cp[sec].get('variable') or '').strip()
+            if pvar.startswith('$'):
+                existing_vars.add(pvar.casefold())
 
     for ch_name in sorted({ch for _, ch in part_channel_pairs}):
         info = driven_channels[ch_name]

@@ -59,8 +59,9 @@ std::string JsonStringField(const std::string& text, const std::string& key) {
   return text.substr(pos + 1, end - pos - 1);
 }
 
-bool ManifestGrouping(const fs::path& iniPath, std::string& outKey, std::wstring& outDisplay) {
-  std::ifstream ifs(iniPath.parent_path() / L".eff-studio-export.json", std::ios::binary);
+bool ReadManifestGroupingFile(const fs::path& manifestPath, std::string& outKey,
+                              std::wstring& outDisplay) {
+  std::ifstream ifs(manifestPath, std::ios::binary);
   if (!ifs) return false;
   const std::string text((std::istreambuf_iterator<char>(ifs)),
                          std::istreambuf_iterator<char>());
@@ -72,13 +73,40 @@ bool ManifestGrouping(const fs::path& iniPath, std::string& outKey, std::wstring
       return true;
     }
   }
-  const std::string source = JsonStringField(text, "source_package");
+  std::string source = SwitcherChars::ToLowerAscii(JsonStringField(text, "source_package"));
   if (!source.empty()) {
+    size_t slash = source.find_last_of("/\\");
+    std::string stem = (slash == std::string::npos) ? source : source.substr(slash + 1);
+    if (stem.size() > 4 && stem.compare(stem.size() - 4, 4, ".eff") == 0) {
+      stem.resize(stem.size() - 4);
+    }
+    if (stem.size() > 10 && stem.compare(stem.size() - 10, 10, "_postmodel") == 0) {
+      stem.resize(stem.size() - 10);
+    }
+    if (const auto* entry = SwitcherChars::FindEntryByKeyOrToken(stem)) {
+      outKey = entry->key;
+      outDisplay = SwitcherChars::DisplayName(*entry);
+      return true;
+    }
     std::string key;
     std::wstring display;
-    if (SwitcherChars::MatchTokenInPath(SwitcherChars::ToLowerAscii(source), key, display)) {
+    if (SwitcherChars::MatchTokenInPath(source, key, display)) {
       outKey = key;
       outDisplay = display;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool ManifestGrouping(const fs::path& iniPath, const fs::path& modRoot, std::string& outKey,
+                      std::wstring& outDisplay) {
+  if (ReadManifestGroupingFile(iniPath.parent_path() / L".eff-studio-export.json", outKey,
+                               outDisplay)) {
+    return true;
+  }
+  if (!modRoot.empty() && modRoot != iniPath.parent_path()) {
+    if (ReadManifestGroupingFile(modRoot / L".eff-studio-export.json", outKey, outDisplay)) {
       return true;
     }
   }
@@ -127,7 +155,8 @@ bool Manager::LoadModStateIni(const fs::path& stateIniPath, ModEntry& out) {
   return any;
 }
 
-void Manager::ParseModIni(const fs::path& iniPath, const std::wstring& folderName, ModEntry& out) {
+void Manager::ParseModIni(const fs::path& iniPath, const fs::path& modRoot,
+                          const std::wstring& folderName, ModEntry& out) {
   out.charKey = "other";
   out.charDisplay = SwitcherI18n::tr("core.other");
   out.displayName = folderName;
@@ -323,12 +352,26 @@ void Manager::ParseModIni(const fs::path& iniPath, const std::wstring& folderNam
       out.charDisplay = chosenDisp.at(kv.first);
     }
   }
+  // Variant forms (ult/boss) share the base character's texture paths; if any
+  // target explicitly hits a distinct form whose base won the raw vote count,
+  // classify the mod under that form so it never collides with the base group.
+  if (!out.charKey.empty() && out.charKey != "other") {
+    for (const auto& kv : chosenVotes) {
+      if (kv.first == out.charKey) continue;
+      if (SwitcherChars::IsDistinctFormVariant(kv.first) &&
+          SwitcherChars::BaseCharKeyForVariant(kv.first) == out.charKey) {
+        out.charKey = kv.first;
+        out.charDisplay = chosenDisp.at(kv.first);
+        break;
+      }
+    }
+  }
   // Ultimate/alternate prefabs reuse the base character's asset names, so the
   // target/source token vote above collapses them onto the base group.  Studio
   // writes the authoritative character id into the export manifest; trust it.
   std::string manifestKey;
   std::wstring manifestDisplay;
-  if (ManifestGrouping(iniPath, manifestKey, manifestDisplay)) {
+  if (ManifestGrouping(iniPath, modRoot, manifestKey, manifestDisplay)) {
     out.charKey = manifestKey;
     out.charDisplay = manifestDisplay;
   }

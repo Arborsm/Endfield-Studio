@@ -43,11 +43,18 @@ try:
 except ImportError:
     pass
 
+_cli_datas = []
+_native_dir = os.path.join(ROOT, 'studio', 'native')
+if os.path.isdir(_native_dir):
+    for _fname in os.listdir(_native_dir):
+        if _fname.endswith(('.dll', '.so', '.dylib')):
+            _cli_datas.append((os.path.join(_native_dir, _fname), os.path.join('studio', 'native')))
+
 a = Analysis(
     [os.path.join(ROOT, 'tools', 'convert_mod.py')],
     pathex=[ROOT],
     binaries=[],
-    datas=[],
+    datas=_cli_datas,
     hiddenimports=sorted(set(_extra_hidden)),
     hookspath=[],
     hooksconfig={},

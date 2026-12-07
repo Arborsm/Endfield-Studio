@@ -131,6 +131,48 @@ class UpdateCheckerTests(unittest.TestCase):
         self.assertTrue(studio_mod['simulated'])
         self.assertTrue(studio_mod['notes'])
 
+    def test_stale_fallback_does_not_leak_error_into_latest_status(self):
+        import json
+        import tempfile
+        import time
+        from pathlib import Path
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = root / 'work' / 'update-cache.json'
+            cache.parent.mkdir(parents=True)
+            cache.write_text(
+                json.dumps({
+                    'checked_at': time.time(),
+                    'repos': {
+                        'eff_runtime': {
+                            'ok': True,
+                            'repo': 'ssice-a/EFF',
+                            'tag': 'v2.0.25',
+                            'url': 'https://github.com/ssice-a/EFF/releases/tag/v2.0.25',
+                            'published_at': '',
+                            'notes': '',
+                            'stale': True,
+                            'error': 'HTTP Error 403: rate limit exceeded',
+                        },
+                    },
+                }),
+                encoding='utf-8',
+            )
+            env = {
+                'eff_runtime': {'installed': True, 'version': 'v2.0.25'},
+                'game_dir': {'ok': True},
+            }
+            with mock.patch.object(uc, '_fetch_latest_github_release', side_effect=OSError('rate limited')), \
+                 mock.patch.object(uc, '_fetch_eff_addon_continuous', side_effect=OSError('rate limited')):
+                report = uc.check_all_updates(root, env, force=True)
+            rt = next(m for m in report['modules'] if m['key'] == 'eff_runtime')
+            self.assertFalse(rt['has_update'])
+            # Reused valid cached metadata keeps "latest" status without leaking a warning error.
+            self.assertEqual(rt['error'], '')
+            self.assertEqual(rt['remote_version'], 'v2.0.25')
+
 
 if __name__ == '__main__':
     unittest.main()

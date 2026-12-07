@@ -9,7 +9,6 @@ import { useExclusivePerCharacter } from '../../components/LibraryProfileBar';
 import type { EcosystemId } from '../../ecosystems/types';
 import { call, onNotification } from '../../rpc/client';
 import type {
-  CharacterEntry,
   EcosystemLibraryScanResult,
   EffLibraryScanResult,
 } from '../../rpc/schema';
@@ -29,6 +28,8 @@ export function useLibraryController(ecosystem: EcosystemId) {
   const navigate = useNavigate();
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
+  const catalogChars = useAppStore((s) => s.catalogChars);
+  const setCatalogChars = useAppStore((s) => s.setCatalogChars);
   const setViewerTarget = useAppStore((s) => s.setViewerTarget);
   const setPendingWorkspaceMod = useAppStore((s) => s.setPendingWorkspaceMod);
   const setPendingBemMod = useAppStore((s) => s.setPendingBemMod);
@@ -36,7 +37,6 @@ export function useLibraryController(ecosystem: EcosystemId) {
   const gameDir = typeof settings.game_dir === 'string' ? settings.game_dir : undefined;
 
   const [scan, setScan] = useState<NormalizedLibraryScan | null>(null);
-  const [catalogChars, setCatalogChars] = useState<CharacterEntry[]>([]);
   const [scanning, setScanning] = useState(false);
   const [query, setQuery] = useState('');
   const [charFilter, setCharFilter] = useState('');
@@ -88,18 +88,21 @@ export function useLibraryController(ecosystem: EcosystemId) {
   }, [ecosystem, refresh]);
 
   useEffect(() => {
+    if (catalogChars.length > 0) {
+      return undefined;
+    }
     let active = true;
     call('chars.list')
       .then((res) => {
         if (active && Array.isArray(res.characters)) {
-          setCatalogChars(res.characters);
+          setCatalogChars(res.characters, i18n.language);
         }
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, []);
+  }, [catalogChars.length, setCatalogChars, i18n.language]);
 
   useEffect(() => {
     if (ecosystem === 'eff') {
@@ -131,23 +134,21 @@ export function useLibraryController(ecosystem: EcosystemId) {
   );
 
   const charStats = useMemo(() => {
-    const map = new Map<string, { count: number; hasActive: boolean }>();
+    const map = new Map<string, { count: number; hasActive: boolean; charId: string }>();
     for (const e of entries) {
       const label = displayCharOf(e);
-      const cur = map.get(label) ?? { count: 0, hasActive: false };
+      const cur = map.get(label) ?? { count: 0, hasActive: false, charId: e.charId || '' };
       cur.count += 1;
+      if (!cur.charId && e.charId) {
+        cur.charId = e.charId;
+      }
       if (e.enabled) {
         cur.hasActive = true;
       }
       map.set(label, cur);
     }
-    const all = [...map.entries()].sort((a, b) => a[0].localeCompare(b[0], i18n.language));
-    const q = charSearch.trim().toLowerCase();
-    if (!q) {
-      return all;
-    }
-    return all.filter(([name]) => name.toLowerCase().includes(q));
-  }, [entries, displayCharOf, charSearch, i18n.language]);
+    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0], i18n.language));
+  }, [entries, displayCharOf, i18n.language]);
 
   const scopedByCharAndQuery = useMemo(() => {
     let list = entries;
@@ -395,15 +396,21 @@ export function useLibraryController(ecosystem: EcosystemId) {
     }
   };
 
-  const openInViewer = (item: LibraryItem) => {
+  const openInViewer = (item: LibraryItem, initialTab?: string) => {
     if (ecosystem === 'eff') {
       setViewerTarget({
         folder: item.id,
         inMods: item.inActiveDir,
         name: item.name,
+        ...(initialTab ? { initialTab } : {}),
       });
     } else {
-      setViewerTarget({ path: item.path, name: item.name, ecosystem });
+      setViewerTarget({
+        path: item.path,
+        name: item.name,
+        ecosystem,
+        ...(initialTab ? { initialTab } : {}),
+      });
     }
     void navigate({ to: '/viewer' });
   };

@@ -13,7 +13,7 @@ import {
 } from '../files/dropFeedback';
 import { studioFileUrl } from '../files/studioFileUrl';
 import { call, onNotification } from '../rpc/client';
-import { useAppStore } from '../stores/appStore';
+import { isEcosystemEnabled, useAppStore } from '../stores/appStore';
 import { formatBytes } from '../stores/downloadStore';
 import { isDarkMode, readAppearance, WALLPAPER_PRESETS } from '../theme';
 import { DownloadCenter } from './DownloadCenter';
@@ -171,9 +171,6 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [appearance.wallpaperId, dark, wallpaperRef]);
 
   useEffect(() => {
-    if (pathname === '/') {
-      return;
-    }
     const owner = ecosystemFromPath(pathname);
     if (owner && owner !== activeEcosystem) {
       setActiveEcosystem(owner);
@@ -392,7 +389,8 @@ export function Shell({ children }: { children: ReactNode }) {
                 }
 
                 // Default: ecosystem-aware routing across EFMI / EFF / BEM
-                const eco = activeEcosystemRef.current;
+                const rawEco = activeEcosystemRef.current;
+                const eco = isEcosystemEnabled(settingsRef.current, rawEco) ? rawEco : 'eff';
                 const dropRes = await call('ecosystem.drop', { paths, ecosystem: eco });
                 let importedEff = 0;
                 let importedBem = 0;

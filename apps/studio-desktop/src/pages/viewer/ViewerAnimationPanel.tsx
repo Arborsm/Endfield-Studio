@@ -18,7 +18,6 @@ export interface ViewerAnimationPanelProps {
   autoPlayDefaultClip: boolean;
   onToggleAutoPlayDefaultClip: (enabled: boolean) => void;
   matchedCharacter: string;
-  animOffline?: boolean | null;
   loadingClips?: boolean;
   selectedClip: string;
   loadingClipFile: string;
@@ -40,7 +39,6 @@ export function ViewerAnimationPanel({
   autoPlayDefaultClip,
   onToggleAutoPlayDefaultClip,
   matchedCharacter,
-  animOffline,
   loadingClips,
   selectedClip,
   loadingClipFile,
@@ -352,28 +350,8 @@ export function ViewerAnimationPanel({
         darkGlass={darkGlass}
       />
       <div className="wf-motion-footer">
-        <small style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-          <span>
-            {matchedCharacter || actor} · {t('viewer.clipCount', { count: clips.length })}
-          </span>
-          {animOffline !== null && animOffline !== undefined ? (
-            <span
-              style={{
-                fontSize: 10,
-                padding: '1px 5px',
-                borderRadius: 4,
-                fontWeight: 600,
-                backgroundColor: animOffline
-                  ? 'rgba(16, 185, 129, 0.16)'
-                  : 'rgba(59, 130, 246, 0.15)',
-                color: animOffline ? '#10B981' : '#3B82F6',
-              }}
-            >
-              {animOffline
-                ? t('viewer.anim.sourceLocal', '本地离线')
-                : t('viewer.anim.sourceOnline', 'Warfarin 在线')}
-            </span>
-          ) : null}
+        <small>
+          {matchedCharacter || actor} · {t('viewer.clipCount', { count: clips.length })}
         </small>
         <Button size="small" onClick={onStopClip}>
           {t('viewer.resetPose')}

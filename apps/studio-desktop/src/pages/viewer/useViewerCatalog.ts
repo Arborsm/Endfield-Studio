@@ -8,6 +8,7 @@ import type { DescribePackageParams, ViewerPackageItem } from './types';
 export function useViewerCatalog({
   loadPackage,
   onError,
+  onOpenInitialTab,
 }: {
   loadPackage: (
     params: DescribePackageParams,
@@ -15,6 +16,7 @@ export function useViewerCatalog({
     displayLabel?: string,
   ) => Promise<void>;
   onError: (message: string) => void;
+  onOpenInitialTab?: (tab: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const viewerTarget = useAppStore((s) => s.viewerTarget);
@@ -88,12 +90,15 @@ export function useViewerCatalog({
     }
     const target = viewerTarget;
     setViewerTarget(null);
+    if (target.initialTab) {
+      onOpenInitialTab?.(target.initialTab);
+    }
     void loadPackage(
       target.path
         ? { path: target.path, ...(target.ecosystem ? { ecosystem: target.ecosystem } : {}) }
         : { folder: target.folder, inMods: target.inMods ?? true },
     );
-  }, [viewerTarget, setViewerTarget, loadPackage]);
+  }, [viewerTarget, setViewerTarget, loadPackage, onOpenInitialTab]);
 
   const loadPackageItem = useCallback(
     (item: ViewerPackageItem) => {

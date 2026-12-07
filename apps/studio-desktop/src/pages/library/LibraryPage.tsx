@@ -378,6 +378,11 @@ export function LibraryPage({
                               : undefined
                           }
                           onPreview3d={() => ctl.openInViewer(item)}
+                          onOptimizeLod={
+                            ecosystem === 'eff'
+                              ? () => ctl.openInViewer(item, 'lod')
+                              : undefined
+                          }
                           onSendToConvert={(targetEco) => ctl.sendToConvert(item, targetEco)}
                           onOpenDir={() => void openLocalPath(item.path)}
                           onLightbox={(url) => ctl.setLightbox({ title: item.name, url })}
@@ -422,6 +427,11 @@ export function LibraryPage({
                         pending={Boolean(ctl.pendingIds[item.id])}
                         onToggle={() => void ctl.handleToggleItem(item)}
                         onPreview3d={() => ctl.openInViewer(item)}
+                        onOptimizeLod={
+                          ecosystem === 'eff'
+                            ? () => ctl.openInViewer(item, 'lod')
+                            : undefined
+                        }
                         onKeybind={
                           ecosystem === 'eff' ? () => ctl.setKeybindTarget(item) : undefined
                         }

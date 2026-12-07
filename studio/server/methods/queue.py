@@ -32,6 +32,7 @@ _EDITABLE_KEYS = {
     'dropParts', 'collapseSwitches', 'switchKeys', 'switchLabels',
     'backend', 'legacyMultiprocess', 'keepBlends', 'profile',
     'audit', 'maxTextureSize', 'allowDownload', 'targetEcosystem',
+    'autoLod', 'autoLodPreset', 'autoLodProtectFace',
     'deploy', 'autoEnable', 'staticOnly', 'bemName', 'bemAuthor', 'bemDir',
 }
 
@@ -50,6 +51,7 @@ class SessionQueue:
         self._counter = itertools.count(1)
         self._lock = threading.Lock()
         self._running = False
+        self._single_queue_id: str | None = None
         self._current_job = None
         self._thread: threading.Thread | None = None
 
@@ -219,12 +221,25 @@ class SessionQueue:
             self._items.sort(key=lambda i: order.get(i['queueId'], len(order)))
         self._changed()
 
-    def start(self) -> bool:
+    def start(self, queue_id: str | None = None) -> bool:
+        target_qid = str(queue_id or '').strip() or None
         with self._lock:
             if self._running:
                 return False
-            if not any(i['status'] == 'pending' and i.get('enabled', True) is not False for i in self._items):
-                return False
+            if target_qid is not None:
+                found = next((i for i in self._items if i['queueId'] == target_qid), None)
+                if found is None:
+                    return False
+                if found.get('status') in ('done', 'error', 'cancelled'):
+                    found['status'] = 'pending'
+                    found.pop('error', None)
+                    found.pop('jobId', None)
+                    found.pop('artifacts', None)
+                self._single_queue_id = target_qid
+            else:
+                if not any(i['status'] == 'pending' and i.get('enabled', True) is not False for i in self._items):
+                    return False
+                self._single_queue_id = None
             self._running = True
         self._thread = threading.Thread(target=self._run_loop, name='queue-runner', daemon=True)
         self._thread.start()
@@ -250,10 +265,19 @@ class SessionQueue:
             with self._lock:
                 if not self._running:
                     break
-                item = next(
-                    (i for i in self._items if i['status'] == 'pending' and i.get('enabled', True) is not False),
-                    None,
-                )
+                if self._single_queue_id is not None:
+                    item = next(
+                        (
+                            i for i in self._items
+                            if i['queueId'] == self._single_queue_id and i['status'] == 'pending'
+                        ),
+                        None,
+                    )
+                else:
+                    item = next(
+                        (i for i in self._items if i['status'] == 'pending' and i.get('enabled', True) is not False),
+                        None,
+                    )
             if item is None:
                 break
             self._set_item(item['queueId'], status='running')
@@ -274,6 +298,7 @@ class SessionQueue:
                     job = self.ctx.jobs.start('convert', cmd, cwd=self.ctx.resource_root, label=item['name'])
                 self._current_job = job
                 self._set_item(item['queueId'], jobId=job.id)
+                self._changed()
                 while job.status == 'running':
                     if not self._running:
                         self.ctx.jobs.cancel(job.id)
@@ -289,8 +314,11 @@ class SessionQueue:
                 self._set_item(item['queueId'], status='error', error=str(exc))
             self._current_job = None
             self._changed()
+            if self._single_queue_id is not None:
+                break
         with self._lock:
             self._running = False
+            self._single_queue_id = None
             self._current_job = None
         self._changed()
 
@@ -431,7 +459,8 @@ def register(registry: dict) -> None:
         return {'retried': queue_for(ctx).retry_failed()}
 
     def queue_start(ctx: ServerContext, params):
-        return {'started': queue_for(ctx).start()}
+        qid = str(params.get('queueId') or '').strip() if isinstance(params, dict) else ''
+        return {'started': queue_for(ctx).start(queue_id=qid or None)}
 
     def queue_cancel(ctx: ServerContext, params):
         queue_for(ctx).cancel()

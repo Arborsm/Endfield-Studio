@@ -212,7 +212,8 @@ class Manager {
 
   static bool LoadModStateIni(const fs::path& stateIniPath, ModEntry& out);
 
-  static void ParseModIni(const fs::path& iniPath, const std::wstring& folderName, ModEntry& out);
+  static void ParseModIni(const fs::path& iniPath, const fs::path& modRoot,
+                          const std::wstring& folderName, ModEntry& out);
 
   void ScanLocked();
 

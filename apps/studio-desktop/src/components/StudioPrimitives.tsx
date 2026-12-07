@@ -1,6 +1,16 @@
 /** Shared Endfield Studio UI primitives matching PySide6 StudioCard / StatusBadge / GoldCTAButton. */
-import type { CSSProperties, ReactNode } from 'react';
-import { Dropdown, Option, Text } from '@fluentui/react-components';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { Text } from '@fluentui/react-components';
 
 export type CardTone = 'default' | 'warn' | 'info' | 'ok';
 export type PillTone = 'success' | 'accent' | 'warning' | 'error' | 'info' | 'neutral';
@@ -278,15 +288,18 @@ export interface StudioSelectOption {
   disabled?: boolean;
 }
 
-const EMPTY_VALUE_SENTINEL = '__STUDIO_EMPTY__';
-
-/** Crisp Fluent UI v9 Dropdown wrapper replacing native OS <select> controls. */
+/**
+ * Custom Endfield Studio dropdown replacing native OS <select> and full-height
+ * Fluent Dropdowns: frosted portal popover with max-height, crisp hover/selected
+ * states, keyboard navigation, and automatic live search for long option lists.
+ */
 export function StudioSelect({
   value,
   onChange,
   options,
   placeholder,
   disabled = false,
+  searchable,
   size = 'small',
   style,
   className,
@@ -297,34 +310,271 @@ export function StudioSelect({
   options: StudioSelectOption[];
   placeholder?: string;
   disabled?: boolean;
+  searchable?: boolean;
   size?: 'small' | 'medium';
   style?: CSSProperties;
   className?: string;
   ariaLabel?: string;
 }) {
-  const enc = (v: string) => (v === '' ? EMPTY_VALUE_SENTINEL : v);
-  const dec = (v: string) => (v === EMPTY_VALUE_SENTINEL ? '' : v);
-  const selected = options.find((o) => o.value === value);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [activeIdx, setActiveIdx] = useState(-1);
+  const [menuPos, setMenuPos] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
+
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const showSearch = searchable ?? options.length >= 12;
+  const selected = useMemo(() => options.find((o) => o.value === value), [options, value]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter(
+      (o) => o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q),
+    );
+  }, [options, query]);
+
+  const reposition = useCallback(() => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 8;
+    const desiredW = Math.min(Math.max(rect.width, 196), vw - margin * 2);
+    const left = Math.max(margin, Math.min(rect.left, vw - desiredW - margin));
+    const spaceBelow = vh - rect.bottom - margin - 4;
+    const spaceAbove = rect.top - margin - 4;
+    const preferAbove = spaceBelow < 210 && spaceAbove > spaceBelow;
+    const avail = Math.max(120, Math.min(320, preferAbove ? spaceAbove : spaceBelow));
+    const top = preferAbove ? Math.max(margin, rect.top - avail - 4) : rect.bottom + 4;
+    setMenuPos({ top, left, width: desiredW, maxHeight: avail });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    reposition();
+  }, [open, reposition]);
+
+  useEffect(() => {
+    if (!open) {
+      setQuery('');
+      setActiveIdx(-1);
+      return;
+    }
+    const selIdx = filtered.findIndex((o) => o.value === value);
+    setActiveIdx(selIdx >= 0 ? selIdx : 0);
+    const raf = window.requestAnimationFrame(() => {
+      if (showSearch) {
+        searchRef.current?.focus();
+      }
+      const listEl = listRef.current;
+      if (listEl) {
+        const selEl = listEl.querySelector('[data-selected="1"]') as HTMLElement | null;
+        selEl?.scrollIntoView({ block: 'nearest' });
+      }
+    });
+    const onPointerDown = (ev: MouseEvent) => {
+      const target = ev.target as Node | null;
+      if (
+        target &&
+        (triggerRef.current?.contains(target) || menuRef.current?.contains(target))
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+    const onResize = () => reposition();
+    const onScroll = (ev: Event) => {
+      if (menuRef.current && ev.target instanceof Node && menuRef.current.contains(ev.target)) {
+        return;
+      }
+      setOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown, true);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('mousedown', onPointerDown, true);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, reposition, showSearch]);
+
+  const commit = (opt: StudioSelectOption) => {
+    if (opt.disabled) return;
+    onChange(opt.value);
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
+  const onKeyNav = (ev: React.KeyboardEvent) => {
+    if (disabled) return;
+    if (!open) {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        setOpen(true);
+      }
+      return;
+    }
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      setOpen(false);
+      triggerRef.current?.focus();
+    } else if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      setActiveIdx((i) => (filtered.length ? (i + 1) % filtered.length : -1));
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      setActiveIdx((i) =>
+        filtered.length ? (i <= 0 ? filtered.length - 1 : i - 1) : -1,
+      );
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      const target = filtered[activeIdx] ?? filtered[0];
+      if (target) commit(target);
+    }
+  };
+
+  const cls = [
+    'studio-select-trigger',
+    size === 'medium' ? 'studio-select-md' : 'studio-select-sm',
+    open ? 'studio-select-open' : '',
+    className ?? '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <Dropdown
-      size={size}
-      disabled={disabled}
-      aria-label={ariaLabel}
-      className={className ? `studio-dropdown ${className}` : 'studio-dropdown'}
-      value={selected?.label ?? placeholder ?? value}
-      selectedOptions={[enc(value)]}
-      onOptionSelect={(_ev, data) => {
-        if (typeof data.optionValue === 'string') {
-          onChange(dec(data.optionValue));
-        }
-      }}
-      style={{ minWidth: 0, width: '100%', ...style }}
-    >
-      {options.map((opt) => (
-        <Option key={enc(opt.value)} value={enc(opt.value)} disabled={opt.disabled}>
-          {opt.label}
-        </Option>
-      ))}
-    </Dropdown>
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        role="combobox"
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-label={ariaLabel}
+        disabled={disabled}
+        className={cls}
+        style={style}
+        onClick={() => !disabled && setOpen((v) => !v)}
+        onKeyDown={onKeyNav}
+      >
+        <span className="studio-select-label" data-placeholder={!selected ? '1' : undefined}>
+          {selected?.label ?? placeholder ?? value}
+        </span>
+        <svg
+          className="studio-select-chevron"
+          width="12"
+          height="12"
+          viewBox="0 0 12 12"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M3 4.5L6 7.5L9 4.5" />
+        </svg>
+      </button>
+
+      {open && menuPos && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={menuRef}
+              className="studio-select-menu"
+              style={{
+                top: menuPos.top,
+                left: menuPos.left,
+                width: menuPos.width,
+                maxHeight: menuPos.maxHeight,
+              }}
+              onKeyDown={onKeyNav}
+            >
+              {showSearch ? (
+                <div className="studio-select-search">
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                  >
+                    <circle cx="7" cy="7" r="4.8" />
+                    <path d="M10.8 10.8L14 14" />
+                  </svg>
+                  <input
+                    ref={searchRef}
+                    type="text"
+                    value={query}
+                    placeholder="搜索选项…"
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      setActiveIdx(0);
+                    }}
+                  />
+                </div>
+              ) : null}
+              <div ref={listRef} className="studio-select-list" role="listbox">
+                {filtered.length === 0 ? (
+                  <div className="studio-select-empty">无匹配项</div>
+                ) : (
+                  filtered.map((opt, idx) => {
+                    const isSel = opt.value === value;
+                    const isAct = idx === activeIdx;
+                    return (
+                      <button
+                        key={opt.value || '__empty__'}
+                        type="button"
+                        role="option"
+                        aria-selected={isSel}
+                        disabled={opt.disabled}
+                        data-selected={isSel ? '1' : undefined}
+                        data-active={isAct ? '1' : undefined}
+                        className="studio-select-option"
+                        onMouseEnter={() => setActiveIdx(idx)}
+                        onClick={() => commit(opt)}
+                      >
+                        <span className="studio-select-option-text">{opt.label}</span>
+                        {isSel ? (
+                          <svg
+                            className="studio-select-check"
+                            width="13"
+                            height="13"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.1"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <path d="M3.5 8.5L6.5 11.5L12.5 4.8" />
+                          </svg>
+                        ) : null}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
   );
 }

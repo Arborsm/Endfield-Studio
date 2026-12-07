@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from studio.deps.progress import emit_progress as _emit_progress  # noqa: E402
 from studio.paths import data_root as _data_root  # noqa: E402
 import studio.pipeline.blender.reconstruct as br  # noqa: E402
 from studio.pipeline.blender.runtime import ensure_eff_addon  # noqa: E402
@@ -686,20 +687,45 @@ def main() -> int:
         or (_data_root() / 'work' / 'official-blend-cache')
     )
 
+    _emit_progress(
+        stage='pipeline',
+        step='reconstruct',
+        name=f'加载官方源包 ({eff_dir.name})',
+        percent=24,
+    )
     _load_or_cache_official(eff_dir, cache_dir)
     t = _stage_timer('load_official', t)
 
-    _reconstruct_into_scene(
+    _emit_progress(
+        stage='pipeline',
+        step='reconstruct',
+        name='重建 EFMI 网格与材质通道',
+        percent=34,
+    )
+    created_objs = _reconstruct_into_scene(
         mod_root,
         work_dir / 'texture-previews',
         reports_dir / f'{stem}-reconstruct.json',
         cfg.get('diffuse_manifest'),
     )
+    print(f'[FAST-RECONSTRUCT] reconstructed_objects={len(created_objs)}', flush=True)
     t = _stage_timer('reconstruct', t)
 
+    _emit_progress(
+        stage='pipeline',
+        step='bones',
+        name='写入骨骼槽位与顶点组元数据',
+        percent=48,
+    )
     slot_map_data = _apply_bone_names_in_memory(slot_map)
     t = _stage_timer('apply_bones', t)
 
+    _emit_progress(
+        stage='pipeline',
+        step='attach',
+        name='绑定官方骨架与蒙皮',
+        percent=56,
+    )
     _attach_armature_in_memory(slot_map_data)
     t = _stage_timer('attach', t)
 
@@ -744,10 +770,22 @@ def main() -> int:
     if cfg.get('shape_probe'):
         export_args.append('--shape-probe')
 
+    _emit_progress(
+        stage='pipeline',
+        step='export',
+        name='导出 EFF 网格、材质、贴图与开关',
+        percent=66,
+    )
     _run_script_in_process(SCRIPT_DIR / 'export' / 'entry.py', export_args)
     t = _stage_timer('export', t)
 
     if cfg.get('audit'):
+        _emit_progress(
+            stage='pipeline',
+            step='export',
+            name='执行导出骨骼与几何审计',
+            percent=86,
+        )
         bone_rep = Path(cfg['bone_audit_report'])
         import_rep = Path(cfg['import_audit_report'])
         geom_rep = Path(cfg['geom_audit_report'])

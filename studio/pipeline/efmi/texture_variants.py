@@ -476,9 +476,11 @@ def apply_texture_variants(package: Path, variants: list[dict], official_package
     numbers = [1] + [int(n) for n in used_switches if n.isdigit()]
     next_number = max(numbers) + 1
     used_keys = {str(_kv(section, 'key') or '').strip() for section in sections
-                 if section.name.startswith('KeySwitch')} - {''}
+                 if section.name.startswith('Key')} - {''}
     used_sections = {section.name for section in sections}
     replacements = [section for section in sections if section.name.startswith('Replace')]
+    mod_section = _section(sections, 'Mod')
+    script_version = str(_kv(mod_section, 'script_version') or '').strip() if mod_section else ''
     constants = _section(sections, 'Constants')
     reports: list[dict] = []
 
@@ -583,16 +585,34 @@ def apply_texture_variants(package: Path, variants: list[dict], official_package
             extra = [name for base, clones in additions.items() if base in names for name in clones]
             if extra:
                 _set_kv(replace, 'parts', ','.join(names + extra))
-        # KeySwitch + Constants.
+        # KeySwitch + Parameter (INI script v1) or Constants (legacy).
         ordered = [default] + [value for value in sorted(texture_sections) if value != default]
-        used = _section(sections, 'CommandListProcessToggles')
         indices = [int(m.group(1)) for s in sections if s.name.startswith('KeySwitch')
                    for m in [re.fullmatch(r'KeySwitch(\d+)', s.name)] if m]
         sections.append(Section(f'KeySwitch{max(indices or [0]) + 1}', [
             f'key={key}', 'type=cycle', f'{switch}={",".join(str(v) for v in ordered)}',
             f'label={label}',
         ]))
-        if constants is not None:
+        if script_version == '1':
+            param_name = f'Parameter_{switch.lstrip("$")}'
+            if param_name in used_sections:
+                suffix = 2
+                while f'{param_name}_{suffix}' in used_sections:
+                    suffix += 1
+                param_name = f'{param_name}_{suffix}'
+            used_sections.add(param_name)
+            sections.append(Section(param_name, [
+                f'variable={switch}',
+                'type=int',
+                f'default={default}',
+                f'min={min(ordered)}',
+                f'max={max(ordered)}',
+                'persist=true',
+            ]))
+        else:
+            if constants is None:
+                constants = Section('Constants', [])
+                sections.append(constants)
             constants.lines.append(f'persist {switch}={default}')
         reports.append({'variable': variable, 'switch': switch, 'key': key,
                         'materials': len(candidates), 'parts': sum(len(v) for v in additions.values()),

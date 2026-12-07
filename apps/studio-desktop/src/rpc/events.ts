@@ -38,9 +38,15 @@ export async function bootstrapRpc(): Promise<void> {
         const lang =
           typeof nextSettings.language === 'string' ? nextSettings.language : undefined;
         applyLanguage(lang);
-        void call('app.setLanguage', { language: toBackendLanguage(lang) }).catch(
-          () => undefined,
-        );
+        const backendLang = toBackendLanguage(lang);
+        void call('app.setLanguage', { language: backendLang })
+          .then(() => call('chars.list', { force: true }))
+          .then((res) => {
+            if (Array.isArray(res?.characters)) {
+              app().setCatalogChars(res.characters, backendLang);
+            }
+          })
+          .catch(() => undefined);
         break;
       }
       case 'job.progress': {
@@ -94,11 +100,20 @@ export async function bootstrapRpc(): Promise<void> {
         ? settings.settings.language
         : undefined;
     applyLanguage(lang);
-    await call('app.setLanguage', { language: toBackendLanguage(lang) }).catch(
+    const backendLang = toBackendLanguage(lang);
+    await call('app.setLanguage', { language: backendLang }).catch(
       () => undefined,
     );
     app().setBackendState('ready');
     initDownloadStore();
+    // Prefetch character/weapon roster once into global store so Library & Workspace paint avatars immediately.
+    void call('chars.list')
+      .then((res) => {
+        if (res && Array.isArray(res.characters)) {
+          app().setCatalogChars(res.characters, backendLang);
+        }
+      })
+      .catch(() => undefined);
     // Silent startup update check (15-min disk cache; non-blocking)
     void call('app.checkUpdates', { force: false })
       .then((report) => {

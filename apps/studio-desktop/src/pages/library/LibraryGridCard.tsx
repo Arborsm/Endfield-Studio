@@ -33,6 +33,7 @@ export function LibraryGridCard({
   onKeybind,
   onOpenBemOptions,
   onPreview3d,
+  onOptimizeLod,
   onSendToConvert,
   onOpenDir,
   onLightbox,
@@ -49,6 +50,7 @@ export function LibraryGridCard({
   onKeybind?: () => void;
   onOpenBemOptions?: () => void;
   onPreview3d: () => void;
+  onOptimizeLod?: () => void;
   onSendToConvert: (targetEco: 'eff' | 'bem') => void;
   onOpenDir: () => void;
   onLightbox: (url: string) => void;
@@ -219,6 +221,11 @@ export function LibraryGridCard({
                 <MenuItem onClick={onPreview3d}>
                   {t('library.preview3d', '在 3D 查看器中打开')}
                 </MenuItem>
+                {item.ecosystem === 'eff' && onOptimizeLod ? (
+                  <MenuItem onClick={onOptimizeLod}>
+                    {t('library.optimizeLod', 'LOD 预览与自动生成')}
+                  </MenuItem>
+                ) : null}
                 {item.ecosystem === 'efmi' ? (
                   <>
                     <MenuItem onClick={() => onSendToConvert('eff')}>

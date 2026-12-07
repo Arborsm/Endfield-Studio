@@ -1,5 +1,5 @@
 /** Shared filter toolbar, collapsible 3-column Operator Avatar Rail, and 6-column avatar popover for Mod Library. */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   CloseIcon,
@@ -16,9 +16,15 @@ import type { SortMode, StatusFilter } from './libraryTypes';
 
 type RailScope = 'installed' | 'all' | 'weapons';
 type RailMode = 'avatar' | 'list';
+type FormTone = 'ult' | 'boss' | 'alt';
+
+export type CharStatTuple = [string, { count: number; hasActive: boolean; charId?: string }];
 
 interface OperatorTileModel {
   label: string;
+  shortName: string;
+  formBadge: string | null;
+  formTone: FormTone | null;
   searchKey: string;
   count: number;
   hasActive: boolean;
@@ -48,17 +54,81 @@ function colorForLabel(label: string): string {
   return TILE_HUES[Math.abs(h) % TILE_HUES.length];
 }
 
+function parseTileForm(
+  label: string,
+  cat: CharacterEntry | undefined,
+  isEn: boolean,
+): { shortName: string; formBadge: string | null; formTone: FormTone | null } {
+  const cid = (cat?.id ?? '').toLowerCase();
+  const vk = (cat?.variant_kind ?? '').toLowerCase();
+
+  let shortName = label
+    .replace('(女)', '♀')
+    .replace('(男)', '♂')
+    .replace('（女）', '♀')
+    .replace('（男）', '♂');
+
+  if (vk === 'ult' || cid.endsWith('_ult') || /（大招）|\(Ultimate\)/i.test(label)) {
+    shortName = shortName.replace(/\s*[（(](?:大招|Ultimate)[）)]/gi, '').trim();
+    return { shortName: shortName || label, formBadge: isEn ? 'Ult' : '大招', formTone: 'ult' };
+  }
+  if (vk === 'boss' || cid.endsWith('_boss') || /（首领）|\(Boss\)/i.test(label)) {
+    shortName = shortName.replace(/\s*[（(](?:首领|Boss)[）)]/gi, '').trim();
+    return { shortName: shortName || label, formBadge: isEn ? 'Boss' : '首领', formTone: 'boss' };
+  }
+  if (cid.includes('unmasked') || /无面具|Unmasked/i.test(label)) {
+    shortName = shortName
+      .replace(/\(女·无面具\)|（女·无面具）/g, '♀')
+      .replace(/\(男·无面具\)|（男·无面具）/g, '♂')
+      .replace(/\(F\s*·\s*Unmasked\)/i, '♀')
+      .replace(/\(M\s*·\s*Unmasked\)/i, '♂')
+      .trim();
+    return { shortName: shortName || label, formBadge: isEn ? 'Mask-' : '无面具', formTone: 'alt' };
+  }
+  if (cid.endsWith('ink') || /·墨|·\s*Ink/i.test(label)) {
+    shortName = shortName
+      .replace(/\(女·墨\)|（女·墨）/g, '♀')
+      .replace(/\(男·墨\)|（男·墨）/g, '♂')
+      .replace(/\(F\s*·\s*Ink\)/i, '♀')
+      .replace(/\(M\s*·\s*Ink\)/i, '♂')
+      .trim();
+    return { shortName: shortName || label, formBadge: isEn ? 'Ink' : '墨', formTone: 'alt' };
+  }
+  if (cid === 'chenpast' || /往昔|\(Past\)/i.test(label)) {
+    shortName = shortName.replace(/\s*[（(](?:往昔|Past)[）)]/gi, '').trim();
+    return { shortName: shortName || label, formBadge: isEn ? 'Past' : '往昔', formTone: 'alt' };
+  }
+  return { shortName, formBadge: null, formTone: null };
+}
+
 function buildOperatorTiles(
-  charStats: Array<[string, { count: number; hasActive: boolean }]>,
+  charStats: CharStatTuple[],
   catalogChars: CharacterEntry[],
+  isEn: boolean,
 ): OperatorTileModel[] {
   const catalogByLabel = new Map<string, CharacterEntry>();
+  const catalogById = new Map<string, CharacterEntry>();
   for (const ch of catalogChars) {
     catalogByLabel.set(ch.display_name, ch);
     catalogByLabel.set(ch.id, ch);
+    catalogById.set(ch.id.toLowerCase(), ch);
   }
 
-  const statByLabel = new Map<string, { count: number; hasActive: boolean }>();
+  const resolveIcon = (cat: CharacterEntry | undefined): string | null => {
+    if (cat?.icon) {
+      return studioFileUrl(cat.icon.rootId, cat.icon.relativePath);
+    }
+    const baseId = cat?.base_id?.toLowerCase();
+    if (baseId) {
+      const base = catalogById.get(baseId);
+      if (base?.icon) {
+        return studioFileUrl(base.icon.rootId, base.icon.relativePath);
+      }
+    }
+    return null;
+  };
+
+  const statByLabel = new Map<string, { count: number; hasActive: boolean; charId?: string }>();
   for (const [label, st] of charStats) {
     statByLabel.set(label, st);
   }
@@ -66,37 +136,56 @@ function buildOperatorTiles(
   const tiles: OperatorTileModel[] = [];
   const seen = new Set<string>();
 
-  // 1. Installed mod characters first (sorted by active then count)
+  // 1. Installed mod targets first
   for (const [label, st] of charStats) {
     seen.add(label);
-    const cat = catalogByLabel.get(label);
-    const isWeapon = Boolean(cat?.id.startsWith('wpn_') || /^wpn[_-]/i.test(label));
+    const statId = (st.charId ?? '').toLowerCase();
+    const cat = (statId ? catalogById.get(statId) : undefined) ?? catalogByLabel.get(label);
+    const isWeapon = Boolean(
+      cat?.kind === 'weapon' ||
+        cat?.id.toLowerCase().startsWith('wpn_') ||
+        statId.startsWith('wpn_') ||
+        /^wpn[_-]/i.test(label),
+    );
+    const { shortName, formBadge, formTone } = isWeapon
+      ? { shortName: label, formBadge: null, formTone: null }
+      : parseTileForm(label, cat, isEn);
     tiles.push({
       label,
-      searchKey: `${label} ${cat?.id ?? ''} ${cat?.internal ?? ''}`.toLowerCase(),
+      shortName,
+      formBadge,
+      formTone,
+      searchKey: `${label} ${shortName} ${formBadge ?? ''} ${statId} ${cat?.id ?? ''} ${cat?.internal ?? ''}`.toLowerCase(),
       count: st.count,
       hasActive: st.hasActive,
-      iconUrl: cat?.icon ? studioFileUrl(cat.icon.rootId, cat.icon.relativePath) : null,
+      iconUrl: resolveIcon(cat),
       color: colorForLabel(label),
       isWeapon,
     });
   }
 
-  // 2. Remaining catalog characters (0 installed mods)
+  // 2. Remaining catalog characters & weapons (0 installed mods)
   for (const cat of catalogChars) {
     if (seen.has(cat.display_name)) {
       continue;
     }
     seen.add(cat.display_name);
     const st = statByLabel.get(cat.display_name) ?? { count: 0, hasActive: false };
+    const isWeapon = cat.kind === 'weapon' || cat.id.toLowerCase().startsWith('wpn_');
+    const { shortName, formBadge, formTone } = isWeapon
+      ? { shortName: cat.display_name, formBadge: null, formTone: null }
+      : parseTileForm(cat.display_name, cat, isEn);
     tiles.push({
       label: cat.display_name,
-      searchKey: `${cat.display_name} ${cat.id} ${cat.internal}`.toLowerCase(),
+      shortName,
+      formBadge,
+      formTone,
+      searchKey: `${cat.display_name} ${shortName} ${formBadge ?? ''} ${cat.id} ${cat.internal}`.toLowerCase(),
       count: st.count,
       hasActive: st.hasActive,
-      iconUrl: cat.icon ? studioFileUrl(cat.icon.rootId, cat.icon.relativePath) : null,
+      iconUrl: resolveIcon(cat),
       color: colorForLabel(cat.display_name),
-      isWeapon: cat.id.startsWith('wpn_'),
+      isWeapon,
     });
   }
 
@@ -106,41 +195,54 @@ function buildOperatorTiles(
 function OperatorAvatarTile({
   tile,
   selected,
+  eager = false,
   onClick,
 }: {
   tile: OperatorTileModel;
   selected: boolean;
+  eager?: boolean;
   onClick: () => void;
 }) {
   const [imgErr, setImgErr] = useState(false);
-  const bg = `linear-gradient(145deg, ${tile.color} 0%, color-mix(in srgb, ${tile.color} 44%, #0d1016) 100%)`;
-  const shortName = tile.label.replace('(女)', '♀').replace('(男)', '♂');
+  useEffect(() => {
+    setImgErr(false);
+  }, [tile.iconUrl]);
+
+  const bg = `linear-gradient(145deg, ${tile.color} 0%, color-mix(in srgb, ${tile.color} 42%, #0d1016) 100%)`;
   return (
     <button
       type="button"
       className={selected ? 'studio-op-tile studio-op-tile-selected' : 'studio-op-tile'}
-      style={{ opacity: tile.count === 0 && !selected ? 0.52 : 1 }}
+      data-empty={tile.count === 0 && !selected ? '1' : undefined}
       title={`${tile.label} (${tile.count})`}
       onClick={onClick}
     >
-      {tile.iconUrl && !imgErr ? (
-        <img
-          src={tile.iconUrl}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          className="studio-op-tile-img"
-          onError={() => setImgErr(true)}
-        />
-      ) : (
-        <div className="studio-op-tile-mono" style={{ background: bg }}>
-          {tile.label.slice(0, 1)}
-        </div>
-      )}
-      <div className="studio-op-tile-scrim" />
-      {tile.hasActive ? <span className="studio-op-tile-dot" aria-hidden="true" /> : null}
-      {tile.count > 0 ? <span className="studio-op-tile-cnt">{tile.count}</span> : null}
-      <span className="studio-op-tile-name">{shortName}</span>
+      <div className="studio-op-tile-media" data-weapon={tile.isWeapon ? '1' : undefined}>
+        {tile.iconUrl && !imgErr ? (
+          <img
+            src={tile.iconUrl}
+            alt=""
+            loading={eager ? 'eager' : 'lazy'}
+            decoding="async"
+            className="studio-op-tile-img"
+            onError={() => setImgErr(true)}
+          />
+        ) : (
+          <div className="studio-op-tile-mono" style={{ background: bg }}>
+            {tile.shortName.slice(0, 1)}
+          </div>
+        )}
+        {tile.hasActive ? <span className="studio-op-tile-dot" aria-hidden="true" /> : null}
+        {tile.count > 0 ? <span className="studio-op-tile-cnt">{tile.count}</span> : null}
+        {tile.formBadge && tile.formTone ? (
+          <span className={`studio-op-tile-form studio-op-tile-form-${tile.formTone}`}>
+            {tile.formBadge}
+          </span>
+        ) : null}
+      </div>
+      <span className="studio-op-tile-name">
+        <span className="studio-op-tile-name-text">{tile.shortName}</span>
+      </span>
     </button>
   );
 }
@@ -171,7 +273,7 @@ export function LibraryToolbar({
   charFilter: string;
   onSelectChar: (charName: string) => void;
   totalCount: number;
-  charStats: Array<[string, { count: number; hasActive: boolean }]>;
+  charStats: CharStatTuple[];
   catalogChars: CharacterEntry[];
   ecosystem: EcosystemId;
   enabledEcosystems: EcosystemId[];
@@ -186,19 +288,24 @@ export function LibraryToolbar({
   viewMode: 'grid' | 'list';
   onChangeViewMode: (next: 'grid' | 'list') => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = i18n.language.toLowerCase().startsWith('en');
   const [popOpen, setPopOpen] = useState(false);
   const [popSearch, setPopSearch] = useState('');
   const [popScope, setPopScope] = useState<RailScope>('installed');
 
   const allTiles = useMemo(
-    () => buildOperatorTiles(charStats, catalogChars),
-    [charStats, catalogChars],
+    () => buildOperatorTiles(charStats, catalogChars, isEn),
+    [charStats, catalogChars, isEn],
+  );
+  const installedWeaponCount = useMemo(
+    () => allTiles.filter((tile) => tile.count > 0 && tile.isWeapon).length,
+    [allTiles],
   );
   const popTiles = useMemo(() => {
     const q = popSearch.trim().toLowerCase();
     return allTiles.filter((tile) => {
-      if (popScope === 'installed' && tile.count === 0) return false;
+      if (popScope === 'installed' && (tile.count === 0 || tile.isWeapon)) return false;
       if (popScope === 'weapons' && !tile.isWeapon) return false;
       if (popScope === 'all' && tile.isWeapon) return false;
       if (q && !tile.searchKey.includes(q)) return false;
@@ -360,7 +467,7 @@ export function LibraryToolbar({
               position: 'absolute',
               top: 38,
               left: 0,
-              width: 560,
+              width: 580,
               maxWidth: 'calc(100vw - 44px)',
               zIndex: 75,
               borderRadius: 'var(--studio-r-card)',
@@ -374,7 +481,7 @@ export function LibraryToolbar({
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <label className="lib-char-search" style={{ flex: 1, minWidth: 160 }}>
+              <label className="lib-char-search" style={{ flex: 1, minWidth: 140 }}>
                 <SearchIcon size={12} className="lib-search-icon" />
                 <input
                   type="text"
@@ -383,12 +490,17 @@ export function LibraryToolbar({
                   onChange={(e) => setPopSearch(e.target.value)}
                 />
               </label>
-              <div className="studio-seg-group">
+              <div className="studio-seg-group" style={{ flexShrink: 0 }}>
                 {(
                   [
                     ['installed', t('library.scopeInstalled', '已有')],
                     ['all', t('library.scopeAll', '全部')],
-                    ['weapons', t('library.scopeWeapons', '武器')],
+                    [
+                      'weapons',
+                      installedWeaponCount > 0
+                        ? `${t('library.scopeWeapons', '武器')} ${installedWeaponCount}`
+                        : t('library.scopeWeapons', '武器'),
+                    ],
                   ] as [RailScope, string][]
                 ).map(([sc, label]) => (
                   <button
@@ -406,9 +518,10 @@ export function LibraryToolbar({
               <button
                 type="button"
                 className={
-                  charFilter === '' ? 'studio-op-tile studio-op-tile-selected' : 'studio-op-tile'
+                  charFilter === ''
+                    ? 'studio-op-tile studio-op-tile-all studio-op-tile-selected'
+                    : 'studio-op-tile studio-op-tile-all'
                 }
-                style={{ alignItems: 'center', justifyContent: 'center', gap: 2 }}
                 onClick={() => {
                   onSelectChar('');
                   setPopOpen(false);
@@ -417,11 +530,12 @@ export function LibraryToolbar({
                 <strong style={{ fontSize: 12.5 }}>{t('library.filterAll', '全部')}</strong>
                 <span style={{ fontSize: 11, color: 'var(--studio-text-muted)' }}>{totalCount}</span>
               </button>
-              {popTiles.map((tile) => (
+              {popTiles.map((tile, idx) => (
                 <OperatorAvatarTile
                   key={tile.label}
                   tile={tile}
                   selected={charFilter === tile.label}
+                  eager={idx < 30}
                   onClick={() => {
                     onSelectChar(tile.label);
                     setPopOpen(false);
@@ -446,20 +560,21 @@ export function LibraryCharRail({
   onChangeCharSearch,
 }: {
   totalCount: number;
-  charStats: Array<[string, { count: number; hasActive: boolean }]>;
+  charStats: CharStatTuple[];
   catalogChars: CharacterEntry[];
   charFilter: string;
   onSelectChar: (charName: string) => void;
   charSearch: string;
   onChangeCharSearch: (next: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = i18n.language.toLowerCase().startsWith('en');
   const [scope, setScope] = useState<RailScope>('installed');
   const [mode, setMode] = useState<RailMode>('avatar');
 
   const allTiles = useMemo(
-    () => buildOperatorTiles(charStats, catalogChars),
-    [charStats, catalogChars],
+    () => buildOperatorTiles(charStats, catalogChars, isEn),
+    [charStats, catalogChars, isEn],
   );
 
   const installedCount = useMemo(
@@ -467,11 +582,15 @@ export function LibraryCharRail({
     [allTiles],
   );
   const allOpCount = useMemo(() => allTiles.filter((tile) => !tile.isWeapon).length, [allTiles]);
+  const installedWeaponCount = useMemo(
+    () => allTiles.filter((tile) => tile.count > 0 && tile.isWeapon).length,
+    [allTiles],
+  );
 
   const visibleTiles = useMemo(() => {
     const q = charSearch.trim().toLowerCase();
     return allTiles.filter((tile) => {
-      if (scope === 'installed' && tile.count === 0) return false;
+      if (scope === 'installed' && (tile.count === 0 || tile.isWeapon)) return false;
       if (scope === 'weapons' && !tile.isWeapon) return false;
       if (scope === 'all' && tile.isWeapon) return false;
       if (q && !tile.searchKey.includes(q)) return false;
@@ -481,8 +600,8 @@ export function LibraryCharRail({
 
   return (
     <aside className="lib-char-rail studio-op-rail">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-        <label className="lib-char-search" style={{ flex: 1 }}>
+      <div className="lib-char-top-row">
+        <label className="lib-char-search">
           <SearchIcon size={12} className="lib-search-icon" />
           <input
             type="text"
@@ -508,7 +627,7 @@ export function LibraryCharRail({
             </button>
           ) : null}
         </label>
-        <div className="studio-seg-group" style={{ padding: 2 }}>
+        <div className="studio-seg-group" style={{ padding: 2, flexShrink: 0 }}>
           <button
             type="button"
             className={`studio-seg-btn ${mode === 'avatar' ? 'studio-seg-btn-active' : ''}`}
@@ -533,7 +652,12 @@ export function LibraryCharRail({
           [
             ['installed', `${t('library.scopeInstalled', '已有')} ${installedCount}`],
             ['all', `${t('library.scopeAll', '全部')} ${allOpCount}`],
-            ['weapons', t('library.scopeWeapons', '武器')],
+            [
+              'weapons',
+              installedWeaponCount > 0
+                ? `${t('library.scopeWeapons', '武器')} ${installedWeaponCount}`
+                : t('library.scopeWeapons', '武器'),
+            ],
           ] as [RailScope, string][]
         ).map(([sc, label]) => (
           <button
@@ -553,19 +677,21 @@ export function LibraryCharRail({
           <button
             type="button"
             className={
-              charFilter === '' ? 'studio-op-tile studio-op-tile-selected' : 'studio-op-tile'
+              charFilter === ''
+                ? 'studio-op-tile studio-op-tile-all studio-op-tile-selected'
+                : 'studio-op-tile studio-op-tile-all'
             }
-            style={{ alignItems: 'center', justifyContent: 'center', gap: 2 }}
             onClick={() => onSelectChar('')}
           >
             <strong style={{ fontSize: 12.5 }}>{t('library.filterAll', '全部')}</strong>
             <span style={{ fontSize: 11, color: 'var(--studio-text-muted)' }}>{totalCount}</span>
           </button>
-          {visibleTiles.map((tile) => (
+          {visibleTiles.map((tile, idx) => (
             <OperatorAvatarTile
               key={tile.label}
               tile={tile}
               selected={charFilter === tile.label}
+              eager={idx < 30}
               onClick={() => onSelectChar(tile.label)}
             />
           ))}
@@ -593,10 +719,30 @@ export function LibraryCharRail({
               onClick={() => onSelectChar(tile.label)}
             >
               <span className="lib-char-item-main">
-                {tile.hasActive ? <span className="lib-char-dot" aria-hidden="true" /> : null}
-                <span className="lib-char-item-name">{tile.label}</span>
+                {tile.iconUrl ? (
+                  <img
+                    src={tile.iconUrl}
+                    alt=""
+                    loading="eager"
+                    decoding="async"
+                    className="lib-char-mini-avatar"
+                  />
+                ) : tile.hasActive ? (
+                  <span className="lib-char-dot" aria-hidden="true" />
+                ) : null}
+                <span className="lib-char-item-name">{tile.shortName}</span>
+                {tile.formBadge && tile.formTone ? (
+                  <span className={`lib-char-form-tag lib-char-form-${tile.formTone}`}>
+                    {tile.formBadge}
+                  </span>
+                ) : null}
               </span>
-              <span className="lib-char-count">{tile.count}</span>
+              <span className="lib-char-item-right">
+                {tile.hasActive && tile.iconUrl ? (
+                  <span className="lib-char-dot" aria-hidden="true" />
+                ) : null}
+                <span className="lib-char-count">{tile.count}</span>
+              </span>
             </button>
           ))}
         </div>

@@ -76,14 +76,35 @@ export function composeDefaultPath(directory?: string, name?: string): string | 
     : `${directory}${separator}${name}`;
 }
 
-export async function pickDirectory(options: PickerOptions): Promise<{ path: string }> {
+export async function pickDirectory(options: PickerOptions): Promise<PickedFiles> {
   const picked = await open({
     directory: true,
-    multiple: false,
+    multiple: Boolean(options.multiple),
     title: options.title,
     defaultPath: options.initialDir,
   });
-  return { path: typeof picked === 'string' ? picked : '' };
+  const paths: string[] = Array.isArray(picked)
+    ? picked.filter((item): item is string => typeof item === 'string')
+    : typeof picked === 'string'
+      ? [picked]
+      : [];
+  return { path: paths[0] ?? '', paths };
+}
+
+/**
+ * Multi-select directory picker backed by Tauri's native OS dialog (IFileOpenDialog
+ * with FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT on Windows, native chooser on Linux/macOS).
+ */
+export async function pickDirectoriesMulti(options: PickerOptions): Promise<string[]> {
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    try {
+      const res = await pickDirectory({ ...options, multiple: true });
+      return res.paths ?? (res.path ? [res.path] : []);
+    } catch {
+      // Fall through to caller's RPC fallback.
+    }
+  }
+  return [];
 }
 
 export async function pickFile(options: PickerOptions): Promise<PickedFiles> {

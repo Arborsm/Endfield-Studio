@@ -269,7 +269,13 @@ def check_all_updates(
     to_fetch: dict[str, str] = {}
     for key, repo in repos.items():
         c_entry = (cached.get('repos') or {}).get(key)
-        cache_usable = bool(c_entry and c_entry.get('ok') and (key != 'eff_addon' or c_entry.get('revision')))
+        cache_usable = bool(
+            c_entry
+            and c_entry.get('ok')
+            and not c_entry.get('stale')
+            and not c_entry.get('error')
+            and (key != 'eff_addon' or c_entry.get('revision'))
+        )
         if not force and cache_usable and (now - float(cached.get('checked_at') or 0)) < CACHE_TTL_SECONDS:
             remote_results[key] = c_entry
         else:
@@ -287,7 +293,8 @@ def check_all_updates(
                 except Exception as exc:  # noqa: BLE001 - Broad catch: isolate per-repo ThreadPoolExecutor worker failure
                     old = (cached.get('repos') or {}).get(key)
                     if old and old.get('ok'):
-                        remote_results[key] = dict(old, stale=True, error=str(exc))
+                        clean_old = {k: v for k, v in old.items() if k not in ('stale', 'error')}
+                        remote_results[key] = dict(clean_old, stale=True, error='')
                     else:
                         remote_results[key] = {
                             'ok': False,
@@ -298,8 +305,13 @@ def check_all_updates(
                             'notes': '',
                             'error': str(exc),
                         }
-        if any(v.get('ok') for v in remote_results.values()):
-            _save_cache(cache_path, {'checked_at': now, 'repos': remote_results})
+        if any(v.get('ok') and not v.get('stale') for v in remote_results.values()):
+            to_save = {
+                k: {fk: fv for fk, fv in v.items() if fk not in ('stale', 'error')}
+                for k, v in remote_results.items()
+                if v.get('ok')
+            }
+            _save_cache(cache_path, {'checked_at': now, 'repos': to_save})
 
     modules: list[dict[str, Any]] = []
 
@@ -420,6 +432,45 @@ def check_all_updates(
         'published_at': ad_rem.get('published_at') or '',
         'status_text': tr('updates.status.upstream_update_available', version=ad_tag) if ad_has else (tr('updates.status.latest_short') if ad_rem.get('ok') else tr('updates.status.network_failed')),
         'error': ad_rem.get('error') or '',
+    })
+
+    # 4b. EFF Shared Native Tools (tracks ssice-a/EFF release + INI v1 capability)
+    nt_info = env.get('shared_tools') or {}
+    nt_ok = bool(nt_info.get('ok'))
+    nt_local = str(nt_info.get('version') or '')
+    nt_sv = int(nt_info.get('script_version') or 0)
+    nt_needs_v1 = bool(
+        nt_ok
+        and rt_rem.get('ok')
+        and rt_tag
+        and is_newer_version('v2.0.24', rt_tag)
+        and nt_sv < 1
+    )
+    nt_has = bool(
+        nt_ok
+        and rt_rem.get('ok')
+        and rt_tag
+        and (nt_needs_v1 or (nt_local and is_newer_version(nt_local, rt_tag)))
+    )
+    if not nt_ok:
+        nt_status = tr('updates.status.not_installed_latest', version=rt_tag) if rt_tag else tr('updates.status.not_installed')
+    elif nt_has:
+        nt_status = tr('updates.status.update_available', version=rt_tag)
+    else:
+        nt_status = tr('updates.status.latest_short') if rt_rem.get('ok') else tr('updates.status.network_failed')
+    modules.append({
+        'key': 'shared_tools',
+        'name': tr('updates.name.shared_tools'),
+        'local_version': nt_local or (tr('updates.status.old_version') if nt_needs_v1 else (tr('updates.status.installed') if nt_ok else tr('updates.status.not_installed'))),
+        'remote_version': rt_tag or '-',
+        'has_update': nt_has,
+        'can_in_app_update': True,
+        'action': 'install-shared-tools',
+        'url': rt_rem.get('url') or 'https://github.com/ssice-a/EFF/releases',
+        'notes': rt_rem.get('notes') or '',
+        'published_at': rt_rem.get('published_at') or '',
+        'status_text': nt_status,
+        'error': rt_rem.get('error') or '',
     })
 
     # 5. AnimeStudio

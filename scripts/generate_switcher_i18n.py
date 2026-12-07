@@ -103,6 +103,29 @@ def load_json(path: pathlib.Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding='utf-8-sig'))
 
 
+FORM_SPECIFIC_TOKENS: dict[str, tuple[str, ...]] = {
+    'zhuangfangyi_ult': (
+        'chr_0030_zhuangfy_ult',
+        'sk_actor_zhuangfy_02',
+        'zhuangfy_body_02',
+        'zhuangfy_body_03',
+        'zhuangfy_face_02',
+        'zhuangfy_hair_02',
+        'zhuangfy_vfxbody',
+        'zhuangfy_eyebrow_02',
+        'zhuangfy_eyeshadow_02',
+        'zhuangfy_hairshadow_02',
+        'zhuangfy_iris_02',
+        'zhuangfy_tail_02',
+    ),
+    'si_boss': (
+        'eny_0134_jsspsi',
+        'monster_boss_jsspsi',
+        'boss_jsspsi',
+    ),
+}
+
+
 def character_rows() -> list[tuple[str, str, str, str]]:
     """Build sorted ``(token, key, zh_name, en_name)`` rows for C++ lookup.
 
@@ -119,8 +142,14 @@ def character_rows() -> list[tuple[str, str, str, str]]:
         zh = str(names.get('zh-CN') or item.get('display_name') or key)
         en = str(names.get('en-US') or zh)
         aliases = item.get('aliases') or []
-        candidates = [key, *(str(x).lower() for x in aliases)]
+        candidates = [
+            *FORM_SPECIFIC_TOKENS.get(key, ()),
+            key,
+            *(str(x).lower() for x in aliases),
+        ]
         internal = str(item.get('internal') or '').lower()
+        if internal:
+            candidates.append(internal)
         match = re.fullmatch(r'chr_\d+_([a-z0-9_]+)', internal)
         if match:
             candidates.append(match.group(1))

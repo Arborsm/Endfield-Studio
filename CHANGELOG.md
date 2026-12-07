@@ -5,6 +5,19 @@
 ## [Unreleased]
 
 ### 新增与优化
+- **自动 LOD 生成与 3D 查看器 LOD 工作室（`meshoptimizer v1.3`）**：
+  - 集成 MIT 协议 `zeux/meshoptimizer v1.3` 原生动态库（`plugins/eff-meshopt/` → `studio/native/eff_meshopt.dll`，同步打包进 PyInstaller specs）与 `studio/pipeline/shared/meshopt.py`，采用 `meshopt_simplifyWithAttributes` + `LockBorder` 完整保留自定义法线、切线、UV 与 4 骨骼蒙皮权重；
+  - 新增免 Blender 的 Format 3 LOD1~3 生成器（`studio/ecosystems/eff/lod_generator.py`）与 `eff.lod.{inspect,generate,revert}` RPC，复用 `eiem_format` + `nativepack` + `eff_author_assets.dll` 导出并通过 `EFF_AuthorAssets_ValidateManifestW` 校验，支持一键备份还原与幂等重生成，同步接入转换 CLI / 转换队列（`--auto-lod`、`--auto-lod-preset`、`--auto-lod-no-protect-face`）；
+  - 3D 查看器新增客户端 WASM 实时 LOD0~3 预览面板（`ViewerLodPanel.tsx` + `lodPreview.ts`，支持线框叠加、模拟游戏视距、脸/发/边界保护与逐部件面数统计），在左上角工具栏加入「LOD 优化」入口，并调整打开模组时默认展开「部件与变量」侧栏、查看器描述符自动分离非 LOD0 规则避免多级 LOD 叠加渲染。
+- **转换队列工作台重做与实时流式日志**：
+  - 转换队列默认路由至 EFF，收拢为左上角单一 EFF/BEM 切换器；新增多目录选择器与支持嵌套 `.zip`/`.7z`/`.rar` 的「扫描选择」对话框（`QueueScanDialog`）；
+  - 全面替换原生控件为自定义浮层 `StudioSelect` 与带头像缩略图的 `CharacterAvatarPicker`，重构为三栏工作台（队列 / 配置 / 8 阶段进度条 + 常驻实时日志终端），并修复子进程日志中途截断与单会话转换进度停在 45% 的问题（`source_gen.py`、`blender_runner.py`、`fast_pipeline.py` 实时透传日志与分阶段 `[PROGRESS]`）。
+- **离线 Humanoid 动画解码与模组库缓存体验优化**：
+  - 新增 `studio/viewer/local_anim_humanoid.py` 离线解算本地 ACL 战斗/移动动画的 Unity Humanoid（Mecanim）肌肉曲线与质心通道；
+  - 模组库区分角色与武器展示、补齐大招/首领形态元数据、优化头像展示，并为 `studiofs` 协议补充 `ETag` / `If-None-Match` 与 `Cache-Control` 缓存；顶栏导航 Tab 改为三栏几何居中。
+- **EFF v2.0.25 / `EFF_Blender` v0.50.42 与游戏内切换器 v1.1.5 适配**：
+  - 适配 `ssice-a/EFF v2.0.25` 与 `EFF_Blender v0.50.42` 的 `shared_tools` INI v1 校验联动、INI 脚本 v1 `[Parameter*]` 与扩展按键词表；
+  - 更新 `eff_mod_switcher.dll` 至 `v1.1.5`，修复多形态（大招/首领）分组与互斥判定并补充 C++ 单元测试。
 - **Windows 安装器 UI 重做（`apps/studio-installer`）**：基于 `endfield-ui` 工业设计语言重构为固定尺寸（`840 × 580`）无边框窗体，采用深色顶栏 + 3px 三色条 + 5 步横向切角步骤条，各步骤内部独立滚动零跳动。
 - **安装器内主题选择**：首步向导与顶栏支持实时切换浅色 / 深色 / 跟随系统主题，并在安装完成时自动写入 `<data_root>/work/gui-settings.json` 的 `theme`，首启 Studio 即刻生效。
 - **双端可配置默认数据目录与旧版自动迁移**：

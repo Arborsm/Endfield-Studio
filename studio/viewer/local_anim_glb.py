@@ -23,10 +23,38 @@ import numpy as np
 
 from studio.core.animestudio_runtime import decompress_acl_tracks
 from studio.core.endfield_exporter import EndfieldExporter, to_python
+from studio.viewer.local_anim_humanoid import (
+    decode_humanoid_channels,
+    extract_human_avatar_data,
+    has_humanoid_muscles,
+)
 from studio.viewer.local_anim_index import default_eidx_path, lookup_cab_bundles
 
-_SKELETON_CACHE_VERSION = 1
+_SKELETON_CACHE_VERSION = 2
+_CLIP_GLB_CACHE_VERSION = 2
 _MENU_CACHE_VERSION = 2
+
+
+def ensure_clip_cache_version(clips_dir: Path) -> None:
+    """Invalidate stale cached ``.glb`` files when the local GLB encoder version changes."""
+    marker = clips_dir / '.glb-version'
+    expected = str(_CLIP_GLB_CACHE_VERSION)
+    try:
+        if marker.is_file() and marker.read_text(encoding='utf-8').strip() == expected:
+            return
+    except OSError:
+        pass
+    if clips_dir.is_dir():
+        for old in clips_dir.glob('*.glb'):
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    try:
+        clips_dir.mkdir(parents=True, exist_ok=True)
+        marker.write_text(expected, encoding='utf-8')
+    except OSError:
+        pass
 
 _EXP_LOCK = threading.RLock()
 _BUNDLE_CACHE: OrderedDict[tuple[str, str], Any] = OrderedDict()
@@ -101,6 +129,7 @@ def load_postmodel_skeleton(
     chr_key: str,
     postmodel_bundle: str,
     skeleton_cache_name: str = 'skeleton.json',
+    deps_dir: Path | None = None,
 ) -> dict:
     """Extract and cache the glTF-RH node hierarchy and CRC32 bone path map for *chr_key*."""
     cache_file = data_root / 'work' / 'local-clips' / chr_key / skeleton_cache_name
@@ -195,11 +224,14 @@ def load_postmodel_skeleton(
             crc = zlib.crc32(rel_path.encode('utf-8')) & 0xFFFFFFFF
             crc_to_idx[str(crc)] = idx
 
+    human_data = extract_human_avatar_data(exporter, mgr, get_bundle, deps_dir=deps_dir)
+
     doc = {
         'version': _SKELETON_CACHE_VERSION,
         'bundle': postmodel_bundle,
         'nodes': nodes,
         'crcToIdx': crc_to_idx,
+        'human': human_data,
     }
     try:
         cache_file.parent.mkdir(parents=True, exist_ok=True)
@@ -308,63 +340,93 @@ def _decode_acl_channels(
     exporter: EndfieldExporter,
     clip_obj,
     crc_to_idx: dict[str, int],
+    human: dict | None = None,
 ) -> tuple[np.ndarray, list[tuple[int, str, np.ndarray, bool]]]:
-    """Decode ACL v10 TransformBufferData into glTF RH channel arrays."""
+    """Decode ACL v10 TransformBufferData (+ Humanoid FloatBufferData) into glTF RH channels."""
     acl = clip_obj.m_AclCompressedBuffer
-    raw = _bytes_from_csharp(acl.TransformBufferData)
-    vals, times = decompress_acl_tracks(exporter.runtime, raw)
-    n_frames = len(times)
-    n_tracks = int(acl.OutputTrackCount)
-    arr = np.asarray(vals, dtype=np.float32).reshape(n_frames, n_tracks, 10)
-    times_arr = np.asarray(times, dtype=np.float32)
-
+    raw = _bytes_from_csharp(getattr(acl, 'TransformBufferData', None))
     bindings = list(clip_obj.m_ClipBindingConstant.genericBindings) if getattr(clip_obj, 'm_ClipBindingConstant', None) else []
-    pos_paths = [int(b.path) for b in bindings if int(b.attribute) == 1]
-    rot_paths = [int(b.path) for b in bindings if int(b.attribute) == 2]
-    scl_paths = [int(b.path) for b in bindings if int(b.attribute) == 3]
 
-    # Build ordered track -> node_idx mapping.
-    # In Endfield ACL v10 clips, OutputTrackCount tracks correspond 1-to-1 in binding order
-    # to the transform bindings (pos_paths/rot_paths, where unmatched root/aux paths sit at the end).
-    track_paths = pos_paths if len(pos_paths) >= len(rot_paths) else rot_paths
-    scl_path_set = set(scl_paths)
-
+    times_arr = np.zeros(0, dtype=np.float32)
     channels_data: list[tuple[int, str, np.ndarray, bool]] = []
-    collapse_allowed = n_frames > 2
+    existing_targets: set[tuple[int, str]] = set()
 
-    def _push(node_idx: int, kind: str, data: np.ndarray) -> None:
-        if collapse_allowed:
-            span = float(np.max(np.max(data, axis=0) - np.min(data, axis=0)))
-            if span < 1e-6:
-                channels_data.append((node_idx, kind, np.stack([data[0], data[-1]], axis=0), True))
-                return
-        channels_data.append((node_idx, kind, data, False))
+    if raw:
+        vals, times = decompress_acl_tracks(exporter.runtime, raw)
+        n_frames = len(times)
+        n_tracks = int(acl.OutputTrackCount)
+        arr = np.asarray(vals, dtype=np.float32).reshape(n_frames, n_tracks, 10)
+        times_arr = np.asarray(times, dtype=np.float32)
 
-    for ti in range(min(n_tracks, len(track_paths))):
-        crc = track_paths[ti]
-        node_idx = crc_to_idx.get(str(crc))
-        if node_idx is None:
-            continue
-        # Position: Unity LH (x, y, z) -> glTF RH (-x, y, z)
-        pos = arr[:, ti, 4:7].copy()
-        pos[:, 0] *= -1.0
-        _push(node_idx, 'translation', pos)
+        pos_paths = [int(b.path) for b in bindings if int(b.attribute) == 1]
+        rot_paths = [int(b.path) for b in bindings if int(b.attribute) == 2]
+        scl_paths = [int(b.path) for b in bindings if int(b.attribute) == 3]
 
-        # Rotation: Unity LH (qx, qy, qz, qw) -> glTF RH (qx, -qy, -qz, qw)
-        rot = arr[:, ti, 0:4].copy()
-        rot[:, 1] *= -1.0
-        rot[:, 2] *= -1.0
-        # Ensure quaternion continuity along consecutive frames for smooth slerp
-        if n_frames > 1:
-            norms = np.linalg.norm(rot, axis=1, keepdims=True)
-            norms = np.where(norms > 1e-8, norms, 1.0)
-            rot /= norms
-        _push(node_idx, 'rotation', rot)
+        # Build ordered track -> node_idx mapping.
+        # In Endfield ACL v10 clips, OutputTrackCount tracks correspond 1-to-1 in binding order
+        # to the transform bindings (pos_paths/rot_paths, where unmatched root/aux paths sit at the end).
+        track_paths = pos_paths if len(pos_paths) >= len(rot_paths) else rot_paths
+        scl_path_set = set(scl_paths)
+        collapse_allowed = n_frames > 2
 
-        # Scale: emit when explicitly bound OR non-unit
-        if crc in scl_path_set:
-            scl = arr[:, ti, 7:10].copy()
-            _push(node_idx, 'scale', scl)
+        def _push(node_idx: int, kind: str, data: np.ndarray) -> None:
+            existing_targets.add((node_idx, kind))
+            if collapse_allowed:
+                span = float(np.max(np.max(data, axis=0) - np.min(data, axis=0)))
+                if span < 1e-6:
+                    channels_data.append((node_idx, kind, np.stack([data[0], data[-1]], axis=0), True))
+                    return
+            channels_data.append((node_idx, kind, data, False))
+
+        for ti in range(min(n_tracks, len(track_paths))):
+            crc = track_paths[ti]
+            node_idx = crc_to_idx.get(str(crc))
+            if node_idx is None:
+                continue
+            # Position: Unity LH (x, y, z) -> glTF RH (-x, y, z)
+            pos = arr[:, ti, 4:7].copy()
+            pos[:, 0] *= -1.0
+            _push(node_idx, 'translation', pos)
+
+            # Rotation: Unity LH (qx, qy, qz, qw) -> glTF RH (qx, -qy, -qz, qw)
+            rot = arr[:, ti, 0:4].copy()
+            rot[:, 1] *= -1.0
+            rot[:, 2] *= -1.0
+            # Ensure quaternion continuity along consecutive frames for smooth slerp
+            if n_frames > 1:
+                norms = np.linalg.norm(rot, axis=1, keepdims=True)
+                norms = np.where(norms > 1e-8, norms, 1.0)
+                rot /= norms
+            _push(node_idx, 'rotation', rot)
+
+            # Scale: emit when explicitly bound OR non-unit
+            if crc in scl_path_set:
+                scl = arr[:, ti, 7:10].copy()
+                _push(node_idx, 'scale', scl)
+
+    # Decode Unity Humanoid muscle curves (typeID == 95) from FloatBufferData when present.
+    type95_attrs = [int(b.attribute) for b in bindings if int(b.typeID) == 95]
+    float_raw = _bytes_from_csharp(getattr(acl, 'FloatBufferData', None))
+    n_fcurves = int(getattr(acl, 'FloatCurveCount', 0) or 0)
+    if human and float_raw and n_fcurves > 0 and has_humanoid_muscles(type95_attrs):
+        fvals, ftimes = decompress_acl_tracks(exporter.runtime, float_raw)
+        ftimes_arr = np.asarray(ftimes, dtype=np.float32)
+        fmat = np.asarray(fvals, dtype=np.float32).reshape(len(ftimes), n_fcurves)
+        if times_arr.size == 0:
+            times_arr = ftimes_arr
+        elif len(ftimes_arr) != len(times_arr):
+            fmat = np.column_stack([
+                np.interp(times_arr, ftimes_arr, fmat[:, ci]) for ci in range(n_fcurves)
+            ]).astype(np.float32)
+        human_channels = decode_humanoid_channels(
+            human,
+            fmat,
+            type95_attrs,
+            crc_to_idx,
+            existing_targets,
+            collapse_allowed=times_arr.size > 2,
+        )
+        channels_data.extend(human_channels)
 
     return times_arr, channels_data
 
@@ -455,6 +517,7 @@ def ensure_local_clip_glb(
     postmodel_bundle: str,
     clip_record: dict,
     skeleton_cache_name: str = 'skeleton.json',
+    deps_dir: Path | None = None,
 ) -> tuple[Path, dict]:
     """Decode one local Unity ``AnimationClip`` into a cached binary ``.glb`` and return ``(path, meta)``."""
     clip_name = str(clip_record['name'])
@@ -462,6 +525,7 @@ def ensure_local_clip_glb(
     clip_bundle = str(clip_record['bundle'])
 
     clips_dir = data_root / 'work' / 'local-clips' / chr_key / 'clips'
+    ensure_clip_cache_version(clips_dir)
     fname = clip_file_id(clip_name, clip_pid)
     out_path = clips_dir / fname
     if out_path.is_file() and out_path.stat().st_size > 64:
@@ -473,6 +537,7 @@ def ensure_local_clip_glb(
         chr_key,
         postmodel_bundle,
         skeleton_cache_name=skeleton_cache_name,
+        deps_dir=deps_dir,
     )
     mgr = get_bundle(exporter, clip_bundle)
 
@@ -496,8 +561,10 @@ def ensure_local_clip_glb(
         raise FileNotFoundError(f'AnimationClip {clip_name} ({clip_pid}) not found in {clip_bundle}')
 
     acl = getattr(clip_obj, 'm_AclCompressedBuffer', None)
-    if acl is not None and getattr(acl, 'TransformBufferData', None) and len(acl.TransformBufferData) > 0:
-        times_arr, channels = _decode_acl_channels(exporter, clip_obj, skel['crcToIdx'])
+    has_acl_tr = bool(acl is not None and getattr(acl, 'TransformBufferData', None) and len(acl.TransformBufferData) > 0)
+    has_acl_fl = bool(acl is not None and getattr(acl, 'FloatBufferData', None) and len(acl.FloatBufferData) > 0)
+    if has_acl_tr or has_acl_fl:
+        times_arr, channels = _decode_acl_channels(exporter, clip_obj, skel['crcToIdx'], human=skel.get('human'))
     else:
         times_arr, channels = _decode_standard_channels(clip_obj, skel['crcToIdx'])
 

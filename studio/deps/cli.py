@@ -46,7 +46,13 @@ def cli_main(argv: list[str] | None = None) -> int:
     root = export_data_root_env()
     apply_wine_environment()
     res_root = app_root()
-    resolver = DependencyResolver(root, interactive=not args.yes, assume_yes=args.yes, allow_download=True)
+    resolver = DependencyResolver(
+        root,
+        interactive=not args.yes,
+        assume_yes=args.yes,
+        allow_download=True,
+        resource_root=app_root(),
+    )
     saved_settings = load_settings()
 
     def saved_path(key: str) -> str | None:
@@ -134,9 +140,14 @@ def cli_main(argv: list[str] | None = None) -> int:
         eff_root = resolver.eff_resource_root()
         os.environ['EFF_RESOURCE_ROOT'] = str(eff_root)
         # A nativepack that another Studio data root already downloaded is used
-        # as-is: the addon honours EFF_NATIVE_TOOLS_DIR and never re-downloads.
+        # as-is when it already supports INI v1; older packs are upgraded into
+        # our active tools_root so EFF_Blender v0.50.42+ exports succeed.
         existing = resolver.find_eff_native_tools()
-        if existing is not None and resolver.native_tools_are_reused(existing):
+        if (
+            existing is not None
+            and resolver.native_tools_are_reused(existing)
+            and native_tools.script_version(existing) >= 1
+        ):
             os.environ['EFF_NATIVE_TOOLS_DIR'] = str(existing)
             print(f'[deps] reusing shared native tools from {existing}', flush=True)
             emit_progress(

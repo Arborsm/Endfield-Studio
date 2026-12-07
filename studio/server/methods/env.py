@@ -55,7 +55,13 @@ def probe_env_cached(
                 cached = _PROBE_CACHE.get(key)
                 if cached is not None and (now - cached[0]) < _PROBE_TTL_SECONDS:
                     return copy.deepcopy(cached[1])
-        resolver = DependencyResolver(ctx.data_root, interactive=False, assume_yes=False, allow_download=False)
+        resolver = DependencyResolver(
+            ctx.data_root,
+            interactive=False,
+            assume_yes=False,
+            allow_download=False,
+            resource_root=ctx.resource_root,
+        )
         info = resolver.probe_all(
             explicit_game=explicit_game,
             explicit_blender=explicit_blender,

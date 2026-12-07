@@ -8,6 +8,7 @@ import {
   EyeOffIcon,
   FolderIcon,
   GlobeIcon,
+  GridIcon,
   HomeIcon,
   MaximizeIcon,
   MinimizeIcon,
@@ -220,6 +221,7 @@ export function ViewerHeaderBar({
   const extras = (zh: string, en: string) => (isEn ? en : zh);
   const inspectors = [
     ['model', extras('部件与变量', 'Parts and variables'), ViewerIcon],
+    ['lod', extras('LOD 优化', 'LOD Studio'), GridIcon],
     ['shading', extras('材质参数', 'Material settings'), PaletteIcon],
     ['lighting', extras('环境光', 'Scene lighting'), BulbIcon],
     ['camera', extras('摄影', 'Camera'), VideoIcon],

@@ -44,6 +44,8 @@ export function ViewerPage() {
   const [motionOpen, setMotionOpen] = useViewerPreference<boolean>('motionOpen', true);
   const [frontPanel, setFrontPanel] = useState<'left' | 'right'>('left');
   const [compact, setCompact] = useState(false);
+  const pendingInitialTabRef = useRef<ViewerTab | null>(null);
+  const lastAppliedPkgKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!settingsOpen) {
@@ -116,9 +118,44 @@ export function ViewerPage() {
     setScenePartsSnapshot(pkg.parts);
   }, [pkg.parts]);
 
+  const handleOpenInitialTab = useCallback((tab: string) => {
+    if (tab === 'lod' || tab === 'model' || tab === 'expression' || tab === 'shading' || tab === 'lighting' || tab === 'camera') {
+      pendingInitialTabRef.current = tab;
+      setFrontPanel('right');
+      setRightTab(tab);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!pkg.model) {
+      lastAppliedPkgKeyRef.current = null;
+      return;
+    }
+    const pkgKey = `${pkg.model.packageDir}|${pkg.model.ecosystem ?? ''}`;
+    if (lastAppliedPkgKeyRef.current === pkgKey) {
+      return;
+    }
+    lastAppliedPkgKeyRef.current = pkgKey;
+    const requested = pendingInitialTabRef.current;
+    pendingInitialTabRef.current = null;
+    if (requested) {
+      setFrontPanel('right');
+      setRightTab(requested);
+      return;
+    }
+    const isMod = Boolean(pkg.model.ecosystem && pkg.model.ecosystem !== 'official');
+    if (isMod) {
+      setFrontPanel('right');
+      setRightTab('model');
+    } else {
+      setRightTab(null);
+    }
+  }, [pkg.model]);
+
   const catalog = useViewerCatalog({
     loadPackage: pkg.loadPackage,
     onError: pkg.setError,
+    onOpenInitialTab: handleOpenInitialTab,
   });
   pathInputBridgeRef.current = catalog.setPathInput;
 
@@ -431,6 +468,13 @@ export function ViewerPage() {
               activeTab={activeTab}
               darkGlass={stage.darkGlass}
               model={pkg.model}
+              parts={pkg.parts}
+              sceneHandle={sceneHandle}
+              onReloadPackage={() => {
+                if (pkg.model?.packageDir) {
+                  void pkg.loadPackage({ path: pkg.model.packageDir });
+                }
+              }}
               variables={pkg.variables}
               partVisibility={pkg.partVisibility}
               onSetVariable={pkg.setVariableValue}
@@ -451,7 +495,6 @@ export function ViewerPage() {
               autoPlayDefaultClip={playback.autoPlayDefaultClip}
               onToggleAutoPlayDefaultClip={playback.setAutoPlayDefaultClip}
               matchedCharacter={playback.matchedCharacter}
-              animOffline={playback.animOffline}
               loadingClips={playback.loadingClips}
               selectedClip={playback.selectedClip}
               loadingClipFile={playback.loadingClipFile}

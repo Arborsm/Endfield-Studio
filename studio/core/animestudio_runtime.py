@@ -79,8 +79,11 @@ def animestudio_runtime(tool_dir: Path) -> AnimeStudioRuntime:
 
 
 def _aligned_buffer(data: bytes) -> tuple[ctypes.Array, int]:
-    buf = ctypes.create_string_buffer(data, len(data) + 16)
-    return buf, (ctypes.addressof(buf) + 15) & ~15
+    buf = ctypes.create_string_buffer(len(data) + 16)
+    aligned = (ctypes.addressof(buf) + 15) & ~15
+    if data:
+        ctypes.memmove(aligned, data, len(data))
+    return buf, aligned
 
 
 def decompress_acl_tracks(

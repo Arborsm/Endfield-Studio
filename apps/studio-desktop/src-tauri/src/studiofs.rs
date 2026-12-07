@@ -15,6 +15,7 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
+use std::time::UNIX_EPOCH;
 
 use tauri::http::{Method, Request, Response, StatusCode};
 use tauri::{AppHandle, Manager};
@@ -99,9 +100,40 @@ fn mime_for(path: &std::path::Path) -> &'static str {
     }
 }
 
+fn cache_control_for(root_id: &str) -> &'static str {
+    if root_id == "resource" {
+        return "public, max-age=86400, immutable";
+    }
+    if root_id.starts_with("weapon-icons") || root_id.starts_with("viewer-") {
+        return "public, max-age=3600";
+    }
+    "private, no-cache"
+}
+
+fn etag_for(meta: &std::fs::Metadata) -> String {
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("\"{:x}-{:x}\"", meta.len(), mtime_ns)
+}
+
+fn if_none_match_matches(header: Option<&str>, etag: &str) -> bool {
+    let Some(raw) = header else {
+        return false;
+    };
+    raw.split(',').any(|part| {
+        let token = part.trim();
+        token == "*" || token == etag || token.strip_prefix("W/") == Some(etag)
+    })
+}
+
 fn build_response(
     status: StatusCode,
     mime: &str,
+    cache_control: &str,
     body: Vec<u8>,
     extra_headers: &[(&str, String)],
 ) -> Response<Vec<u8>> {
@@ -109,7 +141,7 @@ fn build_response(
         .status(status)
         .header("Content-Type", mime)
         .header("Accept-Ranges", "bytes")
-        .header("Cache-Control", "no-cache")
+        .header("Cache-Control", cache_control)
         .header("Access-Control-Allow-Origin", "*")
         .header("Access-Control-Expose-Headers", "*");
     for (key, value) in extra_headers {
@@ -174,7 +206,10 @@ fn parse_range(header: Option<&str>, len: u64) -> Result<Option<(u64, u64)>, ()>
     Ok(Some((start, end)))
 }
 
-fn resolve_request(app: &AppHandle, uri_path: &str) -> Result<(PathBuf, String), StatusCode> {
+fn resolve_request(
+    app: &AppHandle,
+    uri_path: &str,
+) -> Result<(String, PathBuf, String), StatusCode> {
     let trimmed = uri_path.trim_start_matches('/');
     let mut segments = trimmed.split('/');
     let root_id = segments.next().unwrap_or("");
@@ -203,7 +238,7 @@ fn resolve_request(app: &AppHandle, uri_path: &str) -> Result<(PathBuf, String),
     if !canonical.is_file() {
         return Err(StatusCode::NOT_FOUND);
     }
-    Ok((canonical, rel_parts.join("/")))
+    Ok((root_id.to_string(), canonical, rel_parts.join("/")))
 }
 
 pub fn handle_request(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -212,27 +247,44 @@ pub fn handle_request(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Ve
         return error_response(StatusCode::METHOD_NOT_ALLOWED);
     }
 
-    let (path, _rel) = match resolve_request(app, request.uri().path()) {
+    let (root_id, path, _rel) = match resolve_request(app, request.uri().path()) {
         Ok(v) => v,
         Err(status) => return error_response(status),
     };
 
-    let len = match std::fs::metadata(&path) {
-        Ok(m) => m.len(),
+    let meta = match std::fs::metadata(&path) {
+        Ok(m) => m,
         Err(_) => return error_response(StatusCode::NOT_FOUND),
     };
+    let len = meta.len();
     let mime = mime_for(&path);
+    let cache_control = cache_control_for(&root_id);
+    let etag = etag_for(&meta);
+
+    let range_header = request.headers().get("range").and_then(|v| v.to_str().ok());
+    let inm_header = request
+        .headers()
+        .get("if-none-match")
+        .and_then(|v| v.to_str().ok());
+    if range_header.is_none() && if_none_match_matches(inm_header, &etag) {
+        return build_response(
+            StatusCode::NOT_MODIFIED,
+            mime,
+            cache_control,
+            Vec::new(),
+            &[("ETag", etag)],
+        );
+    }
 
     if len == 0 {
         return build_response(
             StatusCode::OK,
             mime,
+            cache_control,
             Vec::new(),
-            &[("Content-Length", "0".to_string())],
+            &[("Content-Length", "0".to_string()), ("ETag", etag)],
         );
     }
-
-    let range_header = request.headers().get("range").and_then(|v| v.to_str().ok());
 
     let (status, start, end) = match parse_range(range_header, len) {
         Ok(None) => (StatusCode::OK, 0u64, len.saturating_sub(1)),
@@ -241,6 +293,7 @@ pub fn handle_request(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Ve
             return build_response(
                 StatusCode::RANGE_NOT_SATISFIABLE,
                 "text/plain; charset=utf-8",
+                cache_control,
                 Vec::new(),
                 &[("Content-Range", format!("bytes */{len}"))],
             );
@@ -257,11 +310,12 @@ pub fn handle_request(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Ve
     };
 
     let content_len = if len == 0 { 0 } else { end - start + 1 };
-    let mut extra: Vec<(&str, String)> = vec![("Content-Length", content_len.to_string())];
+    let mut extra: Vec<(&str, String)> =
+        vec![("Content-Length", content_len.to_string()), ("ETag", etag)];
     if status == StatusCode::PARTIAL_CONTENT {
         extra.push(("Content-Range", format!("bytes {start}-{end}/{len}")));
     }
-    build_response(status, mime, body, &extra)
+    build_response(status, mime, cache_control, body, &extra)
 }
 
 fn read_range(path: &std::path::Path, start: u64, end: u64) -> Option<Vec<u8>> {
@@ -291,7 +345,7 @@ pub fn studiofs_check(
         .join("/");
     let uri_path = format!("/{root_id}/{encoded}");
     match resolve_request(&app, &uri_path) {
-        Ok((path, rel)) => Ok(format!("ok:{rel}:{}", path.display())),
+        Ok((_root_id, path, rel)) => Ok(format!("ok:{rel}:{}", path.display())),
         Err(status) => Err(format!("status:{}", status.as_u16())),
     }
 }
@@ -300,7 +354,25 @@ pub fn studiofs_check(
 mod tests {
     use std::path::Path;
 
-    use super::{mime_for, parse_range};
+    use super::{cache_control_for, if_none_match_matches, mime_for, parse_range};
+
+    #[test]
+    fn cache_control_caches_bundled_and_icon_roots() {
+        assert_eq!(
+            cache_control_for("resource"),
+            "public, max-age=86400, immutable"
+        );
+        assert_eq!(cache_control_for("weapon-icons-1"), "public, max-age=3600");
+        assert_eq!(
+            cache_control_for("viewer-official-icons-1"),
+            "public, max-age=3600"
+        );
+        assert_eq!(cache_control_for("mods"), "private, no-cache");
+        assert!(if_none_match_matches(Some("\"a-b\""), "\"a-b\""));
+        assert!(if_none_match_matches(Some("W/\"a-b\""), "\"a-b\""));
+        assert!(if_none_match_matches(Some("*"), "\"a-b\""));
+        assert!(!if_none_match_matches(Some("\"c-d\""), "\"a-b\""));
+    }
 
     #[test]
     fn mime_for_resolves_viewer_audio_extensions_case_insensitively() {

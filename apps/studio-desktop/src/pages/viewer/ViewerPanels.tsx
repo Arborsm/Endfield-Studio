@@ -3,11 +3,12 @@ import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CloseIcon } from '../../components/Icons';
 import type { ClipInfo } from '../../viewer/animation';
-import type { CameraPreset } from '../../viewer/EffScene';
+import type { CameraPreset, EffSceneHandle, ScenePart } from '../../viewer/EffScene';
 import type { EffShadingConfig } from '../../viewer/effToonMaterial';
 import type { FeaturedClipGroup, PackageModel, TogglePreset, ViewerTab } from './types';
 import { ViewerAnimationPanel } from './ViewerAnimationPanel';
 import { ViewerExpressionPanel } from './ViewerExpressionPanel';
+import { ViewerLodPanel } from './ViewerLodPanel';
 import { ViewerModelPanel } from './ViewerModelPanel';
 import {
   ViewerBackdropPanel,
@@ -30,6 +31,9 @@ export interface ViewerPanelsProps {
   activeTab: ViewerTab;
   darkGlass: boolean;
   model: PackageModel | null;
+  parts: ScenePart[];
+  sceneHandle: React.RefObject<EffSceneHandle | null>;
+  onReloadPackage?: () => void;
   variables: Record<string, number>;
   partVisibility: Record<string, boolean>;
   onSetVariable: (variable: string, value: number) => void;
@@ -55,7 +59,6 @@ export interface ViewerPanelsProps {
   autoPlayDefaultClip: boolean;
   onToggleAutoPlayDefaultClip: (val: boolean) => void;
   matchedCharacter: string;
-  animOffline?: boolean | null;
   loadingClips?: boolean;
   selectedClip: string;
   loadingClipFile: string;
@@ -106,6 +109,7 @@ export interface ViewerPanelsProps {
 const TAB_TITLE_KEYS: Record<ViewerTab, string> = {
   animation: 'viewer.dock.animation',
   model: 'viewer.dock.model',
+  lod: 'viewer.dock.lod',
   backdrop: 'viewer.dock.backdrop',
   voice: 'viewer.voiceMenu',
   expression: 'viewer.dock.expression',
@@ -123,6 +127,7 @@ export function ViewerPanels(props: ViewerPanelsProps) {
   const tabFallbacks: Record<ViewerTab, string> = {
     animation: '动画',
     model: '模型',
+    lod: 'LOD 优化',
     backdrop: '背景',
     voice: i18n.language.startsWith('zh') ? '游戏语音' : 'Game voice',
     expression: '表情',
@@ -270,6 +275,16 @@ export function ViewerPanels(props: ViewerPanelsProps) {
           />
         ) : null}
 
+        {activeTab === 'lod' ? (
+          <ViewerLodPanel
+            darkGlass={darkGlass}
+            model={props.model}
+            parts={props.parts}
+            sceneHandle={props.sceneHandle}
+            onReloadPackage={props.onReloadPackage}
+          />
+        ) : null}
+
         {activeTab === 'animation' ? (
           <ViewerAnimationPanel
             darkGlass={darkGlass}
@@ -284,7 +299,6 @@ export function ViewerPanels(props: ViewerPanelsProps) {
             autoPlayDefaultClip={props.autoPlayDefaultClip}
             onToggleAutoPlayDefaultClip={props.onToggleAutoPlayDefaultClip}
             matchedCharacter={props.matchedCharacter}
-            animOffline={props.animOffline}
             loadingClips={props.loadingClips}
             selectedClip={props.selectedClip}
             loadingClipFile={props.loadingClipFile}

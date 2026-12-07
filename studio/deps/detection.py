@@ -694,7 +694,12 @@ class DetectionMixin:
         # EFF Shared Native Tools
         native = self.find_eff_native_tools()
         reused = self.native_tools_are_reused(native)
-        if native and reused:
+        nt_release = native_tools.installed_release(native.parent) if native else ''
+        nt_sv = native_tools.script_version(native) if native else 0
+        addon_needs_v1 = bool(a_found and a_ver and is_newer_version('0.50.41', a_ver))
+        if native and addon_needs_v1 and nt_sv < 1:
+            hint = tr('deps.hint.shared_tools_needs_v1')
+        elif native and reused:
             hint = tr('deps.hint.shared_tools_reused', path=str(native.parent.parent))
         elif native:
             hint = tr('deps.hint.shared_tools_ready')
@@ -703,7 +708,8 @@ class DetectionMixin:
         out['shared_tools'] = {
             'name': 'EFF Shared Native Tools',
             'ok': bool(native),
-            'version': '',
+            'version': nt_release,
+            'script_version': nt_sv,
             'path': str(native) if native else '',
             'hint': hint,
             'reused': bool(native) and reused,

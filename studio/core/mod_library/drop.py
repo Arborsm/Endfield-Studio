@@ -118,6 +118,11 @@ def classify_and_prepare_drop(
         if looks_like_efmi_character_mod(src) is not None:
             return 'efmi', [src], ''
         nested_efmi = scan_efmi_mods_dir(src, include_disabled=True)
+        nested_archives = [
+            p for p in sorted(src.iterdir(), key=lambda x: x.name.lower())
+            if p.is_file() and p.suffix.lower() in ('.zip', '.7z', '.rar')
+        ]
+        collected_efmi: list[Path] = []
         if nested_efmi:
             nested_paths = [Path(x['path']) for x in nested_efmi]
             if _needs_shared_namespace_staging(src, nested_paths):
@@ -134,8 +139,20 @@ def classify_and_prepare_drop(
                 staged_found = scan_efmi_mods_dir(dest_root, include_disabled=True)
                 staged_paths = [Path(x['path']) for x in staged_found]
                 preserve_shared_namespace_assets(dest_root, staged_paths)
-                return 'efmi', staged_paths, ''
-            return 'efmi', nested_paths, ''
+                collected_efmi.extend(staged_paths)
+            else:
+                collected_efmi.extend(nested_paths)
+        for arc in nested_archives:
+            try:
+                arc_kind, arc_targets, _arc_reason = classify_and_prepare_drop(
+                    arc, staging_root, progress=progress
+                )
+            except Exception:  # noqa: BLE001 - isolate bad archive inside directory scan
+                continue
+            if arc_kind == 'efmi' and arc_targets:
+                collected_efmi.extend(arc_targets)
+        if collected_efmi:
+            return 'efmi', collected_efmi, ''
         return 'unknown', [], 'not_mod_dir'
 
     if src.is_file() and src.suffix.lower() in ('.zip', '.7z', '.rar'):

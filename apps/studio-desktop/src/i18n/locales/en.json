@@ -186,7 +186,6 @@
       "checkUpdate": "Check updates",
       "downloadLaunchSetup": "Download & Run Setup"
     },
-
     "xxmiLauncherCard": "XXMI Launcher (EFMI)",
     "beRuntimeCard": "Better Endfield Next (BEM Runtime)",
     "allUpToDate": "All components up to date",
@@ -362,7 +361,8 @@
     "dropImportedEfmi": "Deployed {{count}} EFMI mod(s)",
     "importOk": "Import complete",
     "otherChar": "Uncategorized",
-    "totalMods": "Total"
+    "totalMods": "Total",
+    "optimizeLod": "LOD Preview & Generate"
   },
   "queue": {
     "empty": "Queue is empty — click Add Folder / Add Archive / Scan EFMI above, or add from the Convert page",
@@ -380,7 +380,9 @@
     "pickArchiveTitle": "Select mod archive(s) to enqueue",
     "colEnabled": "On",
     "colReason": "Detection",
-    "colProgress": "Progress / Result"
+    "colProgress": "Progress / Result",
+    "autoLod": "Auto-Generate Simplified LODs (meshoptimizer)",
+    "autoLodHint": "Generate real reduced LOD1/2/3 meshes preserving normals, UVs, skinning & face protection"
   },
   "workspace": {
     "efmiList": "EFMI mods",
@@ -685,7 +687,8 @@
       "lighting": "Lighting",
       "camera": "Camera",
       "lockCamera": "Lock cam",
-      "resetView": "Reset view"
+      "resetView": "Reset view",
+      "lod": "LOD"
     },
     "shading": {
       "sectionShading": "Shading",
@@ -760,8 +763,6 @@
     },
     "anim": {
       "autoPlayDefault": "Auto-play default animation",
-      "sourceLocal": "Local offline",
-      "sourceOnline": "Warfarin online",
       "tabFeatured": "Featured",
       "all": "All clips",
       "group": {
@@ -885,18 +886,13 @@
     }
   },
   "eco": {
-    "efmi": {
-      "name": "EFMI (XXMI)",
-      "tagline": "Source mod management, XXMI launcher, and one-click conversion"
-    },
-    "eff": {
-      "name": "EFF",
-      "tagline": "Full Blender reconstruction pipeline, key switches, and in-game switcher"
-    },
-    "bem": {
-      "name": "BEM (Better Endfield)",
-      "tagline": "Blender-free pure Python fast converter and Better Endfield mod library"
-    }
+    "core": "Core",
+    "experimental": "Experimental",
+    "experimentalShort": "Exp",
+    "experimentalSwitch": "Experimental",
+    "effShort": "Default format with keybind toggles and 3D preview.",
+    "efmiShort": "Enables XXMI mod manager and injector launch.",
+    "bemShort": "Enables .bem conversion and Better Endfield library."
   },
   "loader": {
     "matrixTitle": "Three-Ecosystem Loader & Runtime Control",
@@ -978,15 +974,6 @@
     "manageDeps": "Ecosystems & deps →",
     "xxmi": "XXMI Launch"
   },
-  "eco": {
-    "core": "Core",
-    "experimental": "Experimental",
-    "experimentalShort": "Exp",
-    "experimentalSwitch": "Experimental",
-    "effShort": "Default format with keybind toggles and 3D preview.",
-    "efmiShort": "Enables XXMI mod manager and injector launch.",
-    "bemShort": "Enables .bem conversion and Better Endfield library."
-  },
   "settings": {
     "tabEco": "Ecosystems & Deps",
     "tabAppearance": "Appearance",
@@ -1060,5 +1047,40 @@
       "balanced": "Soft",
       "mist": "Frosted"
     }
+  },
+  "lod": {
+    "noModel": "Load a character or weapon model in the 3D Viewer first",
+    "livePreview": "Live LOD Preview (meshoptimizer)",
+    "wireframe": "Wireframe Overlay",
+    "simDistance": "Simulate Distance",
+    "presetTitle": "Decimation Preset",
+    "presetBalanced": "Balanced (55/30/15%)",
+    "presetQuality": "Quality (75/50/28%)",
+    "presetPerformance": "Performance (40/20/10%)",
+    "presetBalancedShort": "Balanced",
+    "presetQualityShort": "Quality",
+    "presetPerformanceShort": "Perf",
+    "errorLimit": "Error Limit",
+    "protectFace": "Protect Face / Eye Topology",
+    "protectHair": "Gentle Hair Reduction (+20%)",
+    "lockBorder": "Lock Open Borders",
+    "partStats": "Per-Part Triangles",
+    "diskStatus": "On-Disk LOD Status",
+    "statusApplied": "Auto-LOD Active",
+    "statusReal": "Real LODs",
+    "statusShared": "Shared LOD0",
+    "statusError": "Check Failed",
+    "staleBackend": "Backend sidecar has not loaded the LOD RPC yet — restart the desktop app / dev server (live preview still works).",
+    "inspectFailed": "Failed to inspect mod LOD status: ",
+    "missingMeshopt": "Native eff_meshopt library not found; cannot write LOD meshes to disk.",
+    "missingSource": "Official unpacked .eff source not found; live preview works, but disk export requires the official source.",
+    "noTargetLods": "This model only has LOD0 in the official source (no LOD1-3 slots).",
+    "retryInspect": "Retry",
+    "generateBtn": "Generate & Write LOD1-3",
+    "regenerateBtn": "Regenerate LOD1-3",
+    "revertBtn": "Revert",
+    "generating": "Generating Format 3 LOD1/2/3 with meshoptimizer…",
+    "noChanges": "All parts are protected or low-poly; no extra LOD meshes needed.",
+    "previewOnlyHint": "Official source or non-EFF Format 3 package: live 3D preview only. Open any EFF mod to write LOD1-3 to disk."
   }
 }

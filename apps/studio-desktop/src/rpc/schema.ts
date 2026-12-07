@@ -88,8 +88,11 @@ export interface EnvProbeEntry {
 
 export interface CharacterEntry {
   id: string;
+  kind?: 'character' | 'weapon' | string;
   display_name: string;
   internal: string;
+  base_id?: string;
+  variant_kind?: 'ult' | 'boss' | 'alt' | string;
   has_source?: boolean;
   icon?: { rootId: string; relativePath: string } | null;
 }
@@ -259,6 +262,9 @@ export interface QueueItemRecord {
   profile?: string;
   audit?: boolean;
   maxTextureSize?: number;
+  autoLod?: boolean;
+  autoLodPreset?: 'quality' | 'balanced' | 'performance';
+  autoLodProtectFace?: boolean;
   allowDownload?: boolean;
   deploy?: boolean;
   autoEnable?: boolean;
@@ -269,7 +275,12 @@ export interface QueueItemRecord {
   status: 'pending' | 'running' | 'done' | 'error' | 'cancelled';
   jobId?: string;
   error?: string;
-  artifacts?: { installed?: string; out?: string };
+  artifacts?: {
+    installed?: string;
+    out?: string;
+    health?: string | Record<string, unknown>;
+    [key: string]: unknown;
+  };
 }
 
 export interface QueueAddItemInput {
@@ -290,6 +301,9 @@ export interface QueueAddItemInput {
   physics?: string;
   audit?: boolean;
   maxTextureSize?: number;
+  autoLod?: boolean;
+  autoLodPreset?: 'quality' | 'balanced' | 'performance';
+  autoLodProtectFace?: boolean;
   allowDownload?: boolean;
   enabled?: boolean;
 }
@@ -306,7 +320,95 @@ export interface QueueIngestParams {
   physics?: string;
   audit?: boolean;
   maxTextureSize?: number;
+  autoLod?: boolean;
+  autoLodPreset?: 'quality' | 'balanced' | 'performance';
+  autoLodProtectFace?: boolean;
   allowDownload?: boolean;
+}
+
+export interface EffLodPartInspect {
+  partId: string;
+  meshId: string;
+  meshPath: string;
+  replaceRule: string;
+  targetAsset: string;
+  targetPath: string;
+  category: string;
+  triangles: number;
+  vertices: number;
+  hasShapes: boolean;
+  availableLods: number[];
+}
+
+export interface EffLodLevelStat {
+  parts: number;
+  uniqueMeshes: number;
+  triangles: number;
+  vertices: number;
+  bytes: number;
+  sharedWithLod0: boolean;
+}
+
+export interface EffLodInspectResult {
+  packageDir: string;
+  modId: string;
+  format: string;
+  actor: string;
+  officialSource: string;
+  hasOfficialSource: boolean;
+  meshoptAvailable: boolean;
+  meshoptVersion: number;
+  hasAutoLod: boolean;
+  autoLodMeta: Record<string, unknown> | null;
+  hasBackup: boolean;
+  availableLodLevels: number[];
+  currentLodStats: Record<string, EffLodLevelStat>;
+  parts: EffLodPartInspect[];
+  presets: Record<string, { ratios: Record<string, number>; target_error: number; hair_boost: number }>;
+}
+
+export interface EffLodGenerateParams {
+  packageDir: string;
+  levels?: number[];
+  preset?: 'quality' | 'balanced' | 'performance' | 'custom';
+  ratios?: Record<string, number>;
+  targetError?: number;
+  protectFace?: boolean;
+  protectHair?: boolean;
+  lockBorder?: boolean;
+  minTriangles?: number;
+  sourcePackage?: string;
+}
+
+export interface EffLodGenerateResult {
+  packageDir: string;
+  modId: string;
+  generatedMeshes: number;
+  generatedFiles: string[];
+  generatedBytes?: number;
+  lod0Triangles: number;
+  lod0Vertices: number;
+  lodStats: Record<
+    string,
+    {
+      orig_tris: number;
+      new_tris: number;
+      orig_verts: number;
+      new_verts: number;
+      simplified_parts: number;
+    }
+  >;
+  validation: string;
+  dllReport?: string;
+  elapsedMs: number;
+}
+
+export interface EffLodRevertResult {
+  packageDir: string;
+  reverted: boolean;
+  removedFiles: number;
+  valid: boolean;
+  validation: string;
 }
 
 export interface GbCategoryRecord {
@@ -581,7 +683,18 @@ export interface RpcMethodMap {
 
   // EFMI Workspace
   'efmi.detectDirs': RpcEndpoint<void, { dirs: string[] }>;
-  'efmi.scan': RpcEndpoint<{ dir?: string } | void, { dir?: string; mods: EfmiModEntry[] }>;
+
+  // EFF Format 3 Automatic LOD Generator (meshoptimizer)
+  'eff.lod.inspect': RpcEndpoint<
+    { packageDir: string; sourcePackage?: string },
+    EffLodInspectResult
+  >;
+  'eff.lod.generate': RpcEndpoint<EffLodGenerateParams, EffLodGenerateResult>;
+  'eff.lod.revert': RpcEndpoint<{ packageDir: string }, EffLodRevertResult>;
+  'efmi.scan': RpcEndpoint<
+    { dir?: string; includeArchives?: boolean } | void,
+    { dir?: string; mods: EfmiModEntry[] }
+  >;
   'efmi.inspect': RpcEndpoint<{ modDir: string }, InspectResult>;
   'efmi.convert': RpcEndpoint<ConvertOptions, { jobId: string }>;
   'efmi.preparePaths': RpcEndpoint<
@@ -663,7 +776,7 @@ export interface RpcMethodMap {
   'queue.retryFailed': RpcEndpoint<void, { retried?: number }>;
   'queue.remove': RpcEndpoint<{ queueId: string }, { ok?: boolean }>;
   'queue.reorder': RpcEndpoint<{ order: string[] }, { ok?: boolean }>;
-  'queue.start': RpcEndpoint<void, { ok?: boolean }>;
+  'queue.start': RpcEndpoint<{ queueId?: string } | void, { started?: boolean; ok?: boolean }>;
   'queue.cancel': RpcEndpoint<void, { ok?: boolean }>;
 
   // Jobs & Logs

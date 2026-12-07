@@ -63,14 +63,18 @@ def parse_package_ini(path: Path) -> dict[str, dict[str, str]]:
     """Parse a package INI with upstream-style conditional stripping.
 
     Sections inside ``if``/``endif`` control blocks are skipped; duplicate-key
-    tolerant, case-preserving.
+    tolerant, case-preserving. Indented continuation lines (INI script v1
+    ``do=``/``code=``/``when=`` bodies) and ``#`` comments are ignored so they
+    never overwrite section fields or trip top-level conditional depth.
     """
     sections: dict[str, dict[str, str]] = {}
     cur: str | None = None
     conditional_depth = 0
     for raw in path.read_text(encoding='utf-8', errors='replace').splitlines():
+        if raw[:1] in (' ', '\t'):
+            continue
         s = raw.strip()
-        if not s or s.startswith(';'):
+        if not s or s.startswith((';', '#')):
             continue
         first = s.split(None, 1)[0].lower() if s else ''
         if first in ('if', 'ifdef', 'ifndef'):
@@ -94,6 +98,21 @@ def parse_package_ini(path: Path) -> dict[str, dict[str, str]]:
     return sections
 
 
+def _parse_scalar(raw_value: str) -> float | int:
+    low = raw_value.strip().lower()
+    if low == 'true':
+        return 1
+    if low == 'false':
+        return 0
+    try:
+        return int(raw_value)
+    except ValueError:
+        try:
+            return float(raw_value)
+        except ValueError:
+            return 0
+
+
 def _parse_constants(fields: dict[str, str]) -> dict[str, dict[str, Any]]:
     constants: dict[str, dict[str, Any]] = {}
     for raw_key, raw_value in fields.items():
@@ -104,15 +123,24 @@ def _parse_constants(fields: dict[str, str]) -> dict[str, dict[str, Any]]:
             key = key.split(None, 1)[1].strip()
         if not key.startswith('$'):
             continue
-        try:
-            value: float | int = int(raw_value)
-        except ValueError:
-            try:
-                value = float(raw_value)
-            except ValueError:
-                value = 0
-        constants[key] = {'value': value, 'persist': persist}
+        constants[key] = {'value': _parse_scalar(raw_value), 'persist': persist}
     return constants
+
+
+def _parse_parameter_constants(sections: dict[str, dict[str, str]]) -> dict[str, dict[str, Any]]:
+    """Extract default variable values from INI script v1 ``[Parameter*]`` sections."""
+    params: dict[str, dict[str, Any]] = {}
+    for section, fields in sections.items():
+        if not section.startswith('Parameter'):
+            continue
+        var = (fields.get('variable') or '').strip()
+        if not var.startswith('$'):
+            continue
+        if 'default' not in fields:
+            continue
+        persist = fields.get('persist', 'false').strip().lower() in ('1', 'true', 'yes')
+        params[var] = {'value': _parse_scalar(fields['default']), 'persist': persist}
+    return params
 
 
 def _csv_ints(raw: str) -> list[int]:
@@ -663,7 +691,7 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
                 'parts': [p.strip() for p in fields.get('parts', '').split(',') if p.strip()],
                 'handling': fields.get('handling', ''),
             }
-        elif section.startswith('KeySwitch'):
+        elif section.startswith('Key') and any(k.startswith('$') for k in fields):
             variable = ''
             values: list[int] = []
             for key, value in fields.items():
@@ -693,6 +721,18 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
                     'max': fields.get('max', '1'),
                 }
             )
+        elif section.startswith('Parameter') and fields.get('ui.type', '').strip().lower() == 'slider':
+            var = (fields.get('variable') or '').strip()
+            if var.startswith('$'):
+                shape_controls.append(
+                    {
+                        'section': section,
+                        'variable': var,
+                        'label': fields.get('label', ''),
+                        'min': fields.get('ui.min', fields.get('min', '0')),
+                        'max': fields.get('ui.max', fields.get('max', '1')),
+                    }
+                )
 
     key_switches.sort(key=lambda ks: natural_key(ks.get('label') or ks.get('section') or ''))
 
@@ -774,10 +814,51 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
         except OSError:
             state_ini = None
 
-    constants = _parse_constants(sections.get('Constants', {}))
+    constants = _parse_parameter_constants(sections)
+    constants.update(_parse_constants(sections.get('Constants', {})))
+
+    # Separate explicit non-LOD0 [Replace*] rules (e.g. generated LOD1/LOD2/LOD3)
+    # so the 3D viewer displays LOD0 by default instead of stacking all LODs,
+    # while exposing per-LOD parts for real on-disk LOD inspection.
+    non_lod0_part_names: set[str] = set()
+    non_lod0_parts_by_level: dict[int, dict[str, dict[str, Any]]] = {}
+    lod0_replaces: dict[str, dict[str, Any]] = {}
+    for rep_key, rep in replaces.items():
+        t_asset = rep.get('targetAsset') or ''
+        lod_match = re.search(r'(?<![a-z0-9])lod([1-9]\d*)(?![a-z0-9])', t_asset, re.I)
+        part_names = [
+            re.sub(r'^Part', '', raw_part.strip())
+            for raw_part in rep.get('parts') or []
+            if raw_part.strip()
+        ]
+        if lod_match and part_names:
+            lvl = int(lod_match.group(1))
+            bucket = non_lod0_parts_by_level.setdefault(lvl, {})
+            for pname in part_names:
+                non_lod0_part_names.add(pname)
+                if pname in parts:
+                    entry = dict(parts[pname])
+                    entry['targetAsset'] = t_asset
+                    bucket[pname] = entry
+        else:
+            lod0_replaces[rep_key] = rep
+            for pname in part_names:
+                if pname in parts and t_asset:
+                    parts[pname]['targetAsset'] = t_asset
+
+    if non_lod0_part_names:
+        # Remove parts that belong exclusively to non-LOD0 rules from primary LOD0 view.
+        lod0_claimed = {
+            re.sub(r'^Part', '', raw_part.strip())
+            for rep in lod0_replaces.values()
+            for raw_part in rep.get('parts') or []
+        }
+        for pname in non_lod0_part_names - lod0_claimed:
+            parts.pop(pname, None)
+
     weapon_parts: set[str] = set()
     has_non_weapon_replacement = False
-    for rep in replaces.values():
+    for rep in lod0_replaces.values():
         lower_asset = (rep.get('targetAsset') or '').lower()
         if not lower_asset:
             continue
@@ -804,7 +885,7 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
     actor = _extract_actor(materials, material_payloads, replaces, renders=renders, pkg_dir=pkg_dir)
     material_props = extract_material_props(material_payloads)
     switch_groups = _build_switch_groups(constants, key_switches, parts, state_ini)
-    part_groups = _build_part_groups(parts, replaces)
+    part_groups = _build_part_groups(parts, lod0_replaces)
 
     # Synthesize LOD0 parts from official [Render*] sections when no [Part*] exists
     if not parts and renders:
@@ -871,6 +952,16 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
     elif source_character:
         official_internal = source_character
 
+    lod_info = {
+        'hasRealLods': bool(non_lod0_parts_by_level),
+        'hasAutoLod': (pkg_dir / '.auto-lod.json').is_file(),
+        'levels': sorted({0, *non_lod0_parts_by_level.keys()}),
+        'lodParts': {
+            str(lvl): lvl_parts
+            for lvl, lvl_parts in sorted(non_lod0_parts_by_level.items())
+        },
+    }
+
     return {
         'id': mod.get('id', pkg_dir.name),
         'format': mod.get('format', ''),
@@ -889,7 +980,8 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
         'meshMeta': mesh_meta,
         'parts': parts,
         'partGroups': part_groups,
-        'replaces': replaces,
+        'replaces': lod0_replaces,
+        'lodInfo': lod_info,
         'keySwitches': key_switches,
         'switchGroups': switch_groups,
         'shapeControls': shape_controls,

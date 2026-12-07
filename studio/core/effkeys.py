@@ -6,40 +6,70 @@ from typing import Any
 
 from studio.pipeline.efmi.keymap import split_key_chord
 
-#: Exact special-key vocabulary accepted by ``reference/upstream/EFF/src/eiem_keys.h``
-#: and ``EFF_Blender`` (``eiem_blender_controls.validate_switch_key`` /
-#: ``author_format3._key_chord``).
+_MODIFIER_ORDER = ('CTRL', 'SHIFT', 'ALT', 'WIN')
+
+EFF_KEY_ALIASES: dict[str, str] = {
+    'SLASH': '/',
+    'CONTROL': 'CTRL',
+    'LEFTCONTROL': 'LEFTCTRL',
+    'RIGHTCONTROL': 'RIGHTCTRL',
+    'GRAVE': 'TILDE',
+    'MENU': 'APPS',
+    'PAD_MENU': 'PAD_START',
+    'PAD_VIEW': 'PAD_BACK',
+    'PAD_CROSS': 'PAD_A',
+    'PAD_CIRCLE': 'PAD_B',
+    'PAD_SQUARE': 'PAD_X',
+    'PAD_TRIANGLE': 'PAD_Y',
+    'PAD_L1': 'PAD_LB',
+    'PAD_R1': 'PAD_RB',
+    'PAD_L2': 'PAD_LT',
+    'PAD_R2': 'PAD_RT',
+    'PAD_L3': 'PAD_LS',
+    'PAD_R3': 'PAD_RS',
+    'MOUSELEFT': 'MOUSE1',
+    'MOUSERIGHT': 'MOUSE2',
+    'MOUSEMIDDLE': 'MOUSE3',
+    'MOUSEX1': 'MOUSE4',
+    'MOUSEX2': 'MOUSE5',
+}
+
+#: Exact special-key vocabulary accepted by ``ssice-a/EFF`` v2.0.25
+#: (``tools/nativepack/input_keys.def``) and ``EFF_Blender`` v0.50.42+.
 EFF_SPECIAL_KEYS = frozenset({
-    'INSERT',
-    'DELETE',
-    'HOME',
-    'END',
-    'PAGEUP',
-    'PAGEDOWN',
-    'LEFT',
-    'RIGHT',
-    'UP',
-    'DOWN',
-    'SPACE',
-    'ENTER',
-    'ESC',
-    'TAB',
-    'BACKSPACE',
-    'CAPSLOCK',
-    'TILDE',
-    '/',
-    'SLASH',
-    'NUMPADPLUS',
-    'NUMPADMINUS',
-    'NUMPADMULTIPLY',
-    'NUMPADDIVIDE',
-    'NUMPADDECIMAL',
+    'BACKSPACE', 'TAB', 'CLEAR', 'ENTER', 'MAINENTER', 'NUMPADENTER',
+    'LEFTSHIFT', 'RIGHTSHIFT', 'LEFTCTRL', 'RIGHTCTRL',
+    'LEFTALT', 'RIGHTALT', 'LEFTWIN', 'RIGHTWIN',
+    'PAUSE', 'CAPSLOCK', 'KANA', 'IMEON', 'JUNJA', 'FINAL', 'HANJA', 'IMEOFF',
+    'ESC', 'CONVERT', 'NONCONVERT', 'ACCEPT', 'MODECHANGE', 'SPACE',
+    'PAGEUP', 'PAGEDOWN', 'END', 'HOME', 'LEFT', 'UP', 'RIGHT', 'DOWN',
+    'SELECT', 'PRINT', 'EXECUTE', 'PRINTSCREEN', 'INSERT', 'DELETE', 'HELP',
+    'APPS', 'SLEEP',
+    'NUMPADMULTIPLY', 'NUMPADPLUS', 'NUMPADSEPARATOR', 'NUMPADMINUS',
+    'NUMPADDECIMAL', 'NUMPADDIVIDE', 'NUMLOCK', 'SCROLLLOCK',
+    'BROWSERBACK', 'BROWSERFORWARD', 'BROWSERREFRESH', 'BROWSERSTOP',
+    'BROWSERSEARCH', 'BROWSERFAVORITES', 'BROWSERHOME',
+    'VOLUMEMUTE', 'VOLUMEDOWN', 'VOLUMEUP',
+    'MEDIANEXT', 'MEDIAPREVIOUS', 'MEDIASTOP', 'MEDIAPLAYPAUSE',
+    'MAIL', 'MEDIASELECT', 'LAUNCHAPP1', 'LAUNCHAPP2',
+    'SEMICOLON', 'EQUAL', 'COMMA', 'MINUS', 'PERIOD', '/', 'SLASH', 'TILDE',
+    'LEFTBRACKET', 'BACKSLASH', 'RIGHTBRACKET', 'QUOTE', 'OEM102',
+    'MOUSE1', 'MOUSE2', 'MOUSE3', 'MOUSE4', 'MOUSE5',
+    'WHEELUP', 'WHEELDOWN', 'WHEELLEFT', 'WHEELRIGHT',
+    'PAD_A', 'PAD_B', 'PAD_X', 'PAD_Y', 'PAD_LB', 'PAD_RB',
+    'PAD_BACK', 'PAD_START', 'PAD_LS', 'PAD_RS',
+    'PAD_DPAD_UP', 'PAD_DPAD_DOWN', 'PAD_DPAD_LEFT', 'PAD_DPAD_RIGHT',
+    'PAD_LT', 'PAD_RT',
+    'PAD_LS_UP', 'PAD_LS_DOWN', 'PAD_LS_LEFT', 'PAD_LS_RIGHT',
+    'PAD_RS_UP', 'PAD_RS_DOWN', 'PAD_RS_LEFT', 'PAD_RS_RIGHT',
+    'PAD_GUIDE', 'PAD_SHARE',
 })
 
 _DISPLAY_NAMES = {
     'CTRL': 'Ctrl',
     'SHIFT': 'Shift',
     'ALT': 'Alt',
+    'WIN': 'Win',
     'PAGEUP': 'PageUp',
     'PAGEDOWN': 'PageDown',
     'BACKSPACE': 'Backspace',
@@ -54,6 +84,8 @@ _DISPLAY_NAMES = {
     'DOWN': 'Down',
     'SPACE': 'Space',
     'ENTER': 'Enter',
+    'MAINENTER': 'MainEnter',
+    'NUMPADENTER': 'NumpadEnter',
     'ESC': 'Esc',
     'TAB': 'Tab',
     'TILDE': '~',
@@ -63,6 +95,32 @@ _DISPLAY_NAMES = {
     'NUMPADDIVIDE': 'Numpad/',
     'NUMPADDECIMAL': 'Numpad.',
 }
+
+
+def canonical_primary_eff_key(key: str) -> str | None:
+    """Validate and canonicalize one non-modifier key token against EFF v2.0.25 rules."""
+    up = EFF_KEY_ALIASES.get(key.upper(), key.upper())
+    if (
+        re.fullmatch(r'[A-Z0-9]', up)
+        or re.fullmatch(r'NUMPAD[0-9]', up)
+        or re.fullmatch(r'F(?:[1-9]|1[0-9]|2[0-4])', up)
+        or up in EFF_SPECIAL_KEYS
+    ):
+        return '/' if up == 'SLASH' else up
+    if m := re.fullmatch(r'JOY_BUTTON([0-9]+)', up):
+        num = int(m.group(1))
+        return f'JOY_BUTTON{num}' if 1 <= num <= 256 else None
+    if m := re.fullmatch(r'JOY_AXIS([0-9]+)_(NEG|POS)', up):
+        num = int(m.group(1))
+        return f'JOY_AXIS{num}_{m.group(2)}' if 1 <= num <= 32 else None
+    if m := re.fullmatch(r'JOY_HAT([0-9]+)_(UP|RIGHT|DOWN|LEFT)', up):
+        num = int(m.group(1))
+        return f'JOY_HAT{num}_{m.group(2)}' if 1 <= num <= 16 else None
+    if m := re.fullmatch(r'VK(0X[0-9A-F]+|[0-9]+)', up):
+        raw_num = m.group(1)
+        num = int(raw_num[2:], 16) if raw_num.startswith('0X') else int(raw_num)
+        return f'VK{num}' if 1 <= num <= 0xFE else None
+    return None
 
 
 def normalize_switch_chord(raw: str) -> str:
@@ -76,19 +134,15 @@ def validate_eff_key(raw: str) -> str | None:
     modifiers, key = split_key_chord(raw)
     if not key:
         return None
-    if any(m not in {'CTRL', 'SHIFT', 'ALT'} for m in modifiers):
+    norm_mods = [EFF_KEY_ALIASES.get(m.upper(), m.upper()) for m in modifiers]
+    if any(m not in _MODIFIER_ORDER for m in norm_mods):
         return None
-    if len(set(modifiers)) != len(modifiers):
+    if len(set(norm_mods)) != len(norm_mods):
         return None
-    if not (
-        re.fullmatch(r'[A-Z0-9]', key)
-        or re.fullmatch(r'NUMPAD[0-9]', key)
-        or key in EFF_SPECIAL_KEYS
-        or re.fullmatch(r'F(?:[1-9]|1[0-9]|2[0-4])', key)
-    ):
+    canonical_key = canonical_primary_eff_key(key)
+    if canonical_key is None:
         return None
-    ordered = [m for m in ('CTRL', 'SHIFT', 'ALT') if m in modifiers]
-    canonical_key = '/' if key == 'SLASH' else key
+    ordered = [m for m in _MODIFIER_ORDER if m in norm_mods]
     return '+'.join(ordered + [canonical_key])
 
 

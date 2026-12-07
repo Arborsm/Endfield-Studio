@@ -394,9 +394,9 @@ def run_conversion(
     if use_fast_single_session:
         emit_progress(
             stage='pipeline',
-            step='export',
+            step='reconstruct',
             name=tr('cli.progress.fast_single_session'),
-            percent=45,
+            percent=22,
         )
         fast_cfg = {
             'diffuse_manifest': str(diffuse_manifest) if diffuse_manifest else None,
@@ -732,6 +732,42 @@ def run_conversion(
                 f"[texopt] optimized={opt_res['optimized']} "
                 f"saved={opt_res['saved_mb']}MB "
                 f"({opt_res['before_mb']}MB -> {opt_res['after_mb']}MB)",
+                flush=True,
+            )
+        if bool(getattr(args, 'auto_lod', False) or opts.get('auto_lod')):
+            auto_lod_preset = str(
+                getattr(args, 'auto_lod_preset', None)
+                or opts.get('auto_lod_preset')
+                or 'balanced'
+            )
+            raw_lods = str(args.lods or opts.get('lods', '0,1,2,3'))
+            lod_targets = [
+                int(x.strip())
+                for x in raw_lods.split(',')
+                if x.strip().isdigit() and int(x.strip()) > 0
+            ] or [1, 2, 3]
+            emit_progress(
+                stage='pipeline',
+                step='export',
+                name=f'Generating LOD {lod_targets} ({auto_lod_preset})...',
+                percent=93,
+            )
+            from studio.ecosystems.eff.lod_generator import generate_package_lods
+            lod_res = generate_package_lods(
+                out,
+                levels=lod_targets,
+                preset=auto_lod_preset,
+                protect_face=not bool(
+                    getattr(args, 'auto_lod_no_protect_face', False)
+                    or opts.get('auto_lod_protect_face') is False
+                ),
+                source_package=eff,
+                resource_root=root,
+            )
+            print(
+                f"[autolod] generated={lod_res['generatedMeshes']} "
+                f"preset={auto_lod_preset} elapsed={lod_res['elapsedMs']}ms "
+                f"lod0={lod_res['lod0Triangles']} tris",
                 flush=True,
             )
 

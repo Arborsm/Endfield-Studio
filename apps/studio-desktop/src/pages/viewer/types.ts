@@ -5,6 +5,7 @@ import { studioBackdrop } from '../../viewer/stageBackdrop';
 export type ViewerTab =
   | 'animation'
   | 'model'
+  | 'lod'
   | 'backdrop'
   | 'expression'
   | 'voice'
@@ -76,11 +77,18 @@ export interface PackageModel {
       materialSlot: string;
       material: string;
       materials?: string[];
+      targetAsset?: string;
       shapeBindings?: Record<string, string>;
       defaultVisible?: boolean;
     }
   >;
   partGroups?: PartGroup[];
+  lodInfo?: {
+    hasRealLods: boolean;
+    hasAutoLod: boolean;
+    levels: number[];
+    lodParts?: Record<string, Record<string, { mesh: string; targetAsset?: string }>>;
+  };
   meshes: Record<string, { path: string }>;
   skeletons?: Record<string, { path: string }>;
   meshMeta: Record<

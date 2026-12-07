@@ -80,6 +80,23 @@ def is_nativepack_dir(path: Path | str | None) -> bool:
     return all((candidate / 'nativepack' / name).is_file() for name in NATIVE_TOOL_FILES)
 
 
+def script_version(tools_dir: Path | str | None) -> int:
+    """Return the INI script version supported by ``eff_author_assets.dll`` (0 or 1).
+
+    Scans the PE export symbol name without loading the DLL so Windows never
+    holds an open module handle that would block in-place upgrades, and Linux
+    hosts can inspect Windows toolchains natively.
+    """
+    if not tools_dir:
+        return 0
+    dll = Path(tools_dir) / 'nativepack' / 'eff_author_assets.dll'
+    try:
+        data = dll.read_bytes()
+    except OSError:
+        return 0
+    return 1 if b'EFF_ControlProgram_ScriptVersion' in data else 0
+
+
 def installed_tools(resources_root: Path | str | None) -> Path | None:
     """Return the tools directory installed under one ``eff-resources`` root."""
     if not resources_root:

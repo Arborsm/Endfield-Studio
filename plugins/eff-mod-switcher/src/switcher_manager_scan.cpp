@@ -94,7 +94,7 @@ void Manager::ScanLocked() {
       m.sizeMb = info.sizeMb;
       m.previewPath = info.previewPath;
       const fs::path parseFrom = info.hasLive ? info.firstLive : info.firstOff;
-      ParseModIni(parseFrom, fn, m);
+      ParseModIni(parseFrom, ent.path(), fn, m);
       auto& grp = byChar[m.charKey];
       if (grp.charKey.empty()) {
         grp.charKey = m.charKey;
