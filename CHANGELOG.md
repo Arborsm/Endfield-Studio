@@ -22,6 +22,9 @@
 - **Nightly CI 加固**：新增 pnpm / Node 22 / Rust 工具链与 `rust-cache` 缓存、桌面前端 `tsc --noEmit` 门禁，后端冻结产物增加 `scripts/smoke_backend.py` 冒烟测试且构建失败正确上抛；发布 rolling nightly 前自动清理旧 release 资产防止膨胀，并修复 nightly tag 读取空白输出导致的重复构建。
 
 ### 修复
+- **EFMI 每帧时间别名污染开关可见性代数**：`$var = time` 顶层裸赋值（每帧刷新的「当前时间」）参与的动画时序比较（如 `$v151 > time`，仅动画窗口内为真）此前整体折叠为恒真 GUARD，`X || true` 毒化变体开关表达力，导致 GUI 驱动 mod（Kay_Champagne、Nya_Tech 等 llx4 风格）全部服装变体同时叠穿、变量报 `switches_unmapped`；现按稳态折叠（时间趋于无穷时 `x > time` 为假、`time > x` 为真），Kay_Champagne 重转后 10 个 KeySwitch 精确生成（`$v108` 三态 `[0,1,2]` 正确识别）、118/206 部件恢复精确开关绑定。
+- **hash 匹配贴图覆盖静默丢失（Void_Raider_Camille 全身纯黑根因）**：`resolve_texture_variants` 匹配成功的 static hash 覆盖（25 处脸部 / 头发 / 武器贴图）在 `bone_slots` 被丢弃、从未进入材质贴图消费链，产物仅余 6 张贴图；现合并进 `texture_sections`（槽位语法冲突优先），Camille 重转后 24 张贴图全部绑定、渲染完全恢复。
+- **Boss 调色板缺失导致转换整体崩溃（Si-Dragon 根因）**：`boss_palette_plan` 把作者可选的 SiBoss 骨骼映射表当作必需，但该 mod 的兼容层以 `DISABLED_` 前缀 ini 发布（3dmigoto 与本管线均不加载，作者意图即默认不使用）；boss 目标现降级为常规合并骨架映射并记录警告，Si-Dragon 转换恢复成功且产物体积较旧包缩减 3 倍（3.07GB → 1.03GB，消除 auto-LOD 全尺寸复制膨胀）。
 - **安装器无边框窗口无法拖动 / 最小化 / 关闭**：`capabilities/default.json` 补齐 `core:window:allow-start-dragging` / `allow-minimize` / `allow-close` 权限，标题栏空白与品牌区域恢复平滑拖动。
 - **磁盘 LOD 材质继承与共享资源误释放**：
   - `_lodN` 后缀部件回退匹配 `inheritedMaterials` 并改用基底包材质工厂解码，修复继承官方材质的 LOD 部件显示异常；
