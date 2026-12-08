@@ -94,9 +94,14 @@ def _lod_family_key(asset: str) -> str:
     return _LOD_TOKEN_RE.sub('{lod}', str(asset or '').strip().lower())
 
 
-def _find_eff_addon_dir() -> Path:
+def _find_eff_addon_dir(data_root: Path | None = None) -> Path:
     repo_root = Path(__file__).resolve().parents[3]
-    deps_dir = Path(os.environ.get('EFMI2EFF_DEPS_DIR') or (repo_root / 'dependencies'))
+    try:
+        from studio.paths import resolve_deps_dir
+
+        deps_dir = resolve_deps_dir(data_root)
+    except (ImportError, OSError, TypeError, ValueError):
+        deps_dir = Path(os.environ.get('EFMI2EFF_DEPS_DIR') or (repo_root / 'dependencies'))
     for parent in pc.addon_parent_candidates(deps_dir, repo_root):
         candidate = Path(parent) / 'EFF_Blender'
         if (candidate / 'eiem_format.py').is_file() and (
@@ -108,9 +113,30 @@ def _find_eff_addon_dir() -> Path:
     )
 
 
-def _find_native_tools_dir() -> Path:
+def _find_native_tools_dir(data_root: Path | None = None) -> Path:
     repo_root = Path(__file__).resolve().parents[3]
-    deps_dir = Path(os.environ.get('EFMI2EFF_DEPS_DIR') or (repo_root / 'dependencies'))
+    try:
+        from studio.deps.resolver import DependencyResolver
+        from studio.paths import data_root as default_data_root
+
+        resolver = DependencyResolver(
+            data_root or default_data_root(),
+            interactive=False,
+            assume_yes=False,
+            allow_download=False,
+        )
+        resolved = resolver.find_eff_native_tools()
+        if resolved is not None and native_tools.is_nativepack_dir(resolved):
+            return Path(resolved).resolve()
+    except (ImportError, OSError, TypeError, ValueError):
+        pass
+
+    try:
+        from studio.paths import resolve_deps_dir
+
+        deps_dir = resolve_deps_dir(data_root)
+    except (ImportError, OSError, TypeError, ValueError):
+        deps_dir = Path(os.environ.get('EFMI2EFF_DEPS_DIR') or (repo_root / 'dependencies'))
     search_roots = [deps_dir / 'eff-resources']
     local_app = os.environ.get('LOCALAPPDATA', '').strip()
     if local_app:
@@ -122,7 +148,7 @@ def _find_native_tools_dir() -> Path:
         found = native_tools.installed_tools(root)
         if found is not None and native_tools.is_nativepack_dir(found):
             return found.resolve()
-    for _label, found in native_tools.legacy_toolchains(deps_dir / 'eff-resources'):
+    for _label, found in native_tools.legacy_toolchains():
         if native_tools.is_nativepack_dir(found):
             return found.resolve()
     raise FileNotFoundError(
@@ -131,10 +157,10 @@ def _find_native_tools_dir() -> Path:
     )
 
 
-def _load_eff_authoring_runtime() -> dict[str, Any]:
+def _load_eff_authoring_runtime(data_root: Path | None = None) -> dict[str, Any]:
     """Load EFF_Blender's pure-Python eiem_format + nativepack + native DLL paths."""
-    addon_dir = _find_eff_addon_dir()
-    tools_dir = _find_native_tools_dir()
+    addon_dir = _find_eff_addon_dir(data_root)
+    tools_dir = _find_native_tools_dir(data_root)
     cache_key = f'{addon_dir}|{tools_dir}'
     cached = _RUNTIME_CACHE.get(cache_key)
     if cached is not None:
@@ -349,12 +375,16 @@ def _export_typed_meshes_chunked(
     return written_paths
 
 
-def validate_package_manifest(package_dir: Path | str) -> tuple[bool, str]:
+def validate_package_manifest(
+    package_dir: Path | str,
+    *,
+    data_root: Path | None = None,
+) -> tuple[bool, str]:
     """Validate a Format 3 mod directory using ``EFF_AuthorAssets_ValidateManifestW``."""
     root = Path(package_dir).resolve()
     ini_path = _package_ini_path(root)
     ini_bytes = ini_path.read_bytes()
-    runtime = _load_eff_authoring_runtime()
+    runtime = _load_eff_authoring_runtime(data_root=data_root)
     lib = _load_assets_dll(runtime['assets_dll'])
     if not hasattr(lib, 'EFF_AuthorAssets_ValidateManifestW'):
         return True, 'validator unavailable in DLL'
@@ -907,7 +937,7 @@ def generate_package_lods(
         )
 
     official_lods, official_mat_bindings = _index_official_lods(official_source)
-    runtime = _load_eff_authoring_runtime()
+    runtime = _load_eff_authoring_runtime(data_root=data_root)
     eiem_format = runtime['eiem_format']
     np_mods = runtime['nativepack']
     author_core = np_mods['author_source'].AuthorCore(runtime['core_dll'])
@@ -1254,7 +1284,7 @@ def generate_package_lods(
                 temp_ini_alias.unlink(missing_ok=True)
 
         _emit('validate', 'Validating generated Format 3 manifest...', 92)
-        valid, val_msg = validate_package_manifest(root)
+        valid, val_msg = validate_package_manifest(root, data_root=data_root)
         if not valid:
             raise RuntimeError(f'Manifest validation failed: {val_msg}')
     except Exception:

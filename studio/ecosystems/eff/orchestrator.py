@@ -747,6 +747,7 @@ def run_conversion(
                     compress_rgba=compress_rgba,
                     backup=False,
                     explicit_source=eff,
+                    data_root=data_dir,
                     resource_root=root,
                 )
                 repacked_cnt = int(atlas_res.get('repackedTextures') or 0)
@@ -846,6 +847,7 @@ def run_conversion(
                 ),
                 backup=False,
                 source_package=eff,
+                data_root=data_dir,
                 resource_root=root,
             )
             print(

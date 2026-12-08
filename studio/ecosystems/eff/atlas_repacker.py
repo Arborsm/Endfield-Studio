@@ -1313,7 +1313,7 @@ def inspect_package_optimization(
     cache_path = _uv_analysis_cache_path(root, data_root)
 
     if include_uv_analysis:
-        runtime = _load_eff_authoring_runtime()
+        runtime = _load_eff_authoring_runtime(data_root=data_root)
         eiem_format = runtime['eiem_format']
         cache_doc = _read_uv_analysis_cache(cache_path)
         cache_groups = cache_doc.setdefault('groups', {})
@@ -1557,7 +1557,7 @@ def optimize_package_textures(
     if mode not in ('lossless', 'tight4k'):
         raise ValueError(f'Unsupported mode: {mode}')
 
-    texconv = find_texconv(res_root)
+    texconv = find_texconv(data_root or res_root)
     if texconv is None:
         raise RuntimeError('texconv.exe not found in EFF native tools')
 
@@ -1573,7 +1573,7 @@ def optimize_package_textures(
             f'Official unpacked .eff source not found for actor "{actor or root.name}"'
         )
 
-    runtime = _load_eff_authoring_runtime()
+    runtime = _load_eff_authoring_runtime(data_root=data_root)
     eiem_format = runtime['eiem_format']
     has_existing_backup = (root / TEX_BACKUP_DIR).is_dir()
     groups, mesh_records, _ = _discover_texture_groups(root, sections, use_backup=has_existing_backup)
@@ -1759,7 +1759,7 @@ def optimize_package_textures(
         _rewrite_meshes_format3(root, mod_id, mesh_updates, official_source, runtime)
 
         _emit('validate', 'Validating Format 3 manifest...', 94)
-        valid, val_msg = validate_package_manifest(root)
+        valid, val_msg = validate_package_manifest(root, data_root=data_root)
         if not valid:
             raise RuntimeError(f'Manifest validation failed: {val_msg}')
 

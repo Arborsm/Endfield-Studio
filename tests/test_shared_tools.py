@@ -102,6 +102,9 @@ class NativePackTests(unittest.TestCase):
             found = native_tools.legacy_toolchains([old, new, empty])
             self.assertEqual([label for label, _ in found], [str(new), str(old)])
             self.assertEqual(found[0][1].name, 'e' * 64)
+            single = native_tools.legacy_toolchains(old)
+            self.assertEqual([label for label, _ in single], [str(old)])
+            self.assertEqual(native_tools.legacy_toolchains(str(old)), single)
 
     def test_data_roots_include_nested_appdata_studio_data(self) -> None:
         with tempfile.TemporaryDirectory() as td:

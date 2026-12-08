@@ -154,7 +154,7 @@ def _data_roots() -> list[Path]:
     return deduped
 
 
-def legacy_toolchains(roots: Iterable[Path] | None = None) -> list[tuple[str, Path]]:
+def legacy_toolchains(roots: Iterable[Path] | Path | str | None = None) -> list[tuple[str, Path]]:
     """Prebuilt shared-tool directories from other Studio data roots.
 
     Returns ``(label, tools_dir)`` pairs, newest first. Only complete
@@ -163,8 +163,14 @@ def legacy_toolchains(roots: Iterable[Path] | None = None) -> list[tuple[str, Pa
     global _SCAN_CACHE
     if roots is None and _SCAN_CACHE is not None and time.monotonic() - _SCAN_CACHE[0] < _SCAN_TTL:
         return list(_SCAN_CACHE[1])
+    if roots is None:
+        scan_roots = _data_roots()
+    elif isinstance(roots, (str, os.PathLike)):
+        scan_roots = [Path(roots)]
+    else:
+        scan_roots = list(roots)
     found: list[tuple[float, str, Path]] = []
-    for root in (list(roots) if roots is not None else _data_roots()):
+    for root in scan_roots:
         tools = installed_tools(Path(root) / 'dependencies' / 'eff-resources')
         if tools is None:
             continue

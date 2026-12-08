@@ -149,6 +149,38 @@ class TestMeshoptAndAutoLod(unittest.TestCase):
         self.assertIn('eff.lod.generate', reg)
         self.assertIn('eff.lod.revert', reg)
 
+    def test_lod_native_tools_uses_explicit_data_root(self) -> None:
+        import os
+        from unittest import mock
+
+        from studio.deps import native_tools
+        from studio.ecosystems.eff import lod_generator
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            data = base / 'custom-data'
+            digest = 'd' * 64
+            tools = data / 'dependencies' / 'eff-resources' / 'tools' / digest
+            (tools / 'nativepack').mkdir(parents=True)
+            for name in native_tools.NATIVE_TOOL_FILES:
+                (tools / 'nativepack' / name).write_bytes(b'MZ')
+            empty = base / 'empty'
+            empty.mkdir()
+            env = {
+                'EFMI2EFF_DEPS_DIR': '',
+                'ENDFIELD_STUDIO_DEPS_DIR': '',
+                'EFF_NATIVE_TOOLS_DIR': '',
+                'EFF_RESOURCE_ROOT': str(empty),
+                'LOCALAPPDATA': str(empty),
+                'XDG_DATA_HOME': str(empty),
+            }
+            with (
+                mock.patch.dict(os.environ, env),
+                mock.patch.object(native_tools, 'legacy_toolchains', return_value=[]),
+            ):
+                found = lod_generator._find_native_tools_dir(data_root=data)
+            self.assertEqual(found, tools.resolve())
+
     @unittest.skipUnless(is_meshopt_available(), 'native eff_meshopt library not built')
     def test_simplify_effmesh_dict_single_and_multi_submesh(self) -> None:
         self.assertGreaterEqual(meshopt_version(), 1030)
