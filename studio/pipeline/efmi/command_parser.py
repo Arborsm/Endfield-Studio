@@ -496,6 +496,36 @@ def extract_slot_format_hints(cond_stack: list[str]) -> dict[str, str]:
     return hints
 
 
+def _format_bound_material_slots(
+    guard: str,
+    slots: dict[str, tuple[str, str]],
+    changes: dict[str, str],
+) -> dict[str, tuple[str, str]]:
+    """Find texture assignments backed by a positive format test in this arm."""
+    if '$' in guard or _eval_sc(guard, {}) is False:
+        return {}
+    formats = {
+        'Diffuse': 'DXGI_FORMAT_BC7_UNORM_SRGB',
+        'LightMap': 'DXGI_FORMAT_BC7_UNORM',
+        'NormalMap': 'DXGI_FORMAT_BC5_UNORM',
+    }
+    hints = extract_slot_format_hints([
+        _strip_parens(term) for term in _split_top_and(_strip_parens(guard))
+        if re.fullmatch(
+            r'ps-t\d+->Format\s*==\s*(?:DXGI_FORMAT_[A-Z0-9_]+|\d+)',
+            _strip_parens(term), re.IGNORECASE,
+        )
+    ])
+    bindings = {}
+    for slot, (kind, resource) in slots.items():
+        if kind not in formats or changes.get(kind) != resource or hints.get(slot) != formats[kind]:
+            continue
+        if kind in bindings:
+            return {}
+        bindings[kind] = (slot, resource)
+    return bindings
+
+
 def _is_secondary_filter_slot(slot_tok: str, current_tex: dict[str, str], kind: str) -> bool:
     """Return True when ``ps-t[Filter_*_MaxPot]`` would clobber base ``Diffuse``."""
     if not slot_tok.startswith('ps-t['):
@@ -1034,6 +1064,7 @@ class _TexBranchFrame:
     saved_ps_slots: dict[str, tuple[str, str]]
     had_draw: bool = False
     arms: list[tuple[str, dict[str, str]]] = field(default_factory=list)
+    material_passes: dict[str, dict[str, tuple[str, str]]] = field(default_factory=dict)
     current_delta: dict[str, str] = field(default_factory=dict)
     saw_else: bool = False
     saved_ttl: tuple[int | None, int | None, float | None, str | None, int | None] = (
@@ -1051,6 +1082,28 @@ class _TexBranchFrame:
     ttl_arms: list[
         tuple[str, tuple[int | None, int | None, float | None, str | None, int | None]]
     ] = field(default_factory=list)
+
+    def record_arm(self, condition, guard, slots):
+        self.arms.append((condition, dict(self.current_delta)))
+        bindings = _format_bound_material_slots(guard, slots, self.current_delta)
+        if bindings:
+            self.material_passes[condition] = bindings
+
+    def companion_slots(self, condition, delta):
+        """Use one matching main material pass to complete a diffuse-only draw."""
+        selected = self.material_passes.get(condition, {})
+        if delta.keys() != {'Diffuse'} or selected.keys() != {'Diffuse'}:
+            return {}
+        companion_kinds = ('LightMap', 'NormalMap')
+        candidates = {
+            tuple(bindings[kind] for kind in companion_kinds)
+            for bindings in self.material_passes.values()
+            if bindings.keys() == {'Diffuse', *companion_kinds}
+            and bindings['Diffuse'][1] == delta['Diffuse']
+        }
+        if len(candidates) != 1:
+            return {}
+        return dict(zip(companion_kinds, candidates.pop()))
 
 
 def collect_component_draws(
@@ -1459,7 +1512,7 @@ def collect_component_draws(
                 rhs_cond = code[5:].strip() if low_code.startswith('elif ') else code[8:].strip()
                 if tex_stack and branches:
                     cur_cond = branches.conditions[-1]
-                    tex_stack[-1].arms.append((cur_cond, dict(tex_stack[-1].current_delta)))
+                    tex_stack[-1].record_arm(cur_cond, branches.frames[-1][1], current_ps_slots)
                     if (
                         not _is_shadow_only_guard(cur_cond)
                         and not is_non_lod0_branch(branches.conditions)
@@ -1506,7 +1559,7 @@ def collect_component_draws(
             if low_code == 'else':
                 if tex_stack and branches:
                     cur_cond = branches.conditions[-1]
-                    tex_stack[-1].arms.append((cur_cond, dict(tex_stack[-1].current_delta)))
+                    tex_stack[-1].record_arm(cur_cond, branches.frames[-1][1], current_ps_slots)
                     if (
                         not _is_shadow_only_guard(cur_cond)
                         and not is_non_lod0_branch(branches.conditions)
@@ -1553,11 +1606,12 @@ def collect_component_draws(
                 continue
             if low_code.startswith('endif'):
                 variable_branches.pop_endif()
+                guard = branches.frames[-1][1] if branches else ''
                 last_cond = branches.pop_endif()
                 if tex_stack:
                     frame = tex_stack.pop()
                     if last_cond:
-                        frame.arms.append((last_cond, dict(frame.current_delta)))
+                        frame.record_arm(last_cond, guard, current_ps_slots)
                         full_last = [*frame.outer_conditions, last_cond]
                         if (
                             not _is_shadow_only_guard(last_cond)
@@ -1646,6 +1700,7 @@ def collect_component_draws(
                             (c, d) for c, d in frame.arms if d
                         ]
                         applied_default = False
+                        current_ps_slots = dict(frame.saved_ps_slots)
                         for arm_cond, delta in frame.arms:
                             full_arm = [*frame.outer_conditions, arm_cond]
                             if is_non_lod0_branch(full_arm):
@@ -1658,10 +1713,13 @@ def collect_component_draws(
                                         merged[dk] = dv
                                     else:
                                         merged.pop(dk, None)
+                                for kind, (slot, resource) in frame.companion_slots(arm_cond, delta).items():
+                                    if kind not in merged:
+                                        merged[kind] = resource
+                                        current_ps_slots[slot] = (kind, resource)
                                 applied_default = True
                                 break
                         current_texture_refs = merged if applied_default else dict(frame.saved_tex)
-                        current_ps_slots = dict(frame.saved_ps_slots)
 
                         if non_empty_arms and all(
                             _is_user_switch_branch(c, switch_domains_cf, dynamic_cf)

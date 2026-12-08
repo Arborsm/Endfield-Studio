@@ -379,6 +379,7 @@ studio/pipeline/blender/audits/import_geometry.py     # 要求坏顶点/坏权�
 - `bpy-module` backend 已在项目 `.venv` 中验证可完整导出；发行 CLI 默认仍使用外部 Blender 5.2 `blender.exe`，因为 PyInstaller 内嵌 `bpy` 体积和复杂度过高。
 - 桌面端 GUI 由 `apps/studio-desktop/`（Tauri 2 + `studio_backend` sidecar，PyInstaller 规格位于 `packaging/{studio-backend,efmi2eff-cli}.spec`）承载，旧版 PySide 外壳已移除，桌面端与 CLI 共享同一套 `studio/ecosystems/eff/` 编排实现。
 - `CustomShader*`/`RabbitFx` 的任意自定义 HLSL、blend factor、取色器菜单和 2D 动态 UI 面板本身不会原样植入游戏；转换器提取其中的几何、缓冲/贴图状态、有限域布尔可见性开关、可识别的计算着色器叠层烘焙、UV Cutout 裁切及形态滑条/联动绑定。
+- 深度 pass 与主材质 pass 共用一笔绘制时，若深度分支只绑定底色，且唯一完整的主材质分支以 DXGI 断言绑定同一底色及 P/N，默认导出材质补齐这两张贴图。
 - EFMITTL 透明导出仍是材质近似：alpha 常数、mask channel、lit/unlit 双 pass 和严格排序语义未完整复刻。
 ### 开关状态与源切线的验证
 
