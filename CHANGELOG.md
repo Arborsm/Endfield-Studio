@@ -30,6 +30,7 @@
   - `_lodN` 后缀部件回退匹配 `inheritedMaterials` 并改用基底包材质工厂解码，修复继承官方材质的 LOD 部件显示异常；
   - `disposeSceneParts` 引入保留集（keepParts），修复切换磁盘 LOD 或模组时仍被引用的共享几何 / 骨架 / 材质 / 贴图被误 dispose 导致的渲染损坏；
   - 同骨架磁盘 LOD 切换不再重置相机取景。
+- **「贴图优化 + 生成 LOD」同时开启时 LOD 阶段崩溃（`'WindowsPath' object is not iterable`）**：当 EFF 共享原生工具未装进 Studio 数据根自带的 `eff-resources`（复用其他安装位置或用户自选的 EFF 资源根）时，LOD 生成的兜底扫描把单个 `Path` 误传给期望根目录列表的 `legacy_toolchains()` 直接抛错，且该参数语义本身错误（扫描内部会对每个根再拼一层 `dependencies/eff-resources`）；同时 LOD 链路的原生工具与 `EFF_Blender` 插件查找未与贴图优化共用数据根，自定义数据根下可能双双落空。现 LOD 生成 / 清单校验 / texconv / UV atlas 重排全链路贯穿 `data_root` 并改走与贴图优化一致的依赖解析，`legacy_toolchains()` 兼容单路径入参；真实 Mod（Si Ink Mist 4.2）以「贴图优化 4K + 质量档 auto-LOD」组合转换验证通过（生成 140 个 LOD 网格、250/250 资源清单校验合法）。
 
 ## [1.2.0] - 2026-12-08
 
