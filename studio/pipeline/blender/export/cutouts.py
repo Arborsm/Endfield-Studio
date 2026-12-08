@@ -293,6 +293,7 @@ def _assign_cutout_resources(
     toggle_aliases: Mapping[str, Any] | None = None,
     *,
     persist_variables: Iterable[str] | None = None,
+    time_variables: Iterable[str] | None = None,
     float_switch_domains: Mapping[str, Sequence[float]] | None = None,
 ) -> list[tuple[list[Box], str]]:
     """Resolve last-write-wins ``(boxes, resource_name)`` cutout assignments."""
@@ -318,6 +319,7 @@ def _assign_cutout_resources(
                 dynamic=dynamic,
                 toggle_aliases=toggle_aliases,
                 persist_variables=persist_variables,
+            time_variables=time_variables,
                 float_switch_domains=float_switch_domains,
             )
             if c_boxes == FALSE:
@@ -352,6 +354,7 @@ def partition_cutout_states(
     toggle_aliases: Mapping[str, Any] | None = None,
     *,
     persist_variables: Iterable[str] | None = None,
+    time_variables: Iterable[str] | None = None,
     float_switch_domains: Mapping[str, Sequence[float]] | None = None,
     flip_v: bool = False,
 ) -> list[tuple[list[Box], np.ndarray | None, list[str]]]:
@@ -373,6 +376,7 @@ def partition_cutout_states(
         dynamic=dynamic,
         toggle_aliases=toggle_aliases,
         persist_variables=persist_variables,
+            time_variables=time_variables,
         float_switch_domains=float_switch_domains,
     )
 
@@ -430,6 +434,7 @@ def partition_pixel_cutout_states(
     toggle_aliases: Mapping[str, Any] | None = None,
     *,
     persist_variables: Iterable[str] | None = None,
+    time_variables: Iterable[str] | None = None,
     float_switch_domains: Mapping[str, Sequence[float]] | None = None,
     cutoff: int = 128,
     flip_v: bool = False,
@@ -457,6 +462,7 @@ def partition_pixel_cutout_states(
         dynamic=dynamic,
         toggle_aliases=toggle_aliases,
         persist_variables=persist_variables,
+            time_variables=time_variables,
         float_switch_domains=float_switch_domains,
     )
 

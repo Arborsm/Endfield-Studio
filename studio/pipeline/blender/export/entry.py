@@ -375,6 +375,7 @@ def _refine_state_partition(
     toggle_aliases: Mapping[str, Any],
     persist_variables: set[str],
     float_switch_domains: Mapping[str, list[float]],
+    time_variables: set[str] | None = None,
 ) -> list[tuple[list[Box], dict[Any, Any]]]:
     """Refine ``initial_boxes`` across ordered conditional assignment ``arms``.
 
@@ -396,6 +397,7 @@ def _refine_state_partition(
                 dynamic=dynamic,
                 toggle_aliases=toggle_aliases,
                 persist_variables=persist_variables,
+                time_variables=time_variables,
                 float_switch_domains=float_switch_domains,
             )
             if c_boxes == FALSE:
@@ -668,6 +670,9 @@ def main(argv: list[str] | None = None) -> int:
     persist_variables = set(
         _parse_json_scene_prop(scene, 'efmi_persist_variables_json', []) or []
     )
+    time_variables = set(
+        _parse_json_scene_prop(scene, 'efmi_time_variables_json', []) or []
+    )
     shape_specs = dict(
         _parse_json_scene_prop(scene, 'efmi_shape_specs_json', {}) or {}
     )
@@ -859,6 +864,7 @@ def main(argv: list[str] | None = None) -> int:
             dynamic_variables,
             compact_boxes=True,
             persist_variables=persist_variables,
+            time_variables=time_variables,
             float_switch_domains=float_switch_domains,
         )
         if alternatives == FALSE:
@@ -1186,6 +1192,7 @@ def main(argv: list[str] | None = None) -> int:
                     dynamic=dynamic_variables,
                     toggle_aliases=toggle_aliases,
                     persist_variables=persist_variables,
+                    time_variables=time_variables,
                 ) is None:
                     sections[str(item['section'])] = str(item['path'])
         for key, section in json_prop(
@@ -1696,6 +1703,7 @@ def main(argv: list[str] | None = None) -> int:
                 toggle_aliases,
                 persist_variables,
                 float_switch_domains,
+                time_variables,
             )
             flat_cells: list[tuple[Box, dict[str, str]]] = [
                 (box, slot_map_cell)
@@ -1980,6 +1988,7 @@ def main(argv: list[str] | None = None) -> int:
                     dynamic=dynamic_variables,
                     toggle_aliases=toggle_aliases,
                     persist_variables=persist_variables,
+                    time_variables=time_variables,
                     float_switch_domains=cutout_float_domains,
                     sat_cache=cutout_sat_cache,
                 )
@@ -2140,6 +2149,7 @@ def main(argv: list[str] | None = None) -> int:
                 dynamic=dynamic_variables,
                 toggle_aliases=toggle_aliases,
                 persist_variables=persist_variables,
+                time_variables=time_variables,
                 float_switch_domains=cutout_float_domains,
             )
             if not groups:
@@ -2308,6 +2318,7 @@ def main(argv: list[str] | None = None) -> int:
                 dynamic_variables,
                 compact_boxes=True,
                 persist_variables=persist_variables,
+                time_variables=time_variables,
                 float_switch_domains=float_switch_domains,
             )
             if not fb_alts:
@@ -2469,6 +2480,7 @@ def main(argv: list[str] | None = None) -> int:
                 toggle_aliases,
                 persist_variables,
                 float_switch_domains,
+                time_variables,
             )
             flat_ctex = [
                 (box, cell_map)

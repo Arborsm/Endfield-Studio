@@ -637,7 +637,9 @@ class _EvalContext:
         toggle_aliases: Mapping[str, Any],
         persist_variables: set[str],
         float_switch_domains: Mapping[str, Sequence[float]],
+        time_variables: set[str] | None = None,
     ) -> None:
+        self.time_cf = {str(v).casefold() for v in (time_variables or set())}
         self.domains: dict[str, tuple[int, ...]] = {}
         self.canon_var: dict[str, str] = {}
         self.float_domains: dict[str, tuple[float, ...]] = {}
@@ -889,6 +891,38 @@ class _EvalContext:
             ):
                 return (_KIND_GUARD, [])
 
+        # Steady-state fold for comparisons against per-frame ``$var = time``
+        # aliases (``$v117 > $v127`` animation-in-progress checks).  Render-pass
+        # guards must stay TRUE at runtime, but wall-clock time grows without
+        # bound, so once the trigger animation finishes these comparisons settle
+        # to a constant.  Folding them keeps the remaining switch algebra (e.g.
+        # ``($v108 == 2 || $v151 > $v127)``) expressible instead of poisoning
+        # the whole predicate into a always-true guard.
+        if op is not None and self.time_cf and rhs is not None:
+            lhs_vars: list[str] = []
+            _collect_ast_vars(lhs, lhs_vars)
+            rhs_vars: list[str] = []
+            _collect_ast_vars(rhs, rhs_vars)
+
+            def _is_time_side(vs: list[str]) -> bool:
+                return any(
+                    v.casefold() == 'time'
+                    or self.resolve_var(v).casefold() in self.time_cf
+                    or v.casefold() in self.time_cf
+                    for v in vs
+                )
+
+            lt = _is_time_side(lhs_vars)
+            rt = _is_time_side(rhs_vars)
+            if lt != rt:
+                inf = float('inf')
+                ok = _compare_scalars(
+                    op,
+                    inf if lt else 0.0,
+                    inf if rt else 0.0,
+                )
+                return (_KIND_TRUE, [{}]) if ok else (_KIND_FALSE, [])
+
         switch_vars: list[str] = []
         static_env: dict[str, float] = {}
         for raw_v, canon_v in zip(raw_vars, vars_canon):
@@ -1016,6 +1050,7 @@ def disjoint_condition_boxes(
     *,
     persist_variables: Iterable[str] | None = None,
     float_switch_domains: Mapping[str, Sequence[float]] | None = None,
+    time_variables: Iterable[str] | None = None,
 ) -> list[Box] | None:
     """Solve ``text`` into pairwise-disjoint Cartesian switch-state boxes.
 
@@ -1036,6 +1071,7 @@ def disjoint_condition_boxes(
         toggle_aliases=toggle_aliases or {},
         persist_variables=set(persist_variables or ()),
         float_switch_domains=float_switch_domains or {},
+        time_variables=set(time_variables or ()),
     )
     kind, boxes = ctx.eval_node(ast)
     if kind in (_KIND_TRUE, _KIND_GUARD):
@@ -1055,6 +1091,7 @@ def condition_alternatives(
     compact_boxes: bool = False,
     persist_variables: Iterable[str] | None = None,
     float_switch_domains: Mapping[str, Sequence[float]] | None = None,
+    time_variables: Iterable[str] | None = None,
 ) -> list[list[tuple[str, Any]]] | None:
     """Translate an EFMI visibility condition into mutually exclusive DNF terms.
 
@@ -1072,6 +1109,7 @@ def condition_alternatives(
         toggle_aliases=toggle_aliases,
         persist_variables=persist_variables,
         float_switch_domains=float_switch_domains,
+        time_variables=time_variables,
     )
     if boxes is None:
         return None
@@ -1107,6 +1145,7 @@ def switch_condition_alternatives(
     compact_boxes: bool = False,
     persist_variables: Iterable[str] | None = None,
     float_switch_domains: Mapping[str, Sequence[float]] | None = None,
+    time_variables: Iterable[str] | None = None,
 ) -> list[list[tuple[str, Any]]] | None:
     """Return mutually exclusive switch requirements for one reconstructed object."""
     text = str(obj.get('efmi_conditions', '')).strip()
@@ -1121,6 +1160,7 @@ def switch_condition_alternatives(
         compact_boxes=compact_boxes,
         persist_variables=persist_variables,
         float_switch_domains=float_switch_domains,
+        time_variables=time_variables,
     )
 
 

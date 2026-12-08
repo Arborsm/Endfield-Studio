@@ -1175,6 +1175,36 @@ def write_scene_efmi_metadata(
     scene['efmi_persist_variables_json'] = json.dumps(
         persist_vars, ensure_ascii=False, separators=(',', ':')
     )
+    # ``$var = time`` written unconditionally at [Present] top level re-runs
+    # every frame, so the variable tracks wall-clock time (as opposed to a
+    # one-shot trigger timestamp captured inside a conditional branch).
+    # Export folds steady-state comparisons against these variables.
+    time_vars: set[str] = set()
+    for section in (getattr(parsed, 'all_sections', None) or getattr(parsed, 'sections', ()) or ()):
+        if not section.name.casefold().startswith('present'):
+            continue
+        depth = 0
+        for raw in section.lines:
+            line = raw.partition(';')[0].strip()
+            low = line.lower()
+            if re.match(r'^if\b', low):
+                depth += 1
+                continue
+            if low == 'endif':
+                depth = max(0, depth - 1)
+                continue
+            if depth:
+                continue
+            m_time = re.match(r'^(\$[\\\w]+)\s*=\s*time\s*$', line, re.IGNORECASE)
+            if not m_time:
+                continue
+            var = m_time.group(1)
+            time_vars.add(var)
+            if section.namespace and '\\' not in var:
+                time_vars.add(f'$\\{section.namespace}\\{var[1:]}')
+    scene['efmi_time_variables_json'] = json.dumps(
+        sorted(time_vars), ensure_ascii=False, separators=(',', ':')
+    )
     scene['efmi_defaults_json'] = json.dumps(
         parsed.defaults, ensure_ascii=False, separators=(',', ':')
     )

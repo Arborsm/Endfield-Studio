@@ -254,5 +254,48 @@ class SwitchStateVisibilityTests(unittest.TestCase):
             self.assertTrue(callable(getattr(mod, 'main', None)), mod_name)
 
 
+class TimeVariableSteadyStateTests(unittest.TestCase):
+    """``$var = time`` per-frame aliases fold comparisons to steady state so
+    GUI-driven animation timers stop poisoning the switch algebra."""
+
+    def test_variant_or_animation_timer_recovers_switch_box(self):
+        from studio.pipeline.blender.export.conditions import disjoint_condition_boxes
+        doms = {'$v108': (0, 1, 2)}
+        tv = {'$v127'}
+        boxes = disjoint_condition_boxes(
+            '($v108 == 2 || $v151 > $v127)', doms, time_variables=tv
+        )
+        self.assertEqual(boxes, [{'$v108': (2,)}])
+
+    def test_bare_animation_timer_is_steady_false(self):
+        from studio.pipeline.blender.export.conditions import disjoint_condition_boxes
+        boxes = disjoint_condition_boxes(
+            '$v149 > $v127', {'$v109': (0, 1)}, time_variables={'$v127'}
+        )
+        self.assertEqual(boxes, FALSE)
+
+    def test_time_on_left_is_steady_true(self):
+        from studio.pipeline.blender.export.conditions import disjoint_condition_boxes
+        boxes = disjoint_condition_boxes(
+            '$v127 > $v149', {'$v109': (0, 1)}, time_variables={'$v127'}
+        )
+        self.assertIsNone(boxes)
+
+    def test_without_time_variables_old_guard_behavior_remains(self):
+        from studio.pipeline.blender.export.conditions import disjoint_condition_boxes
+        boxes = disjoint_condition_boxes(
+            '($v108 == 2 || $v151 > $v127)', {'$v108': (0, 1, 2)}
+        )
+        self.assertIsNone(boxes)
+
+    def test_pass_guard_or_still_conservative(self):
+        from studio.pipeline.blender.export.conditions import disjoint_condition_boxes
+        boxes = disjoint_condition_boxes(
+            '($v108 == 2 || $draw_component_x)', {'$v108': (0, 1, 2)},
+            time_variables={'$v127'},
+        )
+        self.assertIsNone(boxes)
+
+
 if __name__ == '__main__':
     unittest.main()
