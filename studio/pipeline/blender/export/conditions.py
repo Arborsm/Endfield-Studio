@@ -693,7 +693,14 @@ class _EvalContext:
             return False
         if cf in self.persist_cf:
             return True
-        return cf not in self.dynamic_cf
+        if cf in self.time_cf:
+            return False
+        # Countdown-gated transient flags (``$jet_mode_active``) sit at their
+        # declared default outside a brief activation window, so the default IS
+        # the steady state: folding ``$jet_mode_active == 1`` FALSE kills the
+        # activation-frame-only draws that would otherwise freeze into every
+        # steady-state render.  Self-modifying counters ride the time_cf path.
+        return True
 
     def scalar_for_state(self, var: str, state_int: int) -> float:
         fdom = self.float_domains.get(var)
