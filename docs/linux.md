@@ -176,7 +176,10 @@ portable program directory (~300 MB including the seeded native-tools archive);
 a distro package (`.deb`) would have to bundle the portable tree. Writable data
 for a fresh install lives in the per-user application-data root instead of the
 program directory (`%APPDATA%/Endfield-Studio/data` on Windows, XDG data on
-Linux). Rebuilding into an existing directory still preserves legacy user data
+Linux), and can be redirected via `data-root.json` (in **Settings → Storage**
+via `settings.setDataRoot`) with automatic non-destructive migration of existing
+or legacy `Endfield-EFF-Studio` data. Rebuilding into an existing portable
+directory still preserves legacy user data
 (`dependencies/`, `inputs/`, `outputs/`, `work/`, caches) unless `--clean-data`
 is passed; those old directories are no longer adopted as whole data roots.
 
@@ -192,7 +195,7 @@ already set:
 
 ### GUI notes
 
-* The **Wine prefix** is configurable from the dependencies page (the card
+* The **Wine prefix** is configurable from **Settings → Ecosystems** (the card
   shows the effective prefix, whether it is valid and which .NET runtime it
   contains). It is stored as `wine_prefix` in `gui-settings.json` and exported
   as `EFMI_WINE_PREFIX`; jobs started afterwards (conversions, dependency

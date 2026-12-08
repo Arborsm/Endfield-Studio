@@ -1,6 +1,6 @@
 # EFMI → BEM 纯 Python 快速转换管线
 
-本管线位于 `studio/ecosystems/bem/` 与 `studio/cli/convert_bem.py`（桌面端入口为侧栏 BEM 分区「快速转换」页及 EFMI / EFF 模组库卡片菜单的「转换为 BEM」快捷操作），**主路径完全不依赖 Blender**，可在数秒内将 EFMI/XXMI 源模组（包括上游 `bem_tool.py` 拒绝的合并骨架 16-bit `vb2` 模组）转换为符合 BEM 1.0 / 1.1 / 1.3 规范的 `.bem` 包。
+本管线位于 `studio/ecosystems/bem/` 与 `studio/cli/convert_bem.py`（桌面端入口为顶栏「转换」页左上角的 EFF/BEM 引擎切换器，以及模组库卡片菜单的「转换为 BEM」快捷操作；BEM 默认作为实验生态，可在标题栏加载器菜单或「设置 → 生态」开启），**主路径完全不依赖 Blender**，可在数秒内将 EFMI/XXMI 源模组（包括上游 `bem_tool.py` 拒绝的合并骨架 16-bit `vb2` 模组）转换为符合 BEM 1.0 / 1.1 / 1.3 规范的 `.bem` 包。
 
 ## 数据流
 

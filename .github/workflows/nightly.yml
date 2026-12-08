@@ -30,7 +30,7 @@ jobs:
           # for-each-ref exits 0 with empty output when the tag is missing —
           # rev-parse would leave $LASTEXITCODE=128 and fail the whole step.
           $nightlySha = (git for-each-ref "refs/tags/nightly" "--format=%(objectname)" | Select-Object -First 1)
-          if ($null -eq $nightlySha) { $nightlySha = "" }
+          if ($null -eq $nightlySha) { $nightlySha = "" } else { $nightlySha = $nightlySha.Trim() }
           $shouldBuild = ("${{ github.event_name }}" -eq "workflow_dispatch") -or ($headSha -ne $nightlySha)
           echo "should_build=$($shouldBuild.ToString().ToLower())" >> $env:GITHUB_OUTPUT
           echo "short_sha=$shortSha" >> $env:GITHUB_OUTPUT
@@ -50,6 +50,43 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Setup pnpm
+        if: steps.check_diff.outputs.should_build == 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        if: steps.check_diff.outputs.should_build == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: apps/studio-desktop/pnpm-lock.yaml
+
+      - name: Setup Rust toolchain
+        if: steps.check_diff.outputs.should_build == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Tauri Rust artifacts
+        if: steps.check_diff.outputs.should_build == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/studio-desktop/src-tauri
+          shared-key: studio-desktop-windows-x64
+
+      - name: Install frontend dependencies
+        if: steps.check_diff.outputs.should_build == 'true'
+        shell: pwsh
+        working-directory: apps/studio-desktop
+        run: pnpm install --frozen-lockfile
+
+      - name: Frontend gate (typecheck)
+        if: steps.check_diff.outputs.should_build == 'true'
+        shell: pwsh
+        working-directory: apps/studio-desktop
+        run: pnpm exec tsc --noEmit
+
       - name: Build eff_mod_switcher.dll & run C++ unit tests
         if: steps.check_diff.outputs.should_build == 'true'
         shell: cmd
@@ -64,6 +101,9 @@ jobs:
           $pkg = (python -c "from studio.version import PACKAGE_NAME; print(PACKAGE_NAME)").Trim()
           $verStr = "nightly-$dateTag-$sha"
           powershell -ExecutionPolicy Bypass -File packaging/build_tauri_release.ps1 -Version $verStr -SkipPluginBuild -Zip
+          if ($LASTEXITCODE -ne 0) { throw "build_tauri_release.ps1 failed ($LASTEXITCODE)" }
+          python scripts/smoke_backend.py dist/studio_backend.exe
+          if ($LASTEXITCODE -ne 0) { throw "backend smoke test failed ($LASTEXITCODE)" }
           New-Item -ItemType Directory -Force release/switcher-pkg | Out-Null
           Copy-Item plugins/eff-mod-switcher/bin/eff_mod_switcher.dll release/switcher-pkg/
           Copy-Item plugins/eff-mod-switcher/README.md release/switcher-pkg/
@@ -81,6 +121,21 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git tag -f nightly "${{ steps.check_diff.outputs.head_sha }}"
           git push -f origin refs/tags/nightly
+
+      - name: Prune previous nightly release assets
+        if: steps.check_diff.outputs.should_build == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $assetsJson = gh release view nightly --json assets 2>$null
+          if ($LASTEXITCODE -eq 0 -and $assetsJson) {
+            $assets = ($assetsJson | ConvertFrom-Json).assets
+            foreach ($a in $assets) {
+              gh release delete-asset nightly $a.name --yes 2>$null | Out-Null
+            }
+          }
+          $global:LASTEXITCODE = 0
 
       - name: Publish rolling Nightly pre-release
         if: steps.check_diff.outputs.should_build == 'true'

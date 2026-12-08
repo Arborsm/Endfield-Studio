@@ -239,13 +239,13 @@ python -m studio.cli.convert `
 
 编排层（`studio/ecosystems/eff/{orchestrator,source_gen,blender_runner,post_export,convert_cmd}.py`）按顺序执行 slot map、几何重建、骨骼命名、官方包挂接、可选 physics 和导出，并输出结构化 `[PROGRESS]` JSON 事件供前端（`apps/studio-desktop/` Tauri 桌面端，JSON-RPC sidecar 转发 `job.log`/`job.progress` 通知）实时展示下载速率/解压进度、索引构建进度与阶段进度。后端 JobManager 会把这些机器格式进度行同步镜像为人类可读的 `[progress] ...` 日志行，避免长时间任务在日志页看似完全无输出。
 
-冻结版数据根固定为 `%APPDATA%/Endfield-Studio/data`（Linux 为 XDG data），不再支持整体自定义或接管旧便携目录。受管依赖（Blender portable、AnimeStudio、EFF_Blender 副本、资产索引 workspace，体积可达数 GB）默认放在数据根下的 `dependencies/`，不提供可持久化的整目录自定义；已有外部安装的用户应在依赖页逐项设置 Blender、EFF_Blender、AnimeStudio、XXMI/BEM 等依赖路径。各个依赖级路径设置持久化在 `<数据根>/work/gui-settings.json`。
+冻结版默认数据根位于 `%APPDATA%/Endfield-Studio/data`（Linux 为 XDG data），并支持通过 `%APPDATA%/Endfield-Studio/data-root.json`（安装器或主程序「设置 → 存储」调用 `settings.setDataRoot`）自定义数据目录，同时自动探测旧版 `Endfield-EFF-Studio` 或既有目录执行非破坏性合并迁移（不覆盖目标中已有文件）。受管依赖（Blender portable、AnimeStudio、EFF_Blender 副本、资产索引 workspace，体积可达数 GB）默认放在 `<数据根>/dependencies/`；已有外部安装的用户也可在「设置 → 生态」逐项指定 Blender、EFF_Blender、AnimeStudio、XXMI/BEM 等依赖路径，持久化在 `<数据根>/work/gui-settings.json`。
 
 CLI 依赖解析规则：
 
 - Blender 5.2：`--blender` → `EFMI_BLENDER` → `dependencies/blender/blender.exe` → 本机安装；缺失时先提示，确认后下载 Blender 5.2.5 portable 并校验 SHA256。探测不再只跑 `blender --version`：还会检查 `5.2/datafiles`、嵌入式 Python/`unicodedata.pyd` 等关键支持文件，并执行一次 `import unicodedata` 后台烟测；半解压/半拷贝的便携版会被视为缺失并自动重新安装。依赖解包先在同级 staging 目录完成，再用同卷 rename 原子替换旧目录，避免中断后留下能被浅层版本探测误认的半成品。
-- EFF_Blender addon：`--eff-addon`/`EFMI_EFF_ADDON`、依赖目录或本机 addon；缺失时确认后通过上游 continuous update feed 下载 main-channel 构建（当前 v0.50.39/`91eddf2`，按 SHA256 校验）。
-- EFF shared native tools：使用 addon 自带 `ensure_native_tools()`；缺少时先提示再下载准备，且应与 EFF runtime v2.0.20+ 配套更新。
+- EFF_Blender addon：`--eff-addon`/`EFMI_EFF_ADDON`、依赖目录或本机 addon；缺失时确认后通过上游 continuous update feed 下载 main-channel 构建（当前适配 `v0.50.42+`，按 SHA256 校验）。
+- EFF shared native tools：使用 addon 自带 `ensure_native_tools()`（宿主侧可由 `studio/deps/native_tools.py` 断点续传直下并校验 SHA256）；缺少时先提示再下载准备，且应与 EFF runtime `v2.0.25+` 配套更新。
 - AnimeStudio：只在需要生成官方 source 时解析；缺失时确认后下载 v1.9.9。
 - 游戏目录：`--game`/`EFMI_GAME`，再扫描常见 GRYPHLINK 安装路径；仍找不到则交互输入。
 
@@ -333,6 +333,20 @@ Rossi_Bunny 冻结 `T=31`（D8 身体贴图）并移除官方身体底板后：P
 ### 资源去重（导出收尾）
 
 带几十档贴图选择器和颜色变体的 Mod 会为每个 Part 各写一份 Mesh/Material，即使几何或有效材质完全相同（Rossi_Bunny：2567 Mesh = 94 份几何、2558 Material = 57 份有效材质）。`studio/pipeline/efmi/resource_dedupe.py` 在导出收尾按 Mesh 的 EFFMESH author 快照（加 `skeleton`）与 Material 的 payload + 段内 `texture.*`/属性分组，把多个 Part 重写到同一 `[Mesh*]`/`[Material*]` 段并删除重复 `.effres`；不改变 Part 数量、可见性和材质外观，只减少流式加载与运行时资源准备量。Bunny 包 2.3 GB → 729 MB，首载明显加快；仍保留 4K 贴图，需要进一步压缩可用 `--max-texture-size`（有损）。
+
+### 自动 LOD1–3 生成（`meshoptimizer v1.3`）与贴图/UV 图集优化
+
+转换完成后，或对任意已存在的 EFF Format 3 模组包，均可在**免 Blender** 条件下执行以下两项后处理优化：
+
+1. **Format 3 自动 LOD1–3 生成（`studio/ecosystems/eff/lod_generator.py` + `studio/pipeline/shared/meshopt.py`）**：
+   - 调用内置原生库 `studio/native/eff_meshopt.dll`（封装 MIT `zeux/meshoptimizer v1.3`）执行 `meshopt_simplifyWithAttributes` + `LockBorder`，在减面同时保持自定义法线、切线、UV 与 4 骨骼蒙皮权重。
+   - 提供 3 档预设，全局默认 **`quality`（质量：75% / 50% / 28%）**，其余为 `balanced`（均衡：55% / 30% / 15%）与 `performance`（性能：40% / 20% / 10%）；支持脸/眼部拓扑保护（默认开启，直接复用 LOD0）与头发温和减面（默认开启，比例 +20%）。
+   - 生成的新 LOD 网格复用 `eiem_format` + `nativepack` + `eff_author_assets.dll` 写出 Format 3 封套，并通过 `EFF_AuthorAssets_ValidateManifestW` 校验；自动跳过已有作者手工多 LOD（非 auto-lod）的模组，并在 `.studio-lod-backup/` 保留备份支持幂等重生成与一键还原。
+   - CLI 参数：`--auto-lod`、`--auto-lod-preset quality|balanced|performance`、`--auto-lod-no-protect-face`、`--auto-lod-no-protect-hair`；RPC 接口：`eff.lod.{inspect,generate,revert}`。
+2. **贴图显存优化与 UV 图集重排（`studio/ecosystems/eff/atlas_repacker.py` + `studio/core/texture_optimizer.py`）**：
+   - 支持三档策略：`lossless`（原图无损 UV 重排，仅裁剪空白区域并装箱）、`tight4k`（优先 UV 重排，无法压缩至 4K 内时安全缩放至 4K）、`downscale`（直接缩放至 4K / 2K / 1K 上限），并可选补全缺失 Mipmap（修复 `Mip=1` 远景闪烁）与将未压缩 RGBA8 贴图压缩为 BC7/BC5。
+   - 重排前统一按贴图分辨率通过 `_cell_px_for_dim()` 计算位图装箱网格粒度；备份保存至 `.studio-tex-backup/`（同时包含 `textures/` 与 `meshes/`），切换为 `downscale` 或执行还原时会同步恢复网格与贴图，避免 UV 错配。
+   - 模组库「显存优化」工作台（`library.textureDiagnostics` / `library.optimizeTextures`）支持按批次同时执行贴图优化与自动 LOD1–3 生成。
 
 ### 官方骨架 sidecar 复制
 

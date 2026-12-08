@@ -23,8 +23,10 @@
 - `inputs/`, `outputs/` and `work/` are local material/artifacts and must not be committed; when untracking, touch only the git index — never delete local files.
 - `reference/upstream/*` are read-only upstream references unless the task explicitly requires upstream changes. Git-submodule checkouts: `AnimeStudio`/`EFF`/`EFF-blender`/`EFMI-Package`/`EFMI-Tools`/`XXMITools`/`Better-Endfield` (BEM, includes BEM-Tools source under `ui/BetterEndfieldNext.BemTools`). Plain archived copies without public git repos: `EFMITTL` (0.5.7 translucency library, `translucency.ini` + HLSL sources) and `BEM-Tools` (binary zip intentionally untracked, README only).
 - `studio/` holds the product runtime code (`studio/ecosystems/{eff,efmi,bem}/`, `studio/pipeline/{efmi,blender,shared}/`, `studio/viewer/`, `studio/core/`, `studio/deps/`, `studio/server/`, `studio/cli/`, `studio/i18n/`); `tools/` keeps only the compatibility shim `convert_mod.py` (the frozen `efmi2eff-cli` entry) — do not write new features back into `tools/`.
-- PyInstaller freeze specs live in `packaging/{studio-backend,efmi2eff-cli}.spec`, assembled by `packaging/build_tauri_release.ps1` (Windows) and `packaging/build_tauri_release.sh` + `packaging/linux-launcher.sh` (Linux `Endfield-Studio.sh` with legacy `Endfield-EFF-Studio` fallback).
-- The desktop shell is `apps/studio-desktop` (Tauri 2 + `studio_backend` sidecar): `src/pages/library/` hosts the unified EFF/EFMI/BEM mod library, `src/rpc/schema.ts` defines the typed 83-method JSON-RPC contract, and `apps/studio-desktop/scripts/capture-readme.mjs` drives automated WebView2 CDP screenshots.
+- PyInstaller freeze specs live in `packaging/{studio-backend,efmi2eff-cli}.spec` (bundling `eff_meshopt.dll`), assembled by `packaging/build_tauri_release.ps1` (Windows) and `packaging/build_tauri_release.sh` + `packaging/linux-launcher.sh` (Linux `Endfield-Studio.sh` with legacy `Endfield-EFF-Studio` fallback).
+- The desktop shell is `apps/studio-desktop` (Tauri 2 + `studio_backend` sidecar): top-tab navigation (`Mods / Convert / 3D Viewer / GameBanana / Settings`) with unified TitleBar Tasks & Downloads Center (`BackgroundJobsButton.tsx`), `src/pages/library/` hosts the unified EFF/EFMI/BEM mod library + VRAM Diagnostics & Batch Optimization workbench (`TextureDiagnosticsWorkbench.tsx` + `texdiag.css`), `src/pages/viewer/ViewerLodPanel.tsx` hosts real on-disk LOD0–3 inspection & WASM decimation preview, `src/rpc/schema.ts` defines the typed **95-method** JSON-RPC contract (`RpcMethodMap`), and `apps/studio-desktop/scripts/capture-readme.mjs` drives automated WebView2 CDP screenshots.
+- The Windows custom installer is `apps/studio-installer` (Tauri 2 + React 19, `860 × 600` frameless window): shares the main app's 8 theme presets & `--studio-*` design system (`src/core/theme.ts`), auto-syncs version from `studio/version.py` across Rust `build.rs`, Vite `define`, and `scripts/build-installer.cjs`, persists configurable `data-root.json` + startup preferences (`gui-settings.json`), and performs transactional upgrades/rollbacks.
+- Native plugins live in `plugins/eff-mod-switcher/` (`eff_mod_switcher.dll`, currently `v1.1.5`) and `plugins/eff-meshopt/` (`eff_meshopt.dll` wrapping `zeux/meshoptimizer v1.3`).
 
 ## Currently trusted conclusions
 
@@ -38,6 +40,9 @@
 - EFF Format 3 replacement renderers keep only one material per Part. Unity renderers with more materials than submeshes repeat the last submesh for each extra material (hair/hairt, eyeshadow overlays, VFX/depth passes); the converter must expand those passes into separate Parts with the original `material_slot`. The offline viewer does not reproduce the full stencil/`_HairBrowMask`/multi-pass semantics, so “viewer hair looks correct” is not an acceptance test. `_DrawUnderBrow` must be preserved; only an inherited `_HairBrowMask` on UV-incompatible replacement geometry is neutralized with threshold `0` when the mod does not supply its own mask.
 - Material datablock `eiem_*` custom properties are copied verbatim into EFFMAT edits by the exporter with no whitelist, while the runtime parser only accepts `float/int/value4/color/texture_scale/texture_offset/keyword/remove/tag/texture/render_queue` kinds. Any other key (e.g. the removed `linear._BaseMap` colorspace annotation) throws `unsupported EFFMAT edit` inside `PrepareDependencyGroup`, aborting the whole prefab dependency group — the mod loads in the log yet silently falls back to vanilla in-game. Texture colorspace is carried by the DDS pixel format and the INI `[Texture*]` `linear=` key, never by material edits.
 - EFF Format 3 `[Skeleton*]` declarations are validated as kind-8 enveloped resources at catalog build time; a raw EFFSKEL copy registered without `type=skeleton` (or with an unenveloped payload) rejects the ENTIRE Mod (`DEMAND-AUTHOR-MOD-SKIP ... missing Skeleton*.type`) while the viewer and switcher GUI keep looking fine. The runtime only consumes author skeletons for meshes that reference them AND rigs with non-source bones, so EFMI conversions ship `.skeleton` files as unregistered viewer-only sidecars; the viewer discovers them by scanning `skeletons/`.
+- Auto-LOD (`studio/ecosystems/eff/lod_generator.py` + `studio/pipeline/shared/meshopt.py`) defaults globally to preset **`quality`** (`75% / 50% / 28%`) with face protection and gentle hair reduction enabled; batch runs automatically skip mods that already ship authored non-auto multi-LOD meshes. In the 3D Viewer, `package_descriptor.py` separates non-LOD0 `[Replace*]` rules into `model.lodInfo` (`lodParts`), allowing real on-disk LOD0–3 inspection alongside client-side WASM decimation simulation.
+- VRAM Diagnostics & UV Atlas Repacking (`studio/ecosystems/eff/atlas_repacker.py`, `studio/core/texture_optimizer.py`, `studio/server/methods/library.py`): `vramMb` reports `textureMb + meshGpuMb` (`verts * 64 + indices * 4`, distinct from on-disk `.effres` `meshMb`). Atlas repacking uses unified `_cell_px_for_dim()` across planning and execution; switching to `downscale` restores BOTH `textures/` and `meshes/` from `.studio-tex-backup/` to prevent remapped UVs from pairing with un-repacked textures.
+- Configurable Data Root (`studio/paths.py`, `settings.{get,set}DataRoot`, `apps/studio-installer`): defaults to `%APPDATA%/Endfield-Studio/data` (XDG data on Linux) and can be redirected via `%APPDATA%/Endfield-Studio/data-root.json` with non-destructive legacy `Endfield-EFF-Studio` merge migration.
 
 ## Sample status
 
@@ -60,7 +65,7 @@
   - Facial expressions (`face.json`) are bone-driven (no vertex morphs); pass-through facial containers (`face_Head`, `eyeRtJoint`, `eyeLfJoint`) lack mesh inverse-bind entries and require ancestor world-matrix inheritance (`skeleton.ts`) plus unbound-parent transform composition (`faceRig.ts`).
 
 - Ardelia's overview uses a 11.5333 s entrance with a controller handover at 10.7147 s into a 2.5 s loop. The ultimate is a four-part montage with a 2.6667 s shot. Menu GLB clips carry animated eye, brow and mouth joints even when the clip catalog has no `face.anim`. Apply the facial rig's coordinate basis and collapsed-eye-parent compensation to those locals. The neutral expression evaluator must yield while these tracks play. Authored weapons use unweighted GLB sockets absent from EFF mesh palettes.
-- Offline-first Viewer (`studio/viewer/`): `local_anim_index.py`, `local_anim_glb.py`, `local_face_rig.py`, `local_companions.py`, and `local_animations.py` decode ACL v10 skeletal clips, UI `AnimatorController` state machines, 94 bone facial expressions, independent-rig persistent companions (e.g. Ardelia's pink sheep + `viewer.decoClip`), weapon sockets, and synced motion audio (`resolve_local_motion_audio()` + `studiofs.rs` `audio/*` MIME types) directly from local game VFS (`endfield_assets.eidx` + `.ab` + `SkeletalMorph` + `USPC`), falling back automatically to `warfarin_clips.py` only when local assets are absent.
+- Offline-first Viewer (`studio/viewer/`): `local_anim_index.py`, `local_anim_glb.py`, `local_anim_humanoid.py`, `local_face_rig.py`, `local_companions.py`, and `local_animations.py` decode ACL v10 skeletal & Unity Humanoid clips, UI `AnimatorController` state machines, 94 bone facial expressions, independent-rig persistent companions (e.g. Ardelia's pink sheep + `viewer.decoClip`), weapon sockets, and synced motion audio (`resolve_local_motion_audio()` + `studiofs.rs` `audio/*` MIME types) directly from local game VFS (`endfield_assets.eidx` + `.ab` + `SkeletalMorph` + `USPC`), falling back automatically to `warfarin_clips.py` only when local assets are absent.
 
 ## Verification requirements
 
@@ -74,7 +79,7 @@ python scripts/generate_switcher_i18n.py --check
 python scripts/generate_blender_preview_i18n.py --check
 ```
 
-When modifying `apps/studio-desktop/`, also run the desktop frontend / Tauri checks:
+When modifying `apps/studio-desktop/` or `apps/studio-installer/`, also run the corresponding frontend / Tauri checks:
 
 ```powershell
 pnpm --dir apps/studio-desktop run typecheck
@@ -83,6 +88,15 @@ pnpm --dir apps/studio-desktop run build
 cargo check --manifest-path apps/studio-desktop/src-tauri/Cargo.toml
 cargo fmt --manifest-path apps/studio-desktop/src-tauri/Cargo.toml --check
 cargo clippy --manifest-path apps/studio-desktop/src-tauri/Cargo.toml -- -D warnings
+
+# When touching apps/studio-installer/:
+pnpm --dir apps/studio-installer run typecheck
+pnpm --dir apps/studio-installer test
+pnpm --dir apps/studio-installer run build
+cargo check --manifest-path apps/studio-installer/src-tauri/Cargo.toml
+cargo test --manifest-path apps/studio-installer/src-tauri/Cargo.toml
+cargo fmt --manifest-path apps/studio-installer/src-tauri/Cargo.toml --check
+cargo clippy --manifest-path apps/studio-installer/src-tauri/Cargo.toml -- -D warnings
 ```
 
 When modifying the C++ plugin, run `cmd /c plugins\eff-mod-switcher\build.bat`; it compiles the DLL/preview/test_core and executes the offline core regression suite. Routine parameter/orchestration iterations do not require the full audit trio every time, but when modifying bones, vertex groups, buffer decoding, coordinate conversion, mesh/bone_sources structure, or onboarding a new character for the first time, run as needed:
@@ -99,4 +113,5 @@ Note: `exported_bone_sources.py` must run inside a conversion `.blend` scene tha
 
 - When changing pipeline behavior, update `docs/conversion-pipeline.md` in sync.
 - When changing input parsing assumptions, update `docs/efmi-input-format.md` in sync.
+- When changing installer UI, pre-configuration, or build plumbing, update `docs/installer.md` and `PRODUCT.md` in sync.
 - Record in-game test results in `docs/sample-status.md`.

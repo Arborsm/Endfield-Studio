@@ -1,8 +1,8 @@
-# EFF Mod Switcher (`eff_mod_switcher.dll` v1.1.4)
+# EFF Mod Switcher (`eff_mod_switcher.dll` v1.1.5)
 
-《明日方舟：终末地》EFF 框架配套的游戏内角色换装与部件切换插件（ApplePie Plugin API）。按下 **`END`** 即可在游戏内呼出悬浮面板，支持 3 列大图卡片预览、同角色互斥换皮热重载、卡片内联部件开关与体型滑条，以及默认开启的防冲突键盘热键屏蔽。
+《明日方舟：终末地》EFF 框架配套的游戏内角色换装与部件切换插件（ApplePie Plugin API）。按下 **`END`** 即可在游戏内呼出悬浮面板，支持 3 列大图卡片预览、同角色与多形态（本体/大招/首领）互斥换皮热重载、卡片内联部件开关与体型滑条，以及默认开启的防冲突键盘热键屏蔽。
 
-> 推荐使用 **[Endfield Studio](https://github.com/Arborsm/Endfield-Studio)** 的「依赖管理」页（EFF 分区）一键安装/更新，无需手动复制文件。
+> 推荐使用 **[Endfield Studio](https://github.com/Arborsm/Endfield-Studio)** 的「设置 → 生态」（EFF 分区）一键安装/更新，无需手动复制文件。
 
 ---
 
@@ -35,7 +35,7 @@
 
 ### 方式一：通过 Endfield Studio 一键安装（推荐）
 
-打开 **Endfield Studio** → 左侧「**依赖管理**」（EFF 分区）→ 确认终末地游戏目录 → 点击 **EFF Mod Switcher** 卡片的「**一键安装**」。Studio 会自动复制 `eff_mod_switcher.dll`、44 张角色头像图标并初始化 `plugin\mod_library\` 与默认配置文件。
+打开 **Endfield Studio** → 顶栏「**设置 → 生态**」（EFF 分区）→ 确认终末地游戏目录 → 点击 **EFF Mod Switcher** 卡片的「**安装 / 更新**」。Studio 会自动复制 `eff_mod_switcher.dll`、角色头像图标并初始化 `plugin\mod_library\` 与默认配置文件。
 
 ### 方式二：手动安装
 

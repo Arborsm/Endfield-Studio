@@ -190,11 +190,11 @@ outputs/exports/gilberta-formal-fixed2
 - `CustomShaderSurface`、`Chest/HipDrag` 等 EFMI GPU/交互状态面未复刻；当前是静态材质与骨骼替换，physics 关闭；
 - custom NormalMap 没有对应官方游戏 normal 资源，Texture section 只能借用 donor 模板身份但已覆盖自定义 DDS 数据。
 
-## 当前维护原则（v1.1.0+）
+## 当前维护原则（v1.2.0+）
 
-1. Endfield Studio `v1.1.0`（`https://github.com/Arborsm/Endfield-Studio`）已完成三生态统一架构（EFF / EFMI / BEM）、全目录 46 个角色/形态条目 + 87 把官方武器（`wpn_*`）自动指纹识别、以及离线优先 3D 查看器交付；
+1. Endfield Studio `v1.2.0`（`https://github.com/Arborsm/Endfield-Studio`）已完成三生态统一架构（EFF / EFMI / BEM）、全目录 46 个角色/形态条目 + 87 把官方武器（`wpn_*`）自动指纹识别、离线优先 3D 查看器（含真实磁盘 LOD0–3 检视与 WASM 模拟减面）、显存诊断与批量 UV/Auto-LOD 优化交付；
 2. 接入新干员/新武器或排查社区复杂 Mod 时，先运行 `scripts/build_character_fingerprints.py` 增量更新指纹表，再用 `python -m studio.cli.convert --audit` 执行单会话 Blender 5.2 导出与离线审计三件套；
-3. physics 默认保持 `off`，仅在明确需要继承官方物理骨链时开启 `--physics inherit` 并按 Mod 覆写配置 `cloth_weight_transfer`。
+3. physics 默认保持 `off`，仅在明确需要继承官方物理骨链时开启 `--physics inherit` 并按 Mod 覆写配置 `cloth_weight_transfer`；Auto-LOD 默认预设为 `quality`（75% / 50% / 28%），自动跳过已有作者手工多 LOD 的包。
 
 ## 实机测试回归修复记录（2026-11-27）
 
