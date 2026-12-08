@@ -537,7 +537,9 @@ export function useViewerPackage({
                 for (let j = 0; j < 16; j++) {
                   delta = Math.max(delta, Math.abs(Number(bind[j]) - Number(previous[j])));
                 }
-                if (delta > 0.0001) {
+                // float32 inverse-bind exports carry ~3e-4 noise across meshes;
+                // real NPC mesh-space conflicts are structural (>0.01).
+                if (delta > 0.005) {
                   conflictingPackages.add(packageIndex);
                 }
               }
