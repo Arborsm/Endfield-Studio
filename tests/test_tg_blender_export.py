@@ -746,10 +746,12 @@ class MultiSlotMaterialAndEmissionTests(unittest.TestCase):
             self.assertGreater(op_low, 1.3)
 
             baked_high = bake_ttl_diffuse(
-                base_dds, mask_dds, 0, op_high, root / 'cache'
+                base_dds, mask_dds, 0, op_high, root / 'cache',
+                compress_bc7=False,
             )
             baked_low = bake_ttl_diffuse(
-                base_dds, mask_dds, 0, op_low, root / 'cache'
+                base_dds, mask_dds, 0, op_low, root / 'cache',
+                compress_bc7=False,
             )
             self.assertNotEqual(baked_high, baked_low)
 

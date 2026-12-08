@@ -352,6 +352,7 @@ def bake_ttl_diffuse(
     cache_dir: Path,
     *,
     invert: bool = False,
+    compress_bc7: bool = True,
 ) -> Path:
     """Preserve diffuse RGB and store saturate(alpha * mask) in straight alpha."""
     base_path = Path(base)
@@ -374,10 +375,42 @@ def bake_ttl_diffuse(
         pixels[..., 3] = np.rint(np.clip(values * opacity, 0, 255)).astype(
             np.uint8
         )
-    payload = rgba8_unorm_dds(
-        pixels,
-        srgb=_dds_is_srgb(base_path) or base_path.suffix.lower() != '.dds',
-    )
+    is_srgb = _dds_is_srgb(base_path) or base_path.suffix.lower() != '.dds'
+    payload = rgba8_unorm_dds(pixels, srgb=is_srgb)
+    # Compress to BC7 when texconv is available: uncompressed RGBA8 at the
+    # source resolution (these mod diffuse maps are routinely 8192²) costs
+    # 256MB+ per baked texture, which is not shippable.  Fall back to the
+    # raw payload when the compressor is missing or fails.
+    texconv = _find_texconv() if compress_bc7 else None
+    if texconv is not None:
+        target_fmt = 'BC7_UNORM_SRGB' if is_srgb else 'BC7_UNORM'
+        with tempfile.TemporaryDirectory(prefix='eff_ttl_bc7_') as tmpdir:
+            tmp_dir = Path(tmpdir)
+            src_raw = tmp_dir / 'src.dds'
+            out_sub = tmp_dir / 'out'
+            out_sub.mkdir()
+            src_raw.write_bytes(payload)
+            cmd = [
+                str(texconv),
+                '-f',
+                target_fmt,
+                '-bc',
+                'q',
+                '-dx10',
+                '-m',
+                '0',
+                '-y',
+                '-nologo',
+                '-o',
+                str(out_sub),
+                str(src_raw),
+            ]
+            cp = subprocess.run(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+            )
+            produced = out_sub / 'src.dds'
+            if cp.returncode == 0 and produced.is_file():
+                payload = produced.read_bytes()
     cache_dir.mkdir(parents=True, exist_ok=True)
     target = cache_dir / ('TTL_' + hashlib.sha256(payload).hexdigest() + '.dds')
     if not target.is_file():

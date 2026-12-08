@@ -1619,6 +1619,40 @@ def main(argv: list[str] | None = None) -> int:
                             f'{variant}'
                         )
                     prepared.append((conditions, str(texture.resolve())))
+                if obj.get('efmi_ttl_draw'):
+                    # TTL capture draws need the coverage mask baked into EVERY
+                    # colour variant, not just the base material — otherwise
+                    # switching colour states silently falls back to opaque.
+                    _ovr = json_prop(obj, 'efmi_texture_overrides_json', {}) or {}
+                    _mask_rel = (_ovr.get('Mask') or {}).get('path')
+                    _mask_p = (
+                        (mod_root / _mask_rel).resolve() if _mask_rel else None
+                    )
+                    if _mask_p is not None and not _mask_p.is_file():
+                        _mask_p = None
+                    _ttl_channel = int(obj.get('efmi_ttl_mask_channel', 0) or 0)
+                    _ttl_alpha_raw = obj.get('efmi_ttl_alpha')
+                    _ttl_alpha = (
+                        float(_ttl_alpha_raw) if _ttl_alpha_raw is not None else 1.0
+                    )
+                    _ttl_invert = bool(obj.get('efmi_ttl_mask_invert', False))
+                    _ttl_cache = map_path.parent / 'ttl-textures'
+                    prepared = [
+                        (
+                            conds,
+                            str(
+                                bake_ttl_diffuse(
+                                    tex,
+                                    _mask_p,
+                                    _ttl_channel,
+                                    _ttl_alpha,
+                                    _ttl_cache,
+                                    invert=_ttl_invert,
+                                ).resolve()
+                            ),
+                        )
+                        for conds, tex in prepared
+                    ]
                 for index, (conditions, texture) in enumerate(prepared):
                     target = obj
                     if index:
@@ -1759,6 +1793,32 @@ def main(argv: list[str] | None = None) -> int:
                     if note:
                         cell_warnings.append(note)
                     prop_overrides[prop] = final_p
+                if obj.get('efmi_ttl_draw') and prop_overrides.get('_BaseMap'):
+                    # TTL capture draws need the coverage mask baked into EVERY
+                    # colour-variant diffuse, not just the base material —
+                    # otherwise switching colour states falls back to opaque.
+                    _ovr = json_prop(obj, 'efmi_texture_overrides_json', {}) or {}
+                    _mask_rel = (_ovr.get('Mask') or {}).get('path')
+                    _mask_p = (
+                        (mod_root / _mask_rel).resolve() if _mask_rel else None
+                    )
+                    if _mask_p is not None and not _mask_p.is_file():
+                        _mask_p = None
+                    _ttl_alpha_raw = obj.get('efmi_ttl_alpha')
+                    prop_overrides['_BaseMap'] = str(
+                        bake_ttl_diffuse(
+                            prop_overrides['_BaseMap'],
+                            _mask_p,
+                            int(obj.get('efmi_ttl_mask_channel', 0) or 0),
+                            (
+                                float(_ttl_alpha_raw)
+                                if _ttl_alpha_raw is not None
+                                else 1.0
+                            ),
+                            map_path.parent / 'ttl-textures',
+                            invert=bool(obj.get('efmi_ttl_mask_invert', False)),
+                        ).resolve()
+                    )
                 resolved_cells.append((box, prop_overrides))
 
             if cell_warnings:

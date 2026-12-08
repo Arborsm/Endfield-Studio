@@ -43,9 +43,9 @@ class DiffuseBakeTests(unittest.TestCase):
             cache = root / 'ttl'
             # Simulate Blender's bundled Python where PIL is unavailable.
             with patch.object(export_textures, 'load_rgba', return_value=None):
-                out = bake_ttl_diffuse(base, mask, 0, 0.7 / 0.3, cache)
-                inv = bake_ttl_diffuse(base, mask, 0, 1.0, cache, invert=True)
-                flat = bake_ttl_diffuse(base, None, 0, 0.5, cache)
+                out = bake_ttl_diffuse(base, mask, 0, 0.7 / 0.3, cache, compress_bc7=False)
+                inv = bake_ttl_diffuse(base, mask, 0, 1.0, cache, invert=True, compress_bc7=False)
+                flat = bake_ttl_diffuse(base, None, 0, 0.5, cache, compress_bc7=False)
             decoded = export_textures._read_uncompressed_rgba8_dds(out)
             self.assertIsNotNone(decoded)
             self.assertTrue(export_textures._dds_is_srgb(out))
