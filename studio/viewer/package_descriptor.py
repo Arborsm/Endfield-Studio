@@ -1125,6 +1125,32 @@ def resolve_toon_textures(ctx: Any, model: dict[str, Any]) -> dict[str, dict[str
                         rel = f'textures/{asset}.png'
                         if (src_dir / rel).is_file():
                             slots[slot] = {'rootId': root_id, 'relativePath': rel, 'ref': asset}
+
+                # 3. Converter-embedded IMPORT `textures` table: each slot carries
+                # the absolute `importedFile` of the official-source PNG captured
+                # at conversion time. Mod .mat files often ship ONLY the IMPORT
+                # blob (no plain-text texture.* overrides), so this table is the
+                # sole binding evidence for material_binding-inherited materials.
+                # Map by filename back into the official character source so the
+                # viewer renders inherited materials instead of falling back to
+                # blank/default shading (the rainbow/garbled-material artifact).
+                    tex_table = doc.get('textures')
+                    if isinstance(tex_table, dict):
+                        for slot, entry in tex_table.items():
+                            if slot not in interesting or not isinstance(entry, dict):
+                                continue
+                            imported = str(entry.get('importedFile') or '').strip()
+                            if not imported:
+                                continue
+                            fname = imported.replace(chr(92), '/').rsplit('/', 1)[-1]
+                            if not fname:
+                                continue
+                            rel = f'textures/{fname}'
+                            if (src_dir / rel).is_file():
+                                slots.setdefault(
+                                    slot,
+                                    {'rootId': root_id, 'relativePath': rel, 'ref': fname[:-4] if fname.lower().endswith('.png') else fname},
+                                )
         if slots:
             out[mat_key] = slots
     return out
