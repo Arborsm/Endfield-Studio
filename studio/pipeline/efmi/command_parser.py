@@ -676,6 +676,7 @@ def _resolve_tracked_conditions(
     variables: dict[str, int],
     defaults: dict | None = None,
     switch_vars_cf: set[str] | None = None,
+    dynamic_cf: set[str] | None = None,
 ) -> tuple[list[str], bool]:
     """Fold conditions over tracked constants and non-switch defaults.
 
@@ -693,7 +694,12 @@ def _resolve_tracked_conditions(
             continue
         k = str(key)
         cf = k.casefold()
-        if switch_vars_cf and (
+        is_dynamic = dynamic_cf and (
+            cf in dynamic_cf
+            or ('$' + k.lstrip('$')).casefold() in dynamic_cf
+            or ('$' + k.rsplit('\\', 1)[-1].lstrip('$')).casefold() in dynamic_cf
+        )
+        if not is_dynamic and switch_vars_cf and (
             cf in switch_vars_cf
             or ('$' + k.lstrip('$')).casefold() in switch_vars_cf
             or ('$' + k.rsplit('\\', 1)[-1].lstrip('$')).casefold() in switch_vars_cf
@@ -711,11 +717,15 @@ def _resolve_tracked_conditions(
         # protection to tracked assignments.
         tk = str(key)
         tcf = tk.casefold()
-        if switch_vars_cf and (
+        if (switch_vars_cf and (
             tcf in switch_vars_cf
             or ('$' + tk.lstrip('$')).casefold() in switch_vars_cf
             or ('$' + tk.rsplit('\\', 1)[-1].lstrip('$')).casefold() in switch_vars_cf
-        ):
+        )) or (dynamic_cf and (
+            tcf in dynamic_cf
+            or ('$' + tk.lstrip('$')).casefold() in dynamic_cf
+            or ('$' + tk.rsplit('\\', 1)[-1].lstrip('$')).casefold() in dynamic_cf
+        )):
             continue
         env['$' + tk.lstrip('$')] = value
         if '\\' in tk:
@@ -2024,6 +2034,7 @@ def collect_component_draws(
                             variables,
                             defaults,
                             protected_cf,
+                            dynamic_cf,
                         )
                         if arm_dead:
                             continue
@@ -2261,6 +2272,7 @@ def collect_component_draws(
                 variables,
                 defaults,
                 protected_cf,
+                dynamic_cf,
             )
             if _dead_branch:
                 continue
@@ -2666,7 +2678,8 @@ def replay_external_draws(
             if any(_is_shadow_only_guard(c) for c in conditions):
                 continue
             conditions, _dead_branch = _resolve_tracked_conditions(
-                conditions, local_variables, defaults_map, replay_switch_cf
+                conditions, local_variables, defaults_map, replay_switch_cf,
+                dynamic_cf,
             )
             if _dead_branch:
                 continue

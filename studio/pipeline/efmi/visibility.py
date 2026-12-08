@@ -25,8 +25,10 @@ def _three_valued(
     defaults: Mapping[str, int | float],
     dynamic_cf: set[str],
     defaults_cf: dict[str, int | float],
+    counter_cf: set[str] | None = None,
 ) -> bool | None:
     """Evaluate a condition with ``True``/``False``/``None`` (unknown) semantics."""
+    counter_cf = counter_cf or set()
     var_table: dict[str, str] = {}
 
     def _replace_var(match: re.Match[str]) -> str:
@@ -44,7 +46,20 @@ def _three_valued(
 
     def variable_value(name: str) -> int | float | None:
         low = name.casefold()
-        if low in dynamic_cf or _RUNTIME_VAR_RE.fullmatch(name):
+        if _RUNTIME_VAR_RE.fullmatch(name):
+            return None
+        if low in dynamic_cf:
+            # Countdown-gated transient flags (e.g. `$jet_mode_active`) sit at
+            # their declared default outside a brief activation window, so the
+            # default IS the steady state.  Self-modifying counters are excluded
+            # — their steady state saturates away from the default and the
+            # export-layer counter folding owns them.
+            if counter_cf and low in counter_cf:
+                return None
+            if name in defaults:
+                return defaults[name]
+            if low in defaults_cf:
+                return defaults_cf[low]
             return None
         if name in defaults:
             return defaults[name]
@@ -54,6 +69,12 @@ def _three_valued(
             leaf = '$' + name.rsplit('\\', 1)[-1]
             leaf_cf = leaf.casefold()
             if leaf_cf in dynamic_cf:
+                if counter_cf and leaf_cf in counter_cf:
+                    return None
+                if leaf in defaults:
+                    return defaults[leaf]
+                if leaf_cf in defaults_cf:
+                    return defaults_cf[leaf_cf]
                 return None
             if leaf in defaults:
                 return defaults[leaf]
@@ -152,6 +173,7 @@ def default_condition_visible(
     conditions: Iterable[str],
     defaults: Mapping[str, int | float],
     dynamic: set[str] | None = None,
+    counters: set[str] | None = None,
 ) -> bool:
     """Evaluate default-state visibility for EFMI draw conditions.
 
@@ -163,10 +185,38 @@ def default_condition_visible(
     dynamic_cf = {str(v).casefold() for v in (dynamic or ())}
     defaults_cf = {str(k).casefold(): v for k, v in (defaults or {}).items()}
     for condition in conditions:
-        state = _three_valued(str(condition), defaults, dynamic_cf, defaults_cf)
+        state = _three_valued(
+            str(condition), defaults, dynamic_cf, defaults_cf,
+            {str(c).casefold() for c in (counters or ())},
+        )
         if state is False:
             return False
     return True
+
+
+
+_COUNTER_INCR_RE = re.compile(
+    r'^(\$[\w]+)\s*=\s*(\$[\w]+)\s*[+-]',
+    re.IGNORECASE,
+)
+
+
+def collect_counter_variables(sections):
+    """Return ``$variables`` self-incremented/decremented inside command lists.
+
+    A counter's steady state saturates away from its declared default (frame
+    counters grow towards +inf), unlike countdown-gated transient flags which
+    reset to their default.  The distinction decides whether a default-state
+    evaluation may substitute the declared default.
+    """
+    counters = set()
+    for section in sections:
+        for raw in getattr(section, 'lines', ()) or ():
+            stripped = str(raw).partition(';')[0].strip()
+            match = _COUNTER_INCR_RE.match(stripped)
+            if match and match.group(1).casefold() == match.group(2).casefold():
+                counters.add(match.group(1))
+    return counters
 
 
 def collect_dynamic_variables(
