@@ -739,6 +739,39 @@ _GENERIC_PARENT_NAMES = frozenset({
 })
 _ASCII_ALIAS_RE = re.compile(r'^[a-z0-9_ \-]+$')
 _IB_HASH_RE = re.compile(r'^\s*hash\s*=\s*([0-9a-fA-F]{8})\b', re.MULTILINE | re.IGNORECASE)
+_ENTRYPOINT_SECTION_RE = re.compile(
+    r'^\[TextureOverride[^\]]*EntryPoint[^\]]*\]\s*\n(.*?)(?=^\[|\Z)',
+    re.MULTILINE | re.DOTALL | re.IGNORECASE,
+)
+
+
+def _scan_ini_fingerprints(txt: str) -> tuple[set[str], set[int], set[str], set[int]]:
+    """Extract ``(entrypoint_hashes, entrypoint_counts, all_hashes, all_counts)``.
+
+    EFMI mods route their *main* interception through framework-generated
+    ``[TextureOverride*EntryPoint*]`` sections, while author-written variant
+    layers (e.g. ``SiBossVariant_*`` targeting a boss form of the same
+    character) declare their own sections.  Treating every hash in the file
+    as equally authoritative lets those variant layers outvote the mod's real
+    primary target when the two forms share most mesh fingerprints.
+    """
+    entry_hashes: set[str] = set()
+    entry_counts: set[int] = set()
+    for block in _ENTRYPOINT_SECTION_RE.findall(txt):
+        entry_hashes.update(m.lower() for m in _IB_HASH_RE.findall(block))
+        for m in re.finditer(r'match_index_count\s*=\s*(\d+)', block, re.IGNORECASE):
+            val = int(m.group(1))
+            if val >= 100:
+                entry_counts.add(val)
+    all_hashes = {m.lower() for m in _IB_HASH_RE.findall(txt)}
+    all_counts: set[int] = set()
+    for m in re.finditer(r'match_index_count\s*=\s*(\d+)', txt, re.IGNORECASE):
+        val = int(m.group(1))
+        if val >= 100:
+            all_counts.add(val)
+    return entry_hashes, entry_counts, all_hashes, all_counts
+
+
 _REPLACE_PATTERN_RE = re.compile(
     r'^(?P<target>.+?)(?:替换|替換|改|->|→|\s+to\s+)(?P<skin>.+)$',
     re.IGNORECASE,
@@ -868,24 +901,28 @@ def auto_detect_character(
 
     mod_hashes: set[str] = set()
     mod_counts: set[int] = set()
+    comp_hashes: set[str] = set()
+    comp_counts: set[int] = set()
     inis = sorted(mod_dir.glob('*.ini'), key=lambda p: p.name.lower())
     if parsed is not None:
         for comp in getattr(parsed, 'components', {}).values():
             mc = getattr(comp, 'match_index_count', 0) or 0
             if mc >= 100:
                 mod_counts.add(int(mc))
+                comp_counts.add(int(mc))
             ch = str(getattr(comp, 'hash', '') or '').strip().lower()
             if len(ch) == 8:
                 mod_hashes.add(ch)
+                comp_hashes.add(ch)
         ini_path = getattr(parsed, 'ini_path', None)
         if ini_path and Path(ini_path).is_file():
             try:
                 txt = Path(ini_path).read_text(encoding='utf-8', errors='replace')
-                mod_hashes.update(m.lower() for m in _IB_HASH_RE.findall(txt))
-                for m in re.finditer(r'match_index_count\s*=\s*(\d+)', txt, re.IGNORECASE):
-                    val = int(m.group(1))
-                    if val >= 100:
-                        mod_counts.add(val)
+                e_h, e_c, a_h, a_c = _scan_ini_fingerprints(txt)
+                comp_hashes.update(e_h)
+                comp_counts.update(e_c)
+                mod_hashes.update(a_h)
+                mod_counts.update(a_c)
             except OSError:
                 pass
     else:
@@ -896,15 +933,83 @@ def auto_detect_character(
                 txt = ini.read_text(encoding='utf-8', errors='replace')
             except OSError:
                 continue
-            mod_hashes.update(m.lower() for m in _IB_HASH_RE.findall(txt))
-            for m in re.finditer(r'match_index_count\s*=\s*(\d+)', txt, re.IGNORECASE):
-                val = int(m.group(1))
-                if val >= 100:
-                    mod_counts.add(val)
+            e_h, e_c, a_h, a_c = _scan_ini_fingerprints(txt)
+            comp_hashes.update(e_h)
+            comp_counts.update(e_c)
+            mod_hashes.update(a_h)
+            mod_counts.update(a_c)
 
     priority_targets, raw_texts, compact_texts = _collect_mod_name_texts(mod_dir, inis)
 
     # 1 & 2. Exact EFMI IB-hash and LOD index-count fingerprint matching.
+    def _score_against(hashes: set[str], counts: set[int]) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+        h_scores: list[tuple[int, str]] = []
+        if hashes:
+            for entry in roster:
+                fp_set: set[str] = set()
+                static_h, _ = static_fps.get(entry['internal'].lower(), (frozenset(), frozenset()))
+                if static_h:
+                    fp_set.update(static_h)
+                elif entry.get('has_source'):
+                    eff_str = entry['official_package']
+                    live_h = _LIVE_HASH_CACHE.get(eff_str)
+                    if live_h is None:
+                        live_h = _official_live_ib_hashes(Path(eff_str))
+                        _LIVE_HASH_CACHE[eff_str] = live_h
+                    fp_set.update(live_h)
+                if not fp_set:
+                    continue
+                hits = len(hashes & fp_set)
+                if hits > 0:
+                    h_scores.append((hits, entry['id']))
+            h_scores.sort(key=lambda item: item[0], reverse=True)
+        c_scores: list[tuple[int, str]] = []
+        if counts:
+            for entry in roster:
+                fp_set2: set[int] = set()
+                _, static_c = static_fps.get(entry['internal'].lower(), (frozenset(), frozenset()))
+                if static_c:
+                    fp_set2.update(static_c)
+                if entry.get('has_source'):
+                    eff_str = entry['official_package']
+                    local_fp = _FINGERPRINT_CACHE.get(eff_str)
+                    if local_fp is None:
+                        local_fp = _official_lod0_index_counts(Path(eff_str))
+                        _FINGERPRINT_CACHE[eff_str] = local_fp
+                    fp_set2.update(local_fp)
+                if not fp_set2:
+                    continue
+                hits = len(counts & fp_set2)
+                if hits > 0:
+                    c_scores.append((hits, entry['id']))
+            c_scores.sort(key=lambda item: item[0], reverse=True)
+        return h_scores, c_scores
+
+    # Component entry-point fingerprints are the authoritative primary signal:
+    # the EFMI framework routes the mod's *main* interception through these
+    # sections, while same-character variant layers (e.g. Si-Dragon's explicit
+    # ``SiBossVariant_*`` sections targeting the boss form) live outside the
+    # component table.  Scanning the raw INI text mixes those variant hashes
+    # into the pot and previously mis-identified the player-form Si-Dragon mod
+    # as the boss form (si_boss), binding player-proportioned vertices onto
+    # the boss skeleton.  When the component fingerprints alone produce a
+    # clear winner, trust them before the whole-file scan.
+    if comp_hashes or comp_counts:
+        comp_h_scores, comp_c_scores = _score_against(comp_hashes, comp_counts)
+        if comp_h_scores and comp_c_scores:
+            top_h = comp_h_scores[0]
+            top_c = comp_c_scores[0]
+            h_clear = len(comp_h_scores) == 1 or top_h[0] > comp_h_scores[1][0]
+            c_clear = len(comp_c_scores) == 1 or top_c[0] > comp_c_scores[1][0]
+            if (
+                top_h[1] == top_c[1]
+                and h_clear
+                and c_clear
+                and top_h[0] >= 2
+                and top_c[0] >= 2
+            ):
+                return top_h[1], tr('characters.detect.mesh_fingerprint', count=top_h[0] + top_c[0])
+
     hash_scores: list[tuple[int, str]] = []
     if mod_hashes:
         for entry in roster:
