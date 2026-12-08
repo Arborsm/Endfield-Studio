@@ -391,7 +391,7 @@ export function CharacterAvatarPicker({
       >
         <CharacterThumb
           visual={shownVisual}
-          fallbackText={isAuto ? '自' : value}
+          fallbackText={isAuto ? t('queue.autoGlyph', '自') : value}
           size={compact ? 22 : 28}
           radius={compact ? 5 : 6}
         />

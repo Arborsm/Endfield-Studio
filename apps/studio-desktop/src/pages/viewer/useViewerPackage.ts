@@ -37,6 +37,7 @@ interface DecodedPart {
 interface PackageRuntime {
   result: PackageModel;
   factory: MaterialFactory;
+  baseFactory?: MaterialFactory;
   packageSkeletons: Map<number, RebuiltSkeleton>;
   conflictingPackages: Set<number>;
   perMeshSkeletons: Map<string, RebuiltSkeleton>;
@@ -567,6 +568,7 @@ export function useViewerPackage({
         runtimeRef.current = {
           result,
           factory: factories[0],
+          baseFactory: result.baseParts ? factories[sources.indexOf(result.baseParts)] : undefined,
           packageSkeletons,
           conflictingPackages,
           perMeshSkeletons,
@@ -657,13 +659,26 @@ export function useViewerPackage({
               authorLength: meta.authorLength,
               authorHash: meta.authorHash ?? '',
             });
-            decoded.set(partName, {
-              mesh,
-              part,
-              pkg,
-              packageIndex: 0,
-              factory: runtime.factory,
-            });
+            const inherited =
+              pkg.inheritedMaterials?.[partName] ??
+              pkg.inheritedMaterials?.[partName.replace(/_lod\d+$/i, '')];
+            if (inherited && pkg.baseParts && runtime.baseFactory) {
+              decoded.set(partName, {
+                mesh,
+                part: { ...part, material: inherited },
+                pkg: pkg.baseParts,
+                packageIndex: 0,
+                factory: runtime.baseFactory,
+              });
+            } else {
+              decoded.set(partName, {
+                mesh,
+                part,
+                pkg,
+                packageIndex: 0,
+                factory: runtime.factory,
+              });
+            }
           }),
         );
         if (request !== diskLodSeqRef.current) {
@@ -676,7 +691,7 @@ export function useViewerPackage({
           runtime.perMeshSkeletons,
         );
         if (request !== diskLodSeqRef.current) {
-          disposeSceneParts(loadedPrimary);
+          disposeSceneParts(loadedPrimary, partsRef.current);
           return false;
         }
 

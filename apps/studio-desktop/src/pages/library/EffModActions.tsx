@@ -100,27 +100,26 @@ export function EffHeaderActions({
   const entryStatus = useMemo(() => {
     if (!diagnosticsData) {
       return {
-        risk: 'warn' as const,
-        pill: t('library.texdiag.entryLoading', '加载中'),
+        risk: 'loading' as const,
+        metric: '',
       };
     }
     const activeRows = diagnosticsData.entries.filter((row) => row.active);
     const activeGb = (diagnosticsData.summary.activeVramMb ?? 0) / 1024;
-    const totalGb = 7.0 + activeGb; // Mock baseline: 2K game scene ≈ 7 GB, default 12 GB GPU budget.
+    const totalGb = 7.0 + activeGb;
     const capGb = 12;
     const has8k = activeRows.some((row) => row.count8k > 0);
-    const risk = totalGb >= capGb * 0.95 || has8k ? 'high' as const : totalGb >= capGb * 0.85 ? 'warn' as const : 'ok' as const;
-    const label = risk === 'high'
-      ? (totalGb >= capGb
-        ? t('library.texdiag.riskFull', '显存顶满/超出')
-        : has8k
-          ? t('library.texdiag.riskHigh8k', '含 8K 贴图高风险')
-          : t('library.texdiag.riskHigh', '高风险'))
-      : risk === 'warn'
-        ? t('library.texdiag.riskWarn', '偏紧')
-        : t('library.texdiag.riskOk', '充足');
-    return { risk, pill: `Mod ${activeGb.toFixed(2)} GB · ${label}` };
-  }, [diagnosticsData, t]);
+    const risk =
+      totalGb >= capGb * 0.95 || has8k
+        ? ('high' as const)
+        : totalGb >= capGb * 0.85
+          ? ('warn' as const)
+          : ('ok' as const);
+    return {
+      risk,
+      metric: activeGb >= 1 ? `${activeGb.toFixed(1)} GB` : `${Math.round(activeGb * 1024)} MB`,
+    };
+  }, [diagnosticsData]);
 
   const runEfmiBatch = async () => {
     setBusy(true);
@@ -145,18 +144,22 @@ export function EffHeaderActions({
 
   return (
     <>
-      <Button
-        size="small"
-        appearance="secondary"
-        className="lib-texdiag-entry"
+      <button
+        type="button"
+        className="lib-head-btn lib-texdiag-entry"
         data-risk={entryStatus.risk}
-        icon={<ActivityIcon size={14} />}
         disabled={busy}
         onClick={() => setDiagnosticsOpen(true)}
       >
-        {t('library.texdiag.entry', '显存诊断')}
-        <span className="lib-texdiag-entry-pill">{entryStatus.pill}</span>
-      </Button>
+        <ActivityIcon size={13} />
+        <span>{t('library.texdiag.entry', '显存优化')}</span>
+        {entryStatus.metric ? (
+          <span className="lib-texdiag-metric">
+            <span className={`lib-head-dot is-${entryStatus.risk}`} aria-hidden="true" />
+            {entryStatus.metric}
+          </span>
+        ) : null}
+      </button>
       <TextureDiagnosticsWorkbench
         open={diagnosticsOpen}
         onClose={() => setDiagnosticsOpen(false)}
@@ -164,14 +167,15 @@ export function EffHeaderActions({
         initialData={diagnosticsData}
         onData={setDiagnosticsData}
       />
-      <Button
-        size="small"
-        icon={<ConvertIcon size={14} />}
+      <button
+        type="button"
+        className="lib-head-btn"
         disabled={busy}
         onClick={() => void runEfmiBatch()}
       >
-        {t('library.efmiBatch', '批量转换 EFMI')}
-      </Button>
+        <ConvertIcon size={13} />
+        <span>{t('library.efmiBatch', '批量转换 EFMI')}</span>
+      </button>
     </>
   );
 }

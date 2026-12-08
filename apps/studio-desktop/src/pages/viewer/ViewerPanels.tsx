@@ -261,8 +261,6 @@ export function ViewerPanels(props: ViewerPanelsProps) {
             model={props.model}
             variables={props.variables}
             partVisibility={props.partVisibility}
-            diskLodPending={props.diskLodPending}
-            onSelectDiskLod={props.onSelectDiskLod}
             onSetVariable={props.onSetVariable}
             onPreviewVariable={props.onPreviewVariable}
             onResetVariables={props.onResetVariables}
@@ -285,6 +283,8 @@ export function ViewerPanels(props: ViewerPanelsProps) {
             model={props.model}
             parts={props.parts}
             sceneHandle={props.sceneHandle}
+            diskLodPending={props.diskLodPending}
+            onSelectDiskLod={props.onSelectDiskLod}
             onReloadPackage={props.onReloadPackage}
           />
         ) : null}

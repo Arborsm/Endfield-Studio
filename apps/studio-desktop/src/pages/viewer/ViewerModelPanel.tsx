@@ -12,7 +12,6 @@ import {
   TrashIcon,
 } from '../../components/Icons';
 import { PillToggle } from '../../components/StudioPrimitives';
-import { mergeLodPartsWithBase } from './diskLod';
 import type { PackageModel, TogglePreset } from './types';
 import { formatSwitchLabel, SectionTitle, SliderRow } from './ViewerPanelPrimitives';
 
@@ -21,8 +20,6 @@ export interface ViewerModelPanelProps {
   model: PackageModel | null;
   variables: Record<string, number>;
   partVisibility: Record<string, boolean>;
-  diskLodPending: number | null;
-  onSelectDiskLod: (lodLevel: 0 | 1 | 2 | 3) => void;
   onSetVariable: (variable: string, value: number) => void;
   onPreviewVariable: (variable: string | null, value?: number) => void;
   onResetVariables: () => void;
@@ -38,18 +35,11 @@ export interface ViewerModelPanelProps {
   onPickFolder: () => void;
 }
 
-function fmtLodTris(n: number): string {
-  if (n >= 10000) return `${(n / 1000).toFixed(1)}k`;
-  return n.toLocaleString();
-}
-
 export function ViewerModelPanel({
   darkGlass,
   model,
   variables,
   partVisibility,
-  diskLodPending,
-  onSelectDiskLod,
   onSetVariable,
   onPreviewVariable,
   onResetVariables,
@@ -86,39 +76,6 @@ export function ViewerModelPanel({
         values: sw.values,
         valuePartCounts: {} as Record<string, number>,
       }));
-  }, [model]);
-
-  const diskLodTotals = useMemo(() => {
-    const totals: Record<0 | 1 | 2 | 3, { tris: number; parts: number; available: boolean }> = {
-      0: { tris: 0, parts: 0, available: Boolean(model) },
-      1: { tris: 0, parts: 0, available: false },
-      2: { tris: 0, parts: 0, available: false },
-      3: { tris: 0, parts: 0, available: false },
-    };
-    if (!model) return totals;
-    const sumParts = (entries: PackageModel['parts'] | undefined) => {
-      let tris = 0;
-      let count = 0;
-      for (const entry of Object.values(entries ?? {})) {
-        const meta = model.meshMeta?.[entry.mesh];
-        if (meta && !meta.error) {
-          tris += Math.floor((meta.indexCount ?? 0) / 3);
-          count += 1;
-        }
-      }
-      return { tris, parts: count };
-    };
-    const base = sumParts(model.lodInfo?.baseParts ?? model.parts);
-    totals[0] = { ...base, available: true };
-    for (const lvl of [1, 2, 3] as const) {
-      const entries = mergeLodPartsWithBase(
-        model.lodInfo?.baseParts ?? model.parts,
-        model.lodInfo?.lodParts?.[String(lvl)],
-      );
-      const sum = sumParts(entries);
-      totals[lvl] = { ...sum, available: Boolean(entries && sum.parts > 0) };
-    }
-    return totals;
   }, [model]);
 
   const hasSwitchesOrShapes =
@@ -184,35 +141,6 @@ export function ViewerModelPanel({
           {t('viewer.switchPkg', '切换模组')}
         </button>
       </div>
-
-      {model?.lodInfo?.hasRealLods ? (
-        <div className="wf-model-lod-strip">
-          <div className="wf-model-lod-head">
-            <span>{t('viewer.diskLod', '磁盘 LOD')}</span>
-            <small>{t('viewer.diskLodHint', '包内真实网格')}</small>
-          </div>
-          <div className="wf-model-lod-buttons" role="group" aria-label={t('viewer.diskLod', '磁盘 LOD')}>
-            {([0, 1, 2, 3] as const).map((lvl) => {
-              const info = diskLodTotals[lvl];
-              const active = (model.activeLodLevel ?? 0) === lvl;
-              const pending = diskLodPending === lvl;
-              return (
-                <button
-                  key={lvl}
-                  type="button"
-                  className="wf-segment"
-                  aria-pressed={active}
-                  disabled={!info.available || diskLodPending !== null}
-                  title={info.available ? `${info.tris.toLocaleString()} tris · ${info.parts} parts` : t('viewer.diskLodMissing', '该 LOD 未包含在 Mod 内')}
-                  onClick={() => onSelectDiskLod(lvl)}
-                >
-                  LOD{lvl} {pending ? '…' : info.available ? fmtLodTris(info.tris) : '—'}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
 
       <div className="wf-model-tabs" role="tablist">
         <button

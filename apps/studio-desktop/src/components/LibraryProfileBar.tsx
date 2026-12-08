@@ -19,7 +19,7 @@ import type {
   ModProfileRecord,
 } from '../rpc/schema';
 import { SaveIcon, TrashIcon } from './Icons';
-import { PillToggle, StatusPill } from './StudioPrimitives';
+import { PillToggle } from './StudioPrimitives';
 
 export type { LibraryConflicts, ModConflictInfo, ModProfileRecord };
 
@@ -124,29 +124,24 @@ export function LibraryProfileBar({
   const conflictEntries = Object.values(conflicts?.byCharacter ?? {});
 
   return (
-    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+    <div className="lib-head-group">
       {conflictEntries.length > 0 ? (
         <Menu>
           <MenuTrigger disableButtonEnhancement>
             <button
               type="button"
-              style={{
-                border: 'none',
-                background: 'transparent',
-                padding: 0,
-                cursor: 'pointer',
-                display: 'inline-flex',
-              }}
+              className="lib-head-btn lib-head-btn-warn"
               title={conflictEntries
                 .map((c) => `${c.character}: ${(c.mods ?? []).join(', ')}`)
                 .join('\n')}
             >
-              <StatusPill tone="warning">
+              <span className="lib-head-dot is-warn" aria-hidden="true" />
+              <span>
                 {t('library.conflictCount', {
                   count: conflictEntries.length,
                   defaultValue: `${conflictEntries.length} 角色冲突`,
                 })}
-              </StatusPill>
+              </span>
             </button>
           </MenuTrigger>
           <MenuPopover>
@@ -171,23 +166,36 @@ export function LibraryProfileBar({
         </Menu>
       ) : null}
 
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-        <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
-          {t('library.exclusivePerChar', '同角色互斥')}
-        </Text>
+      <div className="lib-head-chip">
+        <span>{t('library.exclusivePerChar', '同角色互斥')}</span>
         <PillToggle
           checked={exclusive}
           onChange={onChangeExclusive}
           label={t('library.exclusivePerChar', '同角色互斥')}
         />
-      </span>
+      </div>
 
       <Menu>
         <MenuTrigger disableButtonEnhancement>
-          <Button size="small" appearance="subtle" disabled={busy}>
-            {t('library.profiles', '方案预设')}
-            {profiles.length > 0 ? ` (${profiles.length})` : ''}
-          </Button>
+          <button type="button" className="lib-head-btn" disabled={busy}>
+            <span>{t('library.profiles', '方案预设')}</span>
+            {profiles.length > 0 ? (
+              <span className="lib-head-badge">{profiles.length}</span>
+            ) : null}
+            <svg
+              width="10"
+              height="10"
+              viewBox="0 0 12 12"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              aria-hidden="true"
+              style={{ opacity: 0.65 }}
+            >
+              <path d="M3 4.5l3 3 3-3" />
+            </svg>
+          </button>
         </MenuTrigger>
         <MenuPopover>
           <div

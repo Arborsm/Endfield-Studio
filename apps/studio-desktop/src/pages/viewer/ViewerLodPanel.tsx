@@ -30,6 +30,7 @@ import {
   type PartCategory,
   type SimplifiedGeometryResult,
 } from '../../viewer/lodPreview';
+import { mergeLodPartsWithBase } from './diskLod';
 import type { PackageModel } from './types';
 import { SectionTitle, SliderRow, ToggleRow } from './ViewerPanelPrimitives';
 
@@ -74,6 +75,8 @@ export interface ViewerLodPanelProps {
   model: PackageModel | null;
   parts: ScenePart[];
   sceneHandle: React.RefObject<EffSceneHandle | null>;
+  diskLodPending?: number | null;
+  onSelectDiskLod?: (lodLevel: 0 | 1 | 2 | 3) => void;
   onReloadPackage?: () => void;
 }
 
@@ -82,11 +85,17 @@ export function ViewerLodPanel({
   model,
   parts,
   sceneHandle,
+  diskLodPending = null,
+  onSelectDiskLod,
   onReloadPackage,
 }: ViewerLodPanelProps) {
   const { t, i18n } = useTranslation();
   const isEn = i18n.language.toLowerCase().startsWith('en');
+  const hasRealLods = Boolean(model?.lodInfo?.hasRealLods);
 
+  const [lodViewMode, setLodViewMode] = useState<'disk' | 'sim'>(() =>
+    hasRealLods ? 'disk' : 'sim',
+  );
   const [activeLod, setActiveLod] = useState<0 | 1 | 2 | 3>(0);
   const [preset, setPreset] = useState<LodPresetId>('quality');
   const [ratios, setRatios] = useState<{ 1: number; 2: number; 3: number }>({
@@ -168,6 +177,27 @@ export function ViewerLodPanel({
     };
   }, [primaryParts, sceneHandle]);
 
+  useEffect(() => {
+    setLodViewMode(hasRealLods ? 'disk' : 'sim');
+  }, [model?.id, hasRealLods]);
+
+  const isDiskMode = hasRealLods && lodViewMode === 'disk';
+  const activeDiskLod = (model?.activeLodLevel ?? 0) as 0 | 1 | 2 | 3;
+  const displayedLod: 0 | 1 | 2 | 3 = isDiskMode ? activeDiskLod : activeLod;
+
+  const switchLodViewMode = useCallback(
+    (next: 'disk' | 'sim') => {
+      if (next === lodViewMode) return;
+      if (next === 'sim' && activeDiskLod !== 0) {
+        onSelectDiskLod?.(0);
+      } else if (next === 'disk' && activeLod !== 0) {
+        setActiveLod(0);
+      }
+      setLodViewMode(next);
+    },
+    [lodViewMode, activeDiskLod, activeLod, onSelectDiskLod],
+  );
+
   // Sync wireframe overlay to EffScene
   useEffect(() => {
     sceneHandle.current?.setWireframeOverlay(wireframe);
@@ -176,8 +206,8 @@ export function ViewerLodPanel({
   // Sync simulated camera distance when toggled or LOD switches
   useEffect(() => {
     if (!simulateDistance) return;
-    sceneHandle.current?.setCameraDistanceScale(DISTANCE_BY_LOD[activeLod] ?? 1.0);
-  }, [simulateDistance, activeLod, sceneHandle]);
+    sceneHandle.current?.setCameraDistanceScale(DISTANCE_BY_LOD[displayedLod] ?? 1.0);
+  }, [simulateDistance, displayedLod, sceneHandle]);
 
   // Query backend EFF Format 3 LOD metadata when an EFF mod package is loaded
   const isFormat3Eff = Boolean(
@@ -325,7 +355,10 @@ export function ViewerLodPanel({
 
   // Compute meshoptimizer WASM previews for LOD1/2/3 whenever parameters change (debounced 90ms)
   useEffect(() => {
-    if (!primaryParts.length) return;
+    if (!primaryParts.length || isDiskMode) {
+      setComputing(false);
+      return;
+    }
     const seq = ++computeSeqRef.current;
     const timer = window.setTimeout(() => {
       void (async () => {
@@ -361,10 +394,11 @@ export function ViewerLodPanel({
       })();
     }, 90);
     return () => window.clearTimeout(timer);
-  }, [primaryParts, preset, ratios, targetError, protectFace, protectHair, lockBorder]);
+  }, [primaryParts, isDiskMode, preset, ratios, targetError, protectFace, protectHair, lockBorder]);
 
   // Apply the selected LOD's index buffers into the live Three.js BufferGeometries
   useEffect(() => {
+    if (isDiskMode) return;
     for (const part of primaryParts) {
       const snap = snapshotsRef.current.get(part.name);
       if (!snap) continue;
@@ -379,7 +413,50 @@ export function ViewerLodPanel({
         }
       }
     }
-  }, [activeLod, primaryParts, previewVersion]);
+  }, [activeLod, isDiskMode, primaryParts, previewVersion]);
+
+  const diskLodTotals = useMemo(() => {
+    const totals: Record<0 | 1 | 2 | 3, { tris: number; parts: number; available: boolean; pct: number }> = {
+      0: { tris: 0, parts: 0, available: Boolean(model), pct: 100 },
+      1: { tris: 0, parts: 0, available: false, pct: 100 },
+      2: { tris: 0, parts: 0, available: false, pct: 100 },
+      3: { tris: 0, parts: 0, available: false, pct: 100 },
+    };
+    if (!model) return totals;
+    const sumParts = (entries: PackageModel['parts'] | undefined) => {
+      let tris = 0;
+      let count = 0;
+      for (const entry of Object.values(entries ?? {})) {
+        const meta = model.meshMeta?.[entry.mesh];
+        if (meta && !meta.error) {
+          tris += Math.floor((meta.indexCount ?? 0) / 3);
+          count += 1;
+        }
+      }
+      return { tris, parts: count };
+    };
+    const base = sumParts(model.lodInfo?.baseParts ?? model.parts);
+    totals[0] = { ...base, available: true, pct: 100 };
+    for (const lvl of [1, 2, 3] as const) {
+      const hasOverride = Boolean(
+        model.lodInfo?.lodParts?.[String(lvl)] &&
+          Object.keys(model.lodInfo.lodParts[String(lvl)]).length > 0,
+      );
+      const entries = hasOverride
+        ? mergeLodPartsWithBase(
+          model.lodInfo?.baseParts ?? model.parts,
+          model.lodInfo?.lodParts?.[String(lvl)],
+        )
+        : undefined;
+      const sum = sumParts(entries);
+      totals[lvl] = {
+        ...sum,
+        available: Boolean(hasOverride && sum.parts > 0),
+        pct: base.tris > 0 ? Math.round((sum.tris / base.tris) * 100) : 100,
+      };
+    }
+    return totals;
+  }, [model]);
 
   const levelTotals = useMemo(() => {
     void previewVersion;
@@ -723,16 +800,85 @@ export function ViewerLodPanel({
 
       {subTab === 'mesh' || !isFormat3Eff ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {/* Live 4-tier LOD preview switcher */}
+          {/* Live 4-tier LOD switcher (On-disk real meshes or simulated meshoptimizer preview) */}
       <div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-          <span style={{ fontSize: 11.5, fontWeight: 700, opacity: 0.78 }}>
-            {t('lod.livePreview', '实时 LOD 预览 (meshoptimizer)')}
-          </span>
-          {computing ? <Spinner size="extra-tiny" /> : null}
-        </div>
+        {hasRealLods ? (
+          <div className="wf-lod-source-row">
+            <div className="wf-lod-source-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                className="wf-lod-source-tab"
+                aria-selected={isDiskMode}
+                aria-pressed={isDiskMode}
+                onClick={() => switchLodViewMode('disk')}
+              >
+                {t('lod.modeDisk', '包内真实')}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                className="wf-lod-source-tab"
+                aria-selected={!isDiskMode}
+                aria-pressed={!isDiskMode}
+                onClick={() => switchLodViewMode('sim')}
+              >
+                {t('lod.modeSim', '模拟减面')}
+              </button>
+            </div>
+            {!isDiskMode && computing ? <Spinner size="extra-tiny" /> : null}
+          </div>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+            <span style={{ fontSize: 11.5, fontWeight: 700, opacity: 0.78 }}>
+              {t('lod.livePreview', '实时 LOD 预览 (meshoptimizer)')}
+            </span>
+            {computing ? <Spinner size="extra-tiny" /> : null}
+          </div>
+        )}
         <div className="wf-lod-tier-grid">
           {([0, 1, 2, 3] as const).map((lvl) => {
+            if (isDiskMode) {
+              const info = diskLodTotals[lvl];
+              const reduction = lvl === 0 ? 0 : Math.max(0, 100 - info.pct);
+              const active = activeDiskLod === lvl;
+              const pending = diskLodPending === lvl;
+              return (
+                <button
+                  key={lvl}
+                  type="button"
+                  className={`wf-lod-tier-btn ${active ? 'wf-lod-tier-btn-active' : ''} ${pending ? 'wf-lod-tier-btn-loading' : ''}`}
+                  disabled={!info.available || diskLodPending !== null}
+                  title={
+                    info.available
+                      ? `${info.tris.toLocaleString()} tris · ${info.parts} parts`
+                      : t('viewer.diskLodMissing', '该 LOD 未包含在 Mod 内')
+                  }
+                  onClick={() => onSelectDiskLod?.(lvl)}
+                >
+                  <span className="wf-lod-tier-tag">LOD{lvl}</span>
+                  <strong className="wf-lod-tier-tris">
+                    {info.available ? fmtTris(info.tris) : '—'}
+                  </strong>
+                  <span className="wf-lod-tier-delta">
+                    {pending ? (
+                      <span className="wf-lod-tier-loading">
+                        <span className="wf-lod-card-spinner" aria-hidden="true" />
+                        <span>{t('lod.loadingShort', '加载中')}</span>
+                      </span>
+                    ) : !info.available ? (
+                      t('lod.unavailableShort', '缺失')
+                    ) : lvl === 0 ? (
+                      isEn ? 'Base' : '原模'
+                    ) : reduction > 0 ? (
+                      `-${reduction}%`
+                    ) : (
+                      '0%'
+                    )}
+                  </span>
+                </button>
+              );
+            }
             const info = levelTotals[lvl];
             const reduction = lvl === 0 ? 0 : Math.max(0, 100 - info.pct);
             const active = activeLod === lvl;
@@ -779,6 +925,8 @@ export function ViewerLodPanel({
         />
       </div>
 
+      {!isDiskMode ? (
+        <>
       {/* Preset selector */}
       <SectionTitle>{t('lod.presetTitle', '减面预设')}</SectionTitle>
       <div className="wf-lod-choice-grid">
@@ -864,6 +1012,8 @@ export function ViewerLodPanel({
           darkGlass={darkGlass}
         />
       </div>
+        </>
+      ) : null}
 
       {/* Per-part breakdown */}
       <div>

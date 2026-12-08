@@ -666,24 +666,173 @@
 }
 
 
-.lib-texdiag-entry { position: relative; }
+/* Unified Mod Library header bar (uniform 30px height, --studio-r-ctl radius, hairline grouping) */
 
-.lib-texdiag-entry-pill {
-  max-width: 220px;
-  overflow: hidden;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, currentColor 10%, transparent);
-  font-size: 10px;
-  font-weight: 700;
-  text-overflow: ellipsis;
+.lib-head-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lib-head-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lib-head-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--studio-border-strong);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.lib-head-chip {
+  height: 30px;
+  padding: 0 7px 0 10px;
+  border-radius: var(--studio-r-ctl, 8px);
+  border: 1px solid var(--studio-border);
+  background: var(--studio-card-subtle);
+  color: var(--studio-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   white-space: nowrap;
 }
 
-.lib-texdiag-entry[data-risk='ok'] .lib-texdiag-entry-pill { color: var(--pill-ok-fg); }
-.lib-texdiag-entry[data-risk='warn'] .lib-texdiag-entry-pill { color: var(--pill-warn-fg); }
-.lib-texdiag-entry[data-risk='high'] .lib-texdiag-entry-pill { color: var(--pill-err-fg); }
+.lib-head-btn,
+.lib-head-icon-btn {
+  height: 30px;
+  border-radius: var(--studio-r-ctl, 8px);
+  border: 1px solid var(--studio-border);
+  background: var(--studio-card-bg);
+  color: var(--studio-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.13s ease, border-color 0.13s ease, color 0.13s ease, opacity 0.13s ease;
+}
 
-@media (max-width: 1100px) {
-  .lib-texdiag-entry-pill { display: none; }
+.lib-head-btn {
+  padding: 0 10px;
+}
+
+.lib-head-icon-btn {
+  width: 30px;
+  padding: 0;
+  color: var(--studio-text-muted);
+}
+
+.lib-head-btn:hover:not(:disabled),
+.lib-head-icon-btn:hover:not(:disabled) {
+  background: var(--studio-card-hover);
+  border-color: var(--studio-border-strong);
+  color: var(--studio-text);
+}
+
+.lib-head-btn:disabled,
+.lib-head-icon-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.lib-head-btn.is-primary {
+  background: var(--studio-gold);
+  border-color: var(--studio-gold);
+  color: var(--studio-gold-ink);
+  padding: 0 12px;
+}
+
+.lib-head-btn.is-primary:hover:not(:disabled) {
+  background: var(--studio-gold-hover);
+  border-color: var(--studio-gold-hover);
+  color: var(--studio-gold-ink);
+}
+
+.lib-head-btn-warn {
+  background: var(--pill-warn-bg);
+  border-color: var(--pill-warn-bd);
+  color: var(--pill-warn-fg);
+}
+
+.lib-head-badge {
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--studio-card-subtle);
+  color: var(--studio-text-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lib-head-badge.is-accent {
+  background: var(--studio-accent);
+  color: var(--studio-accent-ink);
+}
+
+.lib-head-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--studio-text-muted);
+}
+
+.lib-head-dot.is-ok {
+  background: var(--pill-ok-fg);
+}
+
+.lib-head-dot.is-warn {
+  background: var(--pill-warn-fg);
+}
+
+.lib-head-dot.is-high {
+  background: var(--pill-err-fg);
+}
+
+.lib-texdiag-entry {
+  position: relative;
+}
+
+.lib-texdiag-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-left: 6px;
+  margin-left: 1px;
+  border-left: 1px solid var(--studio-border);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--studio-text-muted);
+}
+
+.lib-texdiag-entry[data-risk='warn'] .lib-texdiag-metric {
+  color: var(--pill-warn-fg);
+}
+
+.lib-texdiag-entry[data-risk='high'] .lib-texdiag-metric {
+  color: var(--pill-err-fg);
+}
+
+@media (max-width: 1120px) {
+  .lib-texdiag-metric {
+    display: none;
+  }
 }

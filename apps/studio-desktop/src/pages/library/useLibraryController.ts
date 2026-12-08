@@ -449,6 +449,18 @@ export function useLibraryController(ecosystem: EcosystemId) {
 
   // BEM previews live inside the .bem package bytes, not as sibling image
   // files, so batch cover generation only applies to EFF/EFMI mod folders.
+  const allCoverItems = useMemo(() => {
+    if (ecosystem === 'bem') {
+      return [];
+    }
+    return entries.map((e) => ({
+      name: e.name,
+      ...(ecosystem === 'eff'
+        ? { folder: e.id, inMods: e.inActiveDir }
+        : { path: e.path, ecosystem }),
+    }));
+  }, [entries, ecosystem]);
+
   const coverlessItems = useMemo(() => {
     if (ecosystem === 'bem') {
       return [];
@@ -463,18 +475,22 @@ export function useLibraryController(ecosystem: EcosystemId) {
       }));
   }, [entries, ecosystem]);
 
-  const startCoverGeneration = useCallback(() => {
-    if (!coverlessItems.length) {
-      return;
-    }
-    setCoverBatchRequest({
-      items: coverlessItems,
-      returnTo: ecosystem === 'efmi' ? '/eco/efmi/library' : '/library',
-      nonce: Date.now(),
-    });
-    setCoverPromptOpen(false);
-    void navigate({ to: '/viewer' });
-  }, [coverlessItems, ecosystem, navigate, setCoverBatchRequest]);
+  const startCoverGeneration = useCallback(
+    (mode: 'missing' | 'all' = 'missing') => {
+      const targetItems = mode === 'all' ? allCoverItems : coverlessItems;
+      if (!targetItems.length) {
+        return;
+      }
+      setCoverBatchRequest({
+        items: targetItems,
+        returnTo: ecosystem === 'efmi' ? '/eco/efmi/library' : '/library',
+        nonce: Date.now(),
+      });
+      setCoverPromptOpen(false);
+      void navigate({ to: '/viewer' });
+    },
+    [allCoverItems, coverlessItems, ecosystem, navigate, setCoverBatchRequest],
+  );
 
   const sendToConvert = (item: LibraryItem, targetEco: 'eff' | 'bem') => {
     if (targetEco === 'bem') {
@@ -543,6 +559,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
     openInViewer,
     sendToConvert,
     coverlessItems,
+    allCoverCount: allCoverItems.length,
     coverPromptOpen,
     setCoverPromptOpen,
     startCoverGeneration,

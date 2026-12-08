@@ -277,6 +277,9 @@ export function ViewerHeaderBar({
                   >
                     <Icon size={15} />
                     <span>{label}</span>
+                    {tab === 'lod' && (model.activeLodLevel ?? 0) > 0 ? (
+                      <em className="wf-inspector-lod-pill">LOD{model.activeLodLevel}</em>
+                    ) : null}
                   </button>
                 ))}
               </nav>

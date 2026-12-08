@@ -531,14 +531,23 @@ export function TextureDiagnosticsWorkbench({
             </div>
             <div className="texdiag-meter-note">
               {tr('library.texdiag.meterSource', '{{base}} + Mod {{mods}}')
-                .replace('{{base}}', `${resolution === '1080p' ? '1080P' : resolution.toUpperCase()} 约 ${baseGb.toFixed(1)} GB`)
+                .replace(
+                  '{{base}}',
+                  tr('library.texdiag.meterBase', '{{res}} ~{{gb}} GB')
+                    .replace('{{res}}', resolution === '1080p' ? '1080P' : resolution.toUpperCase())
+                    .replace('{{gb}}', baseGb.toFixed(1)),
+                )
                 .replace('{{mods}}', mbText(activeTextureMb))}
             </div>
           </div>
 
           <div className="texdiag-kpi-cell">
             <span>{tr('library.texdiag.largeTexturesActive', '已启用贴图')}</span>
-            <strong>{`${activeCount8k} 张 8K / ${activeCount4k} 张 4K`}</strong>
+            <strong>
+              {tr('library.texdiag.largeTexturesCount', '{{c8k}} 张 8K / {{c4k}} 张 4K')
+                .replace('{{c8k}}', String(activeCount8k))
+                .replace('{{c4k}}', String(activeCount4k))}
+            </strong>
             <small>
               {activeMip1Count > 0
                 ? tr('library.texdiag.mipsMissingCount', '缺 Mip: {{count}}').replace('{{count}}', String(activeMip1Count))
@@ -686,15 +695,31 @@ export function TextureDiagnosticsWorkbench({
                         <div className="texdiag-badge-line">
                           {row.count8k > 0 ? <span className="texdiag-issue texdiag-issue-high">8K×{row.count8k}</span> : null}
                           {row.count4k > 0 ? <span className="texdiag-issue texdiag-issue-warn">4K×{row.count4k}</span> : null}
-                          {row.mip1Count > 0 ? <span className="texdiag-issue texdiag-issue-warn">缺Mip×{row.mip1Count}</span> : null}
-                          {row.uncompressedCount > 0 ? <span className="texdiag-issue texdiag-issue-warn">未压缩×{row.uncompressedCount}</span> : null}
+                          {row.mip1Count > 0 ? (
+                            <span className="texdiag-issue texdiag-issue-warn">
+                              {tr('library.texdiag.missingMipBadge', '缺Mip×{{count}}').replace('{{count}}', String(row.mip1Count))}
+                            </span>
+                          ) : null}
+                          {row.uncompressedCount > 0 ? (
+                            <span className="texdiag-issue texdiag-issue-warn">
+                              {tr('library.texdiag.uncompressedBadge', '未压缩×{{count}}').replace('{{count}}', String(row.uncompressedCount))}
+                            </span>
+                          ) : null}
                           {row.estimatedRenderers >= 500 ? (
                             <span className={`texdiag-issue ${row.estimatedRenderers >= 1000 ? 'texdiag-issue-high' : 'texdiag-issue-warn'}`}>
                               {tr('library.texdiag.renderersBadge', '渲染器 {{count}}').replace('{{count}}', String(row.estimatedRenderers))}
                             </span>
                           ) : null}
-                          {row.uvOccupancyPct != null && row.uvOccupancyPct < 55 ? <span className="texdiag-issue texdiag-issue-info">UV仅{row.uvOccupancyPct.toFixed(0)}%</span> : null}
-                          {row.wrapUnsafeCount > 0 ? <span className="texdiag-issue texdiag-issue-neutral">平铺UV</span> : null}
+                          {row.uvOccupancyPct != null && row.uvOccupancyPct < 55 ? (
+                            <span className="texdiag-issue texdiag-issue-info">
+                              {tr('library.texdiag.uvLowBadge', 'UV仅{{pct}}%').replace('{{pct}}', row.uvOccupancyPct.toFixed(0))}
+                            </span>
+                          ) : null}
+                          {row.wrapUnsafeCount > 0 ? (
+                            <span className="texdiag-issue texdiag-issue-neutral">
+                              {tr('library.texdiag.tiledUvBadge', '平铺UV')}
+                            </span>
+                          ) : null}
                           {row.hasRealLods ? (
                             <span className="texdiag-issue texdiag-issue-ok">
                               {row.hasAutoLod

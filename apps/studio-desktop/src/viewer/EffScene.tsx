@@ -71,27 +71,68 @@ function applyEyeThroughHairState(
   }
 }
 
-export function disposeSceneParts(parts: ScenePart[]) {
+export function disposeSceneParts(parts: ScenePart[], keepParts: ScenePart[] = []) {
+  const keepGeometries = new Set<THREE.BufferGeometry>();
+  const keepSkeletons = new Set<THREE.Skeleton>();
+  const keepMaterials = new Set<THREE.Material>();
+  const keepTextures = new Set<THREE.Texture>();
+  for (const part of keepParts) {
+    keepGeometries.add(part.geometry);
+    if (part.skeleton) {
+      keepSkeletons.add(part.skeleton);
+    }
+    if (part.catalogMesh instanceof THREE.SkinnedMesh) {
+      keepSkeletons.add(part.catalogMesh.skeleton);
+    }
+    for (const material of [...(part.materials ?? []), ...(part.extraPassMaterials ?? [])]) {
+      keepMaterials.add(material);
+      const uniforms = (material as THREE.ShaderMaterial).uniforms ?? {};
+      for (const { value } of Object.values(uniforms)) {
+        if (value instanceof THREE.Texture) {
+          keepTextures.add(value);
+        }
+      }
+      for (const value of Object.values(material)) {
+        if (value instanceof THREE.Texture) {
+          keepTextures.add(value);
+        }
+      }
+    }
+  }
+
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
   for (const part of parts) {
-    part.geometry.dispose();
-    part.skeleton?.dispose();
+    if (!keepGeometries.has(part.geometry)) {
+      part.geometry.dispose();
+    }
+    if (part.skeleton && !keepSkeletons.has(part.skeleton)) {
+      part.skeleton.dispose();
+    }
     for (const material of part.materials ?? []) {
-      materials.add(material);
+      if (!keepMaterials.has(material)) {
+        materials.add(material);
+      }
     }
     for (const material of part.extraPassMaterials ?? []) {
-      materials.add(material);
+      if (!keepMaterials.has(material)) {
+        materials.add(material);
+      }
     }
     if (part.catalogMesh) {
       for (const material of part.materials ?? []) {
-        for (const value of Object.values(material)) {
-          if (value instanceof THREE.Texture) {
-            textures.add(value);
+        if (!keepMaterials.has(material)) {
+          for (const value of Object.values(material)) {
+            if (value instanceof THREE.Texture && !keepTextures.has(value)) {
+              textures.add(value);
+            }
           }
         }
       }
-      if (part.catalogMesh instanceof THREE.SkinnedMesh) {
+      if (
+        part.catalogMesh instanceof THREE.SkinnedMesh &&
+        !keepSkeletons.has(part.catalogMesh.skeleton)
+      ) {
         part.catalogMesh.skeleton.dispose();
       }
     }
@@ -99,7 +140,7 @@ export function disposeSceneParts(parts: ScenePart[]) {
   for (const material of materials) {
     const uniforms = (material as THREE.ShaderMaterial).uniforms ?? {};
     for (const { value } of Object.values(uniforms)) {
-      if (value instanceof THREE.Texture) {
+      if (value instanceof THREE.Texture && !keepTextures.has(value)) {
         textures.add(value);
       }
     }
@@ -258,6 +299,7 @@ export function EffScene({
 }) {
   const [orbit, setOrbit] = useState<StudioCamera | null>(null);
   const mountRef = useRef<HTMLDivElement>(null);
+  const prevPartsRef = useRef<ScenePart[]>([]);
   const onStatsRef = useRef(onStats);
   const onPlaybackRef = useRef(onPlayback);
   const onProgressFrameRef = useRef(onProgressFrame);
@@ -1480,6 +1522,12 @@ export function EffScene({
     st.skeletonRootRef = undefined;
     st.companionSkeletonRootRef = undefined;
     st.faceAxes = null;
+    const prevParts = prevPartsRef.current;
+    const prevPrimaryRoot = prevParts.find((p) => !p.packageIndex && p.skeletonRoot)?.skeletonRoot;
+    const nextPrimaryRoot = parts.find((p) => !p.packageIndex && p.skeletonRoot)?.skeletonRoot;
+    const isSameRigSwap = Boolean(
+      prevPrimaryRoot && nextPrimaryRoot && prevPrimaryRoot === nextPrimaryRoot,
+    );
     const addedSkeletonRoots = new Set<THREE.Bone>();
     const catalogRoots = new Set<THREE.Object3D>();
     const hasHairtPass = parts.some((p) => {
@@ -1769,19 +1817,27 @@ export function EffScene({
       }
     }
 
-    if (parts.length) {
+    if (parts.length && !isSameRigSwap) {
       st.framePortrait();
     }
     if (st.faceRigData && st.skeletonRootRef) {
       st.faceRig = new FaceExpressionRig(st.faceRigData, st.skeletonRootRef);
     }
+    disposeSceneParts(prevParts, parts);
+    prevPartsRef.current = parts;
     return () => {
       for (const root of catalogRoots) {
         root.removeFromParent();
       }
-      disposeSceneParts(parts);
     };
   }, [parts, materials]);
+
+  useEffect(() => {
+    return () => {
+      disposeSceneParts(prevPartsRef.current);
+      prevPartsRef.current = [];
+    };
+  }, []);
 
   return <>
     <div ref={mountRef} style={{ width: '100%', height: '100%' }} />

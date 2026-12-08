@@ -157,7 +157,7 @@ export function LibraryPage({
           ) : undefined
         }
         actions={
-          <>
+          <div className="lib-head-bar">
             <LibraryProfileBar
               ecosystem={ecosystem}
               conflicts={ctl.scan?.conflicts}
@@ -166,70 +166,83 @@ export function LibraryPage({
               onApplied={() => ctl.refresh(true)}
               onSelectConflictChar={(ch) => ctl.setCharFilter(ch)}
             />
-            {ecosystem === 'eff' ? (
-              <EffHeaderActions
-                entries={ctl.entries}
-                busy={ctl.busy}
-                scanLoaded={ctl.scan != null}
-                setBusy={ctl.setBusy}
-                onNotice={ctl.setNotice}
-                onError={ctl.setError}
-                onLibraryChanged={() => ctl.refresh(true)}
-              />
-            ) : null}
-            {ecosystem === 'bem' ? (
-              <Button
-                size="small"
-                icon={<ConvertIcon size={14} />}
-                onClick={() => void navigate({ to: '/eco/bem/convert' })}
+            <span className="lib-head-sep" aria-hidden="true" />
+            <div className="lib-head-group">
+              {ecosystem === 'eff' ? (
+                <EffHeaderActions
+                  entries={ctl.entries}
+                  busy={ctl.busy}
+                  scanLoaded={ctl.scan != null}
+                  setBusy={ctl.setBusy}
+                  onNotice={ctl.setNotice}
+                  onError={ctl.setError}
+                  onLibraryChanged={() => ctl.refresh(true)}
+                />
+              ) : null}
+              {ecosystem === 'bem' ? (
+                <button
+                  type="button"
+                  className="lib-head-btn"
+                  onClick={() => void navigate({ to: '/eco/bem/convert' })}
+                >
+                  <ConvertIcon size={13} />
+                  <span>{t('nav.bemConvert', 'BEM 转换')}</span>
+                </button>
+              ) : null}
+              {scanDir ? (
+                <button
+                  type="button"
+                  className="lib-head-btn"
+                  onClick={() => void openLocalPath(scanDir)}
+                >
+                  <FolderIcon size={13} />
+                  <span>{t('common.openDir', '打开目录')}</span>
+                </button>
+              ) : null}
+              {ecosystem !== 'bem' && ctl.allCoverCount > 0 ? (
+                <button
+                  type="button"
+                  className="lib-head-btn"
+                  onClick={() => ctl.setCoverPromptOpen(true)}
+                  title={t('library.coverBatchHint', '为模组批量截取 3D 封面')}
+                >
+                  <CameraIcon size={13} />
+                  <span>{t('library.coverBatch', '生成封面')}</span>
+                  {ctl.coverlessItems.length > 0 ? (
+                    <span className="lib-head-badge is-accent">{ctl.coverlessItems.length}</span>
+                  ) : null}
+                </button>
+              ) : null}
+            </div>
+            <span className="lib-head-sep" aria-hidden="true" />
+            <div className="lib-head-group">
+              <button
+                type="button"
+                className="lib-head-icon-btn"
+                onClick={() => ctl.refresh(true)}
+                disabled={ctl.scanning}
+                title={t('deps.probe', '刷新')}
+                aria-label={t('deps.probe', '刷新')}
               >
-                {t('nav.bemConvert', 'BEM 转换')}
-              </Button>
-            ) : null}
-            {scanDir ? (
-              <Button
-                size="small"
-                icon={<FolderIcon size={14} />}
-                onClick={() => void openLocalPath(scanDir)}
+                <RefreshIcon size={13} className={ctl.scanning ? 'lib-spin' : undefined} />
+              </button>
+              <button
+                type="button"
+                className="lib-head-btn is-primary"
+                disabled={ctl.busy}
+                onClick={() => {
+                  if (ecosystem === 'eff') {
+                    ctl.setImportOpen((v) => !v);
+                  } else {
+                    void ctl.handleImportEco();
+                  }
+                }}
               >
-                {t('common.openDir', '打开目录')}
-              </Button>
-            ) : null}
-            {ecosystem !== 'bem' && ctl.coverlessItems.length > 0 ? (
-              <Button
-                size="small"
-                icon={<CameraIcon size={14} />}
-                onClick={() => ctl.setCoverPromptOpen(true)}
-                title={t('library.coverBatchHint', '为无封面模组批量截图生成封面')}
-              >
-                {t('library.coverBatch', '生成封面')} ({ctl.coverlessItems.length})
-              </Button>
-            ) : null}
-            <Button
-              size="small"
-              icon={
-                <RefreshIcon size={14} className={ctl.scanning ? 'lib-spin' : undefined} />
-              }
-              onClick={() => ctl.refresh(true)}
-              disabled={ctl.scanning}
-              title={t('deps.probe', '刷新')}
-            />
-            <Button
-              size="small"
-              appearance="primary"
-              icon={<PlusIcon size={14} />}
-              disabled={ctl.busy}
-              onClick={() => {
-                if (ecosystem === 'eff') {
-                  ctl.setImportOpen((v) => !v);
-                } else {
-                  void ctl.handleImportEco();
-                }
-              }}
-            >
-              {t('library.import', '导入')}
-            </Button>
-          </>
+                <PlusIcon size={13} />
+                <span>{t('library.import', '导入')}</span>
+              </button>
+            </div>
+          </div>
         }
       />
 
@@ -480,8 +493,9 @@ export function LibraryPage({
       <LibraryCoverBatchDialog
         open={ctl.coverPromptOpen}
         count={ctl.coverlessItems.length}
+        totalCount={ctl.allCoverCount}
         onCancel={() => ctl.setCoverPromptOpen(false)}
-        onConfirm={ctl.startCoverGeneration}
+        onConfirm={(mode) => ctl.startCoverGeneration(mode)}
       />
 
       {ctl.keybindTarget ? (
