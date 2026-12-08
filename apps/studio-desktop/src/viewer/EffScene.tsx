@@ -708,7 +708,11 @@ export function EffScene({
           motion.updateDecor(showProps, showEffects, showParticles);
           audio.tick(motion);
         }
-        const companionAllowed = showProps && (!motion || motion.hasActiveProp);
+        const playbackState = motion?.state() ?? animator.getPlaybackState();
+        // Companions only exist as animation props: with no clip active they
+        // would sit at the origin in their unposed frame-0 state (a pink blob
+        // next to the T-posed character), which reads as a conversion defect.
+        const companionAllowed = showProps && playbackState.active && (!motion || motion.hasActiveProp);
         for (const [partName, mesh] of st.meshes) {
           if ((mesh.userData.packageIndex ?? 0) <= 0) {
             continue;
@@ -736,7 +740,7 @@ export function EffScene({
             preDepth.visible = effective;
           }
         }
-        const playback = motion?.state() ?? animator.getPlaybackState();
+        const playback = playbackState;
         particles?.update(motion?.time ?? (playback.active ? playback.currentTime : now / 1000));
         if (motion && lastFacePart !== motion.partIndex) {
           lastFacePart = motion.partIndex;

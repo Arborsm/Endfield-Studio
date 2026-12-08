@@ -356,6 +356,44 @@ drawindexed = 564, 200, 0
 """
 
 
+_HELPER_INI_T118 = """\
+namespace = NS
+
+[Constants]
+global $enabled = 1
+
+[ResourceMask]
+filename = res/Mask.dds
+[ResourceSavedMask]
+[ResourcePart05Depth]
+
+[CommandListBind]
+ResourceSavedMask = ref ps-t118
+$route_active = 1
+if $enabled == 1
+    ps-t118 = ResourceMask
+endif
+
+[CommandListRestore]
+if $route_active == 1
+    ps-t118 = ref ResourceSavedMask
+endif
+
+[CommandListDraw]
+if $enabled == 1
+    if $part_id == 5
+        ps-t117 = ref ResourcePart05Depth
+    endif
+    run = CommandListSubmit
+else
+    run = CommandListSubmit
+endif
+
+[CommandListSubmit]
+drawindexed = $draw_count, $draw_start, $draw_base
+"""
+
+
 class MixedTransparencyPipelineTests(unittest.TestCase):
     def _build_mod(self, tmp: str) -> Path:
         root = Path(tmp)
@@ -394,6 +432,25 @@ class MixedTransparencyPipelineTests(unittest.TestCase):
             self.assertAlmostEqual(float(draw.ttl_alpha), 0.5)
             self.assertEqual(draw.texture_refs.get('Mask'), 'ResourceMask')
             self.assertIn('$outer == 1', list(draw.conditions))
+
+    def test_t118_mask_survives_depth_peel_reference(self):
+        # ArdeliaMixed-style capture: mask binds to ``ps-t118`` while the Draw
+        # helper internally feeds ``ps-t117 = ref ResourcePart05Depth``. The
+        # depth-peel reference must neither clear the pending mask nor be
+        # mistaken for a restore.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'main.ini').write_text(_PRIMARY_INI, encoding='utf-8')
+            (root / 'helper.ini').write_text(_HELPER_INI_T118, encoding='utf-8')
+            parsed = parse_mod(root)
+            comp = parsed.components[0]
+            submitted = [
+                d for d in comp.draws if (d.first, d.count) == (5000, 999)
+            ]
+            self.assertEqual(len(submitted), 1)
+            draw = submitted[0]
+            self.assertTrue(draw.ttl)
+            self.assertEqual(draw.texture_refs.get('Mask'), 'ResourceMask')
 
 
 if __name__ == '__main__':

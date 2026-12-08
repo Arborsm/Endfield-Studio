@@ -649,8 +649,13 @@ def _strip_pass_guard_conditions(conds: list[str]) -> list[str]:
     return [c for c in conds if not _PASS_GUARD_COND_RE.search(str(c))]
 
 
+# Mixed-transparency capture helpers bind their coverage mask onto a high
+# scratch slot (``ps-t112`` for ZhuangFangyiMixed, ``ps-t118`` for
+# ArdeliaMixed). Any ``ps-t1xx`` bind inside a Bind/Draw/Restore helper is a
+# capture-pipeline mark, except ``ps-t116`` which is the DirectX-UV cutout
+# mask slot (see export/cutouts.py).
 _MIXED_MASK_RE = re.compile(
-    r'^ps-t112\s*=\s*((?:ref|res|reference)\s+)?([^\s;]+)', re.IGNORECASE
+    r'^ps-t(?!116\b)1\d\d\s*=\s*((?:ref|res|reference)\s+)?([^\s;]+)', re.IGNORECASE
 )
 _GREY_SCALE_RE = re.compile(
     r'^\$[\\\w]*grey_opacity_scale\s*=\s*(-?[\d.]+)\s*$', re.IGNORECASE
@@ -2093,9 +2098,19 @@ def collect_component_draws(
                             if _mm:
                                 _rhs = _mm.group(2)
                                 _rd = resources.get(_rhs)
-                                if (
-                                    _mm.group(1)
-                                    or _rhs.casefold() == 'null'
+                                _rhs_cf = _rhs.casefold()
+                                _is_ref = bool(_mm.group(1))
+                                if _is_ref and not any(
+                                    k in _rhs_cf for k in ('saved', 'save', 'backup')
+                                ):
+                                    # Capture-pipeline internal reference such as
+                                    # ``ps-t117 = ref ResourcePart05Depth`` (depth
+                                    # peel feed): neither a mask bind nor a restore,
+                                    # leave the pending mask untouched.
+                                    pass
+                                elif (
+                                    _is_ref
+                                    or _rhs_cf == 'null'
                                     or _rd is None
                                     or not _rd.normalized_filename
                                 ):
