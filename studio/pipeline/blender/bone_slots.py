@@ -559,10 +559,19 @@ def build_bone_slot_map(
         parsed, pkg_dir
     )
     result['warnings'].extend(texture_warnings)
-    _, result['texture_variants'], variant_warnings = resolve_texture_variants(
+    hash_static_sections, result['texture_variants'], variant_warnings = resolve_texture_variants(
         parsed, pkg_dir
     )
     result['warnings'].extend(variant_warnings)
+    # Hash-matched static overrides (`if $object_detected / this = Resource*`)
+    # resolve to the same ``authorSection -> mod file`` mapping as slot-syntax
+    # texture sections.  They must flow into the same consumer path or every
+    # face/hair/weapon texture bound purely by content hash is silently dropped
+    # (Void Raider Camille: 18 of 25 overrides lost, character renders black).
+    # Slot-syntax entries win on conflict since they are the more explicit
+    # author intent.
+    for section_key, section_path in (hash_static_sections or {}).items():
+        result['texture_sections'].setdefault(section_key, section_path)
     result['conditional_texture_sections'] = _resolve_conditional_texture_sections(
         parsed, pkg_dir, result['warnings']
     )
@@ -586,7 +595,20 @@ def build_bone_slot_map(
             for cid, comp in sorted(parsed.components.items())
         ]
 
-    boss_maps = boss_palette_plan(parsed, meshes) if boss_target else {}
+    boss_maps: dict = {}
+    if boss_target:
+        try:
+            boss_maps = boss_palette_plan(parsed, meshes)
+        except ValueError as exc:
+            # The author-mapped SiBoss palette is an optional optimisation, not
+            # a requirement: Si-Dragon ships its compatibility layer as a
+            # DISABLED_* ini that neither 3dmigoto nor this pipeline loads, yet
+            # the mod is meant to run without it.  Falling back to the regular
+            # merged-skeleton mapping produces a usable package; crashing here
+            # would produce none at all.
+            result['warnings'].append(
+                f'boss palette unavailable, using merged-skeleton fallback: {exc}'
+            )
     if boss_maps:
         range_items = []
         offset = 0
