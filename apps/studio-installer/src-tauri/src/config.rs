@@ -36,6 +36,6 @@ pub fn product_config() -> ProductConfig {
         default_app_language: "zh-CN",
         existing_install_source: ExistingInstallSource::WindowsRegistry,
         file_associations: &[],
-        product_version: env!("CARGO_PKG_VERSION"),
+        product_version: env!("STUDIO_APP_VERSION"),
     }
 }

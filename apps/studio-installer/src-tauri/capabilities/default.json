@@ -3,5 +3,11 @@
   "identifier": "default",
   "description": "Installer window capabilities",
   "windows": ["installer"],
-  "permissions": ["core:default", "dialog:default"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-close",
+    "dialog:default"
+  ]
 }

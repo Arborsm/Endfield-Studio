@@ -1,4 +1,5 @@
 import { useInstaller } from './hooks/useInstaller'
+import { resolveIsDark } from './core/theme'
 import { WindowChrome } from './components/WindowChrome'
 import { Stepper } from './components/Stepper'
 import { LanguagePage } from './pages/LanguagePage'
@@ -11,11 +12,15 @@ import { UninstallPage } from './pages/UninstallPage'
 export default function App() {
   const controller = useInstaller()
   const toggleQuickTheme = () => {
-    controller.setTheme(controller.theme === 'dark' ? 'light' : 'dark')
+    const currentlyDark = resolveIsDark(controller.theme)
+    controller.setTheme(currentlyDark ? 'light' : 'dark')
   }
+
   return (
     <div className="installer-shell">
+      <div className="inst-wp-layer" aria-hidden="true" />
       <WindowChrome
+        version={controller.appVersion}
         close={() => void controller.close()}
         theme={controller.theme}
         onToggleTheme={toggleQuickTheme}

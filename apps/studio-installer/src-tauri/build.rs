@@ -11,11 +11,50 @@ use zip::{CompressionMethod, ZipWriter};
 // 外部载荷候选与（仅 debug）占位分支——构建流水线必须先把 payload/ 铺好。
 
 fn main() {
+    emit_studio_app_version();
+
     if let Err(err) = build_embedded_payload() {
         panic!("failed to build embedded payload: {err}");
     }
 
     tauri_build::build()
+}
+
+fn emit_studio_app_version() {
+    let manifest_dir =
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR must be set"));
+    let version_py = manifest_dir
+        .join("..")
+        .join("..")
+        .join("..")
+        .join("studio")
+        .join("version.py");
+    println!("cargo:rerun-if-changed={}", version_py.display());
+
+    let parsed = fs::read_to_string(&version_py)
+        .ok()
+        .and_then(|content| parse_python_app_version(&content));
+    let version = parsed.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    println!("cargo:rustc-env=STUDIO_APP_VERSION={version}");
+}
+
+fn parse_python_app_version(content: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix("APP_VERSION") else {
+            continue;
+        };
+        let rest = rest.trim_start().strip_prefix('=')?.trim();
+        let quote = rest.chars().next()?;
+        if quote != '\'' && quote != '"' {
+            continue;
+        }
+        let inner = rest.get(1..)?.split(quote).next()?.trim();
+        if !inner.is_empty() {
+            return Some(inner.to_string());
+        }
+    }
+    None
 }
 
 fn build_embedded_payload() -> Result<(), Box<dyn std::error::Error>> {

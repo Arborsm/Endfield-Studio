@@ -26,6 +26,30 @@ pub(crate) struct InstallOptions {
     /// 首启配色预设（obsidian / tactical / alpine / astral / cobalt / wasteland / emerald / mono）
     #[serde(default)]
     pub app_preset: String,
+    /// 首启边角风格（soft / crisp / sharp）
+    #[serde(default)]
+    pub app_radius: String,
+    /// 首启界面密度（comfortable / compact）
+    #[serde(default)]
+    pub app_density: String,
+    /// 首启内置壁纸预设（none / aurora / amber / nebula）
+    #[serde(default)]
+    pub app_wallpaper: String,
+    /// 是否显示顶部三色条
+    #[serde(default)]
+    pub app_tri_strip: Option<bool>,
+    /// 缺少工具时自动下载
+    #[serde(default)]
+    pub allow_download: Option<bool>,
+    /// 模组库默认视图（grid / list）
+    #[serde(default)]
+    pub library_view_mode: String,
+    /// 转换贴图尺寸上限（0=不限 / 4096 / 2048）
+    #[serde(default)]
+    pub max_texture_size: Option<u32>,
+    /// 启用的生态列表（eff 核心常驻，efmi / bem 可选）
+    #[serde(default)]
+    pub enabled_ecosystems: Option<Vec<String>>,
     /// 自定义数据根目录；空串则使用默认 `<config>/Endfield-Studio/data`
     #[serde(default)]
     pub data_path: String,

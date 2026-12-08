@@ -2,15 +2,21 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import i18n from '../core/i18n'
 import {
   UI_PRESET_OPTIONS,
+  type DependencyProbeResult,
   type DiskSpaceInfo,
   type ExistingInstallation,
   type InstallCompletion,
   type InstallProgress,
-  type DependencyProbeResult,
+  type LibraryViewMode,
+  type MaxTextureSize,
   type ModuleId,
   type ThemeMode,
+  type UiDensity,
   type UiPresetId,
+  type UiRadius,
+  type WallpaperId,
 } from '../core/contracts'
+import { applyInstallerAppearance } from '../core/theme'
 import {
   rpcCloseInstaller,
   rpcDiskSpace,
@@ -19,16 +25,23 @@ import {
   rpcLaunchApplication,
   rpcLaunchContext,
   rpcListenProgress,
+  rpcProbeDependencies,
   rpcStartDependencyInstallation,
   rpcStartInstallation,
-  rpcProbeDependencies,
   rpcUninstall,
   rpcValidateInstallPath,
 } from '../core/rpc'
 
 export type InstallerStep = 'language' | 'options' | 'install' | 'modules' | 'finish' | 'uninstall'
 
+const DEFAULT_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.0'
+
+const VALID_RADII = new Set<UiRadius>(['soft', 'crisp', 'sharp'])
+const VALID_DENSITIES = new Set<UiDensity>(['comfortable', 'compact'])
+const VALID_WPS = new Set<WallpaperId>(['none', 'aurora', 'amber', 'nebula'])
+
 export function useInstaller() {
+  const [appVersion, setAppVersion] = useState(DEFAULT_VERSION)
   const [step, setStep] = useState<InstallerStep>('language')
   const [isUninstallMode, setIsUninstallMode] = useState(false)
   const [language, setLanguageState] = useState(i18n.language === 'en-US' ? 'en-US' : 'zh-CN')
@@ -40,6 +53,14 @@ export function useInstaller() {
     const saved = localStorage.getItem('endfield.studio.installer.preset')
     return UI_PRESET_OPTIONS.some((p) => p.id === saved) ? (saved as UiPresetId) : 'obsidian'
   })
+  const [radius, setRadiusState] = useState<UiRadius>('soft')
+  const [density, setDensityState] = useState<UiDensity>('comfortable')
+  const [wallpaper, setWallpaperState] = useState<WallpaperId>('none')
+  const [triStrip, setTriStripState] = useState(false)
+  const [allowDownload, setAllowDownload] = useState(true)
+  const [libraryViewMode, setLibraryViewMode] = useState<LibraryViewMode>('grid')
+  const [maxTextureSize, setMaxTextureSize] = useState<MaxTextureSize>(0)
+
   // EFF Core is default ON; experimental EFMI / BEM are optional (default OFF)
   const [modules, setModules] = useState<ModuleId[]>(['eff'])
   const [gameDir, setGameDir] = useState('')
@@ -70,6 +91,37 @@ export function useInstaller() {
   const [uninstallState, setUninstallState] = useState<'idle' | 'running' | 'done' | 'error'>('idle')
   const [uninstallError, setUninstallError] = useState('')
 
+  const setLanguage = useCallback((next: string, persist = true) => {
+    const normalized = next === 'en-US' ? 'en-US' : 'zh-CN'
+    setLanguageState(normalized)
+    void i18n.changeLanguage(normalized)
+    document.documentElement.lang = normalized
+    if (persist) localStorage.setItem('endfield.studio.installer.language', normalized)
+  }, [])
+
+  const setTheme = useCallback((next: ThemeMode, persist = true) => {
+    setThemeState(next)
+    if (persist) localStorage.setItem('endfield.studio.installer.theme', next)
+  }, [])
+
+  const setPreset = useCallback((next: UiPresetId, persist = true, syncStyle = true) => {
+    setPresetState(next)
+    if (persist) localStorage.setItem('endfield.studio.installer.preset', next)
+    if (syncStyle) {
+      setTriStripState(next === 'tactical')
+      setRadiusState((cur) => (next === 'tactical' ? 'sharp' : cur === 'sharp' ? 'soft' : cur))
+    }
+  }, [])
+
+  useEffect(() => {
+    applyInstallerAppearance({ mode: theme, preset, radius, wallpaper, triStrip })
+    if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = () => applyInstallerAppearance({ mode: theme, preset, radius, wallpaper, triStrip })
+    mq.addEventListener?.('change', onChange)
+    return () => mq.removeEventListener?.('change', onChange)
+  }, [preset, radius, theme, triStrip, wallpaper])
+
   useEffect(() => {
     let disposed = false
     let unlisten: (() => void) | undefined
@@ -80,14 +132,41 @@ export function useInstaller() {
         rpcExistingInstallation(),
       ])
       if (disposed) return
+      if (launch.appVersion) setAppVersion(launch.appVersion)
       const launchLanguage = launch.appLanguage === 'en-US' ? 'en-US' : launch.appLanguage === 'zh-CN' ? 'zh-CN' : null
       if (launchLanguage) setLanguage(launchLanguage, false)
       if (launch.appTheme === 'light' || launch.appTheme === 'dark' || launch.appTheme === 'system') {
         setTheme(launch.appTheme, false)
       }
       if (launch.appPreset && UI_PRESET_OPTIONS.some((p) => p.id === launch.appPreset)) {
-        setPreset(launch.appPreset, false)
+        setPreset(launch.appPreset, false, false)
       }
+      if (launch.appRadius && VALID_RADII.has(launch.appRadius)) {
+        setRadiusState(launch.appRadius)
+      } else if (launch.appPreset === 'tactical') {
+        setRadiusState('sharp')
+      }
+      if (launch.appDensity && VALID_DENSITIES.has(launch.appDensity)) {
+        setDensityState(launch.appDensity)
+      }
+      if (launch.appWallpaper && VALID_WPS.has(launch.appWallpaper)) {
+        setWallpaperState(launch.appWallpaper)
+      }
+      if (typeof launch.appTriStrip === 'boolean') {
+        setTriStripState(launch.appTriStrip)
+      } else if (launch.appPreset === 'tactical') {
+        setTriStripState(true)
+      }
+      if (typeof launch.allowDownload === 'boolean') {
+        setAllowDownload(launch.allowDownload)
+      }
+      if (launch.libraryViewMode === 'grid' || launch.libraryViewMode === 'list') {
+        setLibraryViewMode(launch.libraryViewMode)
+      }
+      if (launch.maxTextureSize === 0 || launch.maxTextureSize === 2048 || launch.maxTextureSize === 4096) {
+        setMaxTextureSize(launch.maxTextureSize)
+      }
+      if (launch.gameDir) setGameDir(launch.gameDir)
       if (Array.isArray(launch.enabledEcosystems) && launch.enabledEcosystems.length > 0) {
         const valid = launch.enabledEcosystems.filter(
           (m): m is ModuleId => m === 'eff' || m === 'efmi' || m === 'bem',
@@ -106,6 +185,9 @@ export function useInstaller() {
         setStep('uninstall')
       } else {
         setInstallPath(initialPath)
+        void rpcDiskSpace(initialPath).then((info) => {
+          if (!disposed) setDisk(info)
+        }).catch(() => undefined)
       }
       setExisting(detected)
       unlisten = await rpcListenProgress((event) => setProgress(event))
@@ -114,43 +196,19 @@ export function useInstaller() {
       disposed = true
       unlisten?.()
     }
-  }, [])
-
-  const setLanguage = useCallback((next: string, persist = true) => {
-    const normalized = next === 'en-US' ? 'en-US' : 'zh-CN'
-    setLanguageState(normalized)
-    void i18n.changeLanguage(normalized)
-    document.documentElement.lang = normalized
-    if (persist) localStorage.setItem('endfield.studio.installer.language', normalized)
-  }, [])
-
-  const applyThemeAttr = useCallback((next: ThemeMode) => {
-    if (next === 'system') {
-      document.documentElement.removeAttribute('data-theme')
-    } else {
-      document.documentElement.setAttribute('data-theme', next)
-    }
-  }, [])
-
-  const setTheme = useCallback((next: ThemeMode, persist = true) => {
-    setThemeState(next)
-    applyThemeAttr(next)
-    if (persist) localStorage.setItem('endfield.studio.installer.theme', next)
-  }, [applyThemeAttr])
-
-  const setPreset = useCallback((next: UiPresetId, persist = true) => {
-    setPresetState(next)
-    if (persist) localStorage.setItem('endfield.studio.installer.preset', next)
-  }, [])
-
-  useEffect(() => {
-    applyThemeAttr(theme)
-  }, [applyThemeAttr, theme])
+  }, [setLanguage, setPreset, setTheme])
 
   const toggleModule = useCallback((module: ModuleId) => {
     setModules((current) =>
       current.includes(module) ? current.filter((item) => item !== module) : [...current, module],
     )
+  }, [])
+
+  const toggleExperimentalEco = useCallback((eco: 'efmi' | 'bem') => {
+    setModules((current) => {
+      const next = current.includes(eco) ? current.filter((item) => item !== eco) : [...current, eco]
+      return next.includes('eff') ? next : ['eff', ...next]
+    })
   }, [])
 
   const validatePath = useCallback(async () => {
@@ -169,6 +227,11 @@ export function useInstaller() {
       setCheckingPath(false)
     }
   }, [installPath])
+
+  const refreshDiskSpace = useCallback((targetPath: string) => {
+    if (!targetPath.trim()) return
+    void rpcDiskSpace(targetPath).then(setDisk).catch(() => undefined)
+  }, [])
 
   const refreshDependencyProbe = useCallback(async (overrideGameDir?: string) => {
     setProbeLoading(true)
@@ -206,6 +269,14 @@ export function useInstaller() {
         appLanguage: language,
         appTheme: theme,
         appPreset: preset,
+        appRadius: radius,
+        appDensity: density,
+        appWallpaper: wallpaper,
+        appTriStrip: triStrip,
+        allowDownload,
+        libraryViewMode,
+        maxTextureSize,
+        enabledEcosystems: modules,
         dataPath: dataPath.trim() || undefined,
         migrateOldData,
       })
@@ -216,7 +287,26 @@ export function useInstaller() {
     } catch (error) {
       setInstallError(String(error))
     }
-  }, [autoStart, dataPath, desktopShortcut, installPath, language, migrateOldData, preset, refreshDependencyProbe, startMenu, theme])
+  }, [
+    allowDownload,
+    autoStart,
+    dataPath,
+    density,
+    desktopShortcut,
+    installPath,
+    language,
+    libraryViewMode,
+    maxTextureSize,
+    migrateOldData,
+    modules,
+    preset,
+    radius,
+    refreshDependencyProbe,
+    startMenu,
+    theme,
+    triStrip,
+    wallpaper,
+  ])
 
   const confirmOptions = useCallback(async () => {
     if (!(await validatePath())) return
@@ -280,6 +370,7 @@ export function useInstaller() {
   const moduleSet = useMemo(() => new Set(modules), [modules])
 
   return {
+    appVersion,
     step,
     setStep,
     isUninstallMode,
@@ -289,15 +380,31 @@ export function useInstaller() {
     setTheme,
     preset,
     setPreset,
+    radius,
+    setRadius: setRadiusState,
+    density,
+    setDensity: setDensityState,
+    wallpaper,
+    setWallpaper: setWallpaperState,
+    triStrip,
+    setTriStrip: setTriStripState,
+    allowDownload,
+    setAllowDownload,
+    libraryViewMode,
+    setLibraryViewMode,
+    maxTextureSize,
+    setMaxTextureSize,
     modules,
     moduleSet,
     toggleModule,
+    toggleExperimentalEco,
     gameDir,
     setGameDir,
     installGameRuntime,
     setInstallGameRuntime,
     installPath,
     setInstallPath,
+    refreshDiskSpace,
     dataPath,
     setDataPath,
     defaultDataPath,

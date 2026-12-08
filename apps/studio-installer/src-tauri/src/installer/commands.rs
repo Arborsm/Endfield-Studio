@@ -40,10 +40,19 @@ const FALLBACK_ESTIMATED_INSTALL_SIZE: u64 = 300 * 1024 * 1024;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LaunchContext {
     pub mode: String,
+    pub app_version: String,
     pub uninstall_path: Option<String>,
     pub app_language: Option<String>,
     pub app_theme: Option<String>,
     pub app_preset: Option<String>,
+    pub app_radius: Option<String>,
+    pub app_density: Option<String>,
+    pub app_wallpaper: Option<String>,
+    pub app_tri_strip: Option<bool>,
+    pub allow_download: Option<bool>,
+    pub library_view_mode: Option<String>,
+    pub max_texture_size: Option<u32>,
+    pub game_dir: Option<String>,
     pub enabled_ecosystems: Option<Vec<String>>,
     pub data_path: String,
     pub default_data_path: String,
@@ -401,10 +410,12 @@ unsafe fn windows_sys_get_disk_free_space(
 #[tauri::command]
 pub(crate) fn get_launch_context(ctx: State<'_, InstallerContext>) -> LaunchContext {
     let config = &ctx.config;
+    let app_version = resolve_installer_display_version(ctx.inner());
     let args: Vec<String> = std::env::args().collect();
     let app_language = ui_state::read_saved_app_language(config);
     let app_theme = ui_state::read_saved_app_theme(config);
     let app_preset = ui_state::read_saved_ui_preset(config);
+    let prefs = ui_state::read_saved_startup_prefs(config);
     let enabled_ecosystems = ui_state::read_saved_enabled_ecosystems(config);
     let default_data_path = ui_state::default_data_root(config)
         .map(|p| p.to_string_lossy().to_string())
@@ -421,10 +432,19 @@ pub(crate) fn get_launch_context(ctx: State<'_, InstallerContext>) -> LaunchCont
             .or_else(guess_uninstall_path_from_exe);
         return LaunchContext {
             mode: "uninstall".to_string(),
+            app_version,
             uninstall_path,
             app_language,
             app_theme,
             app_preset,
+            app_radius: prefs.radius,
+            app_density: prefs.density,
+            app_wallpaper: prefs.wallpaper,
+            app_tri_strip: prefs.tri_strip,
+            allow_download: prefs.allow_download,
+            library_view_mode: prefs.library_view_mode,
+            max_texture_size: prefs.max_texture_size,
+            game_dir: prefs.game_dir,
             enabled_ecosystems,
             data_path,
             default_data_path,
@@ -435,10 +455,19 @@ pub(crate) fn get_launch_context(ctx: State<'_, InstallerContext>) -> LaunchCont
     if is_running_as_uninstall_binary(config) {
         return LaunchContext {
             mode: "uninstall".to_string(),
+            app_version,
             uninstall_path: guess_uninstall_path_from_exe(),
             app_language,
             app_theme,
             app_preset,
+            app_radius: prefs.radius,
+            app_density: prefs.density,
+            app_wallpaper: prefs.wallpaper,
+            app_tri_strip: prefs.tri_strip,
+            allow_download: prefs.allow_download,
+            library_view_mode: prefs.library_view_mode,
+            max_texture_size: prefs.max_texture_size,
+            game_dir: prefs.game_dir,
             enabled_ecosystems,
             data_path,
             default_data_path,
@@ -448,15 +477,36 @@ pub(crate) fn get_launch_context(ctx: State<'_, InstallerContext>) -> LaunchCont
 
     LaunchContext {
         mode: "install".to_string(),
+        app_version,
         uninstall_path: None,
         app_language,
         app_theme,
         app_preset,
+        app_radius: prefs.radius,
+        app_density: prefs.density,
+        app_wallpaper: prefs.wallpaper,
+        app_tri_strip: prefs.tri_strip,
+        allow_download: prefs.allow_download,
+        library_view_mode: prefs.library_view_mode,
+        max_texture_size: prefs.max_texture_size,
+        game_dir: prefs.game_dir,
         enabled_ecosystems,
         data_path,
         default_data_path,
         legacy_data_path,
     }
+}
+
+fn resolve_installer_display_version(ctx: &InstallerContext) -> String {
+    if ctx.payload.available()
+        && let Ok(manifest) = payload::read_payload_manifest_from_zip_bytes(
+            ctx.payload.zip_bytes(),
+            "embedded payload zip",
+        )
+    {
+        return resolve_installed_version(&ctx.config, &manifest);
+    }
+    ctx.config.product_version.to_string()
 }
 
 /// 校验安装路径，返回真正会安装到的目录。
@@ -734,6 +784,12 @@ pub(crate) async fn start_installation(
             .map_err(|e| format!("Failed to apply theme preference: {e}"))?;
         ui_state::apply_first_launch_preset(config, &options.app_preset)
             .map_err(|e| format!("Failed to apply preset preference: {e}"))?;
+        ui_state::apply_first_launch_extra_prefs(config, &options)
+            .map_err(|e| format!("Failed to apply studio preferences: {e}"))?;
+        if let Some(ecosystems) = &options.enabled_ecosystems {
+            ui_state::apply_enabled_ecosystems(config, ecosystems)
+                .map_err(|e| format!("Failed to apply ecosystem preference: {e}"))?;
+        }
 
         emit_progress(&window, "complete", 100, "Installation complete!");
         Ok(())

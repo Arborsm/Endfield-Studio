@@ -1,6 +1,6 @@
 [package]
 name = "endfield-studio-installer"
-version = "1.1.2"
+version = "1.2.0"
 description = "Endfield Studio custom installer"
 edition = "2024"
 rust-version = "1.96.0"

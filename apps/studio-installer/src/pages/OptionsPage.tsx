@@ -1,6 +1,9 @@
 import { useTranslation } from 'react-i18next'
+import type { LibraryViewMode, MaxTextureSize } from '../core/contracts'
 import type { InstallerController } from '../hooks/useInstaller'
 import { FolderInput } from '../components/FolderInput'
+import { AlertIcon } from '../components/Icons'
+import { ToggleSwitch } from '../components/Switch'
 
 function formatBytes(value: number) {
   if (!value) return '—'
@@ -25,124 +28,186 @@ export function OptionsPage({ controller }: { controller: InstallerController })
     Boolean(controller.defaultDataPath) &&
     controller.dataPath.trim().toLowerCase() !== controller.defaultDataPath.trim().toLowerCase()
 
-  return (
-    <main className="installer-page options-page ef-in-come">
-      <div className="page-scroll">
-        <header className="page-head compact">
-          <p className="ef-eyebrow slash">{t('options.kicker')}</p>
-          <h1>{t('options.title')}</h1>
-          {controller.existing.detected ? (
-            <p className="upgrade-copy">
-              {t('options.existing', { version: controller.existing.displayVersion || 'unknown' })}{' '}
-              {t('options.upgrade')}
-            </p>
-          ) : null}
-        </header>
+  const efmiOn = controller.moduleSet.has('efmi')
+  const bemOn = controller.moduleSet.has('bem')
 
-        <div className="ef-form options-form">
+  return (
+    <main className="inst-page inst-page-enter">
+      <div className="inst-page-body inst-options-body">
+        <div className="inst-page-top">
+          <div className="inst-page-heading">
+            <h1>{t('options.title')}</h1>
+          </div>
+          {controller.existing.detected ? (
+            <span className="inst-pill is-info">
+              {t('options.existingShort', { version: controller.existing.displayVersion || '—' })}
+            </span>
+          ) : null}
+        </div>
+
+        <section className="inst-section inst-paths-section">
           <FolderInput
             value={controller.installPath}
             onChange={controller.setInstallPath}
+            onCommit={controller.refreshDiskSpace}
             label={t('options.installPath')}
-            help={t('options.installPathHelp')}
+            action={
+              controller.disk ? (
+                <span className="inst-disk-inline">
+                  <span>{t('options.available', { value: formatBytes(controller.disk.available) })}</span>
+                  <span className="inst-dot-sep">·</span>
+                  <span>{t('options.required', { value: formatBytes(controller.disk.required) })}</span>
+                  <span className={`inst-pill ${controller.disk.sufficient ? 'is-ok' : 'is-err'}`}>
+                    {controller.disk.sufficient ? t('options.sufficient') : t('options.insufficient')}
+                  </span>
+                </span>
+              ) : null
+            }
           />
-          {controller.checkingPath ? <p className="ef-field status-line">{t('options.checking')}</p> : null}
+
+          {controller.checkingPath ? <p className="inst-muted-line">{t('options.checking')}</p> : null}
           {controller.pathError ? (
-            <p className="ef-notice slim" data-flag="ERR">
-              {localizePathError(controller.pathError, t)}
-            </p>
-          ) : null}
-          {controller.disk ? (
-            <div className="disk-strip">
-              <span className="ef-eyebrow">{t('options.disk')}</span>
-              <b className="ef-field">{t('options.available', { value: formatBytes(controller.disk.available) })}</b>
-              <b className="ef-field">{t('options.required', { value: formatBytes(controller.disk.required) })}</b>
-              <span className={`ef-state ${controller.disk.sufficient ? '' : 'is-alert'}`}>
-                {controller.disk.sufficient ? t('options.sufficient') : t('options.insufficient')}
-              </span>
+            <div className="inst-alert is-err">
+              <AlertIcon size={14} />
+              <span>{localizePathError(controller.pathError, t)}</span>
             </div>
           ) : null}
 
-          <div className="data-path-block">
-            <div className="data-path-head">
-              <span className="ef-eyebrow slash">{t('options.dataPath')}</span>
-              {isCustomData ? (
+          <FolderInput
+            value={controller.dataPath}
+            onChange={controller.setDataPath}
+            label={t('options.dataPath')}
+            help={
+              controller.legacyDataPath
+                ? t('options.legacyDetected', { path: controller.legacyDataPath })
+                : t('options.dataPathHelp')
+            }
+            action={
+              isCustomData ? (
                 <button
                   type="button"
-                  className="ef-btn small"
+                  className="inst-link-btn"
                   onClick={() => controller.setDataPath(controller.defaultDataPath)}
                 >
                   {t('options.resetDefault')}
                 </button>
-              ) : null}
-            </div>
-            <FolderInput
-              value={controller.dataPath}
-              onChange={controller.setDataPath}
-              label=""
-              help={t('options.dataPathHelp')}
-            />
-            {controller.legacyDataPath ? (
-              <p className="ef-notice slim" data-flag="MIGRATE">
-                {t('options.legacyDetected', { path: controller.legacyDataPath })}
-              </p>
-            ) : null}
-          </div>
+              ) : null
+            }
+          />
+        </section>
 
-          <div className="install-switches">
-            <label className="ef-setting compact-setting">
-              <span>
-                <b>{t('options.migrateOldData')}</b>
-                <small>{t('options.migrateOldDataHelp')}</small>
-              </span>
-              <input
-                className="ef-switch"
-                type="checkbox"
-                role="switch"
-                checked={controller.migrateOldData}
-                onChange={(event) => controller.setMigrateOldData(event.target.checked)}
-              />
-            </label>
-            <label className="ef-setting compact-setting">
-              <span><b>{t('options.desktopShortcut')}</b></span>
-              <input
-                className="ef-switch"
-                type="checkbox"
-                role="switch"
-                checked={controller.desktopShortcut}
-                onChange={(event) => controller.setDesktopShortcut(event.target.checked)}
-              />
-            </label>
-            <label className="ef-setting compact-setting">
-              <span><b>{t('options.startMenu')}</b></span>
-              <input
-                className="ef-switch"
-                type="checkbox"
-                role="switch"
-                checked={controller.startMenu}
-                onChange={(event) => controller.setStartMenu(event.target.checked)}
-              />
-            </label>
-            <label className="ef-setting compact-setting">
-              <span><b>{t('options.autoStart')}</b></span>
-              <input
-                className="ef-switch"
-                type="checkbox"
-                role="switch"
-                checked={controller.autoStart}
-                onChange={(event) => controller.setAutoStart(event.target.checked)}
-              />
-            </label>
-          </div>
+        <div className="inst-two-col">
+          <section className="inst-section inst-pref-col">
+            <span className="inst-section-title">{t('options.shortcutsGroup')}</span>
+            <div className="inst-pref-list">
+              <div className="inst-pref-row">
+                <span>{t('options.desktopShortcut')}</span>
+                <ToggleSwitch
+                  checked={controller.desktopShortcut}
+                  onChange={controller.setDesktopShortcut}
+                  ariaLabel={t('options.desktopShortcut')}
+                />
+              </div>
+              <div className="inst-pref-row">
+                <span>{t('options.startMenu')}</span>
+                <ToggleSwitch
+                  checked={controller.startMenu}
+                  onChange={controller.setStartMenu}
+                  ariaLabel={t('options.startMenu')}
+                />
+              </div>
+              <div className="inst-pref-row">
+                <span>{t('options.autoStart')}</span>
+                <ToggleSwitch
+                  checked={controller.autoStart}
+                  onChange={controller.setAutoStart}
+                  ariaLabel={t('options.autoStart')}
+                />
+              </div>
+              <div className="inst-pref-row">
+                <span>{t('options.migrateOldData')}</span>
+                <ToggleSwitch
+                  checked={controller.migrateOldData}
+                  onChange={controller.setMigrateOldData}
+                  ariaLabel={t('options.migrateOldData')}
+                />
+              </div>
+            </div>
+          </section>
+
+          <section className="inst-section inst-pref-col">
+            <span className="inst-section-title">{t('options.studioPrefsGroup')}</span>
+            <div className="inst-pref-list">
+              <div className="inst-pref-row">
+                <span>{t('options.allowDownload')}</span>
+                <ToggleSwitch
+                  checked={controller.allowDownload}
+                  onChange={controller.setAllowDownload}
+                  ariaLabel={t('options.allowDownload')}
+                />
+              </div>
+              <div className="inst-pref-row">
+                <span>{t('options.libraryView')}</span>
+                <div className="studio-seg-group">
+                  {(['grid', 'list'] as LibraryViewMode[]).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={`studio-seg-btn ${controller.libraryViewMode === mode ? 'is-active' : ''}`}
+                      onClick={() => controller.setLibraryViewMode(mode)}
+                    >
+                      {t(`options.view_${mode}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="inst-pref-row">
+                <span>{t('options.maxTexSize')}</span>
+                <div className="studio-seg-group">
+                  {([0, 4096, 2048] as MaxTextureSize[]).map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      className={`studio-seg-btn ${controller.maxTextureSize === sz ? 'is-active' : ''}`}
+                      onClick={() => controller.setMaxTextureSize(sz)}
+                    >
+                      {sz === 0 ? t('options.texOriginal') : sz === 4096 ? '4K' : '2K'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="inst-pref-row">
+                <span>{t('options.extraEcosystems')}</span>
+                <div className="inst-eco-toggles">
+                  <button
+                    type="button"
+                    className={`inst-chip-btn ${efmiOn ? 'is-active' : ''}`}
+                    aria-pressed={efmiOn}
+                    onClick={() => controller.toggleExperimentalEco('efmi')}
+                  >
+                    EFMI
+                  </button>
+                  <button
+                    type="button"
+                    className={`inst-chip-btn ${bemOn ? 'is-active' : ''}`}
+                    aria-pressed={bemOn}
+                    onClick={() => controller.toggleExperimentalEco('bem')}
+                  >
+                    BEM
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
 
-      <footer className="page-actions">
-        <button className="ef-btn" type="button" onClick={() => controller.setStep('language')}>
+      <footer className="inst-footer">
+        <button className="inst-btn inst-btn-secondary" type="button" onClick={() => controller.setStep('language')}>
           {t('common.back')}
         </button>
         <button
-          className="ef-btn go"
+          className="inst-btn inst-btn-primary"
           type="button"
           disabled={controller.checkingPath || !controller.installPath.trim()}
           onClick={() => void controller.confirmOptions()}

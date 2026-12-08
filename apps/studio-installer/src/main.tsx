@@ -1,7 +1,6 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import './core/i18n'
-import './styles/endfield.css'
 import './styles/installer.css'
 import App from './App'
 

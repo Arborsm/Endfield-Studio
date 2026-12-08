@@ -15,10 +15,48 @@ function run(command, args, cwd, options = {}) {
 }
 
 function readVersion() {
+  const versionPy = path.join(repoRoot, 'studio', 'version.py')
+  try {
+    const content = fs.readFileSync(versionPy, 'utf8')
+    const match = content.match(/^\s*APP_VERSION\s*=\s*['"]([^'"]+)['"]/m)
+    if (match && match[1]) return match[1].trim()
+  } catch {
+    // fallback to python below
+  }
   try {
     return execFileSync('python', ['-c', 'from studio.version import APP_VERSION; print(APP_VERSION)'], { cwd: repoRoot, encoding: 'utf8' }).trim()
   } catch {
-    return '1.1.2'
+    throw new Error(`Unable to read APP_VERSION from ${versionPy}`)
+  }
+}
+
+function syncInstallerVersions(version) {
+  const pkgPath = path.join(appRoot, 'package.json')
+  const pkgRaw = fs.readFileSync(pkgPath, 'utf8')
+  const pkg = JSON.parse(pkgRaw)
+  if (pkg.version !== version) {
+    pkg.version = version
+    fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
+    console.log(`Synced package.json version -> ${version}`)
+  }
+
+  const tauriConfPath = path.join(appRoot, 'src-tauri', 'tauri.conf.json')
+  const tauriConf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'))
+  if (tauriConf.version !== version) {
+    tauriConf.version = version
+    fs.writeFileSync(tauriConfPath, `${JSON.stringify(tauriConf, null, 2)}\n`)
+    console.log(`Synced tauri.conf.json version -> ${version}`)
+  }
+
+  const cargoPath = path.join(appRoot, 'src-tauri', 'Cargo.toml')
+  const cargoRaw = fs.readFileSync(cargoPath, 'utf8')
+  const nextCargo = cargoRaw.replace(
+    /(^\[package\][\s\S]*?^version\s*=\s*")([^"]+)(")/m,
+    `$1${version}$3`,
+  )
+  if (nextCargo !== cargoRaw) {
+    fs.writeFileSync(cargoPath, nextCargo)
+    console.log(`Synced Cargo.toml version -> ${version}`)
   }
 }
 
@@ -42,6 +80,7 @@ function copyDir(source, target) {
 }
 
 const version = readVersion()
+syncInstallerVersions(version)
 const releaseDir = path.join(repoRoot, 'release', `Endfield-Studio-v${version}-win64-tauri`)
 
 if (!skipAppBuild || !fs.existsSync(path.join(releaseDir, 'Endfield-Studio.exe'))) {

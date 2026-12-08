@@ -9,6 +9,11 @@ export type UiPresetId =
   | 'wasteland'
   | 'emerald'
   | 'mono'
+export type UiRadius = 'soft' | 'crisp' | 'sharp'
+export type UiDensity = 'comfortable' | 'compact'
+export type WallpaperId = 'none' | 'aurora' | 'amber' | 'nebula'
+export type LibraryViewMode = 'grid' | 'list'
+export type MaxTextureSize = 0 | 4096 | 2048
 
 export const UI_PRESET_OPTIONS: ReadonlyArray<{ id: UiPresetId; color: string }> = [
   { id: 'obsidian', color: '#e8b949' },
@@ -29,6 +34,14 @@ export interface InstallOptions {
   appLanguage: string
   appTheme?: ThemeMode
   appPreset?: UiPresetId
+  appRadius?: UiRadius
+  appDensity?: UiDensity
+  appWallpaper?: WallpaperId
+  appTriStrip?: boolean
+  allowDownload?: boolean
+  libraryViewMode?: LibraryViewMode
+  maxTextureSize?: MaxTextureSize
+  enabledEcosystems?: ModuleId[]
   dataPath?: string
   migrateOldData?: boolean
 }
@@ -82,10 +95,19 @@ export interface ExistingInstallation {
 
 export interface LaunchContext {
   mode: 'install' | 'uninstall'
+  appVersion?: string | null
   uninstallPath?: string | null
   appLanguage?: string | null
   appTheme?: ThemeMode | null
   appPreset?: UiPresetId | null
+  appRadius?: UiRadius | null
+  appDensity?: UiDensity | null
+  appWallpaper?: WallpaperId | null
+  appTriStrip?: boolean | null
+  allowDownload?: boolean | null
+  libraryViewMode?: LibraryViewMode | null
+  maxTextureSize?: number | null
+  gameDir?: string | null
   enabledEcosystems?: ModuleId[] | null
   dataPath?: string | null
   defaultDataPath?: string | null

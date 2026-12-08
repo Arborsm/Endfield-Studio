@@ -344,9 +344,14 @@ pub(crate) fn apply_first_launch_preset(
         .as_object_mut()
         .ok_or_else(|| "Invalid gui-settings root".to_string())?;
     obj.insert("ui_preset".to_string(), Value::String(preset.to_string()));
+    obj.insert(
+        "ui_tri_strip".to_string(),
+        Value::Bool(preset == "tactical"),
+    );
     if preset == "tactical" {
-        obj.insert("ui_tri_strip".to_string(), Value::Bool(true));
         obj.insert("ui_radius".to_string(), Value::String("sharp".to_string()));
+    } else if obj.get("ui_radius").and_then(|v| v.as_str()) == Some("sharp") {
+        obj.insert("ui_radius".to_string(), Value::String("soft".to_string()));
     }
     write_settings(&settings_file, &root)
 }
@@ -392,5 +397,143 @@ pub(crate) fn apply_enabled_ecosystems(
         "enabled_ecosystems".to_string(),
         Value::Array(enabled.into_iter().map(Value::String).collect()),
     );
+    write_settings(&settings_file, &root)
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct SavedStartupPrefs {
+    pub radius: Option<String>,
+    pub density: Option<String>,
+    pub wallpaper: Option<String>,
+    pub tri_strip: Option<bool>,
+    pub allow_download: Option<bool>,
+    pub library_view_mode: Option<String>,
+    pub max_texture_size: Option<u32>,
+    pub game_dir: Option<String>,
+}
+
+fn normalize_ui_radius(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "soft" => Some("soft"),
+        "crisp" => Some("crisp"),
+        "sharp" => Some("sharp"),
+        _ => None,
+    }
+}
+
+fn normalize_ui_density(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "comfortable" => Some("comfortable"),
+        "compact" => Some("compact"),
+        _ => None,
+    }
+}
+
+fn normalize_ui_wallpaper(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "none" => Some("none"),
+        "aurora" => Some("aurora"),
+        "amber" => Some("amber"),
+        "nebula" => Some("nebula"),
+        _ => None,
+    }
+}
+
+fn normalize_library_view_mode(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "grid" => Some("grid"),
+        "list" => Some("list"),
+        _ => None,
+    }
+}
+
+pub(crate) fn read_saved_startup_prefs(config: &ProductConfig) -> SavedStartupPrefs {
+    let Ok(root_dir) = effective_data_root(config) else {
+        return SavedStartupPrefs::default();
+    };
+    let settings_file = root_dir.join("work").join("gui-settings.json");
+    let Ok(content) = std::fs::read_to_string(settings_file) else {
+        return SavedStartupPrefs::default();
+    };
+    let Ok(root) = serde_json::from_str::<Value>(&content) else {
+        return SavedStartupPrefs::default();
+    };
+    SavedStartupPrefs {
+        radius: root
+            .get("ui_radius")
+            .and_then(|v| v.as_str())
+            .and_then(normalize_ui_radius)
+            .map(str::to_string),
+        density: root
+            .get("ui_density")
+            .and_then(|v| v.as_str())
+            .and_then(normalize_ui_density)
+            .map(str::to_string),
+        wallpaper: root
+            .get("ui_wallpaper_id")
+            .and_then(|v| v.as_str())
+            .and_then(normalize_ui_wallpaper)
+            .map(str::to_string),
+        tri_strip: root.get("ui_tri_strip").and_then(|v| v.as_bool()),
+        allow_download: root.get("allow_download").and_then(|v| v.as_bool()),
+        library_view_mode: root
+            .get("library_view_mode")
+            .and_then(|v| v.as_str())
+            .and_then(normalize_library_view_mode)
+            .map(str::to_string),
+        max_texture_size: root
+            .get("max_texture_size")
+            .and_then(|v| v.as_u64())
+            .and_then(|v| u32::try_from(v).ok()),
+        game_dir: root
+            .get("game_dir")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    }
+}
+
+/// 合并写入安装器中预配置的外观与工作流偏好（绝不覆写其他已有设置）。
+pub(crate) fn apply_first_launch_extra_prefs(
+    config: &ProductConfig,
+    options: &super::types::InstallOptions,
+) -> Result<(), String> {
+    let settings_file = ensure_gui_settings_path(config)?;
+    let mut root = read_or_create_settings(&settings_file)?;
+    let obj = root
+        .as_object_mut()
+        .ok_or_else(|| "Invalid gui-settings root".to_string())?;
+
+    if let Some(radius) = normalize_ui_radius(&options.app_radius) {
+        obj.insert("ui_radius".to_string(), Value::String(radius.to_string()));
+    }
+    if let Some(density) = normalize_ui_density(&options.app_density) {
+        obj.insert("ui_density".to_string(), Value::String(density.to_string()));
+    }
+    if let Some(wallpaper) = normalize_ui_wallpaper(&options.app_wallpaper) {
+        obj.insert(
+            "ui_wallpaper_id".to_string(),
+            Value::String(wallpaper.to_string()),
+        );
+    }
+    if let Some(tri_strip) = options.app_tri_strip {
+        obj.insert("ui_tri_strip".to_string(), Value::Bool(tri_strip));
+    }
+    if let Some(allow_download) = options.allow_download {
+        obj.insert("allow_download".to_string(), Value::Bool(allow_download));
+    }
+    if let Some(view_mode) = normalize_library_view_mode(&options.library_view_mode) {
+        obj.insert(
+            "library_view_mode".to_string(),
+            Value::String(view_mode.to_string()),
+        );
+    }
+    if let Some(max_tex) = options.max_texture_size
+        && matches!(max_tex, 0 | 2048 | 4096)
+    {
+        obj.insert("max_texture_size".to_string(), Value::from(max_tex));
+    }
+
     write_settings(&settings_file, &root)
 }
