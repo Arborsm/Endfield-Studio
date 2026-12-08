@@ -288,6 +288,37 @@ class TimeVariableSteadyStateTests(unittest.TestCase):
         )
         self.assertIsNone(boxes)
 
+    def test_counter_frame_transition_is_steady_false(self):
+        # Costume-change transition frames ($TShot == N for finite N) never
+        # occur in steady state once the time-driven counter saturates.
+        from studio.pipeline.blender.export.conditions import disjoint_condition_boxes
+        boxes = disjoint_condition_boxes(
+            '($Top == 0 && $TShot == 1)', {'$Top': (0, 1, 2, 3)},
+            time_variables={'$TShot'},
+        )
+        self.assertEqual(boxes, FALSE)
+
+    def test_counter_steady_frame_keeps_user_dimension(self):
+        # The finished state ($TShot >= 4) is steady-true, so the visibility
+        # collapses to the user-switch dimension alone.
+        from studio.pipeline.blender.export.conditions import disjoint_condition_boxes
+        boxes = disjoint_condition_boxes(
+            '($Top == 0 && $TShot >= 4)', {'$Top': (0, 1, 2, 3)},
+            time_variables={'$TShot'},
+        )
+        self.assertEqual(boxes, [{'$Top': (0,)}])
+
+    def test_counter_elif_chain_steady(self):
+        # elif-expanded normal-frame predicates carry negations of every
+        # transition frame; all of them fold true in steady state.
+        from studio.pipeline.blender.export.conditions import disjoint_condition_boxes
+        boxes = disjoint_condition_boxes(
+            '($Top == 2 && !($TShot == 0) && !($TShot == 1) && !($TShot == 2) && $TShot >= 4)',
+            {'$Top': (0, 1, 2, 3)},
+            time_variables={'$TShot'},
+        )
+        self.assertEqual(boxes, [{'$Top': (2,)}])
+
     def test_pass_guard_or_still_conservative(self):
         from studio.pipeline.blender.export.conditions import disjoint_condition_boxes
         boxes = disjoint_condition_boxes(

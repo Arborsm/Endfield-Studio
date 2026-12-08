@@ -698,9 +698,23 @@ def _resolve_tracked_conditions(
         if '\\' in k:
             env.setdefault('$' + k.rsplit('\\', 1)[-1], value)
     for key, value in variables.items():
-        env['$' + str(key).lstrip('$')] = value
-        if '\\' in str(key):
-            env.setdefault('$' + str(key).rsplit('\\', 1)[-1], value)
+        # Ephemeral runtime variables (dynamic) and user switches must never be
+        # folded from the linear trace either: a one-shot transient write such
+        # as ``$BShot = -1`` inside a first-frame sync branch freezes into the
+        # trace and would otherwise kill every steady-state draw as a dead
+        # branch.  The defaults loop above already skips them; apply the same
+        # protection to tracked assignments.
+        tk = str(key)
+        tcf = tk.casefold()
+        if switch_vars_cf and (
+            tcf in switch_vars_cf
+            or ('$' + tk.lstrip('$')).casefold() in switch_vars_cf
+            or ('$' + tk.rsplit('\\', 1)[-1].lstrip('$')).casefold() in switch_vars_cf
+        ):
+            continue
+        env['$' + tk.lstrip('$')] = value
+        if '\\' in tk:
+            env.setdefault('$' + tk.rsplit('\\', 1)[-1], value)
     if not env:
         return list(conds), False
     kept: list[str] = []

@@ -1202,6 +1202,41 @@ def write_scene_efmi_metadata(
             time_vars.add(var)
             if section.namespace and '\\' not in var:
                 time_vars.add(f'$\\{section.namespace}\\{var[1:]}')
+    # Time-driven frame counters (``$TShot = $TShot + 1`` inside an
+    # ``if time >= ...`` block, e.g. costume-change transition sequences)
+    # saturate at +infinity in steady state, exactly like wall-clock time
+    # aliases, so they fold through the same export path.
+    for section in (getattr(parsed, 'all_sections', None) or getattr(parsed, 'sections', ()) or ()):
+        sec_name = section.name.casefold()
+        if sec_name.startswith('key') or sec_name.startswith('present'):
+            continue
+        depth = 0
+        time_depth: list[int] = []
+        for raw in section.lines:
+            line = raw.partition(';')[0].strip()
+            low = line.lower()
+            if re.match(r'^if\b', low):
+                depth += 1
+                if re.search(r'\btime\b', low):
+                    time_depth.append(depth)
+                continue
+            if low == 'endif':
+                while time_depth and time_depth[-1] >= depth:
+                    time_depth.pop()
+                depth = max(0, depth - 1)
+                continue
+            if not time_depth or depth < time_depth[-1]:
+                continue
+            m_inc = re.match(
+                r'^(\$[^\s=]+)\s*=\s*(?:\1\s*\+\s*[0-9.]+|[0-9.]+\s*\+\s*\1)\s*$',
+                line,
+            )
+            if not m_inc:
+                continue
+            var = m_inc.group(1)
+            time_vars.add(var)
+            if section.namespace and '\\' not in var:
+                time_vars.add(f'$\\{section.namespace}\\{var[1:]}')
     scene['efmi_time_variables_json'] = json.dumps(
         sorted(time_vars), ensure_ascii=False, separators=(',', ':')
     )
