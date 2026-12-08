@@ -537,6 +537,9 @@ export function QueuePage({
               };
               const targetKey = item.character || item.detectedCharacter || '';
               const visual = findCharVisual(targetKey, charVisuals);
+              const visualLabel = visual
+                ? `${visual.shortName}${visual.formBadge ? `·${visual.formBadge}` : ''}`
+                : '';
 
               return (
                 <div
@@ -580,61 +583,75 @@ export function QueuePage({
                           {statusLabelMap[item.status] ?? item.status}
                         </StatusPill>
                       </div>
+                    </div>
+                  </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                        <StatusPill tone={itemEco === 'bem' ? 'info' : 'accent'}>
-                          {itemEco.toUpperCase()}
-                        </StatusPill>
-                        {visual ? (
-                          <StatusPill tone="neutral">
-                            {visual.shortName}
-                            {visual.formBadge ? `·${visual.formBadge}` : ''}
-                          </StatusPill>
-                        ) : targetKey ? (
-                          <StatusPill tone="neutral">{targetKey}</StatusPill>
-                        ) : null}
-                        {ov > 0 ? (
-                          <StatusPill tone="neutral">
-                            {t('queue.customShort', '定制 {{count}}', { count: ov })}
-                          </StatusPill>
-                        ) : null}
-                        <div style={{ flex: 1 }} />
+                  <div className="studio-queue-meta-row">
+                    <StatusPill tone={itemEco === 'bem' ? 'info' : 'accent'} style={{ flexShrink: 0 }}>
+                      {itemEco.toUpperCase()}
+                    </StatusPill>
+                    {visual ? (
+                      <StatusPill
+                        tone="neutral"
+                        title={visualLabel}
+                        style={{ flexShrink: 1, minWidth: 0, maxWidth: 118, overflow: 'hidden' }}
+                      >
+                        <span className="studio-queue-pill-text">{visualLabel}</span>
+                      </StatusPill>
+                    ) : targetKey ? (
+                      <StatusPill
+                        tone="neutral"
+                        title={targetKey}
+                        style={{ flexShrink: 1, minWidth: 0, maxWidth: 118, overflow: 'hidden' }}
+                      >
+                        <span className="studio-queue-pill-text">{targetKey}</span>
+                      </StatusPill>
+                    ) : null}
+                    {ov > 0 ? (
+                      <StatusPill tone="neutral" style={{ flexShrink: 0 }}>
+                        {t('queue.customShort', '定制 {{count}}', { count: ov })}
+                      </StatusPill>
+                    ) : null}
+                    {item.status !== 'running' ? (
+                      <div className="studio-queue-card-actions" onClick={(e) => e.stopPropagation()}>
                         {item.status === 'done' && outDir ? (
                           <>
-                            <Button
-                              size="small"
-                              appearance="subtle"
-                              icon={<ViewerIcon size={12} />}
-                              onClick={(e) => {
-                                e.stopPropagation();
+                            <button
+                              type="button"
+                              className="studio-queue-icon-btn"
+                              title={t('workspace.openInViewer', '在 3D 查看器中预览')}
+                              aria-label={t('workspace.openInViewer', '在 3D 查看器中预览')}
+                              onClick={() => {
                                 setViewerTarget({ path: outDir, name: item.name });
                                 void navigate({ to: '/viewer' });
                               }}
-                            />
-                            <Button
-                              size="small"
-                              appearance="subtle"
-                              icon={<ExternalLinkIcon size={12} />}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void openLocalPath(outDir);
-                              }}
-                            />
+                            >
+                              <ViewerIcon size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="studio-queue-icon-btn"
+                              title={t('library.openDir', '打开目录')}
+                              aria-label={t('library.openDir', '打开目录')}
+                              onClick={() => void openLocalPath(outDir)}
+                            >
+                              <ExternalLinkIcon size={12} />
+                            </button>
                           </>
                         ) : null}
-                        {item.status !== 'running' ? (
-                          <Button
-                            size="small"
-                            appearance="subtle"
-                            icon={<TrashIcon size={12} />}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void call('queue.remove', { queueId: item.queueId }).catch(() => undefined);
-                            }}
-                          />
-                        ) : null}
+                        <button
+                          type="button"
+                          className="studio-queue-icon-btn studio-queue-icon-btn-danger"
+                          title={t('queue.remove', '移除')}
+                          aria-label={t('queue.remove', '移除')}
+                          onClick={() =>
+                            void call('queue.remove', { queueId: item.queueId }).catch(() => undefined)
+                          }
+                        >
+                          <TrashIcon size={12} />
+                        </button>
                       </div>
-                    </div>
+                    ) : null}
                   </div>
 
                   {item.status === 'running' ? (

@@ -1388,6 +1388,68 @@ body,
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--studio-accent) 45%, transparent);
 }
 
+.studio-queue-meta-row {
+  min-width: 0;
+  min-height: 22px;
+  padding-left: 28px;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+
+.studio-queue-pill-text {
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-queue-card-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.studio-queue-icon-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--studio-r-sm, 6px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  background: transparent;
+  color: var(--studio-text-muted);
+  cursor: pointer;
+  transition: background-color 0.13s ease, color 0.13s ease;
+}
+
+.studio-queue-icon-btn:hover {
+  background: var(--studio-card-hover);
+  color: var(--studio-text);
+}
+
+.studio-queue-icon-btn:active {
+  background: color-mix(in srgb, var(--studio-card-hover) 78%, var(--studio-border));
+}
+
+.studio-queue-icon-btn:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 1px;
+}
+
+.studio-queue-icon-btn-danger:hover {
+  background: var(--pill-err-bg);
+  color: var(--pill-err-fg);
+}
+
 .studio-stage-banner {
   padding: 9px 18px;
   border-bottom: 1px solid var(--studio-border);
