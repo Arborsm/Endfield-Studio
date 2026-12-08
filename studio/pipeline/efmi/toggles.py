@@ -351,11 +351,34 @@ def collect_defaults_and_toggle_aliases(
         assign_re = re.compile(r'^(\$[\\\w]+)\s*=\s*(.+)$')
         cmp_re = re.compile(r'(\$[\\\w]+)\s*(==|!=)\s*(-?\d+)')
 
+        def _split_bool_top(expr: str, sep: str) -> list[str]:
+            # Naive str.split slices through parenthesised nested terms:
+            # ``((a) || (b)) && c`` split on ``||`` yields a bare ``((a`` shard
+            # that evaluates TRUE on its own, short-circuiting the whole RHS.
+            parts: list[str] = []
+            depth = 0
+            start = 0
+            i = 0
+            while i < len(expr):
+                ch = expr[i]
+                if ch == '(':
+                    depth += 1
+                elif ch == ')':
+                    depth -= 1
+                elif depth == 0 and expr.startswith(sep, i):
+                    parts.append(expr[start:i])
+                    i += len(sep)
+                    start = i
+                    continue
+                i += 1
+            parts.append(expr[start:])
+            return parts
+
         def _eval_toggle_rhs(expr: str) -> bool | None:
-            or_terms = [t.strip() for t in expr.split('||')]
+            or_terms = [t.strip() for t in _split_bool_top(expr, '||')]
             any_true = False
             for ot in or_terms:
-                and_terms = [a.strip() for a in ot.split('&&')]
+                and_terms = [a.strip() for a in _split_bool_top(ot, '&&')]
                 all_true = True
                 for at in and_terms:
                     at = at.strip('() ')
