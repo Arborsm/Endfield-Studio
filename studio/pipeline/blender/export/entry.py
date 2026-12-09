@@ -2965,6 +2965,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         from studio.pipeline.efmi.package_ini import (
+            inherit_official_material_params,
             inherit_official_transparency,
             normalize_package_ini,
             promote_shape_control_sections,
@@ -2981,6 +2982,16 @@ def main(argv: list[str] | None = None) -> int:
             )
         except Exception as exc:
             print('TRANSPARENCY_INHERIT_FAILED', exc)
+        try:
+            print(
+                'MATERIAL_PARAMS_INHERIT',
+                inherit_official_material_params(
+                    Path(out),
+                    Path(_package_data_root()) / 'inputs' / 'eff-character-sources',
+                ),
+            )
+        except Exception as exc:
+            print('MATERIAL_PARAMS_INHERIT_FAILED', exc)
         print('INI_NORMALIZED', normalize_package_ini(Path(out)))
     except Exception as exc:
         print('INI_NORMALIZE_FAILED', exc)

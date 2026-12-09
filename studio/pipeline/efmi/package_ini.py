@@ -129,6 +129,40 @@ _TRANSPARENCY_KEYS = (
 
 _TRANSPARENT_MAT_CACHE: dict[str, dict[str, str]] = {}
 
+_FULL_MAT_CACHE: dict[str, dict[str, dict[str, str]]] = {}
+
+# Runtime-whitelisted scalar/vector edit kinds (see runtime EFFMAT parser):
+# float/int/value4/color/keyword are safe to inject; texture binds are not
+# inherited because official texture references are not shipped in mod packages.
+_INHERIT_KINDS = ('float', 'int', 'color', 'value4')
+
+
+def _parse_official_mat_full(path: Path) -> dict[str, dict[str, str]]:
+    """Extract every scalar/vector param and keyword from an official ``.mat``.
+
+    Returns ``{'float': {...}, 'int': {...}, 'color': {...}, 'value4': {...},
+    'keyword': {...}}`` keyed by bare parameter name (no kind prefix).
+    """
+    key = str(path)
+    if key in _FULL_MAT_CACHE:
+        return _FULL_MAT_CACHE[key]
+    tables: dict[str, dict[str, str]] = {kind: {} for kind in _INHERIT_KINDS}
+    tables['keyword'] = {}
+    try:
+        text = path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        _FULL_MAT_CACHE[key] = tables
+        return tables
+    for match in re.finditer(
+        r'(?m)^(float|int|color|value4|keyword)\.(\S+?)\s*=\s*(\S.*?)\s*$',
+        text,
+    ):
+        kind, name, value = match.group(1), match.group(2), match.group(3)
+        tables[kind].setdefault(name, value)
+    _FULL_MAT_CACHE[key] = tables
+    return tables
+
+
 
 def _parse_official_mat_params(path: Path) -> dict[str, str]:
     """Extract transparency-relevant float params from an official ``.mat``."""
@@ -160,6 +194,71 @@ def _official_mat_tables(sources_root: Path, characters: set[str]) -> dict[str, 
                 for mat in candidate.rglob('*.mat'):
                     tables.setdefault(mat.stem, mat)
     return tables
+
+
+def inherit_official_material_params(package: Path, sources_root: Path) -> dict:
+    """Copy ALL missing scalar params from official donor materials into overrides.
+
+    The runtime sparse material-override merge does not reliably carry shader
+    keywords or float params: stockings lose the entire ``_SilkStockings*``
+    dye system (legs render mismatched/muddy), translucent cloth loses blend
+    state, cutout cloth loses alpha-test thresholds.  For every ``[Material*]``
+    section whose ``source.asset`` resolves to an official material, copy every
+    missing ``float/int/color/value4`` param and shader keyword explicitly.
+    Textures are NOT inherited: official texture assets are not shipped inside
+    mod packages, and the merge handles those references fine.
+
+    Returns ``{'patched': N, 'injected': M}``.
+    """
+    package = Path(package)
+    sources_root = Path(sources_root)
+    ini_path = package / 'mod.ini'
+    if not ini_path.is_file() or not sources_root.is_dir():
+        return {'patched': 0, 'injected': 0}
+    try:
+        text = ini_path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return {'patched': 0, 'injected': 0}
+    characters = set(re.findall(r'actor/(?:girl|boy)/(\w+)/', text))
+    if not characters:
+        return {'patched': 0, 'injected': 0}
+    tables = _official_mat_tables(sources_root, characters)
+    if not tables:
+        return {'patched': 0, 'injected': 0}
+    patched = 0
+    injected = 0
+
+    def _patch_section(match: re.Match) -> str:
+        nonlocal patched, injected
+        body = match.group(0)
+        asset = re.search(r'(?m)^source\.asset=(\w+)', body)
+        if not asset:
+            return body
+        official = tables.get(asset.group(1))
+        if official is None:
+            return body
+        params = _parse_official_mat_full(official)
+        inject: list[str] = []
+        for kind in _INHERIT_KINDS:
+            prefix = f'{kind}.'
+            for name, value in params[kind].items():
+                if f'{prefix}{name}=' not in body:
+                    inject.append(f'{prefix}{name}={value}')
+        for name, value in params['keyword'].items():
+            if f'keyword.{name}=' not in body:
+                inject.append(f'keyword.{name}={value}')
+        if not inject:
+            return body
+        patched += 1
+        injected += len(inject)
+        lines = body.rstrip(chr(10)).splitlines()
+        lines.extend(inject)
+        return chr(10).join(lines) + chr(10)
+
+    out = re.sub(r'\[Material[^\]]+\](?:[^\[]|\[(?![A-Za-z]))+', _patch_section, text)
+    if patched:
+        ini_path.write_text(out, encoding='utf-8')
+    return {'patched': patched, 'injected': injected}
 
 
 def inherit_official_transparency(package: Path, sources_root: Path) -> dict:
