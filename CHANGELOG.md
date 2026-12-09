@@ -5,6 +5,7 @@
 ## [未发布]
 
 ### 新增与优化
+- **缺官方源包的既有 EFF 模组可直接生成源包**：3D 查看器 LOD 工作室在缺少官方解包 `.eff` 源包时新增「生成官方源包」入口，后端自动从模组 `target.path` 推断角色/武器 prefab，通过 AnimeStudio 后台任务生成到当前数据根，完成后自动重新检查 LOD1~3 目标槽位；不再要求用户先转换一个同角色 EFMI 模组。
 - **Windows 安装器视觉体系与首启预配置 v2（`apps/studio-installer`）**：
   - 全面改用主程序 `--studio-*` 设计系统（`860 × 600` 无边框窗体、切角品牌标，替代初版 `endfield-ui` 酸黄纸面风），8 套四色条配色预设真实生效；「外观」步骤在实时预览语言、明暗模式与配色预设之外，新增边角风格（柔和 / 利落 / 切角）、界面密度（舒适 / 紧凑）、内置背景与顶部三色条开关，行为与主程序「设置 → 外观」完全一致（`tactical` 工业黄自动联动切角与三色条）；
   - 「预配置」步骤新增首启偏好：缺少工具时自动下载、模组库默认视图（网格 / 列表）、转换贴图上限（原图 / 4K / 2K）与扩展生态开关（EFMI / BEM），全部仅合并写入 `<data_root>/work/gui-settings.json` 对应字段，覆盖升级自动回显且绝不覆盖其他已有设置；
@@ -22,6 +23,9 @@
 - **Nightly CI 加固**：新增 pnpm / Node 22 / Rust 工具链与 `rust-cache` 缓存、桌面前端 `tsc --noEmit` 门禁，后端冻结产物增加 `scripts/smoke_backend.py` 冒烟测试且构建失败正确上抛；发布 rolling nightly 前自动清理旧 release 资产防止膨胀，并修复 nightly tag 读取空白输出导致的重复构建。
 
 ### 修复
+- **程序目录 / 数据目录分离时 texconv 仍查错根**：批量贴图优化 worker 的采样直通与最终优化路径统一改用活动数据根解析 `dependencies/eff-resources` 共享工具，依赖安装子任务也显式传递 `--data-root`，不再依赖程序目录或隐式环境继承；AnimeStudio 官方源生成默认工作区同步修正为活动数据根。
+- **Windows 简体中文 / 繁体中文 legacy 代码页下贴图优化崩溃**：texopt worker 启动即按 UTF-8 replacement 重配 stdout/stderr，结构化 `[PROGRESS]` 改为 ASCII-safe JSON，cp950/cp936 控制台遇到中文模组名不再 `UnicodeEncodeError` 退出。
+- **EFF_Blender 插件“就绪”误判与自动安装跳过**：插件探测不再只认 `__init__.py`，必须同时具备 `eiem_format` / `eiem_native_export` / `nativepack/author_source` 且版本不低于 v0.50.42；残缺或过旧的用户目录插件会明确标记不完整/过旧并由 continuous 自动安装替换，通用下载增加 socket 超时避免安装流程无限挂起。
 - **viewer 蒙皮骨架冲突检测误判浮点噪声（typhoea 系动画冻结根因）**：Luxuria / Nya_Tech / Si-Dragon 的 EFFMESH 中同一骨骼 inverse-bind 矩阵跨 mesh 存在 3e-4~5e-4 的 float32 精度噪声（官方源数据恰好为零），低于真实 NPC 部件结构性冲突两个数量级，却触发 1e-4 冲突阈值把蒙皮骨架碎片化为每 mesh 独立小树——动画 mixer 驱动共享大树而蒙皮跟随碎片树，clip 正常播放但骨骼永远 T-pose（702 个 PropertyBinding 绑定失败）。阈值放宽至 5e-3（双向安全余量 10 倍）后 Luxuria 骨骼位移 0→0.131、NyaTech 0→0.278，绑定警告全部消失。
 - **EFMI 换衣过渡计数器帧全部叠穿 + 一次性瞬态冻结（Estella 根因）**：llx4 风格 mod 用 / 计数器播放 0.12 秒换衣过渡形变（/ 为稳态完成态），管线把计数器比较当不可求值守卫恒真处理，过渡帧与稳态帧全部同时显示（多尺寸胸部叠穿）；同时首帧同步块执行的一次性  瞬态被线性常量追踪冻结为永久状态，尾巴 draw 全部误判死分支丢失（连 CTRL+2 开关一起消失）。计数器比较并入 time 稳态折叠通路、dynamic/开关变量赋值不再代入条件求值后，Estella 部件 26→12 每尺寸恰一件互斥、尾巴恢复、CTRL+1/CTRL+2 双开关生成。
 - **mixed-transparency 捕获 mask 槽位泛化 + 变体透明烘焙（Ardelia 外套半透明根因）**：捕获式半透明管线（mask 绑高位 ps-t 槽位再间接 submit draw）的识别此前硬编码庄方宜的 ps-t112，Ardelia 使用 ps-t118 未触发，外套继承不透明材质；且捕获关闭态分支内的 （depth peel 引用）被误判为 mask restore 清除继承。槽位泛化至高位捕获段（排除 cutout t116）、restore 仅认裸槽位清空后，TTL 标记恢复并自动匹配官方透明布料 donor；进一步把覆盖 mask 烘焙进**每个颜色变体**的 diffuse（此前只有默认底色 bake，cvar 切换即回退不透明）并以 BC7+完整 mip 链压缩（单张 8192² bake 256MB→85MB），15 个捕获材质全部引用烘焙贴图、alpha 通道携带正确覆盖渐变，viewer 中粉色变体纱层半透明视觉验收通过。

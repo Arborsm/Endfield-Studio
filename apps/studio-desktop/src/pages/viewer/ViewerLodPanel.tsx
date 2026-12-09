@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Spinner } from '@fluentui/react-components';
 import { call } from '../../rpc/client';
+import { useJobStore } from '../../stores/jobStore';
 import type {
   EffLodGenerateResult,
   EffLodInspectResult,
@@ -16,6 +17,7 @@ import type {
   EffOptimizeInspectResult,
   EffOptimizeRevertResult,
   EffOptimizeTexturesResult,
+  EffSourceGenerateResult,
 } from '../../rpc/schema';
 import type { EffSceneHandle, ScenePart } from '../../viewer/EffScene';
 import {
@@ -130,6 +132,8 @@ export function ViewerLodPanel({
   const [inspectError, setInspectError] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
   const [reverting, setReverting] = useState(false);
+  const [sourceRequesting, setSourceRequesting] = useState(false);
+  const [sourceJobId, setSourceJobId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ tone: 'ok' | 'err' | 'info'; text: string } | null>(
     null,
   );
@@ -144,6 +148,8 @@ export function ViewerLodPanel({
   const optDetailSeqRef = useRef(0);
   const optDetailRequestedForRef = useRef<string | null>(null);
   const [previewVersion, setPreviewVersion] = useState(0);
+  const sourceJob = useJobStore((state) => (sourceJobId ? state.jobs[sourceJobId] : undefined));
+  const sourceBusy = sourceRequesting || Boolean(sourceJobId);
 
   const primaryParts = useMemo(
     () => parts.filter((p) => !p.packageIndex),
@@ -324,6 +330,23 @@ export function ViewerLodPanel({
     },
     [refreshLodInspect, refreshOptimizeInspect],
   );
+
+  useEffect(() => {
+    if (!sourceJobId || !sourceJob || sourceJob.status === 'running') return;
+    if (sourceJob.status === 'done') {
+      setStatusMsg({
+        tone: 'ok',
+        text: t('lod.sourceGenerated', '官方源包已生成，正在重新检查 LOD 目标槽位…'),
+      });
+      void refreshInspect();
+    } else {
+      setStatusMsg({
+        tone: 'err',
+        text: sourceJob.error || t('lod.sourceGenerateFailed', '官方源包生成失败，请在任务中心查看日志。'),
+      });
+    }
+    setSourceJobId(null);
+  }, [sourceJobId, sourceJob, refreshInspect, t]);
 
   useEffect(() => {
     optDetailSeqRef.current += 1;
@@ -563,6 +586,42 @@ export function ViewerLodPanel({
       setStatusMsg({ tone: 'err', text: String(err) });
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleGenerateOfficialSource = async () => {
+    if (!model?.packageDir || sourceBusy) return;
+    setSourceRequesting(true);
+    setStatusMsg({
+      tone: 'info',
+      text: t('lod.sourcePreparing', '正在解析模组目标并准备官方源包生成任务…'),
+    });
+    try {
+      const res: EffSourceGenerateResult = await call('eff.source.generate', {
+        packageDir: model.packageDir,
+      });
+      if (res.alreadyExists) {
+        setStatusMsg({
+          tone: 'ok',
+          text: t('lod.sourceAlreadyExists', '官方源包已存在，正在重新检查 LOD 目标槽位…'),
+        });
+        await refreshInspect();
+      } else if (res.jobId) {
+        setSourceJobId(res.jobId);
+        setStatusMsg({
+          tone: 'info',
+          text: t('lod.sourceJobStarted', '官方源包生成已提交到后台任务中心；完成后会自动重新检查。'),
+        });
+      } else {
+        throw new Error(t('lod.sourceNoJob', '后端未返回官方源包生成任务。'));
+      }
+    } catch (err) {
+      setStatusMsg({
+        tone: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSourceRequesting(false);
     }
   };
 
@@ -1109,11 +1168,24 @@ export function ViewerLodPanel({
             ) : null}
 
             {inspectData && !inspectData.hasOfficialSource ? (
-              <div className="wf-text-warning" style={{ fontSize: 11, lineHeight: 1.4 }}>
-                {t(
-                  'lod.missingSource',
-                  '未找到该角色的官方解包 .eff 源包，无法写入原生 Format 3 LOD 网格（仍可实时预览）。',
-                )}
+              <div
+                className="wf-text-warning"
+                style={{ fontSize: 11, lineHeight: 1.4, display: 'flex', alignItems: 'center', gap: 8 }}
+              >
+                <span style={{ flex: 1 }}>
+                  {t(
+                    'lod.missingSource',
+                    '未找到该角色的官方解包 .eff 源包，无法写入原生 Format 3 LOD 网格（仍可实时预览）。',
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="wf-lod-secondary-btn"
+                  disabled={sourceBusy}
+                  onClick={() => void handleGenerateOfficialSource()}
+                >
+                  {sourceBusy ? <Spinner size="extra-tiny" /> : t('lod.generateSourceBtn', '生成官方源包')}
+                </button>
               </div>
             ) : null}
 

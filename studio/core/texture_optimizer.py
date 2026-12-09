@@ -25,6 +25,7 @@ import time
 from typing import Any
 
 from studio import platform_compat as pc
+from studio.deps.progress import ensure_utf8_stdio
 from studio.deps.resolver import DependencyResolver
 from studio.i18n import tr
 from studio.paths import data_root as default_data_root, resource_root
@@ -437,11 +438,12 @@ def emit_texopt_progress(done: int, total: int, name: str) -> None:
         'done': done,
         'total': total,
     }
-    print(f'[PROGRESS] {json.dumps(payload, ensure_ascii=False)}', flush=True)
+    print(f'[PROGRESS] {json.dumps(payload, ensure_ascii=True)}', flush=True)
 
 
 def run_texopt_cli(argv: list[str] | None = None) -> int:
     """Execute texture optimization CLI arguments and stream progress."""
+    ensure_utf8_stdio()
     ap = argparse.ArgumentParser()
     ap.add_argument('--mods', required=True, help='JSON file containing a list of mod directories')
     ap.add_argument('--max-dim', type=int, default=2048)
@@ -566,7 +568,7 @@ def run_texopt_cli(argv: list[str] | None = None) -> int:
                             else None
                         )
                         direct = optimize_eff_packages(
-                            root,
+                            d_root,
                             [md],
                             max_dim=cap,
                             compress_rgba=not args.no_compress,
@@ -597,7 +599,7 @@ def run_texopt_cli(argv: list[str] | None = None) -> int:
                                 else None
                             )
                             direct = optimize_eff_packages(
-                                root,
+                                d_root,
                                 [md],
                                 max_dim=cap,
                                 compress_rgba=not args.no_compress,
@@ -707,7 +709,7 @@ def run_texopt_cli(argv: list[str] | None = None) -> int:
         return 0 if failed_mods == 0 else 1
 
     result = optimize_eff_packages(
-        root,
+        d_root,
         mod_dirs,
         max_dim=args.max_dim,
         compress_rgba=not args.no_compress,

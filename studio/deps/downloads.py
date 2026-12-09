@@ -38,7 +38,7 @@ class DownloadMixin:
         tmp_part = self.downloads / f'{archive.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.part'
         req = urllib.request.Request(url, headers={'User-Agent': 'efmi-to-eff-converter/2.0'})
         try:
-            with urllib.request.urlopen(req) as response, tmp_part.open('wb') as out:
+            with urllib.request.urlopen(req, timeout=60) as response, tmp_part.open('wb') as out:
                 total = int(response.headers.get('content-length') or 0)
                 done = 0
                 next_report = 25 * 1024 * 1024

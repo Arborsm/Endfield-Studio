@@ -285,7 +285,7 @@ def generate_eff_source(
     ws_path = (
         Path(workspace).resolve()
         if workspace
-        else (resolve_deps_dir() / 'animestudio-workspace').resolve()
+        else (resolve_deps_dir(d_root) / 'animestudio-workspace').resolve()
     )
     rel_prefab_eff = Path(str(prefab).replace('\\', '/').lstrip('/')).with_suffix('.eff')
     expected = staging / rel_prefab_eff

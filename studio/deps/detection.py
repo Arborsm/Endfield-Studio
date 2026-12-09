@@ -292,10 +292,56 @@ class DetectionMixin:
         if p.name.lower() == 'eff_blender':
             p = p.parent
         return p
+
+    @classmethod
+    def addon_missing_files(cls, path):
+        p = cls.addon_parent(path)
+        if not p:
+            return ['EFF_Blender/__init__.py']
+        addon = p / 'EFF_Blender'
+        required = (
+            '__init__.py',
+            'eiem_format.py',
+            'eiem_native_export.py',
+            'nativepack/author_source.py',
+        )
+        return [rel for rel in required if not (addon / rel).is_file()]
+
+    @classmethod
+    def addon_version(cls, path):
+        p = cls.addon_parent(path)
+        if not p:
+            return ''
+        addon = p / 'EFF_Blender'
+        vf = addon / '.version.json'
+        if vf.is_file():
+            try:
+                tag = str(json.loads(vf.read_text(encoding='utf-8-sig')).get('tag') or '').lstrip('v')
+                if tag:
+                    return tag
+            except (OSError, ValueError, TypeError):
+                pass
+        init_py = addon / '__init__.py'
+        if init_py.is_file():
+            try:
+                m = re.search(
+                    r'"version"\s*:\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)',
+                    init_py.read_text(encoding='utf-8', errors='ignore')[:2048],
+                )
+                if m:
+                    return f'{m.group(1)}.{m.group(2)}.{m.group(3)}'
+            except (OSError, ValueError):
+                pass
+        return ''
+
     @classmethod
     def valid_addon_parent(cls, path):
-        p = cls.addon_parent(path)
-        return bool(p and (p / 'EFF_Blender' / '__init__.py').is_file())
+        return not cls.addon_missing_files(path)
+
+    @classmethod
+    def addon_meets_minimum(cls, path):
+        version = cls.addon_version(path)
+        return bool(version) and not is_newer_version(version, EFF_ADDON_VERSION)
     @staticmethod
     def valid_animestudio(path):
         if not path:
@@ -640,54 +686,75 @@ class DetectionMixin:
             'installable': True,
         }
 
-        # EFF_Blender addon
+        # EFF_Blender addon: a bare __init__.py is not enough for Format 3 export;
+        # incomplete or pre-0.50.42 copies must not suppress the continuous install.
         a_found = None
         a_ver = ''
         a_rev = ''
         a_channel = ''
+        a_issue = 'missing'
+        a_ready = False
         for cand in (
             self.addon_parent(explicit_addon) if explicit_addon else None,
             *pc.addon_parent_candidates(self.deps_dir, self.root),
         ):
-            if self.valid_addon_parent(cand):
-                ad = (cand / 'EFF_Blender').resolve()
-                a_found = str(ad)
-                vf = ad / '.version.json'
-                if vf.is_file():
-                    try:
-                        meta = json.loads(vf.read_text(encoding='utf-8-sig'))
-                        a_ver = str(meta.get('tag') or '').lstrip('v')
-                        a_rev = str(meta.get('revision') or '')
-                        a_channel = str(meta.get('channel') or '')
-                    except (OSError, ValueError, TypeError):
-                        pass
-                build_file = ad / 'eff-build.json'
-                if build_file.is_file():
-                    try:
-                        build = json.loads(build_file.read_text(encoding='utf-8-sig'))
-                        a_rev = a_rev or str(build.get('revision') or '')
-                    except (OSError, ValueError, TypeError):
-                        pass
-                if not a_ver:
-                    init_py = ad / '__init__.py'
-                    if init_py.is_file():
-                        try:
-                            m = re.search(r'"version"\s*:\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)', init_py.read_text(encoding='utf-8', errors='ignore')[:2048])
-                            if m:
-                                a_ver = f'{m.group(1)}.{m.group(2)}.{m.group(3)}'
-                        except (OSError, ValueError):
-                            pass
-                if not a_ver:
-                    a_ver = EFF_ADDON_VERSION
+            if not cand:
+                continue
+            ad = (Path(cand) / 'EFF_Blender').resolve()
+            if not ad.is_dir():
+                continue
+            missing = self.addon_missing_files(cand)
+            ver = self.addon_version(cand)
+            vf = ad / '.version.json'
+            rev = ''
+            channel = ''
+            if vf.is_file():
+                try:
+                    meta = json.loads(vf.read_text(encoding='utf-8-sig'))
+                    rev = str(meta.get('revision') or '')
+                    channel = str(meta.get('channel') or '')
+                except (OSError, ValueError, TypeError):
+                    pass
+            build_file = ad / 'eff-build.json'
+            if build_file.is_file():
+                try:
+                    build = json.loads(build_file.read_text(encoding='utf-8-sig'))
+                    rev = rev or str(build.get('revision') or '')
+                except (OSError, ValueError, TypeError):
+                    pass
+            if missing:
+                issue = 'incomplete'
+            elif not ver:
+                issue = 'unknown_version'
+            elif is_newer_version(ver, EFF_ADDON_VERSION):
+                issue = 'outdated'
+            else:
+                issue = ''
+            if not issue:
+                a_found, a_ver, a_rev, a_channel = str(ad), ver, rev, channel
+                a_issue = ''
+                a_ready = True
                 break
+            if a_found is None:
+                a_found, a_ver, a_rev, a_channel, a_issue = str(ad), ver, rev, channel, issue
+        if a_ready:
+            a_hint = tr('deps.hint.ready_version', version=a_ver)
+        elif a_issue == 'incomplete':
+            a_hint = tr('deps.hint.addon_incomplete')
+        elif a_issue == 'unknown_version':
+            a_hint = tr('deps.hint.addon_unknown_version')
+        elif a_issue == 'outdated':
+            a_hint = tr('deps.hint.addon_outdated', current=a_ver or '?', required=EFF_ADDON_VERSION)
+        else:
+            a_hint = tr('deps.hint.addon_missing')
         out['eff_addon'] = {
             'name': tr('deps.name.eff_addon_version', version=(a_ver or EFF_ADDON_VERSION)),
-            'ok': bool(a_found),
+            'ok': a_ready,
             'version': a_ver if a_found else '',
             'revision': a_rev if a_found else '',
             'channel': a_channel if a_found else '',
             'path': a_found or '',
-            'hint': tr('deps.hint.ready_version', version=a_ver) if a_found else tr('deps.hint.addon_missing'),
+            'hint': a_hint,
             'installable': True,
         }
 
@@ -707,7 +774,7 @@ class DetectionMixin:
             hint = tr('deps.hint.shared_tools_missing')
         out['shared_tools'] = {
             'name': 'EFF Shared Native Tools',
-            'ok': bool(native),
+            'ok': bool(native) and not (addon_needs_v1 and nt_sv < 1),
             'version': nt_release,
             'script_version': nt_sv,
             'path': str(native) if native else '',

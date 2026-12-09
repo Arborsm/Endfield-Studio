@@ -16,17 +16,26 @@ class AddonMixin:
     def resolve_eff_addon(self, explicit=None):
         if explicit:
             p = self.addon_parent(explicit)
-            if self.valid_addon_parent(p):
-                self.log(f'EFF_Blender addon: {p}')
-                return p.resolve()
-            raise RuntimeError(f'--eff-addon is not an EFF_Blender addon directory or parent: {explicit}')
+            missing = self.addon_missing_files(p)
+            if missing:
+                raise RuntimeError(
+                    f'--eff-addon is incomplete ({", ".join(missing)} missing): {explicit}'
+                )
+            if not self.addon_meets_minimum(p):
+                raise RuntimeError(
+                    f'--eff-addon is too old or has no readable version; need EFF_Blender v0.50.42+: {explicit}'
+                )
+            self.log(f'EFF_Blender addon: {p}')
+            return p.resolve()
         candidates = pc.addon_parent_candidates(self.deps_dir, self.root)
         for candidate in candidates:
-            if self.valid_addon_parent(candidate):
+            if self.valid_addon_parent(candidate) and self.addon_meets_minimum(candidate):
                 self.log(f'EFF_Blender addon: {candidate}')
                 return Path(candidate).resolve()
+            if self.valid_addon_parent(candidate):
+                self.log(f'ignoring outdated EFF_Blender {self.addon_version(candidate) or "unknown"}: {candidate}')
         typed = self.ask_path(tr('deps.prompt.eff_addon_path'))
-        if typed and self.valid_addon_parent(typed):
+        if typed and self.valid_addon_parent(typed) and self.addon_meets_minimum(typed):
             return self.addon_parent(typed).resolve()
         feed = self.fetch_continuous_eff_addon()
         revision = str(feed['revision'])

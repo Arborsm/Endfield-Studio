@@ -158,9 +158,79 @@ def register(registry: dict) -> None:
         _invalidate_texture_diagnostics_cache()
         return res
 
+
+    def eff_source_generate(ctx: ServerContext, params: Any) -> dict[str, Any]:
+        pkg = _require_pkg_dir(params)
+        force = bool((params or {}).get('force'))
+        info = inspect_package_lods(
+            pkg,
+            data_root=ctx.data_root,
+            resource_root=ctx.resource_root,
+        )
+        actor = str(info.get('actor') or '').strip()
+        if not actor:
+            raise invalid_params(
+                'cannot infer the official target actor from this package; conversion target metadata is missing'
+            )
+        if info.get('hasOfficialSource') and not force:
+            return {
+                'alreadyExists': True,
+                'actor': actor,
+                'officialSource': info.get('officialSource') or '',
+            }
+
+        from studio.core.characters import resolve_character
+        from studio.core.official_sources import canonical_package_path, is_valid_official_package
+        from studio.server.methods.deps import _deps_cli_command
+
+        try:
+            character = resolve_character(None, actor)
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            raise invalid_params(f'official target {actor!r} is not in the Studio roster: {exc}') from exc
+        prefab = str(character.get('prefab') or '').strip()
+        if not prefab:
+            raise invalid_params(f'official target {actor!r} has no prefab path in the Studio roster')
+        target = canonical_package_path(ctx.data_root, prefab)
+        if not force and is_valid_official_package(target):
+            return {'alreadyExists': True, 'actor': actor, 'officialSource': str(target)}
+
+        for job in ctx.jobs.list_jobs():
+            if job.get('status') == 'running' and str(target) in (job.get('command') or []):
+                return {
+                    'jobId': job.get('jobId'),
+                    'deduplicated': True,
+                    'actor': actor,
+                    'prefab': prefab,
+                    'target': str(target),
+                }
+
+        settings = ctx.settings()
+        cmd = _deps_cli_command(ctx, 'generate-source')
+        cmd += ['--yes', '--data-root', str(ctx.data_root), '--prefab', prefab, '--target', str(target)]
+        if force:
+            cmd.append('--regenerate')
+        if settings.get('game_dir'):
+            cmd += ['--game', str(settings['game_dir'])]
+        if settings.get('animestudio_path'):
+            cmd += ['--animestudio', str(settings['animestudio_path'])]
+        job = ctx.jobs.start(
+            'eff-source',
+            cmd,
+            cwd=ctx.resource_root,
+            label=f'official-source:{actor}',
+        )
+        return {
+            'jobId': job.id,
+            'deduplicated': False,
+            'actor': actor,
+            'prefab': prefab,
+            'target': str(target),
+        }
+
     registry['eff.lod.inspect'] = eff_lod_inspect
     registry['eff.lod.generate'] = eff_lod_generate
     registry['eff.lod.revert'] = eff_lod_revert
+    registry['eff.source.generate'] = eff_source_generate
     registry['eff.optimize.inspect'] = eff_optimize_inspect
     registry['eff.optimize.textures'] = eff_optimize_textures
     registry['eff.optimize.revertTextures'] = eff_optimize_revert_textures

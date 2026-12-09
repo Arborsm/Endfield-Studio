@@ -269,5 +269,74 @@ class BlenderIntegrityTests(unittest.TestCase):
             self.assertFalse(list(install.parent.glob('blender.replaced-*')))
 
 
+def _write_addon_tree(parent: Path, version: tuple[int, int, int], *, complete: bool = True) -> Path:
+    addon = parent / 'EFF_Blender'
+    (addon / 'nativepack').mkdir(parents=True, exist_ok=True)
+    (addon / '__init__.py').write_text(
+        'bl_info = {"version": (%d, %d, %d)}\n' % version,
+        encoding='utf-8',
+    )
+    (addon / 'eiem_format.py').write_text('FORMAT = 3\n', encoding='utf-8')
+    (addon / 'eiem_native_export.py').write_text('# export\n', encoding='utf-8')
+    (addon / 'nativepack' / 'author_source.py').write_text('# source\n', encoding='utf-8')
+    if not complete:
+        (addon / 'nativepack' / 'author_source.py').unlink()
+    return addon
+
+
+class EffAddonIntegrityTests(unittest.TestCase):
+    def test_valid_addon_requires_export_nativepack_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp) / 'addons'
+            _write_addon_tree(parent, (0, 50, 43), complete=False)
+            self.assertFalse(DependencyResolver.valid_addon_parent(parent))
+            self.assertIn('nativepack/author_source.py', DependencyResolver.addon_missing_files(parent))
+            _write_addon_tree(parent, (0, 50, 43), complete=True)
+            self.assertTrue(DependencyResolver.valid_addon_parent(parent))
+            self.assertEqual(DependencyResolver.addon_version(parent), '0.50.43')
+            self.assertTrue(DependencyResolver.addon_meets_minimum(parent))
+
+    def test_resolve_replaces_outdated_user_addon_with_continuous_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            old_parent = base / 'user-addons'
+            _write_addon_tree(old_parent, (0, 50, 41), complete=True)
+            archive = base / 'EFF_Blender_main-new.zip'
+            init = b'bl_info = {"version": (0, 50, 43)}\n'
+            _write_zip(archive, {
+                'EFF_Blender/__init__.py': init,
+                'EFF_Blender/eiem_format.py': b'FORMAT = 3\n',
+                'EFF_Blender/eiem_native_export.py': b'# export\n',
+                'EFF_Blender/nativepack/author_source.py': b'# source\n',
+            })
+            data_root = base / 'data'
+            resolver = DependencyResolver(
+                data_root,
+                interactive=False,
+                assume_yes=True,
+                allow_download=True,
+            )
+            revision = 'a' * 40
+            feed = {
+                'format': 'EFF_BLENDER_UPDATE/1',
+                'revision': revision,
+                'sha256': 'b' * 64,
+                'version': [0, 50, 43],
+                'url': 'https://github.com/ssice-a/EFF-blender/releases/download/continuous/EFF_Blender_main-' + revision + '.zip',
+            }
+            with (
+                mock.patch.dict('os.environ', {'EFMI_EFF_ADDON': str(old_parent)}),
+                mock.patch.object(DependencyResolver, 'fetch_continuous_eff_addon', return_value=feed),
+                mock.patch.object(DependencyResolver, 'download', return_value=archive) as download,
+            ):
+                resolved = resolver.resolve_eff_addon()
+            expected = data_root.resolve() / 'dependencies' / 'addon-scripts' / 'addons'
+            self.assertEqual(resolved, expected)
+            self.assertEqual(download.call_count, 1)
+            installed = expected / 'EFF_Blender'
+            self.assertTrue((installed / 'nativepack' / 'author_source.py').is_file())
+            self.assertEqual(DependencyResolver.addon_version(expected), '0.50.43')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -438,6 +438,16 @@ export interface EffLodGenerateResult {
   elapsedMs: number;
 }
 
+export interface EffSourceGenerateResult {
+  jobId?: string;
+  deduplicated?: boolean;
+  alreadyExists?: boolean;
+  actor: string;
+  prefab?: string;
+  target?: string;
+  officialSource?: string;
+}
+
 export interface EffOptimizeRiskItem {
   code: 'high_vram' | 'warn_vram' | 'high_renderers' | 'warn_renderers' | 'missing_mipmaps' | string;
   level: 'warn' | 'high' | string;
@@ -908,6 +918,10 @@ export interface RpcMethodMap {
   >;
   'eff.lod.generate': RpcEndpoint<EffLodGenerateParams, EffLodGenerateResult>;
   'eff.lod.revert': RpcEndpoint<{ packageDir: string }, EffLodRevertResult>;
+  'eff.source.generate': RpcEndpoint<
+    { packageDir: string; force?: boolean },
+    EffSourceGenerateResult
+  >;
   'eff.optimize.inspect': RpcEndpoint<
     {
       packageDir: string;

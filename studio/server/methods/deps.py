@@ -193,6 +193,7 @@ def _start_cli_job(ctx: ServerContext, action: str, params: dict, *, extra_args:
     settings = ctx.settings()
     cmd = _deps_cli_command(ctx, action)
     cmd.append('--yes')
+    cmd += ['--data-root', str(ctx.data_root)]
     if extra_args:
         cmd.extend(extra_args)
     game = params.get('game') or settings.get('game_dir')

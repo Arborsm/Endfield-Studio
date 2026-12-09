@@ -24,7 +24,7 @@ def cli_main(argv: list[str] | None = None) -> int:
     ap.add_argument('--action', required=True, choices=[
         'probe', 'install-all', 'install-blender', 'install-addon', 'update-addon',
         'install-animestudio', 'update-animestudio',
-        'install-shared-tools', 'download-index', 'update-index', 'import-index',
+        'install-shared-tools', 'download-index', 'update-index', 'import-index', 'generate-source',
         'install-eff-runtime', 'uninstall-eff-runtime',
         'install-switcher', 'uninstall-switcher',
         'install-bem-tools', 'update-bem-tools',
@@ -37,6 +37,9 @@ def cli_main(argv: list[str] | None = None) -> int:
     ap.add_argument('--eff-addon', help='Explicit EFF_Blender addon path')
     ap.add_argument('--animestudio', help='Explicit AnimeStudio path')
     ap.add_argument('--index-file', help='Local .effindex.gz archive path for import-index')
+    ap.add_argument('--prefab', help=argparse.SUPPRESS)
+    ap.add_argument('--target', help=argparse.SUPPRESS)
+    ap.add_argument('--regenerate', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--yes', action='store_true')
     ap.add_argument('--data-root', help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
@@ -198,6 +201,28 @@ def cli_main(argv: list[str] | None = None) -> int:
         native_tools.cleanup_staging(tools_root)
         emit_progress(stage='shared_tools', name=tr('deps.progress.shared_tools_ready'), percent=100)
         print('READY shared_tools', resolver.find_eff_native_tools(), flush=True)
+        return 0
+    if args.action == 'generate-source':
+        if not args.prefab or not args.target:
+            raise SystemExit('generate-source requires --prefab and --target')
+        from studio.ecosystems.eff.source_gen import generate_eff_source
+
+        work = root / 'work'
+        log = work / 'logs' / 'official-source-generate.log'
+        workspace = (resolve_deps_dir(root) / 'animestudio-workspace').resolve()
+        generated = generate_eff_source(
+            None,
+            None,
+            str(args.prefab),
+            Path(args.target).expanduser(),
+            work,
+            log,
+            regenerate=bool(args.regenerate),
+            workspace=workspace,
+            resolver=resolver,
+            root=res_root,
+        )
+        print('READY official_source', generated, flush=True)
         return 0
     if args.action == 'download-index':
         animestudio = resolver.resolve_animestudio(animestudio_arg)

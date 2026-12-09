@@ -244,7 +244,7 @@ python -m studio.cli.convert `
 CLI 依赖解析规则：
 
 - Blender 5.2：`--blender` → `EFMI_BLENDER` → `dependencies/blender/blender.exe` → 本机安装；缺失时先提示，确认后下载 Blender 5.2.5 portable 并校验 SHA256。探测不再只跑 `blender --version`：还会检查 `5.2/datafiles`、嵌入式 Python/`unicodedata.pyd` 等关键支持文件，并执行一次 `import unicodedata` 后台烟测；半解压/半拷贝的便携版会被视为缺失并自动重新安装。依赖解包先在同级 staging 目录完成，再用同卷 rename 原子替换旧目录，避免中断后留下能被浅层版本探测误认的半成品。
-- EFF_Blender addon：`--eff-addon`/`EFMI_EFF_ADDON`、依赖目录或本机 addon；缺失时确认后通过上游 continuous update feed 下载 main-channel 构建（当前适配 `v0.50.42+`，按 SHA256 校验）。
+- EFF_Blender addon：`--eff-addon`/`EFMI_EFF_ADDON`、依赖目录或本机 addon；缺失时确认后通过上游 continuous update feed 下载 main-channel 构建（当前适配 `v0.50.42+`，按 SHA256 校验）。候选副本必须同时具备 `__init__.py`、`eiem_format.py`、`eiem_native_export.py` 与 `nativepack/author_source.py` 且版本可识别；仅有裸 `__init__.py`、半解压副本或低于 v0.50.42 的本机插件不再被误判为就绪，也不会阻止自动安装 continuous 版本。
 - EFF shared native tools：使用 addon 自带 `ensure_native_tools()`（宿主侧可由 `studio/deps/native_tools.py` 断点续传直下并校验 SHA256）；缺少时先提示再下载准备，且应与 EFF runtime `v2.0.25+` 配套更新。
 - AnimeStudio：只在需要生成官方 source 时解析；缺失时确认后下载 v1.9.9。
 - 游戏目录：`--game`/`EFMI_GAME`，再扫描常见 GRYPHLINK 安装路径；仍找不到则交互输入。
@@ -256,7 +256,7 @@ CLI 依赖解析规则：
 3. 回退到本地增量索引构建；
 4. 再用 `--export-eff-prefab` 生成 source。
 
-首次本地索引构建很慢且会产生数百 MB 缓存；缓存固定在 `dependencies/animestudio-workspace`，后续角色/重复生成会复用。`--animestudio-workspace` 可覆盖。
+首次本地索引构建很慢且会产生数百 MB 缓存；缓存固定在当前数据根的 `dependencies/animestudio-workspace`，后续角色/重复生成会复用。`--animestudio-workspace` 可覆盖。既有 EFF 模组缺少官方源包时，3D 查看器 LOD 工作室也可直接触发同一生成链路：后端从模组 `target.path` 推断角色/武器 prefab，经 `eff.source.generate` 提交后台 AnimeStudio 任务并写入当前数据根，完成后重新检查 LOD 目标槽位。
 
 ### Source 与产物的版本追踪
 
