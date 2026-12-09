@@ -170,8 +170,10 @@ def describe_efmi_for_viewer(ctx: Any, mod_dir: Path) -> dict[str, Any]:
 
     official_dir = _find_official_source_dir(ctx, det_char or '', actor)
     ini_stat = parsed.ini_path.stat()
+    has_atlas_uv = any(draw.inverse_atlas_uv for comp in parsed.components.values() for draw in comp.draws)
+    cache_version = 'efmi-v5' if has_atlas_uv else 'efmi-v4'
     digest = hashlib.md5(
-        f'efmi-v4|{src}|{ini_stat.st_size}|{int(ini_stat.st_mtime)}|{official_dir or ""}'.encode('utf-8'),
+        f'{cache_version}|{src}|{ini_stat.st_size}|{int(ini_stat.st_mtime)}|{official_dir or ""}'.encode('utf-8'),
         usedforsecurity=False,
     ).hexdigest()[:16]
     cache_root = (ctx.data_root / 'work' / 'viewer-cache' / 'efmi').resolve()
@@ -281,11 +283,11 @@ def describe_efmi_for_viewer(ctx: Any, mod_dir: Path) -> dict[str, Any]:
         if len(source_draws) > 512:
             active_only = [d for d in source_draws if _draw_active_by_default(d.conditions or ())]
             chosen_pool = active_only if active_only else source_draws
-            dedup_by_slice: dict[tuple[str, str, int, int], Any] = {}
+            dedup_by_slice: dict[tuple[Any, ...], Any] = {}
             for d in chosen_pool:
                 rm = dict(comp.resources)
                 rm.update(d.resources or {})
-                skey_draw = (rm.get('vb0', ''), rm.get('ib', ''), int(d.first), int(d.count))
+                skey_draw = (rm.get('vb0', ''), rm.get('ib', ''), int(d.first), int(d.count), d.inverse_atlas_uv)
                 if skey_draw not in dedup_by_slice:
                     dedup_by_slice[skey_draw] = d
             source_draws = list(dedup_by_slice.values())
@@ -302,12 +304,19 @@ def describe_efmi_for_viewer(ctx: Any, mod_dir: Path) -> dict[str, Any]:
             if not vb0_name or not ib_name:
                 continue
             tex_bindings = dict(comp_tex_bindings)
+            inverse_uv = draw.inverse_atlas_uv
             for kind, rname in (draw.texture_refs or {}).items():
                 tkey = res_to_tex_key.get(rname)
-                if tkey and ('diffuse' in kind.lower() or 'base' in kind.lower()):
+                if not tkey:
+                    continue
+                if 'diffuse' in kind.lower() or 'base' in kind.lower():
                     tex_bindings['_BaseMap'] = tkey
+                elif inverse_uv and kind == 'NormalMap':
+                    tex_bindings['_BumpMap'] = tkey
+                elif inverse_uv and kind == 'LightMap':
+                    tex_bindings['_MetallicGlossMap'] = tkey
             vis_expr = ' && '.join(c for c in (draw.conditions or []) if c)
-            gkey = (vb0_name, vb1_name, vb2_name, ib_name, vis_expr, tuple(sorted(tex_bindings.items())))
+            gkey = (vb0_name, vb1_name, vb2_name, ib_name, vis_expr, tuple(sorted(tex_bindings.items())), inverse_uv)
             if gkey not in group_index:
                 group_index[gkey] = len(grouped_draws)
                 grouped_draws.append({
@@ -315,6 +324,7 @@ def describe_efmi_for_viewer(ctx: Any, mod_dir: Path) -> dict[str, Any]:
                     'bkey': (vb0_name, vb1_name, vb2_name, ib_name),
                     'vis_expr': vis_expr,
                     'tex_bindings': tex_bindings,
+                    'inverse_atlas_uv': inverse_uv,
                     'name': draw.mesh_name or f'C{cid}_{len(grouped_draws)}',
                     'slices': [],
                     'seen_slices': set(),
@@ -335,7 +345,8 @@ def describe_efmi_for_viewer(ctx: Any, mod_dir: Path) -> dict[str, Any]:
                 continue
             bkey = grp['bkey']
             res_map = grp['res_map']
-            geom_key = (cid, bkey, tuple(grp['slices']))
+            inverse_uv = grp['inverse_atlas_uv']
+            geom_key = (cid, bkey, tuple(grp['slices']), inverse_uv)
             if geom_key in written_mesh_cache:
                 mkey, vcount_out, total_indices, bone_count, _fsize = written_mesh_cache[geom_key]
             else:
@@ -398,6 +409,12 @@ def describe_efmi_for_viewer(ctx: Any, mod_dir: Path) -> dict[str, Any]:
                     vcount_out = compacted['vertex_count']
                     if vcount_out == 0:
                         continue
+
+                    if inverse_uv and compacted['uvs'][0] is not None:
+                        affine = np.asarray(inverse_uv, dtype=np.float32)
+                        uv0 = compacted['uvs'][0]
+                        uv0 *= affine[:2]
+                        uv0 += affine[2:]
 
                     write_effmesh(
                         mesh_file,

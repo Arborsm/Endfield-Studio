@@ -912,6 +912,9 @@ def build_mesh_object(
         tri_uv[bad_uv, 2, 0] = tri_uv[bad_uv, 0, 0]
         tri_uv[bad_uv, 2, 1] = tri_uv[bad_uv, 0, 1] + 1e-4
         obj['degenerate_uv_tris_repaired'] = int(np.sum(bad_uv))
+    if draw.inverse_atlas_uv is not None:
+        affine = np.asarray(draw.inverse_atlas_uv, dtype=np.float32)
+        tri_uv = tri_uv * affine[:2] + affine[2:]
     loop_uv = tri_uv.reshape(-1)
     uv_layer.data.foreach_set('uv', loop_uv)
     uv_layer.active = True
