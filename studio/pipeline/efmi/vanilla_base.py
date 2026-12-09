@@ -137,6 +137,84 @@ def _complement_visible(expr: str, domains: dict[str, list[int]]) -> str | None:
     return '(' + ' || '.join(f'{variable} == {value}' for value in remaining) + ')'
 
 
+_SWITCH_VAR_RE = re.compile(r'\$switch_\w+')
+
+
+def _eval_visible(expr: str, assignments: dict[str, int]) -> bool | None:
+    """Evaluate a converter-generated ``visible`` expression under switch values."""
+    text = expr.strip()
+    if not text or text == '1':
+        return True
+    if text in ('0', 'false', '(false)'):
+        return False
+
+    def repl(match: re.Match) -> str:
+        return str(assignments.get(match.group(0), -999999))
+
+    body = _SWITCH_VAR_RE.sub(repl, text)
+    body = body.replace('&&', ' and ').replace('||', ' or ')
+    body = re.sub(r'!(?!=)', ' not ', body)
+    if re.search(r'\$\w+', body):
+        return None
+    try:
+        return bool(eval(body, {'__builtins__': {}}, {}))  # noqa: S307 - controlled grammar
+    except Exception:  # noqa: BLE001 - any parse failure means "unknown"
+        return None
+
+
+def _visible_fully_covered(
+    base_visible: str,
+    sibling_visibles: list[str],
+    domains: dict[str, list[int]],
+) -> bool:
+    """Return True when *every* assignment satisfying ``base_visible`` also
+    shows at least one sibling Part.
+
+    The body base exists for states where the mod draws nothing over the
+    lower body.  When some complement states are already covered but others
+    are not, the base is still needed for the uncovered ones — the converter
+    accepts the author's layering for the covered states.  Only when every
+    complement state has its own coverage would the base always z-fight, so
+    it must be skipped.  Unknown domains or unparseable expressions are
+    treated as covered: the base is a fallback, and whenever overlap cannot
+    be ruled out the safe choice is to skip it rather than risk z-fighting
+    the author's own coverage.
+    """
+    variables = sorted(set(_SWITCH_VAR_RE.findall(
+        ' '.join([base_visible, *sibling_visibles])
+    )))
+    if len(variables) > 3:
+        return True
+    domain_lists: list[list[int]] = []
+    for var in variables:
+        domain = domains.get(var)
+        if not domain:
+            return True
+        domain_lists.append(domain)
+    import itertools
+
+    saw_base_state = False
+    for combo in itertools.product(*domain_lists):
+        assignments = dict(zip(variables, combo))
+        verdict_base = _eval_visible(base_visible, assignments)
+        if verdict_base is None:
+            return True
+        if not verdict_base:
+            continue
+        saw_base_state = True
+        covered = False
+        for sibling in sibling_visibles:
+            verdict = _eval_visible(sibling, assignments)
+            if verdict is None:
+                return True
+            if verdict:
+                covered = True
+                break
+        if not covered:
+            return False
+    return saw_base_state
+
+
 class _MetaReader:
     def __init__(self, data: bytes) -> None:
         self.data = data
@@ -363,10 +441,10 @@ def add_body_base_part(
                 continue
             score = (info[2], base_bottom - info[0], info[1] - info[0])
             if best is None or score > best[0]:
-                best = (score, name, _kv(part, 'mesh'), _kv(part, 'material'))
+                best = (score, name, _kv(part, 'mesh'), _kv(part, 'material'), info)
         if best is None:
             continue
-        _score, source_part, mesh_name, material = best
+        _score, source_part, mesh_name, material, source_info = best
         source_visible = _kv(by_name[source_part], 'visible')
         visible = _complement_visible(source_visible, domains)
         if visible is None:
@@ -374,6 +452,36 @@ def add_body_base_part(
             # of the same region are active.  For multi-variant mods that
             # duplicates the lower body (Liino), so skip the base rather than
             # inventing an unsafe complement.
+            continue
+        # Semantic safety: the domain complement is only correct when the
+        # complement states leave the lower body *undrawn*.  Mods like Liino
+        # Moonlit gate every lower-body variant on the same switch, so the
+        # complement states already draw their own coverage (stockings, leg
+        # shells, boots) — the base would z-fight them.  Skip the base when
+        # every complement state already shows sibling geometry over the
+        # same region.
+        sibling_visibles: list[str] = []
+        for name in (_kv(replace, 'parts') or '').split(','):
+            name = name.strip()
+            if not name or name == source_part or not name.startswith('Part'):
+                continue
+            part = by_name.get(name)
+            if part is None or not _kv(part, 'material'):
+                continue
+            sibling_mesh = by_name.get(_kv(part, 'mesh'))
+            if sibling_mesh is None:
+                continue
+            sibling_info = _authored_mesh_info(package / _kv(sibling_mesh, 'path'), mesh_reader)
+            if sibling_info is None:
+                continue
+            z_overlap = (
+                sibling_info[0] < source_info[1] - 0.01
+                and sibling_info[1] > source_info[0] + 0.01
+            )
+            if not z_overlap:
+                continue
+            sibling_visibles.append(_kv(part, 'visible') or '1')
+        if sibling_visibles and _visible_fully_covered(visible, sibling_visibles, domains):
             continue
         section_name = part_name
         serial = 1
