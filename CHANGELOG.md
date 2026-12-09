@@ -2,9 +2,11 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)；正式 GitHub Release 的发布说明从本文件对应版本章节提取。
 
-## [未发布]
+## [1.3.0] - 2026-12-10
 
 ### 新增与优化
+- **查看器调试桥 UV / 腿部取景检查 API**：新增 `inspectUV`（逐 mesh UV 范围与 8×8 直方图）和 `frameLegs` 固定腿部近景取景，便于复核丝袜、印花、cutout 与贴图污染类回归；调试证据不再依赖手工反复摆相机。
+- **构建产物治理**：`eff_mod_switcher.dll` 不再作为二进制 blob 签入仓库，CI 与正式发布流程仍在打包前自动重建；消除本地重编译产生的时间戳伪差异，版本一致性改由生成器输入测试保障。
 - **缺官方源包的既有 EFF 模组可直接生成源包**：3D 查看器 LOD 工作室在缺少官方解包 `.eff` 源包时新增「生成官方源包」入口，后端自动从模组 `target.path` 推断角色/武器 prefab，通过 AnimeStudio 后台任务生成到当前数据根，完成后自动重新检查 LOD1~3 目标槽位；不再要求用户先转换一个同角色 EFMI 模组。
 - **Windows 安装器视觉体系与首启预配置 v2（`apps/studio-installer`）**：
   - 全面改用主程序 `--studio-*` 设计系统（`860 × 600` 无边框窗体、切角品牌标，替代初版 `endfield-ui` 酸黄纸面风），8 套四色条配色预设真实生效；「外观」步骤在实时预览语言、明暗模式与配色预设之外，新增边角风格（柔和 / 利落 / 切角）、界面密度（舒适 / 紧凑）、内置背景与顶部三色条开关，行为与主程序「设置 → 外观」完全一致（`tactical` 工业黄自动联动切角与三色条）；
@@ -23,6 +25,12 @@
 - **Nightly CI 加固**：新增 pnpm / Node 22 / Rust 工具链与 `rust-cache` 缓存、桌面前端 `tsc --noEmit` 门禁，后端冻结产物增加 `scripts/smoke_backend.py` 冒烟测试且构建失败正确上抛；发布 rolling nightly 前自动清理旧 release 资产防止膨胀，并修复 nightly tag 读取空白输出导致的重复构建。
 
 ### 修复
+- **EFMI 官方 donor 材质参数继承不完整（丝袜/透明布料/cutout 实机失真的根因）**：转换收尾先继承透明 donor 的透明度参数与 `_ALPHABLEND_ON`，再补齐所有缺失的 `float/int/color/value4/keyword`（不继承贴图引用）；`_SilkStockings*` 染色体系、透明混合状态和 alpha-test 阈值不再被稀疏材质合并静默丢弃，Moonlit/Ardelia 丝袜与半透明布料实机表现恢复官方 donor 语义。
+- **EFMI 贴图语义污染三连修复（花屏/错绑根因）**：shadow/depth-only pass 的临时贴图不再进入颜色材质状态机；RabbitFx `ps-t14/ps-t15` 噪声、ramp 与 vanilla backup 不再被像素格式猜测误绑到 `_BaseMap/_BumpMap`；查看器也能从 `EFF_MATERIAL_IMPORT` 的 `textures` 表还原 `material_binding` 继承贴图，修复 Arcane、陈千语、Si-Dragon 等材质彩虹/缺贴图问题。
+- **双形态角色 Mod 误识别（Si-Dragon 面部浮空根因）**：角色识别优先采用 Component/`EntryPoint` 指纹而非全文件混合指纹，避免玩家形态 Mod 因作者附带 boss variant 层被误绑到 boss 骨架；Si-Dragon 正确识别为玩家形态后骨架 palette 全部匹配。
+- **自动身体底板与作者腿部变体 z-fighting（Liino Moonlit 根因）**：身体底板补集只在对应开关态确实未绘制时生成；当丝袜、腿壳、靴子等 sibling Part 已覆盖全部补集状态时跳过底板，修复皮肤补丁与裙摆闪烁。
+- **复合布尔派生默认值被括号内 `||` 错误截断**：布尔 toggle RHS 只在顶层括号深度拆分 `&&/||`，Liino 等 transient jet-mode 绘制不再冻结进稳态，正确稳态腿部部件恢复互斥显示。
+- **转换队列卡片操作区挤压换行**：队列卡片元信息 pill 与操作按钮保持单行，长角色名省略号截断，操作按钮压缩为轻量图标按钮。
 - **程序目录 / 数据目录分离时 texconv 仍查错根**：批量贴图优化 worker 的采样直通与最终优化路径统一改用活动数据根解析 `dependencies/eff-resources` 共享工具，依赖安装子任务也显式传递 `--data-root`，不再依赖程序目录或隐式环境继承；AnimeStudio 官方源生成默认工作区同步修正为活动数据根。
 - **Windows 简体中文 / 繁体中文 legacy 代码页下贴图优化崩溃**：texopt worker 启动即按 UTF-8 replacement 重配 stdout/stderr，结构化 `[PROGRESS]` 改为 ASCII-safe JSON，cp950/cp936 控制台遇到中文模组名不再 `UnicodeEncodeError` 退出。
 - **EFF_Blender 插件“就绪”误判与自动安装跳过**：插件探测不再只认 `__init__.py`，必须同时具备 `eiem_format` / `eiem_native_export` / `nativepack/author_source` 且版本不低于 v0.50.42；残缺或过旧的用户目录插件会明确标记不完整/过旧并由 continuous 自动安装替换，通用下载增加 socket 超时避免安装流程无限挂起。
