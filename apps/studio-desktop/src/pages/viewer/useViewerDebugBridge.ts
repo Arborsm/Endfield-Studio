@@ -117,6 +117,7 @@ export function useViewerDebugBridge({
       sceneHandle.current?.setCameraPreset(preset, smooth);
     },
     fitView: () => sceneHandle.current?.fitView(),
+    frameLegs: () => sceneHandle.current?.frameLegs?.(),
     frameCover: () => sceneHandle.current?.frameCoverShot(),
     setHudVisible,
     setTurntable: (enabled: boolean) => changeTurntable(enabled),

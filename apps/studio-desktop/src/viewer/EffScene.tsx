@@ -209,6 +209,7 @@ export interface EffSceneHandle {
   setWireframeOverlay: (enabled: boolean) => void;
   fitView: () => void;
   frameCoverShot: () => void;
+  frameLegs: () => void;
   screenshot: (backgroundCss?: string, scale?: 1 | 2) => string | null;
   playClip: (clip: THREE.AnimationClip, loop: boolean, frameOpening?: boolean) => void;
   stopClip: () => void;
@@ -658,6 +659,30 @@ export function EffScene({
       const dist = Math.max(verticalDist, horizontalDist, 0.6);
       const target = new THREE.Vector3(center.x, center.y, center.z);
       const offset = new THREE.Vector3(dist * 0.09, height * 0.015, dist);
+      studioCam.setHome(stateRef.current?.skeletonRootRef, target, offset.length());
+      studioCam.transition(offset.clone().add(target), target, false);
+      camera.near = Math.max(0.005, dist / 120);
+      camera.far = Math.max(50, dist * 12);
+      camera.updateProjectionMatrix();
+      controls.update();
+    };
+
+    // Debug/verification framing: aim the orbit target at the leg band
+    // (roughly knees-to-thighs of a 1.6-1.8m character) and frame it close,
+    // so stocking/print/cutout symptoms can be screenshotted at the same
+    // scale as user-reported leg closeups.
+    const frameLegs = () => {
+      cachedBounds.clear();
+      const box = computeBounds(true);
+      const center = box.isEmpty()
+        ? new THREE.Vector3(0, 0.45, 0)
+        : box.getCenter(new THREE.Vector3());
+      const legY = box.isEmpty() ? 0.45 : Math.max(box.min.y + 0.42, 0.3);
+      const target = new THREE.Vector3(center.x * 0.2, legY, center.z * 0.2);
+      const halfFov = Math.max(THREE.MathUtils.degToRad(camera.fov * 0.5), 0.01);
+      const span = 0.62;
+      const dist = Math.max(span / (2 * Math.tan(halfFov)), 0.45);
+      const offset = new THREE.Vector3(0, span * 0.08, dist);
       studioCam.setHome(stateRef.current?.skeletonRootRef, target, offset.length());
       studioCam.transition(offset.clone().add(target), target, false);
       camera.near = Math.max(0.005, dist / 120);
@@ -1267,6 +1292,7 @@ export function EffScene({
         }
       },
       fitView: () => applyPreset('portrait', true),
+      frameLegs,
       frameCoverShot,
       screenshot: (backgroundCss, scale = 1) => {
         const st = stateRef.current;
