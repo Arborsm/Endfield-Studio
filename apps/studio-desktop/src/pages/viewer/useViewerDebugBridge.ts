@@ -108,6 +108,7 @@ export function useViewerDebugBridge({
       perfStats: latestStatsRef.current,
     }),
     inspectSkinned: () => sceneHandle.current?.inspectSkinned?.() ?? [],
+    inspectUV: (pattern?: string) => sceneHandle.current?.inspectUV?.(pattern) ?? [],
     setPartVisible: (name: string, visible: boolean) => sceneHandle.current?.setPartVisible(name, visible),
     inspectBones: (pattern?: string) => sceneHandle.current?.inspectBones?.(pattern) ?? [],
     inspectWorstVerts: (pattern?: string) => sceneHandle.current?.inspectWorstVerts?.(pattern) ?? [],

@@ -185,6 +185,7 @@ export interface EffSceneHandle {
   renderer: THREE.WebGLRenderer;
   getVisiblePartNames: () => string[];
   inspectSkinned: () => Array<Record<string, unknown>>;
+  inspectUV: (meshPattern?: string) => Array<Record<string, unknown>>;
   inspectBones: (pattern?: string) => Array<Record<string, unknown>>;
   inspectWorstVerts: (meshPattern?: string) => Array<Record<string, unknown>>;
   setPartVisible: (name: string, visible: boolean) => void;
@@ -935,6 +936,53 @@ export function EffScene({
             maxX: +maxX.toFixed(3),
             maxZ: +maxZ.toFixed(3),
             verts: pos.count,
+          });
+        }
+        return rows;
+      },
+      inspectUV: (meshPattern = '') => {
+        const st = stateRef.current;
+        if (!st) {
+          return [];
+        }
+        const re = meshPattern ? new RegExp(meshPattern, 'i') : null;
+        const rows: Array<Record<string, unknown>> = [];
+        for (const [name, mesh] of st.meshes) {
+          if (!mesh.visible) {
+            continue;
+          }
+          if (re && !re.test(name)) {
+            continue;
+          }
+          const uv = (mesh as THREE.Mesh).geometry?.attributes?.uv as THREE.BufferAttribute | undefined;
+          if (!uv) {
+            continue;
+          }
+          let minU = 1e9;
+          let maxU = -1e9;
+          let minV = 1e9;
+          let maxV = -1e9;
+          const histo = new Array<number>(64).fill(0);
+          const stride = Math.max(1, Math.floor(uv.count / 2000));
+          for (let i = 0; i < uv.count; i += stride) {
+            const u = uv.getX(i);
+            const v = uv.getY(i);
+            if (u < minU) minU = u;
+            if (u > maxU) maxU = u;
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
+            const hu = Math.min(7, Math.max(0, Math.floor(u * 8)));
+            const hv = Math.min(7, Math.max(0, Math.floor(v * 8)));
+            histo[hv * 8 + hu]++;
+          }
+          rows.push({
+            name,
+            minU: +minU.toFixed(3),
+            maxU: +maxU.toFixed(3),
+            minV: +minV.toFixed(3),
+            maxV: +maxV.toFixed(3),
+            histo8x8: histo,
+            verts: uv.count,
           });
         }
         return rows;
