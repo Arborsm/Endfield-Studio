@@ -1,11 +1,10 @@
 """Recover finite integer and float switch domains from panel click handlers."""
 from __future__ import annotations
 
-from collections.abc import Iterable
 import re
+from collections.abc import Iterable
 
-from studio.pipeline.efmi.component_scan import build_section_map
-from studio.pipeline.efmi.component_scan import resolve_section_name
+from studio.pipeline.efmi.component_scan import build_section_map, resolve_section_name
 from studio.pipeline.efmi.model import IniSection
 
 _VAR = r'\$[\\\w]+'
@@ -366,15 +365,15 @@ def _grid_domains(sections: list[IniSection]):
                 if len(calls) < 2 or len(set(calls)) != 1:
                     continue
 
-                def local_target(name: str):
+                def local_target(name: str, owner: IniSection = section):
                     if (
-                        section.namespace
+                        owner.namespace
                         and '\\' not in name
                         and name.startswith('commandlist')
                     ):
                         scoped = '\\'.join((
                             'commandlist',
-                            section.namespace.casefold(),
+                            owner.namespace.casefold(),
                             name[11:],
                         ))
                         if scoped in lookup:

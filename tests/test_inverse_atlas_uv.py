@@ -1,7 +1,7 @@
 """Regression coverage for baking an EFMI inverse atlas transform into UV0."""
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
 from studio.pipeline.efmi.atlas_uv import assign_inverse_atlas_uv
 from studio.pipeline.efmi.model import ComponentDef, DrawRange, IniSection, ParsedMod, ResourceDef
@@ -47,12 +47,23 @@ class InverseAtlasUvTest(unittest.TestCase):
                           texture_refs={'NormalMap': 'ResourceNormal'}),
                 DrawRange(3, 9, 18, ['$piece'], 'atlas', None,
                           texture_refs={'NormalMap': 'ResourceAtlasNormal'}),
-                DrawRange(3, 9, 27, ['$piece'], 'diffuse', None,
-                          texture_refs={'Diffuse': 'ResourceDiffuse', 'NormalMap': 'BadNormal', 'LightMap': 'BadLight'}),
+                DrawRange(
+                    3, 9, 27, ['$piece'], 'diffuse', None,
+                    texture_refs={
+                        'Diffuse': 'ResourceDiffuse',
+                        'NormalMap': 'BadNormal',
+                        'LightMap': 'BadLight',
+                    },
+                ),
             ]
             resources = {
-                name: ResourceDef(name) for name in (
-                    'ResourceDiffuse', 'ResourceAlt', 'ResourceLight', 'ResourceNormal', 'ResourceOverlay',
+                name: ResourceDef(name)
+                for name in (
+                    'ResourceDiffuse',
+                    'ResourceAlt',
+                    'ResourceLight',
+                    'ResourceNormal',
+                    'ResourceOverlay',
                 )
             }
             parsed = ParsedMod(root, root / 'mod.ini', {}, sections, resources,

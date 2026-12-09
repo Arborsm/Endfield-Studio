@@ -9,7 +9,10 @@ class PanelCycleTests(unittest.TestCase):
     def test_explicit_cycle_preserves_undrawn_zero_state(self):
         lines = ['if $part == 1', '$part = 2', 'elif $part == 2', '$part = 3',
                  'elif $part == 3', '$part = 0', 'else', '$part = 1', 'endif']
-        self.assertEqual(panel_cycle_domains([IniSection('Present', lines=lines)]), {'$part': (0, 3)})
+        self.assertEqual(
+            panel_cycle_domains([IniSection('Present', lines=lines)]),
+            {'$part': (0, 3)},
+        )
         lines[1] = '$part = 1'
         self.assertEqual(panel_cycle_domains([IniSection('Present', lines=lines)]), {})
 
@@ -18,7 +21,10 @@ class PanelCycleTests(unittest.TestCase):
             '$style = $style + $direction', 'if $style > 2', '$style = 0',
             'elif $style < 0', '$style = 2', 'endif',
         ]
-        self.assertEqual(panel_cycle_domains([IniSection('Present', lines=lines)]), {'$style': (0, 2)})
+        self.assertEqual(
+            panel_cycle_domains([IniSection('Present', lines=lines)]),
+            {'$style': (0, 2)},
+        )
         lines[-2] = '$style = 1'
         self.assertEqual(panel_cycle_domains([IniSection('Present', lines=lines)]), {})
 

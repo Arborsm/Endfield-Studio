@@ -66,7 +66,11 @@ def assign_inverse_atlas_uv(parsed: ParsedMod) -> None:
     """
     # Scope this recognizer to unqualified commands within the primary INI.
     sections = {s.name.casefold(): s for s in parsed.sections}
-    commands = {name: _commands(s.lines) for name, s in sections.items() if name.startswith('commandlist')}
+    commands = {
+        name: _commands(s.lines)
+        for name, s in sections.items()
+        if name.startswith('commandlist')
+    }
     recognized = set()
     for name, section in sections.items():
         cs = section.kv.get('cs')
@@ -101,15 +105,26 @@ def assign_inverse_atlas_uv(parsed: ParsedMod) -> None:
                 continue
             section = sections.get(next(iter(constants[key])))
             try:
-                coeff = tuple(float(value) for value in section.kv['data'].split()) if section else ()
+                coeff = (
+                    tuple(float(value) for value in section.kv['data'].split())
+                    if section
+                    else ()
+                )
             except (KeyError, ValueError):
                 continue
-            if len(coeff) == 4 and all(math.isfinite(value) for value in coeff) and min(coeff[:2]) > 0:
+            if (
+                len(coeff) == 4
+                and all(math.isfinite(value) for value in coeff)
+                and min(coeff[:2]) > 0
+            ):
                 textures = {('Diffuse', item) for item in diffuse.get(key, ())}
                 textures.update(('NormalMap', item) for item in normals.get(key, ()))
                 triples = [
-                    (d, light, n) for d, light, n in ordered_triples
-                    if d in diffuse.get(key, ()) and light in lights.get(key, ()) and n in normals.get(key, ())
+                    (d, light, n)
+                    for d, light, n in ordered_triples
+                    if d in diffuse.get(key, ())
+                    and light in lights.get(key, ())
+                    and n in normals.get(key, ())
                 ]
                 if len(lights.get(key, ())) == len(normals.get(key, ())) == 1:
                     light, = lights[key]
@@ -169,7 +184,9 @@ def assign_inverse_atlas_uv(parsed: ParsedMod) -> None:
                 draw.inverse_atlas_uv = possibilities.pop()
                 diffuse = draw.texture_refs.get('Diffuse', '').casefold()
                 matches = {
-                    pair for cond in draw.conditions for pair in companions.get((cond.casefold(), diffuse), ())
+                    pair
+                    for cond in draw.conditions
+                    for pair in companions.get((cond.casefold(), diffuse), ())
                 }
                 if len(matches) == 1:
                     overrides = {
