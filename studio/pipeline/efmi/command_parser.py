@@ -1274,6 +1274,15 @@ def collect_component_draws(
         ) -> None:
             if is_non_lod0_branch(branches.conditions):
                 return
+            # Shadow/depth-only passes (``rt_width == rt_height`` square-target
+            # guard and friends) bind scratch textures purely for the shadow
+            # cast — e.g. Chen Qianyu's ``ps-t[FilterTexture_C0_Diffuse]`` atlas
+            # inside the Sun ShadowMap stage, after which ``RestoreInitialTextures``
+            # returns the colour pass to native vanilla textures.  Letting those
+            # bindings into the colour-material state machine poisons every mesh
+            # drawn by the nested ``run`` with the shadow-pass texture.
+            if any(_is_shadow_only_guard(c) for c in branches.conditions):
+                return
             if _is_secondary_filter_slot(from_ps_slot, current_texture_refs, kind):
                 return
             if (
