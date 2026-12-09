@@ -15,7 +15,6 @@ use super::types::{
 };
 use super::ui_state;
 use super::upgrade::UpgradeTransaction;
-use crate::product_config::ExistingInstallSource;
 use crate::{InstallerContext, ProductConfig};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -115,6 +114,8 @@ pub(crate) fn get_initial_install_path(ctx: State<'_, InstallerContext>) -> Stri
     #[cfg(target_os = "windows")]
     {
         use super::registry;
+        use crate::product_config::ExistingInstallSource;
+
         if config.existing_install_source == ExistingInstallSource::WindowsRegistry {
             if let Some(data) = registry::read_existing_install_from_uninstall_registry(config)
                 && let Ok(resolved) =
@@ -145,11 +146,15 @@ pub(crate) fn get_initial_install_path(ctx: State<'_, InstallerContext>) -> Stri
 pub(crate) fn get_existing_installation(
     ctx: State<'_, InstallerContext>,
 ) -> ExistingInstallationResponse {
-    let config = &ctx.config;
+    #[cfg(not(target_os = "windows"))]
+    let _ = &ctx;
 
     #[cfg(target_os = "windows")]
     {
         use super::registry;
+        use crate::product_config::ExistingInstallSource;
+
+        let config = &ctx.config;
         if config.existing_install_source == ExistingInstallSource::WindowsRegistry {
             if let Some(data) = registry::read_existing_install_from_uninstall_registry(config) {
                 let location = PathBuf::from(&data.install_location);
@@ -320,14 +325,16 @@ pub(crate) fn get_disk_space(
     install_path: String,
     ctx: State<'_, InstallerContext>,
 ) -> Result<DiskSpaceInfo, String> {
-    let path = PathBuf::from(&install_path);
     let required = estimated_install_size(&ctx.payload);
 
-    // 不存在的路径要向上找到第一个存在的祖先再问卷容量。
-    let check_path = paths::find_existing_ancestor(&path);
+    #[cfg(not(target_os = "windows"))]
+    let _ = &install_path;
 
     #[cfg(target_os = "windows")]
     {
+        let path = PathBuf::from(&install_path);
+        // 不存在的路径要向上找到第一个存在的祖先再问卷容量。
+        let check_path = paths::find_existing_ancestor(&path);
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
 

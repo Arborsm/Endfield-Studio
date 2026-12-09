@@ -105,6 +105,7 @@ pub struct ProductConfig {
 
 impl ProductConfig {
     /// `HKCU\Software\{manufacturer}\{product_name}` —— 与 Tauri NSIS `MANUPRODUCTKEY` 同形。
+    #[cfg(target_os = "windows")]
     pub(crate) fn manufacturer_product_key(&self) -> String {
         format!(r"Software\{}\{}", self.manufacturer, self.product_name)
     }
