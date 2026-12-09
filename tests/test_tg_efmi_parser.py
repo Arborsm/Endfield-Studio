@@ -1032,6 +1032,59 @@ filename = vb2.buf
 
 
 
+    def test_material_pass_can_complete_matching_diffuse_branch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for number, fmt in ((1, 99), (2, 98), (3, 83), (4, 99)):
+                _write_dummy_dds(root / f'{number}.dds', dxgi_fmt=fmt)
+            ini = r"""[TextureOverride_EntryPoint_Component0]
+hash = 11112222
+match_index_count = 30
+CommandList\EFMIv1\Callback_Component_DrawCustom = ref CommandListDraw
+
+[CommandListDraw]
+ib = ref ResourceIB
+vb0 = ref ResourceVB
+ResourceSavedP = reference ps-t21
+ResourceSavedN = reference ps-t22
+if ps->cb_size(0) == 27 && ps-t0->Format == 99
+    ps-t0 = Resource1
+elif ps->cb_size(6) == 17 && ps-t20->Format == 99 && ps-t21->Format == 98 && ps-t22->Format == 83
+    ps-t20 = MAIN_DIFFUSE
+    ps-t21 = Resource2
+    ps-t22 = Resource3
+endif
+drawindexed = 30, 0, 0
+ps-t21 = reference ResourceSavedP
+ps-t22 = reference ResourceSavedN
+drawindexed = 30, 30, 0
+
+[ResourceIB]
+filename = ib.buf
+[ResourceVB]
+filename = vb.buf
+[Resource1]
+filename = 1.dds
+[Resource2]
+filename = 2.dds
+[Resource3]
+filename = 3.dds
+[Resource4]
+filename = 4.dds
+"""
+            for main_diffuse in ('Resource1', 'Resource4'):
+                with self.subTest(main_diffuse=main_diffuse):
+                    (root / 'mod.ini').write_text(
+                        ini.replace('MAIN_DIFFUSE', main_diffuse), encoding='utf-8'
+                    )
+                    draws = parse_mod(root).components[0].draws
+                    self.assertEqual([d.first for d in draws], [0, 30])
+                    first = {'Diffuse': 'Resource1'}
+                    if main_diffuse == 'Resource1':
+                        first.update(LightMap='Resource2', NormalMap='Resource3')
+                    self.assertEqual(draws[0].texture_refs, first)
+                    self.assertEqual(draws[1].texture_refs, {'Diffuse': 'Resource1'})
+
     def test_texture_helper_branch_env_routes_per_caller_variables(self) -> None:
         """Pure texture helpers must evaluate if-arms with the caller-point variable env."""
         with tempfile.TemporaryDirectory() as tmp:

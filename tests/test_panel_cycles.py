@@ -13,6 +13,15 @@ class PanelCycleTests(unittest.TestCase):
         lines[1] = '$part = 1'
         self.assertEqual(panel_cycle_domains([IniSection('Present', lines=lines)]), {})
 
+    def test_signed_step_wrap_uses_both_bounds(self):
+        lines = [
+            '$style = $style + $direction', 'if $style > 2', '$style = 0',
+            'elif $style < 0', '$style = 2', 'endif',
+        ]
+        self.assertEqual(panel_cycle_domains([IniSection('Present', lines=lines)]), {'$style': (0, 2)})
+        lines[-2] = '$style = 1'
+        self.assertEqual(panel_cycle_domains([IniSection('Present', lines=lines)]), {})
+
     def test_wrap_domain_is_independent_of_command_order(self):
         def cycle(section, var, first, last):
             return IniSection(section, lines=[

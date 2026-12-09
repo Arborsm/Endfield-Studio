@@ -78,6 +78,7 @@ class DrawRange:
     runtime_texture_slots: dict[str, str] = field(default_factory=dict)
     material_variant: bool = False
     geometry_conditions: list[str] | None = None
+    inverse_atlas_uv: tuple[float, float, float, float] | None = None
 
     @property
     def triangle_count(self) -> int:

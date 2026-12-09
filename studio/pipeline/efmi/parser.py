@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from studio.pipeline.efmi.atlas_uv import assign_inverse_atlas_uv
 from studio.pipeline.efmi.buffers import compact_range  # noqa: F401
 from studio.pipeline.efmi.buffers import decode_blend  # noqa: F401
 from studio.pipeline.efmi.buffers import decode_indices  # noqa: F401
@@ -591,10 +592,15 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
             # translations (``$v035 = $v039 == 3``); surface them as real
             # switches so export emits multi-state ``persist`` controls.
             key_swaps.setdefault(p_name, dict(panel_entry))
+    # Derived outfit switches must survive steady-state folding for UV and
+    # material selection to stay scoped to the original draw conditions.
+    expression_aliases = {
+        name for name, rule in toggle_aliases.items() if rule and rule[0] == 'expr'
+    }
     dynamic_variables = collect_dynamic_variables(
         all_sections,
         persist_variables=persist_variables,
-        switch_variables=set(all_known_switches) | set(float_key_swaps),
+        switch_variables=set(all_known_switches) | set(float_key_swaps) | expression_aliases,
     )
 
     ttl_alpha_globals: dict[str, int | float] = {}
@@ -926,10 +932,10 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
     dynamic_variables = collect_dynamic_variables(
         all_sections,
         persist_variables=persist_variables,
-        switch_variables=set(key_swaps) | set(float_key_swaps),
+        switch_variables=set(key_swaps) | set(float_key_swaps) | expression_aliases,
     )
 
-    return ParsedMod(
+    parsed = ParsedMod(
         root=root,
         ini_path=ini_path,
         pre_kv=pre_kv,
@@ -948,3 +954,5 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         conditional_texture_overrides=conditional_texture_overrides,
         shape_controls=shape_controls,
     )
+    assign_inverse_atlas_uv(parsed)
+    return parsed

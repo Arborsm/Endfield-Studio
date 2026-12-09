@@ -433,6 +433,24 @@ class MixedTransparencyPipelineTests(unittest.TestCase):
             self.assertEqual(draw.texture_refs.get('Mask'), 'ResourceMask')
             self.assertIn('$outer == 1', list(draw.conditions))
 
+    def test_unsaved_high_slot_does_not_mark_an_opaque_draw_as_transparent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ini = _PRIMARY_INI.replace(
+                'if rt_width != rt_height',
+                'run = CommandListEffectData\nif rt_width != rt_height',
+            )
+            ini += (
+                '\n[CommandListEffectData]\nps-t108 = ResourceEffectData\n'
+                '[ResourceEffectData]\nfilename = res/effect.dds\n'
+            )
+            (root / 'main.ini').write_text(ini, encoding='utf-8')
+            (root / 'helper.ini').write_text(_HELPER_INI, encoding='utf-8')
+            draws = parse_mod(root).components[0].draws
+            opaque = next(draw for draw in draws if draw.first == 1000)
+            self.assertFalse(opaque.ttl)
+            self.assertNotIn('Mask', opaque.texture_refs)
+
     def test_t118_mask_survives_depth_peel_reference(self):
         # ArdeliaMixed-style capture: mask binds to ``ps-t118`` while the Draw
         # helper internally feeds ``ps-t117 = ref ResourcePart05Depth``. The

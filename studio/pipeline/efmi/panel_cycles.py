@@ -32,6 +32,15 @@ _POST_INCREMENT = re.compile(
     re.MULTILINE | re.IGNORECASE,
 )
 
+_SIGNED_STEP_WRAP = re.compile(
+    rf'^(?P<var>{_VAR})\s*=\s*(?P=var)\s*\+\s*(?P<step>{_VAR})\n'
+    rf'if\s+(?P=var)\s*>\s*(?P<last>-?\d+)\n'
+    rf'(?P=var)\s*=\s*(?P<first>-?\d+)\n'
+    rf'(?:elif|else\s+if)\s+(?P=var)\s*<\s*(?P=first)\n'
+    rf'(?P=var)\s*=\s*(?P=last)\nendif$',
+    re.MULTILINE | re.IGNORECASE,
+)
+
 _ROW_COMMENT_RE = re.compile(
     r'^;\s*Row\s+\d+\s*:\s*[^—\-–]+(?:—|--|–|-)\s*(.+)$', re.IGNORECASE
 )
@@ -483,6 +492,10 @@ def panel_cycle_domains(
             bound = int(match['bound'])
             last = bound if match['op'] == '>' else bound - 1
             if first < last:
+                bounds.setdefault(match['var'], set()).add((first, last))
+        for match in _SIGNED_STEP_WRAP.finditer(body):
+            first, last = int(match['first']), int(match['last'])
+            if first < last and match['var'].casefold() != match['step'].casefold():
                 bounds.setdefault(match['var'], set()).add((first, last))
     _propagate_namespace_aliases(section_list, bounds)
     return {

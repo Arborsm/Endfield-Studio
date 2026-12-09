@@ -201,6 +201,7 @@ def _reconstruct_into_scene(
                     int(draw.first),
                     int(draw.count),
                     eff_bone_off,
+                    draw.inverse_atlas_uv,
                 )
                 cached_geom = draw_geom_cache.get(geom_key)
                 if cached_geom is not None:
@@ -261,6 +262,7 @@ def _reconstruct_into_scene(
                     'triangles': triangle_count,
                     'unique_vertices': unique_vertices,
                     'commented_vertex_count': draw.commented_vertex_count,
+                    **({'inverse_atlas_uv': draw.inverse_atlas_uv} if draw.inverse_atlas_uv else {}),
                     'hidden_by_default_key_state': bool(
                         obj.get('hidden_by_default_key_state', False)
                     ),
