@@ -2,6 +2,13 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)；正式 GitHub Release 的发布说明从本文件对应版本章节提取。
 
+## [1.3.1] - 2026-12-10
+
+### 修复
+- **EFMI 拆分图集 UV 错位与伴随材质贴图缺失（#6，@RovingAimer）**：识别作者 compute shader 写回 VS 配置的 inverse-atlas affine，并在重建与查看器中烘焙到 UV0；同一材质 pass 中仅有 Diffuse 的分支可按唯一匹配的主 pass 补回 LightMap/NormalMap，修复 Si Ink Mist 等拆分贴图错位与材质缺贴图。
+- **EFMI 派生换装条件被静态默认值折叠（#6）**：`$v101 = ($v086 == 1)` 等表达式别名纳入动态变量跟踪，高位 scratch slot 的备份/恢复不再误记为 Mask；GUI/面板多态绘制保持正确开关域，缺失分支恢复导出。
+- **EFMI 查看器缓存跟随解析语义失效**：解析器行为修复后不再复用旧版 mesh/贴图缓存，避免已修资源继续在 3D 查看器中表现为旧状态。
+
 ## [1.3.0] - 2026-12-10
 
 ### 新增与优化
