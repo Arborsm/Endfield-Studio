@@ -1,6 +1,7 @@
 """Dependency installation integrity and Blender support-file validation tests."""
 from __future__ import annotations
 
+import importlib.util
 import tempfile
 import unittest
 import zipfile
@@ -164,10 +165,28 @@ class BlenderIntegrityTests(unittest.TestCase):
             dll.write_bytes(b'no marker')
             self.assertEqual(DependencyResolver.read_switcher_version(dll), '')
 
-    def test_tracked_bundled_switcher_version_matches_studio_constant(self):
+    def test_switcher_version_generation_matches_studio_constant(self):
         repo = Path(__file__).resolve().parents[1]
-        dll = repo / 'plugins' / 'eff-mod-switcher' / 'bin' / 'eff_mod_switcher.dll'
-        self.assertEqual(DependencyResolver.read_switcher_version(dll), SWITCHER_VERSION)
+        script = repo / 'plugins' / 'eff-mod-switcher' / 'generate_version.py'
+        spec = importlib.util.spec_from_file_location('generate_switcher_version', script)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            version_py = root / 'version.py'
+            version_py.write_text(f"SWITCHER_VERSION = '{SWITCHER_VERSION}'\n", encoding='utf-8')
+            out_dir = root / 'bin'
+            with (
+                mock.patch.object(module, 'VERSION_PY', version_py),
+                mock.patch.object(module, 'OUT_DIR', out_dir),
+            ):
+                self.assertEqual(module.main(), 0)
+            header = (out_dir / 'switcher_version.h').read_text(encoding='utf-8')
+            resource = (out_dir / 'version.rc').read_text(encoding='utf-8')
+            self.assertIn(f'#define EFF_MOD_SWITCHER_VERSION "{SWITCHER_VERSION}"', header)
+            self.assertIn('VALUE "OriginalFilename", "eff_mod_switcher.dll\\0"', resource)
 
     def test_switcher_resolves_bundled_dll_and_icons_from_resource_root(self):
         with tempfile.TemporaryDirectory() as tmp:

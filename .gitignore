@@ -34,7 +34,8 @@ dist/
 release/
 # *.spec files are build sources, tracked explicitly
 
-# C++ plugin build intermediates (keep eff_mod_switcher.dll bundled for out-of-the-box Studio install)
+# C++ plugin build intermediates and locally built binaries
+plugins/eff-mod-switcher/bin/eff_mod_switcher.dll
 plugins/eff-mod-switcher/bin/*.o
 plugins/eff-mod-switcher/bin/*.obj
 plugins/eff-meshopt/obj/
