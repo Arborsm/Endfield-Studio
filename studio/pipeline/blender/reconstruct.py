@@ -193,13 +193,43 @@ def resolve_draw_texture_overrides(
     extra_draw_refs: Mapping[str, str] | None = None,
 ) -> dict[str, dict[str, str]]:
     """Merge ``draw.texture_refs`` over verified ``comp_fallbacks``."""
+    import re as _re
+
+    # RabbitFx ps-t14/ps-t15 noise+ramp textures, ``ModC_Vanilla_T*`` and
+    # ``*_Backup_*`` resources are shader-private effect data, never material
+    # input.  Backup/restore branches bind them onto ps-t slots and the naive
+    # merge then exports them as _BaseMap/_BumpMap (the rainbow regression).
+    # They must neither occupy a semantic slot nor override a clean fallback.
+    polluted_re = _re.compile(
+        r'(ps-t1\d|vanilla_t1\d|backup|_backup_|slotbackup)', _re.IGNORECASE
+    )
+
+    def _polluted(resource_name: str) -> bool:
+        if polluted_re.search(resource_name or ''):
+            return True
+        resource = parsed.resources.get(resource_name)
+        if resource is not None:
+            fname = (resource.normalized_filename or '').lower()
+            stem = fname.rsplit('.', 1)[0].rsplit('/', 1)[-1].rsplit('\\', 1)[-1]
+            if polluted_re.search(stem):
+                return True
+        return False
+
+    draw_refs = {
+        k: v
+        for k, v in (getattr(draw, 'texture_refs', {}) or {}).items()
+        if not _polluted(v)
+    }
     src_tex = dict(comp_fallbacks)
-    src_tex.update(getattr(draw, 'texture_refs', {}) or {})
+    src_tex.update(draw_refs)
     if extra_draw_refs:
         for k, v in extra_draw_refs.items():
-            src_tex.setdefault(k, v)
+            if not _polluted(v):
+                src_tex.setdefault(k, v)
     texture_meta: dict[str, dict[str, str]] = {}
     for kind, resource_name in src_tex.items():
+        if _polluted(resource_name):
+            continue
         resource = parsed.resources.get(resource_name)
         if resource and resource.normalized_filename:
             texture_meta[kind] = {

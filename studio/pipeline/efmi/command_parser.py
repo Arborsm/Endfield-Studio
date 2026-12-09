@@ -520,7 +520,13 @@ def _infer_ps_slot_kind(
         slot_hints = getattr(owner, 'slot_format_hints', None)
         if isinstance(slot_hints, dict):
             hint = slot_hints.get(slot_tok)
-    kind = infer_texture_kind(resource_name, format_hint=hint)
+    # Non-standard effect-data slots (RabbitFx ps-t14/ps-t15 and friends) carry
+    # shader-private data textures.  Their ``ps-tN->Format`` guards describe the
+    # pixel format of that data, NOT the semantic role — an SRGB noise/ramp
+    # texture is not a Diffuse map.  For slots outside PS_SLOT_TO_KIND, only a
+    # name-driven classification is trusted; the bare format hint is not.
+    standard_slot = slot_tok in PS_SLOT_TO_KIND
+    kind = infer_texture_kind(resource_name, format_hint=hint if standard_slot else None)
     if kind is None and '[' in slot_tok:
         kind = infer_texture_kind(slot_tok)
     if kind is None:

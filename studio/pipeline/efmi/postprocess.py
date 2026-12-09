@@ -326,6 +326,30 @@ def _draw_component_sections(sections, cid: int):
             yield section
 
 
+
+# Effect-data / backup textures must never occupy a material's semantic slots.
+# RabbitFx ps-t14/ps-t15 noise+ramp textures, ``ModC_Vanilla_T*`` backups and
+# ``*_Backup_*`` resources are shader-private data — when one of them already
+# sits in ``component.texture_refs`` (collected from a backup/restore branch),
+# the correct RabbitFx Diffuse/LightMap/NormalMap binding must override it.
+_POLLUTED_RESOURCE_RE = re.compile(
+    r'(ps-t1\d|vanilla_t1\d|backup|_backup_|slotbackup)', re.IGNORECASE
+)
+
+
+def _is_polluted_binding(resource_name: str, resources: dict[str, ResourceDef]) -> bool:
+    """True when ``resource_name`` is shader effect-data, not a real material texture."""
+    if _POLLUTED_RESOURCE_RE.search(resource_name or ''):
+        return True
+    resource = resources.get(resource_name)
+    if resource is not None:
+        fname = (resource.normalized_filename or resource.filename or '').lower()
+        stem = fname.rsplit('.', 1)[0].rsplit('/', 1)[-1].rsplit('\\', 1)[-1]
+        if _POLLUTED_RESOURCE_RE.search(stem):
+            return True
+    return False
+
+
 def harvest_command_list_default_textures(
     sections,
     resources: dict[str, ResourceDef],
@@ -388,12 +412,50 @@ def harvest_command_list_default_textures(
                     continue
                 current[kind] = resource_name
             for kind, resource_name in current.items():
-                if kind in component.texture_refs:
+                existing = component.texture_refs.get(kind)
+                if existing and not _is_polluted_binding(existing, resources):
                     continue
                 component.texture_refs[kind] = resource_name
                 filled += 1
             if current:
                 break
+
+    # Arcane-style mods bind ``Resource\RabbitFx\Diffuse`` directly inside the
+    # component's ``[TextureOverride_*]`` section (next to ``run = CommandList\RabbitFx\SetTextures``)
+    # instead of a ``CommandList_Draw_ComponentN`` body.  Without these bindings the
+    # converter falls back to the RabbitFx ps-t14/ps-t15 effect-data textures and
+    # exports them as _BaseMap/_BumpMap — the rainbow-artifact regression.
+    override_bind_re = _RABBIT_BIND_RE
+    for cid, component in sorted(components.items()):
+        if not component.hash:
+            continue
+        hash_tok = str(component.hash).lower()
+        for section in sections:
+            name = (getattr(section, 'name', '') or '').casefold()
+            if not name.startswith('textureoverride'):
+                continue
+            if hash_tok not in name:
+                continue
+            current: dict[str, str] = {}
+            for raw in getattr(section, 'lines', ()):
+                line = raw.partition(';')[0].strip()
+                if not line:
+                    continue
+                match = override_bind_re.search(line)
+                if not match:
+                    continue
+                kind = _KIND_NAMES.get(match.group(1).casefold(), match.group(1))
+                resource_name = match.group(2)
+                resource = resources.get(resource_name)
+                if resource is None or not resource.normalized_filename:
+                    continue
+                current[kind] = resource_name
+            for kind, resource_name in current.items():
+                existing = component.texture_refs.get(kind)
+                if existing and not _is_polluted_binding(existing, resources):
+                    continue
+                component.texture_refs[kind] = resource_name
+                filled += 1
     return filled
 
 
