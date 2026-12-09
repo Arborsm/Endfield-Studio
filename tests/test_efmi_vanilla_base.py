@@ -2,8 +2,8 @@
 import hashlib
 import struct
 import tempfile
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 from studio.pipeline.efmi.vanilla_base import add_body_base_part
 
@@ -180,6 +180,28 @@ class BodyBaseTests(unittest.TestCase):
                 '[PartFace]\nmesh=MeshFace\nvisible=1\nmaterial_slot=0\n',
                 encoding='utf-8')
             self.assertEqual(add_body_base_part(package, official, mesh_reader=self._reader()), [])
+
+
+    def test_body_base_is_skipped_when_siblings_cover_every_complement_state(self):
+        with tempfile.TemporaryDirectory() as td:
+            package, official = self._packages(Path(td))
+            ini = package / 'mod.ini'
+            text = ini.read_text(encoding='utf-8')
+            text = text.replace(
+                'visible=($switch_1 == 1)\nmaterial_slot=0',
+                (
+                    'visible=($switch_1 == 1 || $switch_1 == 2 || '
+                    '$switch_1 == 3)\nmaterial_slot=0'
+                ),
+                1,
+            )
+            ini.write_text(text, encoding='utf-8')
+
+            self.assertEqual(
+                add_body_base_part(package, official, mesh_reader=self._reader()), []
+            )
+            self.assertNotIn('PartBodyBase_0', ini.read_text(encoding='utf-8'))
+            self.assertFalse((package / 'meshes' / 'PartBodyBase_0.effres').exists())
 
 
 if __name__ == '__main__':

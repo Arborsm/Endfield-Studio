@@ -1,9 +1,10 @@
 """Package INIs are normalized to LF so switch labels carry no stray CR."""
 import tempfile
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 from studio.pipeline.efmi.package_ini import (
+    inherit_official_material_params,
     normalize_package_ini,
     promote_shape_control_sections,
 )
@@ -83,6 +84,50 @@ class PackageIniTests(unittest.TestCase):
             report = promote_shape_control_sections(package)
             self.assertEqual(report['promoted'], {})
             self.assertEqual((package / 'mod.ini').read_bytes(), payload)
+
+    def test_official_material_params_fill_missing_values_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sources = root / 'sources'
+            mats = sources / 'chr_0001_tester_postmodel.eff' / 'materials'
+            mats.mkdir(parents=True)
+            (mats / 'M_actor_tester_body_01.mat').write_text(
+                'format=EFFMAT\n'
+                'float._SilkStockings=1\n'
+                'float._SilkStockingsSpecularInt=5\n'
+                'int._TesterInt=2\n'
+                'color._TesterColor=1,0.5,0.25,1\n'
+                'value4._BaseColor=1,1,1,1\n'
+                'keyword._TESTER_KEYWORD=1\n'
+                'texture._BaseMap=TextureT_actor_tester_body_01_D_0\n',
+                encoding='utf-8',
+            )
+            package = root / 'package'
+            package.mkdir()
+            (package / 'mod.ini').write_text(
+                '[Mod]\nformat=3\n\n'
+                '[TextureT_actor_tester_body_01_D]\n'
+                'source.path=assets/beyond/arts/entity/actor/girl/tester/textures/x.tga\n'
+                'source.asset=T_actor_tester_body_01_D\n\n'
+                '[MaterialM_actor_tester_body_01_0]\n'
+                'path=materials/M_actor_tester_body_01.effres\n'
+                'source.asset=M_actor_tester_body_01\n'
+                'float._SilkStockings=0.25\n',
+                encoding='utf-8',
+            )
+
+            report = inherit_official_material_params(package, sources)
+            text = (package / 'mod.ini').read_text(encoding='utf-8')
+
+            self.assertEqual(report, {'patched': 1, 'injected': 5})
+            self.assertEqual(text.count('float._SilkStockings='), 1)
+            self.assertIn('float._SilkStockings=0.25\n', text)
+            self.assertIn('float._SilkStockingsSpecularInt=5\n', text)
+            self.assertIn('int._TesterInt=2\n', text)
+            self.assertIn('color._TesterColor=1,0.5,0.25,1\n', text)
+            self.assertIn('value4._BaseColor=1,1,1,1\n', text)
+            self.assertIn('keyword._TESTER_KEYWORD=1\n', text)
+            self.assertNotIn('texture._BaseMap=', text)
 
 
 if __name__ == '__main__':

@@ -195,7 +195,7 @@ def _visible_fully_covered(
 
     saw_base_state = False
     for combo in itertools.product(*domain_lists):
-        assignments = dict(zip(variables, combo))
+        assignments = dict(zip(variables, combo, strict=True))
         verdict_base = _eval_visible(base_visible, assignments)
         if verdict_base is None:
             return True
@@ -272,7 +272,7 @@ def _clone_mesh_for_part(package: Path, mesh_rel: str, part: str) -> str | None:
     if marker != _MESH_MARKER or reader.integer() != 1:
         return None
     old_part = reader.string()
-    old_file = reader.string()
+    reader.string()
     if old_part == part:
         return mesh_rel
     fields = {
@@ -420,7 +420,7 @@ def add_body_base_part(
         if bounds is None:
             continue
         base_bottom = bounds[0]
-        best: tuple[tuple, str, str, str] | None = None
+        best: tuple[tuple, str, str, str, tuple[float, float, int]] | None = None
         for name in (_kv(replace, 'parts') or '').split(','):
             name = name.strip()
             if not name or not name.startswith('Part'):
