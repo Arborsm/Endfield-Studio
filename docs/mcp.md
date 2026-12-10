@@ -58,7 +58,7 @@ EFF 转换始终使用指定的离线源包，Blender 的配置与临时目录�
 
 `viewer_capture` 的 `part` 使用 `viewer_state.partNames` 中完整、区分大小写的标识。示例为 `{"part":"WarmPanel","label":"panel-detail"}`。特写沿用当前机位的观察方向，以当前 LOD 和动画姿态下的网格构图，用临时相机生成一张 PNG。模型其他可见部分仍可能入镜或遮挡目标，镜头、显隐和播放状态保持原样。不传 `part` 时生成普通截图。隐藏、缺失、重名或没有可取景几何的部件会返回错误；合并到同一部件里的配件只能随整个部件取景。
 
-查看原版角色时，在工作区的 `studio-data/inputs/eff-character-sources/` 放入已授权的离线 EFFSOURCE，例如 `chr_0002_endminm_postmodel.eff`。用 `search_characters` 搜索 `管理员(男)` 或 `Endministrator (M)`，再以返回的 `characterId` 调用 `viewer_load_official`，后续沿用 `viewer_set` 和 `viewer_capture`。检索结果来自角色索引。几何加载另外要求本地源包的 Prefab 与角色匹配；缺少源包时会返回错误。
+查看原版角色时，在工作区的 `studio-data/inputs/eff-character-sources/` 放入已授权的离线 EFFSOURCE，例如 `chr_0002_endminm_postmodel.eff`。用 `search_characters` 搜索 `管理员(男)` 或 `Endministrator (M)`，再以返回的 `characterId` 调用 `viewer_load_official`，后续沿用 `viewer_set` 和 `viewer_capture`。检索结果来自角色索引。几何加载另外要求本地源包的 Prefab 与角色匹配。MCP 通过原生导出的 `source/manifest.json` 识别 EFFSOURCE；无清单的早期导出可通过 `mod.ini` 的 `[Source]` 声明识别。缺少匹配源包时会返回错误。
 
 更新角色名单时，先将上游 `config/characters.json` 同步到本源码检出。有效索引保存后，下一次 MCP 查询或加载会读取更新，无需重启 MCP 或重建索引。名称变更时沿用原有的 `internal` ID；索引缺少某种语言名称时，`displayNames` 省略该语言。同名或共用别名的查询可返回多个候选；加载时传入选定结果的 `characterId`。
 

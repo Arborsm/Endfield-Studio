@@ -7,6 +7,7 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial, wraps
 from itertools import chain
+import json
 import os
 from pathlib import Path
 import re
@@ -278,11 +279,27 @@ class StudioTools:
         if not ini.is_file() or ini.resolve() != ini:
             return None
         sections = {key.casefold(): value for key, value in parse_package_ini(ini).items()}
-        if sections.get('source', {}).get('format', '').casefold() != 'effsource':
-            return None
         prefab = character['prefab'].casefold()
-        if any(name.startswith('prefab') and fields.get('path', '').replace('\\', '/').casefold() == prefab
-               for name, fields in sections.items()):
+        if 'mod' in sections or not any(
+            name.startswith('prefab') and fields.get('path', '').replace('\\', '/').casefold() == prefab
+            for name, fields in sections.items()
+        ):
+            return None
+
+        # Native author-source exports identify themselves in the snapshot manifest.
+        manifest = package / 'source' / 'manifest.json'
+        if manifest.resolve() != manifest:
+            return None
+        if manifest.is_file():
+            try:
+                source = json.loads(manifest.read_text(encoding='utf-8-sig'))
+            except (OSError, ValueError):
+                return None
+            if (isinstance(source, dict) and source.get('format') == 'EFFSOURCE'
+                    and str(source.get('prefab', '')).replace('\\', '/').casefold() == prefab):
+                return package
+            return None
+        if sections.get('source', {}).get('format', '').casefold() == 'effsource':
             return package
         return None
 
