@@ -45,6 +45,8 @@ tool_timeout_sec = 90
 | `start_conversion` | 传入待转换的 `queue_id`，启动原生队列任务。 |
 | `list_conversions` | 列出当前会话的转换目标和队列状态。 |
 | `conversion_status` | 传入 `queue_id` 查询状态、进度、退出码、输出和失败日志尾部。 |
+| `search_characters` | 用中文名、英文名、别名或 ID 检索 Studio 的角色索引。结果给出 `characterId`、索引中的双语名称和本地源包可用状态。 |
+| `viewer_load_official` | 传入检索返回的 `characterId`，在 Viewer 中加载工作区内匹配的 EFFSOURCE。 |
 | `viewer_load` | 传入完成转换的 `queue_id`，或已导入模型的 `import_id`。 |
 | `viewer_set` | 可选相机预设、实际磁盘 LOD、部件显隐和动画时间。 |
 | `viewer_state` | 返回当前模型、可用 LOD、部件、动画列表和播放器状态。 |
@@ -55,5 +57,7 @@ EFF 转换始终使用指定的离线源包，Blender 的配置与临时目录�
 `camera` 使用 Studio 预设 `full`、`portrait`、`upper`、`face`、`left`、`right` 或 `back`。以 `availableLods` 为准，部件使用 `partNames` 中的名称，同时传 `part` 和 `visible`。有兼容骨骼的包可将本地 GLB 动画放在 `animations/<actor>/`，用 `viewer_state` 返回的文件名指定 `clip`，以 `seconds` 定位并暂停。
 
 `viewer_capture` 的 `part` 使用 `viewer_state.partNames` 中完整、区分大小写的标识。示例为 `{"part":"WarmPanel","label":"panel-detail"}`。特写沿用当前机位的观察方向，以当前 LOD 和动画姿态下的网格构图，用临时相机生成一张 PNG。模型其他可见部分仍可能入镜或遮挡目标，镜头、显隐和播放状态保持原样。不传 `part` 时生成普通截图。隐藏、缺失、重名或没有可取景几何的部件会返回错误；合并到同一部件里的配件只能随整个部件取景。
+
+查看原版角色时，在工作区的 `studio-data/inputs/eff-character-sources/` 放入已授权的离线 EFFSOURCE，例如 `chr_0002_endminm_postmodel.eff`。用 `search_characters` 搜索 `管理员(男)` 或 `Endministrator (M)`，再以返回的 `characterId` 调用 `viewer_load_official`，后续沿用 `viewer_set` 和 `viewer_capture`。检索结果来自角色索引。几何加载另外要求本地源包的 Prefab 与角色匹配；缺少源包时会返回错误。
 
 桌面插件可以声明本地 MCP 启动命令。云端连接需要单独的 Streamable HTTP 服务和授权设计。本实现通过进程的标准输入输出通信。 [桌面专用插件的本地 MCP 声明](https://developers.openai.com/plugins/deploy/desktop-only)

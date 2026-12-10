@@ -13,11 +13,13 @@ import re
 import shutil
 import stat
 from typing import Literal
+from unicodedata import normalize
 from uuid import uuid4
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ImageContent, TextContent
 
+from studio.core.characters import list_characters
 from studio.core.mod_library.efmi_scan import looks_like_efmi_character_mod
 from studio.core.mod_library.importer import discover_eff_packages_in_tree
 from studio.deps.native_tools import LOCAL_TOOLS_ONLY_ENV, NATIVE_TOOL_FILES, is_nativepack_dir
@@ -27,6 +29,7 @@ from studio.server.__main__ import _prewarm_native_imports
 from studio.server.context import ServerContext
 from studio.server.jobs import JobManager
 from studio.server.methods import jobs, queue, viewer
+from studio.viewer.package_descriptor import parse_package_ini
 
 RESOURCE_ROOT = Path(__file__).resolve().parents[2]
 LINK = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
@@ -267,6 +270,64 @@ class StudioTools:
             return item
         raise ValueError('Unknown conversion queue ID')
 
+    def _character_source(self, character: dict) -> Path | None:
+        package = Path(character['official_package'])
+        if not package.is_relative_to(self.data) or not package.resolve().is_relative_to(self.data):
+            return None
+        ini = package / 'mod.ini'
+        if not ini.is_file() or ini.resolve() != ini:
+            return None
+        sections = {key.casefold(): value for key, value in parse_package_ini(ini).items()}
+        if sections.get('source', {}).get('format', '').casefold() != 'effsource':
+            return None
+        prefab = character['prefab'].casefold()
+        if any(name.startswith('prefab') and fields.get('path', '').replace('\\', '/').casefold() == prefab
+               for name, fields in sections.items()):
+            return package
+        return None
+
+    def search_characters(self, query: str = '', limit: int = 20) -> dict:
+        """Search Studio's character IDs, aliases and Chinese/English names. Limit 1–50."""
+        if not 1 <= limit <= 50:
+            raise ValueError('Use a limit between 1 and 50')
+
+        def search_key(value: str) -> str:
+            return normalize('NFKC', value).casefold().strip()
+
+        query_key = search_key(query)
+        exact, partial_matches = [], []
+        for entry in list_characters():
+            if entry['kind'] != 'character':
+                continue
+            names = [entry['internal'], entry['id'], *entry['aliases']]
+            keys = [search_key(name) for name in names]
+            if query_key in keys:
+                exact.append(entry)
+            elif any(query_key in key for key in keys):
+                partial_matches.append(entry)
+        matches = exact + partial_matches
+        return {
+            'total': len(matches),
+            'items': [
+                {'characterId': entry['internal'], 'shortId': entry['id'],
+                 'displayNames': entry.get('display_names', {}),
+                 'localSourceAvailable': self._character_source(entry) is not None}
+                for entry in matches[:limit]
+            ],
+        }
+
+    def viewer_load_official(self, character_id: str) -> dict:
+        """Load a matching offline EFFSOURCE by the stable characterId from search_characters."""
+        entry = next((entry for entry in list_characters()
+                      if entry['kind'] == 'character' and entry['internal'] == character_id), None)
+        if entry is None:
+            raise ValueError('Unknown character ID. Use characterId from search_characters')
+        package = self._character_source(entry)
+        if package is None:
+            raise ValueError('No matching offline EFFSOURCE for this character in the workspace')
+        check_tree(package)
+        return {**self._load_viewer(package, 'eff'), 'characterId': character_id}
+
     def viewer_load(self, queue_id: str | None = None, import_id: str | None = None) -> dict:
         """Load completed conversion geometry, or an imported EFMI, EFF or BEM package."""
         if (queue_id is None) == (import_id is None):
@@ -282,6 +343,9 @@ class StudioTools:
             if import_id not in self.imported:
                 raise ValueError('Unknown import ID')
             kind, package = self.imported[import_id]
+        return self._load_viewer(package, kind)
+
+    def _load_viewer(self, package: Path, kind: str) -> dict:
         if self.view is None:
             from studio.mcp.render import StudioViewer
             self.view = StudioViewer(self)
@@ -352,7 +416,7 @@ def main() -> None:
 
         for name in ('import_mod', 'enqueue_conversion', 'start_conversion', 'list_conversions',
                      'conversion_status', 'viewer_load', 'viewer_set', 'viewer_state',
-                     'viewer_capture'):
+                     'viewer_capture', 'search_characters', 'viewer_load_official'):
             register(getattr(service, name))
         try:
             server.run(transport='stdio')
