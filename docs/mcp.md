@@ -60,4 +60,6 @@ EFF 转换始终使用指定的离线源包，Blender 的配置与临时目录�
 
 查看原版角色时，在工作区的 `studio-data/inputs/eff-character-sources/` 放入已授权的离线 EFFSOURCE，例如 `chr_0002_endminm_postmodel.eff`。用 `search_characters` 搜索 `管理员(男)` 或 `Endministrator (M)`，再以返回的 `characterId` 调用 `viewer_load_official`，后续沿用 `viewer_set` 和 `viewer_capture`。检索结果来自角色索引。几何加载另外要求本地源包的 Prefab 与角色匹配；缺少源包时会返回错误。
 
+更新角色名单时，先将上游 `config/characters.json` 同步到本源码检出。有效索引保存后，下一次 MCP 查询或加载会读取更新，无需重启 MCP 或重建索引。名称变更时沿用原有的 `internal` ID；索引缺少某种语言名称时，`displayNames` 省略该语言。同名或共用别名的查询可返回多个候选；加载时传入选定结果的 `characterId`。
+
 桌面插件可以声明本地 MCP 启动命令。云端连接需要单独的 Streamable HTTP 服务和授权设计。本实现通过进程的标准输入输出通信。 [桌面专用插件的本地 MCP 声明](https://developers.openai.com/plugins/deploy/desktop-only)
