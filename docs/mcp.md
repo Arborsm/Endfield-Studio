@@ -4,7 +4,7 @@ Windows 上的本地 stdio MCP。使用 Studio 的原生队列将 EFMI 转换为
 
 ## 安装与连接
 
-在独立源码目录中用 Python 3.13 建立虚拟环境。Viewer 需要本机 Microsoft Edge 和按锁文件构建的桌面前端。
+在独立源码目录中用 Python 3.13 建立虚拟环境。Viewer 需要本机 Microsoft Edge 和按锁文件构建的桌面前端。如果 Python 启动器未注册 3.13，可用 Python 3.13 解释器的绝对路径执行第一行的 `-m venv .venv`。
 
 ```powershell
 py -3.13 -m venv .venv
@@ -19,12 +19,13 @@ pnpm --dir apps/studio-desktop run build
 | --- | --- |
 | BEM（默认） | 匹配 EFMI 的 BEM-Tools catalog，放在 `studio-data/dependencies/bem-tools/catalog/` 或 `studio-data/dependencies/bem-tools/profiles/<配置>/catalog/`。 |
 | EFF | 便携 Blender 5.2.x 的可执行文件位于 `studio-data/dependencies/blender/blender.exe`，解包时保留完整程序树。 |
-| EFF | EFF Blender 持续发布版解包到 `studio-data/dependencies/addon-scripts/addons/EFF_Blender/`，直接包含 `__init__.py`。共享作者工具解包到 `studio-data/dependencies/eff-resources/tools/EFF_Native_Tools/`，保留 `nativepack/` 和同级资源。 |
+| EFF | EFF Blender 持续发布版解包到 `studio-data/dependencies/addon-scripts/addons/EFF_Blender/`，直接包含 `__init__.py`。 |
+| EFF 转换、DDS 贴图预览 | 共享作者工具解包到 `studio-data/dependencies/eff-resources/tools/EFF_Native_Tools/`，保留 `nativepack/` 和同级资源。离线 Viewer 用其中的 `texconv.exe` 解码 DDS。缺少该依赖时，网格仍可显示，DDS 贴图无法显示。 |
 | EFF | 把完整的离线 `.eff` 源包目录放在 `studio-data/inputs/eff-character-sources/`，保留 `mod.ini`、`source/manifest.json` 及清单引用的序列化快照。源包须匹配待转换 EFMI 的目标网格。 |
 
 本机验证使用 Blender 5.2.5、EFF Blender 0.50.43 和 EFF 2.0.27 共享作者工具。 [Blender 5.2 官方目录](https://download.blender.org/release/Blender5.2/) · [EFF Blender 持续发布](https://github.com/ssice-a/EFF-blender/releases/tag/continuous) · [EFF 共享作者工具发布](https://github.com/ssice-a/EFF/releases/tag/v2.0.27)
 
-把以下内容加入本机 Codex 配置，换成实际路径并开启新的本地会话。此本机检出已有验收解释器 `work/mcp-venv/Scripts/python.exe`，可用其绝对路径替代示例中的 `.venv`。 [Codex MCP 配置](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+把以下内容加入本机 Codex 的 `~/.codex/config.toml` 并替换为实际路径。也可以写入源码根目录的 `.codex/config.toml`，这种方式要求在 Codex 中信任该项目。连接后，在新的本地会话中用 `/mcp` 检查 `endfield_studio`。此本机检出已有验收解释器 `work/mcp-venv/Scripts/python.exe`，可用其绝对路径替代示例中的 `.venv`。 [Codex MCP 配置](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
 
 ```toml
 [mcp_servers.endfield_studio]
