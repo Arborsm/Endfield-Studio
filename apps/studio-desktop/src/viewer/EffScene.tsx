@@ -216,6 +216,7 @@ export interface EffSceneHandle {
   togglePause: () => boolean;
   setPaused: (paused: boolean) => void;
   stepFrame: (direction: number) => void;
+  getPlaybackState: () => PlaybackState;
   seekClip: (seconds: number) => void;
   setTimeScale: (scale: number) => void;
   setLoop: (loop: boolean) => void;
@@ -1404,6 +1405,7 @@ export function EffScene({
           onPlaybackRef.current?.(motion.state());
         }
       },
+      getPlaybackState: () => motion?.state() ?? animator.getPlaybackState(),
       seekClip: (seconds) => {
         if (motion) {
           motion.seekVisible(seconds);

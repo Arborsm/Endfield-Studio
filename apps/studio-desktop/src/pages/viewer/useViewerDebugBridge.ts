@@ -104,7 +104,7 @@ export function useViewerDebugBridge({
       selectedClip,
       loadingClipFile,
       clipStatus,
-      playback,
+      playback: sceneHandle.current?.getPlaybackState() ?? playback,
       perfStats: latestStatsRef.current,
     }),
     inspectSkinned: () => sceneHandle.current?.inspectSkinned?.() ?? [],
