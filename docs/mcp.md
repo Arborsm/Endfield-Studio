@@ -48,10 +48,12 @@ tool_timeout_sec = 90
 | `viewer_load` | 传入完成转换的 `queue_id`，或已导入模型的 `import_id`。 |
 | `viewer_set` | 可选相机预设、实际磁盘 LOD、部件显隐和动画时间。 |
 | `viewer_state` | 返回当前模型、可用 LOD、部件、动画列表和播放器状态。 |
-| `viewer_capture` | 返回当前画面的 PNG 和工作区内 `screenshots/` 相对路径。 |
+| `viewer_capture` | 返回 PNG 和工作区内 `screenshots/` 相对路径。可选 `part` 生成指定可见部件的特写。 |
 
 EFF 转换始终使用指定的离线源包，Blender 的配置与临时目录分配在工作区内。转换只导出，既有 Mod 可留在其原路径。EFF 转换以原生资源为基础，关闭自动 LOD 与纹理优化附加步骤。导入、队列和 Viewer 状态属于当前 stdio 进程。断开后可用 `outputs/` 中的模型安排下次导入。
 
 `camera` 使用 Studio 预设 `full`、`portrait`、`upper`、`face`、`left`、`right` 或 `back`。以 `availableLods` 为准，部件使用 `partNames` 中的名称，同时传 `part` 和 `visible`。有兼容骨骼的包可将本地 GLB 动画放在 `animations/<actor>/`，用 `viewer_state` 返回的文件名指定 `clip`，以 `seconds` 定位并暂停。
+
+`viewer_capture` 的 `part` 使用 `viewer_state.partNames` 中完整、区分大小写的标识。示例为 `{"part":"WarmPanel","label":"panel-detail"}`。特写沿用当前机位的观察方向，以当前 LOD 和动画姿态下的网格构图，用临时相机生成一张 PNG。模型其他可见部分仍可能入镜或遮挡目标，镜头、显隐和播放状态保持原样。不传 `part` 时生成普通截图。隐藏、缺失、重名或没有可取景几何的部件会返回错误；合并到同一部件里的配件只能随整个部件取景。
 
 桌面插件可以声明本地 MCP 启动命令。云端连接需要单独的 Streamable HTTP 服务和授权设计。本实现通过进程的标准输入输出通信。 [桌面专用插件的本地 MCP 声明](https://developers.openai.com/plugins/deploy/desktop-only)

@@ -138,6 +138,7 @@ export function useViewerDebugBridge({
     resetAndSetVariable: (name: string, value: number) => resetAndSetVariable(name, value),
     resetVariables: () => resetVariables(),
     capturePng: (scale: 1 | 2 = 1) => sceneHandle.current?.screenshot(backdropCss, scale) ?? null,
+    capturePartPng: (part: string) => sceneHandle.current?.screenshot(backdropCss, 1, part) ?? null,
   };
 
   useEffect(() => {

@@ -210,7 +210,7 @@ export interface EffSceneHandle {
   fitView: () => void;
   frameCoverShot: () => void;
   frameLegs: () => void;
-  screenshot: (backgroundCss?: string, scale?: 1 | 2) => string | null;
+  screenshot: (backgroundCss?: string, scale?: 1 | 2, partName?: string) => string | null;
   playClip: (clip: THREE.AnimationClip, loop: boolean, frameOpening?: boolean) => void;
   stopClip: () => void;
   togglePause: () => boolean;
@@ -1295,7 +1295,7 @@ export function EffScene({
       fitView: () => applyPreset('portrait', true),
       frameLegs,
       frameCoverShot,
-      screenshot: (backgroundCss, scale = 1) => {
+      screenshot: (backgroundCss, scale = 1, partName) => {
         const st = stateRef.current;
         if (!st) {
           return null;
@@ -1303,12 +1303,33 @@ export function EffScene({
         const origDpr = st.renderer.getPixelRatio();
         const width = mount.clientWidth || 1;
         const height = mount.clientHeight || 1;
+        let captureCamera = studioCam.active;
+        if (partName !== undefined) {
+          const matches = prevPartsRef.current.filter(part => part.name === partName);
+          if (!matches.length) {
+            throw new Error('Unknown part ' + JSON.stringify(partName));
+          }
+          if (matches.length > 1) {
+            throw new Error('Ambiguous part ' + JSON.stringify(partName));
+          }
+          const mesh = st.meshes.get(partName);
+          if (!mesh) {
+            throw new Error('The selected part has no rendered mesh');
+          }
+          for (let object: THREE.Object3D | null = mesh; object; object = object.parent) {
+            if (!object.visible) {
+              throw new Error('The selected part is hidden');
+            }
+          }
+          st.scene.updateMatrixWorld(true);
+          captureCamera = studioCam.closeUpCamera(mesh, width / height);
+        }
         try {
           if (scale > 1) {
             st.renderer.setPixelRatio(Math.min(origDpr * scale, 4));
             st.renderer.setSize(width, height, false);
           }
-          st.renderer.render(st.scene, studioCam.active);
+          st.renderer.render(st.scene, captureCamera);
           const glCanvas = st.renderer.domElement;
           if (!backgroundCss) {
             return glCanvas.toDataURL('image/png');

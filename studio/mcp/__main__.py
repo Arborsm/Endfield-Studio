@@ -303,11 +303,13 @@ class StudioTools:
         """Read the loaded package, actual LOD, visible parts, and animation playback state."""
         return self._viewer().state()
 
-    def viewer_capture(self, label: str = 'capture') -> list[TextContent | ImageContent]:
-        """Render the current offline Studio scene and return its PNG plus saved path."""
+    def viewer_capture(
+        self, label: str = 'capture', part: str | None = None,
+    ) -> list[TextContent | ImageContent]:
+        """Return a PNG and saved path. Optionally frame one visible part by its exact viewer_state partNames ID."""
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,40}', label):
             raise ValueError('Use 1–40 letters, digits, hyphens or underscores for label')
-        data = self._viewer().capture()
+        data = self._viewer().capture(part)
         path = self.screenshots / f'{label}-{uuid4().hex[:12]}.png'
         with path.open('xb') as output:
             output.write(data)

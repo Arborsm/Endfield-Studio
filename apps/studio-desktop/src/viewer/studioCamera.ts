@@ -60,6 +60,67 @@ export class StudioCamera {
   private get orbit() { return this.controls.object as THREE.PerspectiveCamera | THREE.OrthographicCamera; }
   get active() { return this.shotActive ? this.shot : this.orbit; }
   get orthographic() { return this.orbit === this.ortho; }
+  closeUpCamera(mesh: THREE.Mesh, aspect: number) {
+    const camera = this.active.clone();
+    const inverseRotation = camera.quaternion.clone().invert();
+    const { geometry, material } = mesh;
+    const position = geometry.getAttribute('position');
+    const index = geometry.getIndex();
+    const range = geometry.drawRange;
+    const groups = Array.isArray(material)
+      ? geometry.groups.filter(group => material[group.materialIndex ?? 0]?.visible)
+      : material.visible ? [range] : [];
+    const bounds = new THREE.Box3();
+    const point = new THREE.Vector3();
+    const seen = index && position ? new Uint8Array(position.count) : null;
+
+    // Fit the drawn vertices in camera space after the current morphs and bone poses.
+    for (const group of groups) {
+      const start = Math.max(range.start, group.start);
+      const end = Math.min(range.start + range.count, group.start + group.count, index?.count ?? position?.count ?? 0);
+      if (end - start < 3 || !position) {
+        continue;
+      }
+      for (let i = start; i < end; i++) {
+        const vertex = index ? index.getX(i) : i;
+        if (seen?.[vertex]) {
+          continue;
+        }
+        if (seen) {
+          seen[vertex] = 1;
+        }
+        mesh.getVertexPosition(vertex, point).applyMatrix4(mesh.matrixWorld).applyQuaternion(inverseRotation);
+        bounds.expandByPoint(point);
+      }
+    }
+
+    const size = bounds.getSize(new THREE.Vector3());
+    const halfHeight = Math.max(size.y, size.x / aspect) * 0.58;
+    if (!(halfHeight > 0) || !Number.isFinite(size.lengthSq())) {
+      throw new Error('The selected part has no frameable geometry at the current view');
+    }
+
+    camera.clearViewOffset();
+    let clearance = halfHeight;
+    if (camera instanceof THREE.PerspectiveCamera) {
+      camera.aspect = aspect;
+      clearance /= Math.tan(degToRad(camera.getEffectiveFOV() / 2));
+    } else {
+      camera.zoom = 1;
+      camera.left = -halfHeight * aspect;
+      camera.right = halfHeight * aspect;
+      camera.top = halfHeight;
+      camera.bottom = -halfHeight;
+    }
+
+    const center = bounds.getCenter(new THREE.Vector3());
+    center.z += size.z / 2 + clearance;
+    camera.position.copy(center.applyQuaternion(camera.quaternion));
+    camera.near = Math.min(camera.near, clearance / 2);
+    camera.far = Math.max(camera.far, size.z + clearance * 2);
+    camera.updateProjectionMatrix();
+    return camera;
+  }
   resize(aspect: number) {
     this.aspect = aspect;
     this.perspective.aspect = aspect;

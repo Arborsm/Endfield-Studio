@@ -303,11 +303,21 @@ class StudioViewer:
             self.camera = camera
         return self.state()
 
-    def capture(self) -> bytes:
+    def capture(self, part: str | None = None) -> bytes:
         state = self.state()
         if state['error'] or not state['partsCount']:
             raise ValueError('Load a renderable package before capturing')
-        capture = self.page.evaluate('() => window.__studioViewer.capturePng(1)')
+        result = self.page.evaluate("""part => {
+          const view = window.__studioViewer;
+          try {
+            return {png: part === null ? view.capturePng(1) : view.capturePartPng(part)};
+          } catch (error) {
+            return {error: error instanceof Error ? error.message : String(error)};
+          }
+        }""", part)
+        if 'error' in result:
+            raise ValueError(result['error'])
+        capture = result['png']
         if not capture or not capture.startswith('data:image/png;base64,'):
             raise ValueError('Studio Viewer did not render a PNG')
         return base64.b64decode(capture.partition(',')[2], validate=True)
