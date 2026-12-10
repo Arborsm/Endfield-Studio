@@ -40,8 +40,11 @@ def build_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
         cmd += ['--character', str(opts['character'])]
     if opts.get('eff'):
         cmd += ['--eff', str(opts['eff'])]
-    if opts.get('out'):
-        cmd += ['--out', str(opts['out'])]
+    for key in ('out', 'work', 'reports'):
+        if opts.get(key):
+            cmd += [f'--{key}', str(opts[key])]
+    if opts.get('offlineSource'):
+        cmd.append('--offline-source')
     install_dir = str(opts.get('installDir') or '').strip()
     if install_dir:
         cmd += ['--install', install_dir]

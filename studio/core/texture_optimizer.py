@@ -25,6 +25,7 @@ import time
 from typing import Any
 
 from studio import platform_compat as pc
+from studio.deps.native_tools import LOCAL_TOOLS_ONLY_ENV
 from studio.deps.progress import ensure_utf8_stdio
 from studio.deps.resolver import DependencyResolver
 from studio.i18n import tr
@@ -53,6 +54,8 @@ def find_texconv(root: Path) -> Path | None:
         cand = tools_dir / 'nativepack' / 'texconv.exe'
         if cand.is_file():
             return cand.resolve()
+    if os.environ.get(LOCAL_TOOLS_ONLY_ENV) == '1':
+        return None
     which = shutil.which('texconv')
     return Path(which).resolve() if which else None
 

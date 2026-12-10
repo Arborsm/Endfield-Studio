@@ -1,10 +1,10 @@
 # Endfield Studio MCP（Windows）
 
-Windows 上的本地 stdio MCP。它使用 Studio 的转换队列和离线 3D Viewer。当前转换入口为 EFMI → BEM，Viewer 支持加载已导入的 EFMI/EFF 文件夹、BEM 文件和本次会话成功转换的 BEM 文件。
+Windows 上的本地 stdio MCP。使用 Studio 的原生队列将 EFMI 转换为 BEM 或 EFF。离线 Viewer 可打开转换后的模型、导入的 EFMI/EFF 文件夹及 BEM 文件。
 
 ## 安装与连接
 
-在独立源码目录中用 Python 3.13 建立虚拟环境，安装 Python 依赖。Viewer 需要本机 Microsoft Edge 和按锁文件构建的桌面前端。
+在独立源码目录中用 Python 3.13 建立虚拟环境。Viewer 需要本机 Microsoft Edge 和按锁文件构建的桌面前端。
 
 ```powershell
 py -3.13 -m venv .venv
@@ -13,13 +13,22 @@ pnpm --dir apps/studio-desktop install --frozen-lockfile --ignore-scripts
 pnpm --dir apps/studio-desktop run build
 ```
 
-先创建专用工作区。将已授权的 EFMI/EFF 文件夹或 `.bem` 文件副本放入其 `incoming/`。转换需要匹配该 EFMI 的本地 BEM-Tools 目录，目录数据在 `studio-data/dependencies/bem-tools/catalog/` 或 `studio-data/dependencies/bem-tools/profiles/<配置>/catalog/` 中。服务会创建工作区子目录。
+创建专用工作区，将已授权的 EFMI/EFF 文件夹或 `.bem` 文件副本放入 `incoming/`。下面的路径以此工作区为根。MCP 会按需创建子目录。
 
-在已完成验收的这份本地检出中，可直接使用 `work/mcp-venv/Scripts/python.exe`。把以下内容加入本机 Codex 配置，换成实际路径并开启新的本地会话。 [Codex MCP 配置](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+| 转换目标 | 独立工作区中的依赖和输入 |
+| --- | --- |
+| BEM（默认） | 匹配 EFMI 的 BEM-Tools catalog，放在 `studio-data/dependencies/bem-tools/catalog/` 或 `studio-data/dependencies/bem-tools/profiles/<配置>/catalog/`。 |
+| EFF | 便携 Blender 5.2.x 的可执行文件位于 `studio-data/dependencies/blender/blender.exe`，解包时保留完整程序树。 |
+| EFF | EFF Blender 持续发布版解包到 `studio-data/dependencies/addon-scripts/addons/EFF_Blender/`，直接包含 `__init__.py`。共享作者工具解包到 `studio-data/dependencies/eff-resources/tools/EFF_Native_Tools/`，保留 `nativepack/` 和同级资源。 |
+| EFF | 把完整的离线 `.eff` 源包目录放在 `studio-data/inputs/eff-character-sources/`，保留 `mod.ini`、`source/manifest.json` 及清单引用的序列化快照。源包须匹配待转换 EFMI 的目标网格。 |
+
+本机验证使用 Blender 5.2.5、EFF Blender 0.50.43 和 EFF 2.0.27 共享作者工具。 [Blender 5.2 官方目录](https://download.blender.org/release/Blender5.2/) · [EFF Blender 持续发布](https://github.com/ssice-a/EFF-blender/releases/tag/continuous) · [EFF 共享作者工具发布](https://github.com/ssice-a/EFF/releases/tag/v2.0.27)
+
+把以下内容加入本机 Codex 配置，换成实际路径并开启新的本地会话。此本机检出已有验收解释器 `work/mcp-venv/Scripts/python.exe`，可用其绝对路径替代示例中的 `.venv`。 [Codex MCP 配置](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
 
 ```toml
 [mcp_servers.endfield_studio]
-command = 'G:\WorkSpace\Github\Endfield-Studio\work\mcp-venv\Scripts\python.exe'
+command = 'G:\WorkSpace\Github\Endfield-Studio\.venv\Scripts\python.exe'
 args = ['-m', 'studio.mcp', '--workspace', 'G:\WorkSpace\Github\Endfield-Studio\work\mcp-workspace']
 cwd = 'G:\WorkSpace\Github\Endfield-Studio'
 startup_timeout_sec = 20
@@ -31,17 +40,17 @@ tool_timeout_sec = 90
 | 工具 | 使用方式 |
 | --- | --- |
 | `import_mod` | 传入 `incoming/` 下的单个名称。返回 `importId` 和导入副本路径。 |
-| `enqueue_conversion` | 传入 EFMI 的 `import_id`。返回队列 ID 和新分配的 `outputs/*.bem`。 |
+| `enqueue_conversion` | 传入 EFMI 的 `import_id`。默认生成 `outputs/*.bem`。传入 `target="eff"` 和 `eff_source`（如 `wpn_mcpfixture.eff`）生成 `outputs/*-eff/` 中的 Format 3 包。 |
 | `start_conversion` | 传入待转换的 `queue_id`，启动原生队列任务。 |
-| `list_conversions` | 列出当前会话的转换队列。 |
+| `list_conversions` | 列出当前会话的转换目标和队列状态。 |
 | `conversion_status` | 传入 `queue_id` 查询状态、进度、退出码、输出和失败日志尾部。 |
 | `viewer_load` | 传入完成转换的 `queue_id`，或已导入模型的 `import_id`。 |
 | `viewer_set` | 可选相机预设、实际磁盘 LOD、部件显隐和动画时间。 |
 | `viewer_state` | 返回当前模型、可用 LOD、部件、动画列表和播放器状态。 |
 | `viewer_capture` | 返回当前画面的 PNG 和工作区内 `screenshots/` 相对路径。 |
 
-`camera` 使用 Studio 预设 `full`、`portrait`、`upper`、`face`、`left`、`right` 或 `back`。以 `availableLods` 为准，部件使用 `partNames` 中的名称，同时传 `part` 和 `visible`。有兼容骨骼的包可将本地 GLB 动画放在 `animations/<actor>/`，用 `viewer_state` 返回的文件名指定 `clip`，以 `seconds` 定位并暂停。作为 Viewer 骨骼和原始模型配套数据的离线 EFF 来源可放在 `studio-data/inputs/eff-character-sources/`。
+EFF 转换始终使用指定的离线源包，Blender 的配置与临时目录分配在工作区内。转换只导出，既有 Mod 可留在其原路径。EFF 转换以原生资源为基础，关闭自动 LOD 与纹理优化附加步骤。导入、队列和 Viewer 状态属于当前 stdio 进程。断开后可用 `outputs/` 中的模型安排下次导入。
 
-导入、队列和 Viewer 状态属于当前 stdio 进程。断开后可保留输出及截图，重新导入工作区内的模型副本。转换输出与安装/部署路径独立。当前工具只写专用工作区的副本、导出和缓存，禁用自动下载与部署。导入仅接收单个包目录或 BEM 文件，软件和模型资源应由本机操作者直接准备。
+`camera` 使用 Studio 预设 `full`、`portrait`、`upper`、`face`、`left`、`right` 或 `back`。以 `availableLods` 为准，部件使用 `partNames` 中的名称，同时传 `part` 和 `visible`。有兼容骨骼的包可将本地 GLB 动画放在 `animations/<actor>/`，用 `viewer_state` 返回的文件名指定 `clip`，以 `seconds` 定位并暂停。
 
 桌面插件可以声明本地 MCP 启动命令。云端连接需要单独的 Streamable HTTP 服务和授权设计。本实现通过进程的标准输入输出通信。 [桌面专用插件的本地 MCP 声明](https://developers.openai.com/plugins/deploy/desktop-only)

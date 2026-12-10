@@ -20,10 +20,12 @@ from mcp.types import ImageContent, TextContent
 
 from studio.core.mod_library.efmi_scan import looks_like_efmi_character_mod
 from studio.core.mod_library.importer import discover_eff_packages_in_tree
+from studio.deps.native_tools import LOCAL_TOOLS_ONLY_ENV, NATIVE_TOOL_FILES, is_nativepack_dir
 from studio.ecosystems.bem.reader import classify_bem_file
 from studio import paths
 from studio.server.__main__ import _prewarm_native_imports
 from studio.server.context import ServerContext
+from studio.server.jobs import JobManager
 from studio.server.methods import jobs, queue, viewer
 
 RESOURCE_ROOT = Path(__file__).resolve().parents[2]
@@ -58,6 +60,33 @@ def check_tree(source: Path) -> None:
                     raise ValueError(f'External INI reference in {path.name}')
 
 
+class OfflineJobs(JobManager):
+    """Keep the EFF author subprocess out of the user's Blender and EFF profiles."""
+
+    def __init__(self, notify, profile: Path):
+        super().__init__(notify)
+        self.profile = profile
+
+    def start(self, kind, cmd, *, cwd=None, env_extra=None, label=''):
+        if kind == 'convert':
+            profile = self.profile
+            temporary = child(profile, 'tmp')
+            temporary.mkdir(parents=True, exist_ok=True)
+            env_extra = {
+                **(env_extra or {}),
+                'APPDATA': str(profile / 'roaming'),
+                'LOCALAPPDATA': str(profile / 'local'),
+                'TEMP': str(temporary),
+                'TMP': str(temporary),
+                'BLENDER_USER_RESOURCES': str(profile / 'blender'),
+                'BLENDER_USER_CONFIG': str(profile / 'blender' / 'config'),
+                'BLENDER_USER_EXTENSIONS': str(profile / 'blender' / 'extensions'),
+                'BLENDER_USER_DATAFILES': str(profile / 'blender' / 'datafiles'),
+                'EFF_RELOAD_GAME': '',
+            }
+        return super().start(kind, cmd, cwd=cwd, env_extra=env_extra, label=label)
+
+
 class OfflineContext(ServerContext):
     def notify(self, method, params=None):
         # The frontend adapter pulls state; ES sidecar notifications use a different protocol.
@@ -81,11 +110,24 @@ class StudioTools:
             directory.mkdir(exist_ok=True)
         if (child(self.data, 'work') / 'gui-settings.json').exists():
             raise ValueError('Choose a dedicated workspace with no Studio settings file')
-        os.environ[paths.DATA_ROOT_ENV] = str(self.data)
-        os.environ[paths.ALT_DATA_ROOT_ENV] = str(self.data)
-        for key in ('EFMI2EFF_DEPS_DIR', 'ENDFIELD_GAME_DIR', 'EFMI2EFF_GAME_DIR'):
+        self.deps = child(self.data, 'dependencies')
+        self.eff_resources = child(self.deps, 'eff-resources')
+        self.native_tools = child(child(self.eff_resources, 'tools'), 'EFF_Native_Tools')
+        self.eff_sources = child(child(self.data, 'inputs'), 'eff-character-sources')
+        self.converter_work = child(child(self.data, 'work'), 'mcp-conversions')
+        os.environ.update({
+            paths.DATA_ROOT_ENV: str(self.data),
+            paths.ALT_DATA_ROOT_ENV: str(self.data),
+            paths.DEPS_DIR_ENV: str(self.deps),
+            paths.ALT_DEPS_DIR_ENV: str(self.deps),
+            'EFF_RESOURCE_ROOT': str(self.eff_resources),
+            'EFF_NATIVE_TOOLS_DIR': str(self.native_tools),
+            LOCAL_TOOLS_ONLY_ENV: '1',
+        })
+        for key in ('ENDFIELD_GAME_DIR', 'EFMI2EFF_GAME_DIR', 'EFMI2EFF_NATIVE_TOOLS_ARCHIVE'):
             os.environ.pop(key, None)
         self.ctx = OfflineContext(RESOURCE_ROOT, self.data, None, data_root_explicit=True)
+        self.ctx.jobs = OfflineJobs(self.ctx.notify, child(child(self.data, 'work'), 'mcp-profile'))
         self.ctx.roots.register('resource', RESOURCE_ROOT)
         self.ctx.roots.register('data', self.data)
         self.handlers = {}
@@ -134,15 +176,51 @@ class StudioTools:
         self.imported[import_id] = kind, target
         return {'importId': import_id, 'ecosystem': kind, 'copy': self.relative(target)}
 
-    def enqueue_conversion(self, import_id: str) -> dict:
-        """Queue a real EFMI to BEM conversion with a new output path and deployment disabled."""
+    def _eff_options(self, source_name: str | None, name: str) -> dict:
+        if not source_name:
+            raise ValueError('EFF conversion requires an eff_source directory name')
+        reference = child(self.eff_sources, source_name)
+        if (reference.suffix.casefold() != '.eff' or not reference.is_dir()
+                or not (reference / 'mod.ini').is_file()
+                or not (reference / 'source' / 'manifest.json').is_file()):
+            raise ValueError('Provide an unpacked .eff EFFSOURCE in studio-data/inputs/eff-character-sources')
+        check_tree(reference)
+
+        blender = child(child(self.deps, 'blender'), 'blender.exe')
+        addons = child(child(self.deps, 'addon-scripts'), 'addons')
+        addon = child(addons, 'EFF_Blender')
+        if not blender.is_file() or not child(addon, '__init__.py').is_file():
+            raise ValueError('EFF needs local dependencies/blender and addon-scripts/addons/EFF_Blender')
+        nativepack = child(self.native_tools, 'nativepack')
+        for filename in NATIVE_TOOL_FILES:
+            child(nativepack, filename)
+        if not is_nativepack_dir(self.native_tools):
+            raise ValueError('EFF needs local dependencies/eff-resources/tools/EFF_Native_Tools')
+        work = self.converter_work / name
+        return {
+            'eff': str(reference), 'offlineSource': True, 'blender': str(blender),
+            'eff_addon': str(addons), 'work': str(work), 'reports': str(work / 'reports'),
+            'autoLod': False, 'optimizeTextures': False,
+        }
+
+    def enqueue_conversion(
+        self, import_id: str, target: Literal['bem', 'eff'] = 'bem',
+        eff_source: str | None = None,
+    ) -> dict:
+        """Queue EFMI conversion to BEM or EFF. EFF needs the name of a local .eff source directory."""
         imported = self.imported.get(import_id)
         if imported is None or imported[0] != 'efmi':
             raise ValueError('An imported EFMI package ID is required')
         _, source = imported
-        output = self.outputs / f'{source.name}-{uuid4().hex[:12]}.bem'
+        name = f'{source.name}-{uuid4().hex[:12]}'
+        opts = {}
+        if target == 'eff':
+            opts = self._eff_options(eff_source, name)
+        elif eff_source is not None:
+            raise ValueError('eff_source applies to EFF conversion')
+        output = self.outputs / (f'{name}-eff' if target == 'eff' else f'{name}.bem')
         result = self.invoke('queue.add', {
-            'modDir': str(source), 'out': str(output), 'targetEcosystem': 'bem',
+            **opts, 'modDir': str(source), 'out': str(output), 'targetEcosystem': target,
             'allowDownload': False, 'deploy': False,
         })
         if not result['added']:
@@ -152,7 +230,7 @@ class StudioTools:
         return self.conversion_status(queue_id)
 
     def _queue_summary(self, item: dict) -> dict:
-        keys = ('queueId', 'name', 'status', 'jobId', 'error')
+        keys = ('queueId', 'name', 'targetEcosystem', 'status', 'jobId', 'error')
         return {
             **{key: item[key] for key in keys if key in item},
             'output': self.relative(self.output_for[item['queueId']]),
@@ -196,9 +274,10 @@ class StudioTools:
         if queue_id is not None:
             result = self.conversion_status(queue_id)
             package = self.output_for[queue_id]
-            if result['status'] != 'done' or not package.is_file():
+            kind = result['targetEcosystem']
+            entry = package / 'mod.ini' if kind == 'eff' else package
+            if result['status'] != 'done' or not entry.is_file():
                 raise ValueError('The conversion has no completed output')
-            kind = 'bem'
         else:
             if import_id not in self.imported:
                 raise ValueError('Unknown import ID')
