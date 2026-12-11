@@ -50,6 +50,14 @@ tool_timeout_sec = 90
 
 更新角色名单时，先将上游 `config/characters.json` 同步到本源码检出。有效索引保存后，下一次 MCP 查询或加载会读取更新，无需重启 MCP 或重建索引。名称变更时沿用原有的 `internal` ID；索引缺少某种语言名称时，`displayNames` 省略该语言。同名或共用别名的查询可返回多个候选；加载时传入选定结果的 `characterId`。
 
+## 本地验收
+
+准备一份已有的 EFF Format 3 Mod 成品，以及与角色匹配的原版 EFFSOURCE 副本。使用新的本地 Codex 会话连接 MCP 后，依次检查以下结果。
+
+1. 调用 `import_mod` 和 `viewer_load`，确认导入路径位于专用工作区，Viewer 返回可见部件。若 `availableLods` 包含 LOD1，切换到 LOD1 检查出图，再切回 LOD0。
+2. 设定 `full` 机位，保存全景并对一个可见部件拍特写。比对特写前后的 `viewer_state` 和普通全景构图。隐藏该部件后确认状态和画面对应，再恢复显隐。可以用普通连拍区分材料或效果随时间变化造成的像素差异。
+3. 用 `search_characters` 查找该角色的中文名与英文名或别名，核对稳定 ID。再通过 `viewer_load_official` 加载匹配的原版资源，分别用 `full` 和 `right` 出图。
+
 ## 导出与实验功能
 
 MCP 从 Viewer 导出 PNG。编写或重新导出原生 EFF Format 3 Mod 使用 Blender 的 EFF Blender 插件。MCP 的转换队列接受 EFMI 导入项。
