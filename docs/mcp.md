@@ -15,13 +15,13 @@ pnpm --dir apps/studio-desktop run build
 
 创建专用工作区。下文的输入、依赖和输出路径均以该工作区为根，MCP 会按需创建子目录。
 
-把以下内容加入本机 Codex 的 `~/.codex/config.toml` 并替换为实际路径。也可以写入源码根目录的 `.codex/config.toml`，这种方式要求在 Codex 中信任该项目。连接后，在新的本地会话中用 `/mcp` 检查 `endfield_studio`。此本机检出已有验收解释器 `work/mcp-venv/Scripts/python.exe`，可用其绝对路径替代示例中的 `.venv`。 [Codex MCP 配置](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+把以下内容加入本机 Codex 的 `~/.codex/config.toml` 并替换为实际路径。也可以写入源码根目录的 `.codex/config.toml`，这种方式要求在 Codex 中信任该项目。连接后，在新的本地会话中用 `/mcp` 检查 `endfield_studio`。 [Codex MCP 配置](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
 
 ```toml
 [mcp_servers.endfield_studio]
-command = 'G:\WorkSpace\Github\Endfield-Studio\.venv\Scripts\python.exe'
-args = ['-m', 'studio.mcp', '--workspace', 'G:\WorkSpace\Github\Endfield-Studio\work\mcp-workspace']
-cwd = 'G:\WorkSpace\Github\Endfield-Studio'
+command = 'C:\src\Endfield-Studio\.venv\Scripts\python.exe'
+args = ['-m', 'studio.mcp', '--workspace', 'C:\EndfieldStudio-MCP']
+cwd = 'C:\src\Endfield-Studio'
 startup_timeout_sec = 20
 tool_timeout_sec = 90
 ```
