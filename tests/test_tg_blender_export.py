@@ -29,6 +29,7 @@ from studio.pipeline.blender.export.cutouts import parse_object_cutout_refs
 from studio.pipeline.blender.export.cutouts import partition_cutout_states
 from studio.pipeline.blender.export.cutouts import partition_pixel_cutout_states
 from studio.pipeline.blender.export.entry import _normalize_color_binding_arms
+from studio.pipeline.blender.export.entry import _official_material_slot_patch
 from studio.pipeline.blender.export.entry import _prune_redundant_color_complements
 from studio.pipeline.blender.export.entry import _reset_uncovered_color_cells
 from studio.pipeline.blender.export.entry import _refine_state_partition
@@ -1610,3 +1611,92 @@ class StaticWeaponAndComponentIsolationTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class _FakeBlenderObject:
+    """Minimal stand-in for a Blender Object custom-property dict."""
+
+    def __init__(self, **props):
+        self._props = dict(props)
+
+    def keys(self):
+        self._check()
+        return self._props.keys()
+
+    def __contains__(self, key):
+        return key in self._props
+
+    def __getitem__(self, key):
+        self._check()
+        return self._props[key]
+
+    def __delitem__(self, key):
+        del self._props[key]
+
+    def __setitem__(self, key, value):
+        self._check()
+        self._props[key] = value
+
+    def get(self, key, default=None):
+        return self._props.get(key, default)
+
+    def expunge(self):
+        """Behave like a Blender object removed from the file: every access raises."""
+        self._expunged = True
+
+    def _check(self):
+        if getattr(self, '_expunged', False):
+            raise ReferenceError('StructRNA of type Object has been removed')
+
+
+class OfficialMaterialSlotPatchTests(unittest.TestCase):
+    """EFMI reconstructions keep official submesh indices as Renderer slots."""
+
+    def _native_export(self):
+        return SimpleNamespace(inherited_source_material_slot=lambda slot: 0)
+
+    def test_both_plugin_call_shapes_yield_the_official_slot(self):
+        native_export = self._native_export()
+        upstream = native_export.inherited_source_material_slot
+        objects = [_FakeBlenderObject(eiem_material_slot=0), _FakeBlenderObject(eiem_material_slot=3),
+                   _FakeBlenderObject()]
+        with _official_material_slot_patch(native_export, objects):
+            for obj, slot in zip(objects, (2, 5, 7)):
+                # 0.50.43 call shape: object key first, function second.
+                self.assertNotIn('eiem_material_slot', obj)
+                self.assertEqual(
+                    obj.get('eiem_material_slot', native_export.inherited_source_material_slot(slot)),
+                    slot,
+                )
+                # 0.50.42 call shape: function only.
+                self.assertEqual(native_export.inherited_source_material_slot(slot), slot)
+        # The objects and the plugin function are restored after the export.
+        self.assertIs(native_export.inherited_source_material_slot, upstream)
+        self.assertEqual([o.get('eiem_material_slot') for o in objects], [0, 3, None])
+        self.assertEqual(upstream(9), 0)
+
+    def test_invalid_author_slot_is_rejected_and_everything_is_restored(self):
+        native_export = self._native_export()
+        upstream = native_export.inherited_source_material_slot
+        obj = _FakeBlenderObject(eiem_material_slot=1)
+        with self.assertRaises(ValueError):
+            with _official_material_slot_patch(native_export, [obj]):
+                native_export.inherited_source_material_slot(-1)
+        self.assertIs(native_export.inherited_source_material_slot, upstream)
+        self.assertEqual(obj['eiem_material_slot'], 1)
+
+    def test_deleted_object_does_not_block_restoring_the_others(self):
+        native_export = self._native_export()
+        upstream = native_export.inherited_source_material_slot
+        first = _FakeBlenderObject(eiem_material_slot=0)
+        doomed = _FakeBlenderObject(eiem_material_slot=3)
+        last = _FakeBlenderObject(eiem_material_slot=5)
+        with _official_material_slot_patch(native_export, [first, doomed, last]):
+            doomed.expunge()
+            with self.assertRaises(ValueError):
+                native_export.inherited_source_material_slot(-1)
+        self.assertIs(native_export.inherited_source_material_slot, upstream)
+        self.assertEqual(first['eiem_material_slot'], 0)
+        self.assertEqual(last['eiem_material_slot'], 5)
+        self.assertNotIn('eiem_material_slot', doomed)
+

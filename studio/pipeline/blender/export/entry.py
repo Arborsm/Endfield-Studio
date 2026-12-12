@@ -10,6 +10,7 @@ sections.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import contextlib
 import inspect
 import json
 import math
@@ -217,6 +218,53 @@ def _box_to_assignment(box: Box) -> list[tuple[str, Any]]:
         (var, vals[0] if len(vals) == 1 else vals)
         for var, vals in sorted(box.items())
     ]
+
+
+def _official_material_slot_patch(native_export: Any, objects: list[Any]) -> Any:
+    """Return a context manager that makes ``native_export`` keep official submesh slots.
+
+    EF_Blender <= 0.50.42 resolves a Part slot as
+    ``inherited_source_material_slot(slot)``; 0.50.43 resolves it as
+    ``object.get('eiem_material_slot', inherited_source_material_slot(slot))``.
+    ``eiem_material_slot`` is the slot of the Mod the object was imported from
+    and is meaningless for EFMI reconstructions, so it is hidden on the exported
+    objects while the function is replaced; both plugin call shapes then yield
+    the same slot and the objects are restored afterwards.
+    """
+    original_slot = native_export.inherited_source_material_slot
+    hidden: list[tuple[Any, Any]] = []
+
+    @contextlib.contextmanager
+    def patch():
+        native_export.inherited_source_material_slot = _official_material_slot
+        try:
+            for obj in objects:
+                if 'eiem_material_slot' in obj.keys():
+                    hidden.append((obj, obj['eiem_material_slot']))
+                    del obj['eiem_material_slot']
+            yield
+        finally:
+            # An object deleted during the export raises ReferenceError; it no
+            # longer holds the key, and the remaining objects must still be restored.
+            for obj, value in reversed(hidden):
+                try:
+                    obj['eiem_material_slot'] = value
+                except ReferenceError:
+                    continue
+            native_export.inherited_source_material_slot = original_slot
+
+    return patch()
+
+
+def _official_material_slot(author_slot: int) -> int:
+    """Allow EFMI draw objects to use official submesh indices as slots."""
+    if (
+        not isinstance(author_slot, int)
+        or isinstance(author_slot, bool)
+        or author_slot < 0
+    ):
+        raise ValueError(tr('export.errors.invalid_author_material_slot'))
+    return author_slot
 
 
 def _normalize_color_binding_arms(raw: Any) -> list[tuple[str, dict[str, str]]]:
@@ -2843,16 +2891,6 @@ def main(argv: list[str] | None = None) -> int:
         addon.native_export, 'inherited_source_material_slot', None
     )
 
-    def reconstructed_material_slot(author_slot: int) -> int:
-        """Allow EFMI draw objects to use official submesh indices as slots."""
-        if (
-            not isinstance(author_slot, int)
-            or isinstance(author_slot, bool)
-            or author_slot < 0
-        ):
-            raise ValueError(tr('export.errors.invalid_author_material_slot'))
-        return author_slot
-
     def scoped_shared_candidates(armature: Any) -> Any:
         if current_source_object is not None and arm is not None:
             return object_bone_source_catalog(
@@ -2888,27 +2926,25 @@ def main(argv: list[str] | None = None) -> int:
 
     addon.shared_bone_source_candidates = scoped_shared_candidates
     addon.export_skin_binding = scoped_export_skin_binding
-    if original_inherited_material_slot is not None:
-        addon.native_export.inherited_source_material_slot = (
-            reconstructed_material_slot
-        )
+    material_slot_patch = (
+        _official_material_slot_patch(addon.native_export, export_objects)
+        if original_inherited_material_slot is not None
+        else contextlib.nullcontext()
+    )
     try:
-        result = addon.export_package(
-            out,
-            mesh_objects=export_objects,
-            armatures=[],
-            physics_objects=[],
-            lod_levels=lod_levels,
-            include_switches=use_efmi_switches,
-            effect_roots=[],
-        )
+        with material_slot_patch:
+            result = addon.export_package(
+                out,
+                mesh_objects=export_objects,
+                armatures=[],
+                physics_objects=[],
+                lod_levels=lod_levels,
+                include_switches=use_efmi_switches,
+                effect_roots=[],
+            )
     finally:
         addon.shared_bone_source_candidates = original_shared_candidates
         addon.export_skin_binding = original_export_skin_binding
-        if original_inherited_material_slot is not None:
-            addon.native_export.inherited_source_material_slot = (
-                original_inherited_material_slot
-            )
     print(
         'EXPORT_RESULT',
         {
