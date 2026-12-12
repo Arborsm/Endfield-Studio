@@ -284,6 +284,7 @@ def list_characters(root: Path | None = None) -> list[dict[str, Any]]:
             'id': cid,
             'kind': kind,
             'display_name': localized_display_name(item),
+            'display_names': dict(names_dict) if isinstance(names_dict, dict) else {},
             'internal': internal,
             'prefab': full_prefab,
             'official_package': str(off_path),

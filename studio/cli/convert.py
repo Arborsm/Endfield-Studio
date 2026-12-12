@@ -227,6 +227,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         '--character',
         help='character id/alias/internal code in config/characters.json',
     )
+    ap.add_argument('--offline-source', action='store_true',
+                    help='use an explicit existing EFF source without game access or regeneration')
     ap.add_argument('--profile', help='per-mod override JSON')
     ap.add_argument('--out', help='output package directory')
     ap.add_argument('--work', help='intermediate work directory')

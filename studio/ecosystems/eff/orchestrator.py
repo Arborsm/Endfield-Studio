@@ -51,6 +51,9 @@ def run_conversion(
     run_blender_fn: Callable[..., None],
 ) -> int:
     """Execute the full EFMI -> EFF conversion pipeline for parsed CLI ``args``."""
+    offline_source = getattr(args, 'offline_source', False)
+    if offline_source and (not args.eff or args.regenerate_source or args.install or args.game):
+        raise SystemExit('--offline-source requires --eff and cannot access the game, regenerate or install')
     if args.lang and args.lang != 'system':
         os.environ['EFMI2EFF_LANG'] = args.lang
         set_language(args.lang)
@@ -165,6 +168,8 @@ def run_conversion(
     saved_settings = load_settings()
 
     needs_source = args.regenerate_source or not (eff / 'mod.ini').is_file()
+    if offline_source and needs_source:
+        raise SystemExit(f'Existing offline EFF source required: {eff}')
     if not needs_source:
         stale_reason = source_stale_reason(eff)
         if stale_reason:
@@ -177,7 +182,9 @@ def run_conversion(
                 'rebuilding keeps the package in sync with the current toolchain',
                 flush=True,
             )
-            if prefab:
+            if offline_source:
+                print('[source] using the supplied offline source without regeneration', flush=True)
+            elif prefab:
                 if args.yes or args.non_interactive:
                     regen = True
                 else:

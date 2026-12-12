@@ -64,6 +64,7 @@ REQUIRED_MEMBERS = (
 ARCHIVE_ENV = 'EFMI2EFF_NATIVE_TOOLS_ARCHIVE'
 SHA_ENV = 'EFMI2EFF_NATIVE_TOOLS_SHA256'
 MANIFEST_ENV = 'EFMI2EFF_NATIVE_TOOLS_MANIFEST'
+LOCAL_TOOLS_ONLY_ENV = 'EFMI2EFF_LOCAL_TOOLS_ONLY'
 
 #: Cap the legacy scan so a dependency probe never walks a huge home directory.
 _SCAN_ENTRY_LIMIT = 200
@@ -161,6 +162,8 @@ def legacy_toolchains(roots: Iterable[Path] | Path | str | None = None) -> list[
     ``nativepack`` directories are returned.
     """
     global _SCAN_CACHE
+    if roots is None and os.environ.get(LOCAL_TOOLS_ONLY_ENV) == '1':
+        return []
     if roots is None and _SCAN_CACHE is not None and time.monotonic() - _SCAN_CACHE[0] < _SCAN_TTL:
         return list(_SCAN_CACHE[1])
     if roots is None:
