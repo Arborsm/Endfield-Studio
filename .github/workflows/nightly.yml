@@ -1,13 +1,18 @@
 name: Nightly Build
 
 on:
+  push:
+    branches: [ main ]
   schedule:
-    # Daily at 18:00 UTC (02:00 UTC+8)
     - cron: '0 18 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: nightly-main
+  cancel-in-progress: false
 
 jobs:
   nightly-windows:
@@ -21,20 +26,38 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
-      - name: Check if new commits exist since last nightly
+      - name: Check whether this commit is already published
         id: check_diff
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $headSha = (git rev-parse HEAD).Trim()
-          $shortSha = (git rev-parse --short HEAD).Trim()
-          # for-each-ref exits 0 with empty output when the tag is missing —
-          # rev-parse would leave $LASTEXITCODE=128 and fail the whole step.
-          $nightlySha = (git for-each-ref "refs/tags/nightly" "--format=%(objectname)" | Select-Object -First 1)
-          if ($null -eq $nightlySha) { $nightlySha = "" } else { $nightlySha = $nightlySha.Trim() }
-          $shouldBuild = ("${{ github.event_name }}" -eq "workflow_dispatch") -or ($headSha -ne $nightlySha)
+          $headSha = (git rev-parse HEAD).Trim().ToLowerInvariant()
+          $shortSha = (git rev-parse --short HEAD).Trim().ToLowerInvariant()
+          $publishedSha = ""
+
+          $releaseJson = gh release view nightly --json body 2>$null
+          if ($LASTEXITCODE -eq 0 -and $releaseJson) {
+            try {
+              $body = [string]((($releaseJson -join "`n") | ConvertFrom-Json).body)
+              $match = [regex]::Match($body, '(?im)^\s*Commit:\s*`?([0-9a-f]{7,40})`?\s*$')
+              if (-not $match.Success) {
+                $match = [regex]::Match($body, '\(`?([0-9a-f]{7,40})`?\)')
+              }
+              if ($match.Success) {
+                $publishedSha = $match.Groups[1].Value.ToLowerInvariant()
+              }
+            } catch { }
+          }
+          $global:LASTEXITCODE = 0
+
+          $isManual = "${{ github.event_name }}" -eq "workflow_dispatch"
+          $alreadyPublished = $publishedSha -and $headSha.StartsWith($publishedSha)
+          $shouldBuild = $isManual -or (-not $alreadyPublished)
           echo "should_build=$($shouldBuild.ToString().ToLower())" >> $env:GITHUB_OUTPUT
           echo "short_sha=$shortSha" >> $env:GITHUB_OUTPUT
           echo "head_sha=$headSha" >> $env:GITHUB_OUTPUT
+          echo "published_sha=$publishedSha" >> $env:GITHUB_OUTPUT
 
       - name: Setup Python 3.13
         if: steps.check_diff.outputs.should_build == 'true'
@@ -96,6 +119,7 @@ jobs:
         if: steps.check_diff.outputs.should_build == 'true'
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $sha = "${{ steps.check_diff.outputs.short_sha }}"
           $dateTag = Get-Date -Format "yyyyMMdd"
           $pkg = (python -c "from studio.version import PACKAGE_NAME; print(PACKAGE_NAME)").Trim()
@@ -104,50 +128,114 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "build_tauri_release.ps1 failed ($LASTEXITCODE)" }
           python scripts/smoke_backend.py dist/studio_backend.exe
           if ($LASTEXITCODE -ne 0) { throw "backend smoke test failed ($LASTEXITCODE)" }
+
           New-Item -ItemType Directory -Force release/switcher-pkg | Out-Null
           Copy-Item plugins/eff-mod-switcher/bin/eff_mod_switcher.dll release/switcher-pkg/
           Copy-Item plugins/eff-mod-switcher/README.md release/switcher-pkg/
           Copy-Item -Recurse assets/character_icons release/switcher-pkg/eff_mod_switcher_icons
-          Compress-Archive -Path "release/switcher-pkg/*" -DestinationPath "release/eff-mod-switcher-$verStr-win64.zip" -Force
-          echo "STUDIO_ZIP=release/$pkg-v$verStr-win64-tauri.zip" >> $env:GITHUB_ENV
-          echo "SWITCHER_ZIP=release/eff-mod-switcher-$verStr-win64.zip" >> $env:GITHUB_ENV
+
+          $studioAsset = "release/$pkg-nightly-win64-tauri.zip"
+          $switcherAsset = "release/eff-mod-switcher-nightly-win64.zip"
+          Copy-Item "release/$pkg-v$verStr-win64-tauri.zip" $studioAsset -Force
+          Compress-Archive -Path "release/switcher-pkg/*" -DestinationPath $switcherAsset -Force
+
+          echo "STUDIO_ZIP=$studioAsset" >> $env:GITHUB_ENV
+          echo "SWITCHER_ZIP=$switcherAsset" >> $env:GITHUB_ENV
           echo "NIGHTLY_NAME=Nightly ($dateTag · $sha)" >> $env:GITHUB_ENV
 
-      - name: Move rolling nightly tag to HEAD
+      - name: Verify this run still targets main HEAD
         if: steps.check_diff.outputs.should_build == 'true'
+        id: current_head
         shell: pwsh
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -f nightly "${{ steps.check_diff.outputs.head_sha }}"
-          git push -f origin refs/tags/nightly
-
-      - name: Prune previous nightly release assets
-        if: steps.check_diff.outputs.should_build == 'true'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $assetsJson = gh release view nightly --json assets 2>$null
-          if ($LASTEXITCODE -eq 0 -and $assetsJson) {
-            $assets = ($assetsJson | ConvertFrom-Json).assets
-            foreach ($a in $assets) {
-              gh release delete-asset nightly $a.name --yes 2>$null | Out-Null
-            }
+          $remoteLine = (git ls-remote origin refs/heads/main | Select-Object -First 1)
+          if (-not $remoteLine) { throw "Unable to resolve origin refs/heads/main" }
+          $remoteHead = (($remoteLine -split '\s+')[0]).Trim().ToLowerInvariant()
+          $headSha = "${{ steps.check_diff.outputs.head_sha }}"
+          $isCurrent = $remoteHead -eq $headSha
+          echo "is_current=$($isCurrent.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          if (-not $isCurrent) {
+            echo "::notice::main moved to $remoteHead while this run was building; skipping stale publish for $headSha."
           }
-          $global:LASTEXITCODE = 0
 
       - name: Publish rolling Nightly pre-release
-        if: steps.check_diff.outputs.should_build == 'true'
+        if: steps.check_diff.outputs.should_build == 'true' && steps.current_head.outputs.is_current == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: nightly
           name: ${{ env.NIGHTLY_NAME }}
           prerelease: true
           make_latest: false
-          body: |
-            Automated nightly build from `main` (`${{ steps.check_diff.outputs.short_sha }}`).
-            Includes the latest Endfield Studio GUI/CLI and `eff_mod_switcher.dll`.
+          overwrite_files: true
+          fail_on_unmatched_files: true
           files: |
             ${{ env.STUDIO_ZIP }}
             ${{ env.SWITCHER_ZIP }}
+
+      - name: Remove superseded nightly assets and releases
+        if: steps.check_diff.outputs.should_build == 'true' && steps.current_head.outputs.is_current == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $keep = @(
+            (Split-Path $env:STUDIO_ZIP -Leaf),
+            (Split-Path $env:SWITCHER_ZIP -Leaf)
+          )
+
+          $assetsJson = gh release view nightly --json assets
+          if ($LASTEXITCODE -ne 0) { throw "Failed to read nightly release assets" }
+          $assets = (($assetsJson -join "`n") | ConvertFrom-Json).assets
+          foreach ($asset in $assets) {
+            if ($keep -notcontains [string]$asset.name) {
+              Write-Host "Removing superseded nightly asset $($asset.name)"
+              gh release delete-asset nightly $asset.name --yes
+              if ($LASTEXITCODE -ne 0) { throw "Failed to delete nightly asset $($asset.name)" }
+            }
+          }
+
+          $releasesJson = gh release list --limit 1000 --json 'tagName,name,isPrerelease'
+          if ($LASTEXITCODE -ne 0) { throw "Failed to list releases" }
+          $releases = ($releasesJson -join "`n") | ConvertFrom-Json
+          foreach ($release in $releases) {
+            $tag = [string]$release.tagName
+            if ($tag -eq 'nightly') { continue }
+            $isNightlyTag = $tag -imatch '^nightly[-_]'
+            $isNightlyName = ([bool]$release.isPrerelease) -and (([string]$release.name) -imatch '^nightly\b')
+            if ($isNightlyTag -or $isNightlyName) {
+              Write-Host "Removing legacy nightly release $tag"
+              gh release delete $tag --yes --cleanup-tag
+              if ($LASTEXITCODE -ne 0) { throw "Failed to delete legacy nightly release $tag" }
+            }
+          }
+
+      - name: Move rolling nightly tag to published HEAD
+        if: steps.check_diff.outputs.should_build == 'true' && steps.current_head.outputs.is_current == 'true'
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f nightly "${{ steps.check_diff.outputs.head_sha }}"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to update local nightly tag" }
+          git push -f origin refs/tags/nightly
+          if ($LASTEXITCODE -ne 0) { throw "Failed to push rolling nightly tag" }
+
+      - name: Record successful nightly commit
+        if: steps.check_diff.outputs.should_build == 'true' && steps.current_head.outputs.is_current == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
+          $notes = @(
+            'Automated rolling build from main.'
+            ''
+            'Commit: ${{ steps.check_diff.outputs.head_sha }}'
+            'Short SHA: ${{ steps.check_diff.outputs.short_sha }}'
+            "Built at (UTC): $builtAt"
+            ''
+            'This prerelease is rebuilt automatically when main changes. Its fixed asset names always point at the newest successful build; stable v* releases remain separate and are the only builds used by the in-app stable updater.'
+          ) -join "`n"
+          gh release edit nightly --notes $notes
+          if ($LASTEXITCODE -ne 0) { throw "Failed to record nightly release metadata" }

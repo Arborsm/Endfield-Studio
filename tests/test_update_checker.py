@@ -57,6 +57,92 @@ class UpdateCheckerTests(unittest.TestCase):
         self.assertFalse(uc.is_newer_version('v1.0.1', '1.0.0'))
         self.assertFalse(uc.is_newer_version('1.0.0', '1.0.0'))
 
+    def test_studio_stable_channel_rejects_nightly_tags(self):
+        self.assertTrue(uc.is_newer_stable_studio_version('1.0.0', 'v9.9.9'))
+        self.assertTrue(uc.is_newer_stable_studio_version('1.0.0', '9.9.9'))
+        for tag in (
+            'nightly',
+            'nightly-20261212-d4f073f',
+            'v9.9.9-nightly',
+            'v9.9.9-beta.1',
+        ):
+            self.assertFalse(uc.is_newer_stable_studio_version('1.0.0', tag), tag)
+
+    def _studio_module_for_release(self, studio_release: dict):
+        def release(repo, timeout=10.0):
+            if repo == uc.GITHUB_REPO:
+                return studio_release
+            return {'ok': False, 'repo': repo, 'tag': '', 'url': '', 'error': 'offline'}
+
+        with tempfile.TemporaryDirectory() as td:
+            with (
+                mock.patch.object(uc, '_fetch_latest_github_release', side_effect=release),
+                mock.patch.object(uc, '_fetch_eff_addon_continuous', side_effect=RuntimeError('offline')),
+            ):
+                report = uc.check_all_updates(Path(td), env_info={}, force=True)
+        return next(item for item in report['modules'] if item['key'] == 'studio')
+
+    def test_studio_nightly_release_is_not_reported_as_update(self):
+        studio = self._studio_module_for_release({
+            'ok': True,
+            'repo': uc.GITHUB_REPO,
+            'tag': 'nightly',
+            'url': 'https://github.com/Arborsm/Endfield-Studio/releases/tag/nightly',
+            'prerelease': True,
+            'published_at': '2026-12-12',
+            'notes': 'rolling nightly',
+            'assets': [{
+                'name': 'Endfield-Studio-Installer-nightly-win64.exe',
+                'url': 'https://github.com/Arborsm/Endfield-Studio/releases/download/nightly/installer.exe',
+                'size': 1,
+                'digest': '',
+            }],
+            'error': '',
+        })
+        self.assertFalse(studio['has_update'])
+        self.assertEqual(studio['installer_url'], '')
+
+    def test_studio_semver_prerelease_is_not_reported_as_stable_update(self):
+        studio = self._studio_module_for_release({
+            'ok': True,
+            'repo': uc.GITHUB_REPO,
+            'tag': 'v9.9.9',
+            'url': 'https://github.com/Arborsm/Endfield-Studio/releases/tag/v9.9.9',
+            'prerelease': True,
+            'published_at': '2026-12-12',
+            'notes': 'prerelease',
+            'assets': [],
+            'error': '',
+        })
+        self.assertFalse(studio['has_update'])
+
+    def test_studio_stable_release_is_still_reported_as_update(self):
+        studio = self._studio_module_for_release({
+            'ok': True,
+            'repo': uc.GITHUB_REPO,
+            'tag': 'v9.9.9',
+            'url': 'https://github.com/Arborsm/Endfield-Studio/releases/tag/v9.9.9',
+            'published_at': '2026-12-12',
+            'notes': 'stable release',
+            'assets': [
+                {
+                    'name': 'Endfield-Studio-Installer-v9.9.9-win64.exe',
+                    'url': 'https://github.com/Arborsm/Endfield-Studio/releases/download/v9.9.9/installer.exe',
+                    'size': 1,
+                    'digest': '',
+                },
+                {
+                    'name': 'Endfield-Studio-v9.9.9-linux-x86_64.tar.gz',
+                    'url': 'https://github.com/Arborsm/Endfield-Studio/releases/download/v9.9.9/linux.tar.gz',
+                    'size': 1,
+                    'digest': '',
+                },
+            ],
+            'error': '',
+        })
+        self.assertTrue(studio['has_update'])
+        self.assertTrue(studio['installer_url'])
+
     def _continuous_check(self, local_revision: str, relation: str):
         remote_revision = '91eddf29906d8cfa9708240b2ed23402a83c06ef'
         continuous = {

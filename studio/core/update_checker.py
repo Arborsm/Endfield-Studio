@@ -30,6 +30,20 @@ from studio.version import APP_NAME, APP_VERSION, GITHUB_REPO, SWITCHER_VERSION
 from studio.versioning import is_newer_version, parse_version_tuple  # noqa: F401 - compatibility re-export
 
 CACHE_TTL_SECONDS = 900  # 15 minutes disk cache for automatic checks
+_STUDIO_STABLE_TAG_RE = re.compile(r'^v?\d+\.\d+\.\d+$')
+
+
+def is_stable_studio_release_tag(tag: str) -> bool:
+    """True for Studio release tags in the stable ``v1.2.3`` / ``1.2.3`` format."""
+    return bool(_STUDIO_STABLE_TAG_RE.fullmatch(str(tag or '').strip()))
+
+
+def is_newer_stable_studio_version(local_ver: str, remote_tag: str) -> bool:
+    """Compare Studio versions without ever treating nightly tags as stable updates."""
+    return bool(
+        is_stable_studio_release_tag(remote_tag)
+        and is_newer_version(local_ver, remote_tag)
+    )
 
 
 def _fetch_latest_github_release(repo: str, timeout: float = 10.0) -> dict[str, Any]:
@@ -63,6 +77,8 @@ def _fetch_latest_github_release(repo: str, timeout: float = 10.0) -> dict[str, 
         'repo': repo,
         'tag': tag,
         'url': html_url,
+        'prerelease': bool(data.get('prerelease')),
+        'draft': bool(data.get('draft')),
         'published_at': pub,
         'notes': body[:6000],
         'assets': assets,
@@ -319,8 +335,17 @@ def check_all_updates(
     # 1. Studio itself
     st_rem = remote_results.get('studio') or {}
     st_tag = st_rem.get('tag') or ''
-    st_has = bool(st_rem.get('ok') and is_newer_version(APP_VERSION, st_tag))
-    st_asset = pick_studio_installer_asset(st_rem.get('assets'))
+    st_is_stable_remote = bool(
+        st_rem.get('ok')
+        and not st_rem.get('prerelease')
+        and not st_rem.get('draft')
+        and is_stable_studio_release_tag(st_tag)
+    )
+    st_has = bool(
+        st_is_stable_remote
+        and is_newer_version(APP_VERSION, st_tag)
+    )
+    st_asset = pick_studio_installer_asset(st_rem.get('assets')) if st_is_stable_remote else None
     modules.append({
         'key': 'studio',
         'name': tr('updates.name.studio', app_name=APP_NAME),

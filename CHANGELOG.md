@@ -2,6 +2,14 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)；正式 GitHub Release 的发布说明从本文件对应版本章节提取。
 
+## [Unreleased]
+
+### 新增与优化
+- **Nightly rolling 自动构建**：`main` 每次推送后自动构建最新提交，rolling prerelease 使用固定文件名覆盖更新并清理旧版 nightly 资产/日期标签，发布页始终只保留当前 nightly 与正式 `v*` 版本。
+
+### 修复
+- **正式版更新通道隔离**：Studio 自更新检查只接受非 prerelease 的严格 `vX.Y.Z` 正式标签，rolling nightly 或语义化预发布再也不会被正式版误判为可更新版本。
+
 ## [1.3.1] - 2026-12-10
 
 ### 修复
