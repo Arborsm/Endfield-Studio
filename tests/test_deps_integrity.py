@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import tempfile
 import unittest
 import zipfile
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import _bootstrap  # noqa: F401
+from studio.deps import constants as deps_constants
 from studio.deps.resolver import DependencyResolver
 from studio.version import SWITCHER_VERSION
 
@@ -296,6 +298,17 @@ class EffAddonIntegrityTests(unittest.TestCase):
             self.assertEqual(DependencyResolver.addon_version(parent), '0.50.43')
             self.assertTrue(DependencyResolver.addon_meets_minimum(parent))
 
+    def _pinned_feed(self, **overrides) -> dict:
+        feed = {
+            'format': 'EFF_BLENDER_UPDATE/1',
+            'revision': deps_constants.EFF_ADDON_REVISION,
+            'sha256': deps_constants.EFF_ADDON_SHA256,
+            'version': [0, 50, 43],
+            'url': deps_constants.EFF_ADDON_URL,
+        }
+        feed.update(overrides)
+        return feed
+
     def test_resolve_replaces_outdated_user_addon_with_continuous_install(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -316,14 +329,7 @@ class EffAddonIntegrityTests(unittest.TestCase):
                 assume_yes=True,
                 allow_download=True,
             )
-            revision = 'a' * 40
-            feed = {
-                'format': 'EFF_BLENDER_UPDATE/1',
-                'revision': revision,
-                'sha256': 'b' * 64,
-                'version': [0, 50, 43],
-                'url': 'https://github.com/ssice-a/EFF-blender/releases/download/continuous/EFF_Blender_main-' + revision + '.zip',
-            }
+            feed = self._pinned_feed()
             with (
                 mock.patch.dict('os.environ', {'EFMI_EFF_ADDON': str(old_parent)}),
                 mock.patch.object(DependencyResolver, 'fetch_continuous_eff_addon', return_value=feed),
@@ -336,6 +342,32 @@ class EffAddonIntegrityTests(unittest.TestCase):
             installed = expected / 'EFF_Blender'
             self.assertTrue((installed / 'nativepack' / 'author_source.py').is_file())
             self.assertEqual(DependencyResolver.addon_version(expected), '0.50.43')
+            self.assertEqual(
+                json.loads((installed / '.version.json').read_text(encoding='utf-8'))['revision'],
+                deps_constants.EFF_ADDON_REVISION,
+            )
+            download.assert_called_once_with(
+                'EFF_Blender v0.50.43 (%s)' % deps_constants.EFF_ADDON_REVISION[:8],
+                deps_constants.EFF_ADDON_URL,
+                sha256=deps_constants.EFF_ADDON_SHA256,
+            )
+
+    def test_pinned_addon_refuses_a_feed_that_is_not_the_pinned_build(self):
+        newer = 'f' * 40
+        for label, overrides, message in (
+            ('revision', {'revision': newer, 'url': deps_constants.EFF_ADDON_URL.replace(deps_constants.EFF_ADDON_REVISION, newer)}, 'pinned to'),
+            ('sha256', {'sha256': 'c' * 64}, 'pinned archive SHA256'),
+        ):
+            with self.subTest(field=label), tempfile.TemporaryDirectory() as tmp:
+                resolver = DependencyResolver(Path(tmp) / 'data', interactive=False, assume_yes=True, allow_download=True)
+                with (
+                    mock.patch.object(DependencyResolver, 'fetch_continuous_eff_addon', return_value=self._pinned_feed(**overrides)),
+                    mock.patch.object(DependencyResolver, 'download') as download,
+                ):
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        resolver.resolve_eff_addon()
+                download.assert_not_called()
+                self.assertFalse((resolver.deps_dir / 'addon-scripts' / 'addons' / 'EFF_Blender').exists())
 
 
 if __name__ == '__main__':

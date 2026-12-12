@@ -1,17 +1,21 @@
-"""Regression tests for EFF v2.0.25 + EFF_Blender v0.50.42 (INI script v1) compatibility."""
+"""Regression tests for EFF v2.0.26 + EFF_Blender v0.50.43 (INI script v2) compatibility."""
 from __future__ import annotations
 
+import base64
+import json
 from pathlib import Path
 import tempfile
+import os
 import unittest
 from unittest import mock
+import zlib
 
 import _bootstrap  # noqa: F401
 from studio.core.mod_library.switches import load_eff_mod_switches, validate_eff_key_expr
 import studio.core.update_checker as uc
 from studio.deps import native_tools
 from studio.pipeline.efmi.texture_variants import apply_texture_variants
-from studio.viewer.package_descriptor import describe_package
+from studio.viewer.package_descriptor import describe_package, parse_eff_material_import
 
 
 class EffV2025CompatTests(unittest.TestCase):
@@ -24,29 +28,162 @@ class EffV2025CompatTests(unittest.TestCase):
             dll.write_bytes(b'MZ\x00\x00EFF_ControlProgram_Describe\x00')
             self.assertEqual(native_tools.script_version(root), 0)
 
+            # A DLL without the export exists and reports a real 0.
+            with mock.patch.object(native_tools, '_query_script_version', return_value=0):
+                self.assertEqual(native_tools.script_version(root), 0)
+
+            # The symbol only proves the export exists, not which version it returns.
             dll.write_bytes(b'MZ\x00\x00EFF_ControlProgram_Describe\x00EFF_ControlProgram_ScriptVersion\x00')
-            self.assertEqual(native_tools.script_version(root), 1)
+            self.assertIsNone(native_tools.script_version(root))
 
-    def test_update_checker_flags_shared_tools_lacking_ini_v1(self):
-        def fake_release(repo, timeout=10.0):
-            tag = 'v2.0.25' if repo == 'ssice-a/EFF' else 'v1.0.0'
-            return {'ok': True, 'repo': repo, 'tag': tag, 'url': '', 'published_at': '', 'notes': '', 'error': ''}
+            # No DLL at all.
+            dll.unlink()
+            self.assertEqual(native_tools.script_version(root), 0)
+            self.assertEqual(native_tools.script_version(None), 0)
 
+    def test_native_tools_script_version_asks_the_dll_before_scanning(self):
         with tempfile.TemporaryDirectory() as td:
-            with (
-                mock.patch.object(uc, '_fetch_latest_github_release', side_effect=fake_release),
-                mock.patch.object(uc, '_fetch_eff_addon_continuous', side_effect=RuntimeError('offline')),
-            ):
-                old_env = {'shared_tools': {'ok': True, 'version': '', 'script_version': 0}}
-                rep_old = uc.check_all_updates(Path(td), env_info=old_env, force=True)
-                nt_old = next(m for m in rep_old['modules'] if m['key'] == 'shared_tools')
-                self.assertTrue(nt_old['has_update'])
-                self.assertEqual(nt_old['action'], 'install-shared-tools')
+            root = Path(td)
+            (root / 'nativepack').mkdir()
+            dll = root / 'nativepack' / 'eff_author_assets.dll'
+            dll.write_bytes(b'MZ\x00\x00EFF_ControlProgram_ScriptVersion\x00')
 
-                new_env = {'shared_tools': {'ok': True, 'version': 'v2.0.25', 'script_version': 1}}
-                rep_new = uc.check_all_updates(Path(td), env_info=new_env, force=True)
-                nt_new = next(m for m in rep_new['modules'] if m['key'] == 'shared_tools')
-                self.assertFalse(nt_new['has_update'])
+            # The DLL loads and reports the real supported INI script version; the
+            # absolute path is what gets loaded.
+            function = mock.Mock(return_value=3)
+            with mock.patch.object(native_tools, '_query_script_version', return_value=3) as query:
+                self.assertEqual(native_tools.script_version(root), 3)
+            query.assert_called_once_with(dll.resolve())
+
+            # Loading fails (non-Windows host, missing dependency): the export
+            # symbol exists, but the version it would return is unknown.
+            with mock.patch.object(native_tools, '_query_script_version', side_effect=OSError('bad image')):
+                self.assertIsNone(native_tools.script_version(root))
+            # Calling the export fails as well: still unknown.
+            with mock.patch.object(native_tools, '_invoke_script_version', side_effect=OSError('access violation')):
+                self.assertIsNone(native_tools.script_version(root))
+
+            # No symbol at all: the DLL cannot be asked and has nothing to scan.
+            dll.write_bytes(b'MZ\x00\x00EFF_ControlProgram_Describe\x00')
+            with mock.patch.object(native_tools, '_query_script_version', side_effect=OSError('bad image')):
+                self.assertEqual(native_tools.script_version(root), 0)
+
+    def test_unknown_tools_version_never_blocks_or_refreshes(self):
+        with tempfile.TemporaryDirectory() as td:
+            tools = Path(td) / 'tools'
+            (tools / 'nativepack').mkdir(parents=True)
+            (tools / 'nativepack' / 'eff_author_assets.dll').write_bytes(b'MZ\x00\x00EFF_ControlProgram_ScriptVersion\x00')
+
+            def resolve(env):
+                with mock.patch.object(uc, '_fetch_latest_github_release', return_value={'ok': False, 'tag': '', 'url': '', 'error': 'offline'}), \
+                     mock.patch.object(uc, '_fetch_eff_addon_continuous', side_effect=RuntimeError('offline')):
+                    report = uc.check_all_updates(Path(td), env_info=env, force=True)
+                return next(m for m in report['modules'] if m['key'] == 'shared_tools')
+
+            # update checker: unknown is not "outdated" (known-too-old still is).
+            unknown = resolve({'shared_tools': {'ok': True, 'version': '', 'script_version': None}})
+            self.assertFalse(unknown['has_update'])
+            self.assertNotEqual(unknown['local_version'], uc.tr('updates.status.old_version'))
+            old = resolve({'shared_tools': {'ok': True, 'version': '', 'script_version': 1}})
+            self.assertEqual(old['local_version'], uc.tr('updates.status.old_version'))
+
+            # addon.update_eff_addon: unknown version keeps the installed tools.
+            from studio.deps.addon import AddonMixin
+            mixin = AddonMixin()
+            mixin.deps_dir = Path(td) / 'data' / 'dependencies'
+            mixin.download_pinned_eff_addon = mock.Mock(return_value=('r' * 40, 'v0.50.43'))
+            mixin.find_eff_native_tools = mock.Mock(return_value=tools)
+            mixin.eff_resource_root = mock.Mock(return_value=Path(td) / 'eff-resources')
+            mixin.log = mock.Mock()
+            with mock.patch.object(native_tools, 'script_version', return_value=None), \
+                 mock.patch.object(native_tools, 'install_native_tools') as install, \
+                 mock.patch.object(native_tools, 'cleanup_staging'):
+                mixin.update_eff_addon()
+            install.assert_not_called()
+            with mock.patch.object(native_tools, 'script_version', return_value=1), \
+                 mock.patch.object(native_tools, 'install_native_tools') as install, \
+                 mock.patch.object(native_tools, 'cleanup_staging'):
+                mixin.update_eff_addon()
+            install.assert_called_once()
+
+    def _cli_shared_tools(self, version):
+        from studio.deps import cli as deps_cli
+        real_init = deps_cli.DependencyResolver.__init__
+
+        def init(self, *args, **kwargs):
+            real_init(self, *args, **kwargs)
+            self.find_eff_native_tools = mock.Mock(return_value=Path('/data/other/tools'))
+            self.native_tools_are_reused = mock.Mock(return_value=True)
+
+        with mock.patch.object(deps_cli.DependencyResolver, '__init__', init), \
+             mock.patch.object(deps_cli, 'load_settings', return_value={}), \
+             mock.patch.object(native_tools, 'script_version', return_value=version), \
+             mock.patch.object(native_tools, 'install_native_tools', return_value=Path('/data/mine/tools')) as install, \
+             mock.patch.object(native_tools, 'cleanup_staging'), \
+             mock.patch.object(deps_cli.DependencyResolver, 'resolve_blender', return_value=Path('/blender')), \
+             mock.patch.object(deps_cli.DependencyResolver, 'resolve_eff_addon', return_value=Path('/addons')), \
+             mock.patch.object(deps_cli.DependencyResolver, 'eff_resource_root', return_value=Path('/eff-resources')), \
+             mock.patch.dict(os.environ):
+            os.environ.pop('EFF_NATIVE_TOOLS_DIR', None)
+            rc = deps_cli.cli_main(['--action', 'install-shared-tools', '--yes'])
+            reused = os.environ.get('EFF_NATIVE_TOOLS_DIR')
+        return rc, install, reused
+
+    def test_cli_reuses_tools_whose_version_is_unknown(self):
+        # Unknown is not "too old": no re-download.
+        rc, install, reused = self._cli_shared_tools(None)
+        self.assertEqual(rc, 0)
+        install.assert_not_called()
+        self.assertEqual(reused, '/data/other/tools')
+
+    def test_cli_refreshes_tools_known_to_be_too_old(self):
+        rc, install, _reused = self._cli_shared_tools(1)
+        self.assertEqual(rc, 0)
+        install.assert_called_once()
+
+    def test_material_import_record_plain_and_zlib_decode_identically(self):
+        record = {
+            'value': {
+                'm_ValidKeywords': ['_ALPHATEST_ON'],
+                'm_SavedProperties': {
+                    'm_Floats': [{'first': '_Cutoff', 'second': 0.5}],
+                    'm_TexEnvs': [{'first': '_BaseMap', 'second': {'m_Texture': {'path': 't'}}}],
+                },
+            },
+            'texturePatches': [],
+        }
+        snapshot = json.dumps(record, separators=(',', ':'))
+        plain = 'format=EFFMAT\nversion=1\n;EFF_MATERIAL_IMPORT=' + snapshot + '\n'
+        packed = base64.b64encode(zlib.compress(snapshot.encode('utf-8'))).decode('ascii')
+        zlib_payload = 'format=EFFMAT\nversion=1\n;EFF_MATERIAL_IMPORT_ZLIB=' + packed + '\n'
+        self.assertEqual(parse_eff_material_import(zlib_payload), record)
+        self.assertEqual(parse_eff_material_import(zlib_payload), parse_eff_material_import(plain))
+
+        # A plain record is read per line: text after it (other payload
+        # values, a second record) is not swallowed.
+        trailing = 'format=EFFMAT\n;EFF_MATERIAL_IMPORT=' + snapshot + '\noverrides=true\nsource=a\n'
+        self.assertEqual(parse_eff_material_import(trailing), record)
+        # Like the upstream if/elif reader, the last record wins.
+        other = dict(record, note='later')
+        twice = (';EFF_MATERIAL_IMPORT=' + snapshot + '\n'
+                 + ';EFF_MATERIAL_IMPORT=' + json.dumps(other) + '\n')
+        self.assertEqual(parse_eff_material_import(twice), other)
+        reversed_order = ';EFF_MATERIAL_IMPORT=' + json.dumps(other) + '\n;EFF_MATERIAL_IMPORT=' + snapshot + '\n'
+        self.assertEqual(parse_eff_material_import(reversed_order), record)
+        # A commented record inside a value is not a record.
+        self.assertIsNone(parse_eff_material_import('note=;EFF_MATERIAL_IMPORT=' + snapshot + '\n'))
+
+        # Undecodable records behave like a missing one instead of raising.
+        for bad in (
+            'x\n;EFF_MATERIAL_IMPORT={not json',
+            'x\n;EFF_MATERIAL_IMPORT_ZLIB=@@not-base64@@',
+            'x\n;EFF_MATERIAL_IMPORT_ZLIB=' + base64.b64encode(b'not zlib').decode(),
+            'x\n;EFF_MATERIAL_IMPORT_ZLIB=' + base64.b64encode(zlib.compress(b'\xff\xfe')).decode(),
+            'x\n;EFF_MATERIAL_IMPORT=[1, 2]',
+            'x\nfloat._A=1\n',
+        ):
+            with self.subTest(payload=bad[:40]):
+                self.assertIsNone(parse_eff_material_import(bad))
 
     def test_viewer_describe_parses_ini_v1_parameters_and_multiline_rules(self):
         with tempfile.TemporaryDirectory() as td:

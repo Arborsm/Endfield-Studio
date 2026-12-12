@@ -23,7 +23,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from studio.deps.resolver import ANIMESTUDIO_VERSION, EFF_ADDON_VERSION
+from studio.deps.constants import EFF_ADDON_INI_SCRIPT_VERSION, EFF_ADDON_VERSION
+from studio.deps.resolver import ANIMESTUDIO_VERSION
 from studio.i18n import tr
 from studio.version import APP_NAME, APP_VERSION, GITHUB_REPO, SWITCHER_VERSION
 from studio.versioning import is_newer_version, parse_version_tuple  # noqa: F401 - compatibility re-export
@@ -434,18 +435,21 @@ def check_all_updates(
         'error': ad_rem.get('error') or '',
     })
 
-    # 4b. EFF Shared Native Tools (tracks ssice-a/EFF release + INI v1 capability)
+    # 4b. EFF Shared Native Tools (tracks ssice-a/EFF release + the INI script
+    # version of the installed EFF_Blender; 0.50.43+ exports script_version=2)
     nt_info = env.get('shared_tools') or {}
     nt_ok = bool(nt_info.get('ok'))
     nt_local = str(nt_info.get('version') or '')
-    nt_sv = int(nt_info.get('script_version') or 0)
-    nt_needs_v1 = bool(
-        nt_ok
-        and rt_rem.get('ok')
-        and rt_tag
-        and is_newer_version('v2.0.24', rt_tag)
-        and nt_sv < 1
+    # The tools must support the INI script version of whatever addon is
+    # installed (older addons wrote v1). An unknown version (None) never blocks.
+    nt_sv_raw = nt_info.get('script_version')
+    nt_sv = None if nt_sv_raw is None else int(nt_sv_raw or 0)
+    nt_required = (
+        EFF_ADDON_INI_SCRIPT_VERSION
+        if not ad_local or not is_newer_version(ad_local, EFF_ADDON_VERSION)
+        else 1
     )
+    nt_needs_v1 = bool(nt_ok and nt_sv is not None and nt_sv < nt_required)
     nt_has = bool(
         nt_ok
         and rt_rem.get('ok')

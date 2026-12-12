@@ -8,6 +8,49 @@ import _bootstrap  # noqa: F401
 import studio.core.update_checker as uc
 
 
+class SharedToolsScriptVersionTests(unittest.TestCase):
+    """The tools must support the INI script version of the installed addon."""
+
+    @staticmethod
+    def _required(env_addon: dict | None, tools_script_version) -> int:
+        with tempfile.TemporaryDirectory() as td:
+            env = {'shared_tools': {'ok': True, 'version': '', 'script_version': tools_script_version}}
+            if env_addon is not None:
+                env['eff_addon'] = env_addon
+            with mock.patch.object(uc, '_fetch_latest_github_release', return_value={'ok': False, 'tag': '', 'url': '', 'error': 'offline'}), \
+                 mock.patch.object(uc, '_fetch_eff_addon_continuous', side_effect=RuntimeError('offline')):
+                report = uc.check_all_updates(Path(td), env_info=env, force=True)
+        module = next(m for m in report['modules'] if m['key'] == 'shared_tools')
+        return 1 if module['local_version'] == uc.tr('updates.status.old_version') else None
+
+    def test_addon_at_pinned_version_requires_script_version_2(self):
+        addon = {'ok': True, 'version': uc.EFF_ADDON_VERSION}
+        self.assertEqual(self._required(addon, 1), 1)
+        self.assertIsNone(self._required(addon, 2))
+
+    def test_older_addon_only_requires_script_version_1(self):
+        addon = {'ok': False, 'version': '0.50.42'}
+        self.assertIsNone(self._required(addon, 1))
+        self.assertEqual(self._required(addon, 0), 1)
+
+    def test_unknown_script_version_never_flags(self):
+        addon = {'ok': True, 'version': uc.EFF_ADDON_VERSION}
+        self.assertIsNone(self._required(addon, None))
+
+    def test_localizations_carry_shared_tools_outdated_hint(self):
+        import json
+        import re
+        studio_root = Path(__file__).resolve().parents[1]
+        for name in ('en-US.json', 'zh-CN.json'):
+            data = json.loads((studio_root / 'locales' / 'studio' / name).read_text(encoding='utf-8'))
+            self.assertIn('{required}', data['messages']['deps.hint.shared_tools_outdated'])
+        stale = re.compile(r'deps\.hint\.shared_tools_needs_v1')
+        for folder in ('studio', 'locales', 'tests'):
+            for path in (studio_root / folder).rglob('*'):
+                if path.is_file() and path.suffix in ('.py', '.json', '.ts', '.tsx', '.md') and stale.search(path.read_text(encoding='utf-8', errors='replace')):
+                    self.fail(f'stale hint key referenced in {path}')
+
+
 class UpdateCheckerTests(unittest.TestCase):
     def test_version_comparison(self):
         self.assertTrue(uc.is_newer_version('1.0.0', 'v1.0.1'))

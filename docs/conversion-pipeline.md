@@ -244,8 +244,8 @@ python -m studio.cli.convert `
 CLI 依赖解析规则：
 
 - Blender 5.2：`--blender` → `EFMI_BLENDER` → `dependencies/blender/blender.exe` → 本机安装；缺失时先提示，确认后下载 Blender 5.2.5 portable 并校验 SHA256。探测不再只跑 `blender --version`：还会检查 `5.2/datafiles`、嵌入式 Python/`unicodedata.pyd` 等关键支持文件，并执行一次 `import unicodedata` 后台烟测；半解压/半拷贝的便携版会被视为缺失并自动重新安装。依赖解包先在同级 staging 目录完成，再用同卷 rename 原子替换旧目录，避免中断后留下能被浅层版本探测误认的半成品。
-- EFF_Blender addon：`--eff-addon`/`EFMI_EFF_ADDON`、依赖目录或本机 addon；缺失时确认后通过上游 continuous update feed 下载 main-channel 构建（当前适配 `v0.50.42+`，按 SHA256 校验）。候选副本必须同时具备 `__init__.py`、`eiem_format.py`、`eiem_native_export.py` 与 `nativepack/author_source.py` 且版本可识别；仅有裸 `__init__.py`、半解压副本或低于 v0.50.42 的本机插件不再被误判为就绪，也不会阻止自动安装 continuous 版本。
-- EFF shared native tools：使用 addon 自带 `ensure_native_tools()`（宿主侧可由 `studio/deps/native_tools.py` 断点续传直下并校验 SHA256）；缺少时先提示再下载准备，且应与 EFF runtime `v2.0.25+` 配套更新。
+- EFF_Blender addon：`--eff-addon`/`EFMI_EFF_ADDON`、依赖目录或本机 addon；缺失时确认后下载固定版本（`v0.50.43`，revision `1497558`，定义于 `studio/deps/constants.py` 的 `EFF_ADDON_VERSION` / `EFF_ADDON_REVISION` / `EFF_ADDON_URL` / `EFF_ADDON_SHA256`）：先读取上游 continuous update feed，其 revision 或 SHA256 与固定值不一致即报错、不下载不安装；一致时只从 `EFF_ADDON_URL` 下载并按 `EFF_ADDON_SHA256` 校验。该版本导出 `script_version=2`，需要 EFF 运行时 `v2.0.26+`（`EFF_MIN_RUNTIME_VERSION`）。候选副本必须同时具备 `__init__.py`、`eiem_format.py`、`eiem_native_export.py` 与 `nativepack/author_source.py` 且版本可识别；仅有裸 `__init__.py`、半解压副本或低于 v0.50.43 的本机插件不再被误判为就绪，也不会阻止自动安装 continuous 版本。
+- EFF shared native tools：使用 addon 自带 `ensure_native_tools()`（宿主侧可由 `studio/deps/native_tools.py` 断点续传直下并校验 SHA256）；缺少时先提示再下载准备，且应与 EFF runtime `v2.0.26+` 配套更新（插件导出 `script_version=2` + `assembly_version=1`）。
 - AnimeStudio：只在需要生成官方 source 时解析；缺失时确认后下载 v1.9.9。
 - 游戏目录：`--game`/`EFMI_GAME`，再扫描常见 GRYPHLINK 安装路径；仍找不到则交互输入。
 

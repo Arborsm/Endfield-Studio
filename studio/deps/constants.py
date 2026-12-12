@@ -6,11 +6,22 @@ BLENDER_SHA256 = '1fad54a676c3bb08fdcb5a2ae1eaaf02f8c492af02bd5ca292bcdbb28b6bb2
 ANIMESTUDIO_VERSION = '1.9.9'
 ANIMESTUDIO_URL = f'https://github.com/ssice-a/AnimeStudio/releases/download/v{ANIMESTUDIO_VERSION}/AnimeStudio_v{ANIMESTUDIO_VERSION}_net10.0-windows.zip'
 ANIMESTUDIO_SHA256 = '38a9c6b39535cf4695e106a4819a230f77949a3e726aae2e34a0ddc1106e8a8d'
-# EFF_Blender's formal releases lag the runtime; continuous is the upstream-supported channel.
-EFF_ADDON_VERSION = '0.50.42'
-EFF_ADDON_REVISION = '3fd5263eecb131c29612f8332f3bc98ca5472132'
+# EFF_Blender is pinned, not tracked. A continuous feed is only accepted when its
+# revision and SHA256 equal these values, and EFF_ADDON_URL is the only archive
+# this Studio downloads and installs.
+EFF_ADDON_VERSION = '0.50.43'
+EFF_ADDON_REVISION = '1497558c10edd9129f2acdf5c7b0efd75c88aea7'
 EFF_ADDON_URL = f'https://github.com/ssice-a/EFF-blender/releases/download/continuous/EFF_Blender_main-{EFF_ADDON_REVISION}.zip'
-EFF_ADDON_SHA256 = '3583f82eab9735852cf6ecdfb55328dcda1c7a7a6c19f39aac899871e9ac2b2e'
+EFF_ADDON_SHA256 = 'd5253b412eb0bc47529213379fb0ca31cad2d26dd862126c955be57330862d91'
+#: INI script version the pinned export writes (``LATEST_INI_SCRIPT_VERSION`` in
+#: its ``eiem_native_export.py``); shared native tools must support at least it.
+EFF_ADDON_INI_SCRIPT_VERSION = 2
+#: Minimum EFF runtime release. Bound to the pinned addon revision
+#: ``EFF_ADDON_REVISION``: that export writes ``script_version=2`` +
+#: ``assembly_version=1`` (``EFF_ADDON_INI_SCRIPT_VERSION``), which the runtime
+#: first loads in this release. Bump together when ``EFF_ADDON_REVISION`` moves
+#: to a build writing a newer script version.
+EFF_MIN_RUNTIME_VERSION = 'v2.0.26'
 BEM_TOOLS_REPO = 'Dr-hydra/Better-Endfield'
 BEM_TOOLS_VERSION = '1.7.3'
 BE_RUNTIME_REPO = 'Dr-hydra/Better-Endfield'

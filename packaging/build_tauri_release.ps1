@@ -122,6 +122,35 @@ try {
   }
 
   if (Test-Path $AddonSource) {
+    # The payload must carry the addon revision this Studio is pinned to, not
+    # whatever build happens to be installed on the build machine.
+    $addonPin = (& $py -c "import json; from studio.deps.constants import EFF_ADDON_REVISION, EFF_ADDON_VERSION; print(json.dumps([EFF_ADDON_VERSION, EFF_ADDON_REVISION]))" 2>&1) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw "Cannot read the pinned EFF_Blender revision from studio/deps.constants: $addonPin" }
+    $pinnedVersion, $pinnedRevision = (ConvertFrom-Json $addonPin)
+    $foundRevision = $null
+    $foundVersion = $null
+    foreach ($metaName in @("eff-build.json", ".version.json")) {
+      $metaFile = Join-Path $AddonSource $metaName
+      if ((-not $foundRevision) -and (Test-Path $metaFile)) {
+        try {
+          $meta = Get-Content -Raw -Encoding UTF8 $metaFile | ConvertFrom-Json
+          $foundRevision = [string]$meta.revision
+        } catch { }
+      }
+    }
+    $addonInit = Join-Path $AddonSource "__init__.py"
+    if (Test-Path $addonInit) {
+      $initText = Get-Content -Raw $addonInit
+      $initMatch = [regex]::Match($initText, '"version"\s*:\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)')
+      if ($initMatch.Success) { $foundVersion = "$($initMatch.Groups[1].Value).$($initMatch.Groups[2].Value).$($initMatch.Groups[3].Value)" }
+    }
+    if (-not $foundVersion) {
+      throw "EFF_Blender at $AddonSource has no readable version; expected v$pinnedVersion ($($pinnedRevision.Substring(0,8)))"
+    }
+    if ($foundVersion -ne $pinnedVersion -or $foundRevision -ne $pinnedRevision) {
+      $foundLabel = if ($foundRevision) { "$foundVersion ($($foundRevision.Substring(0,8)))" } else { "$foundVersion (no revision recorded)" }
+      throw ("EFF_Blender at {0} is v{1} but this Studio is pinned to v{2} ({3}). Update studio/deps/constants.py or install the pinned build before packaging." -f $AddonSource, $foundLabel, $pinnedVersion, $pinnedRevision.Substring(0,8))
+    }
     New-Item -ItemType Directory -Force "$Output/addon-scripts/addons" | Out-Null
     robocopy $AddonSource "$Output/addon-scripts/addons/EFF_Blender" /E /XD __pycache__ /XF *.pyc | Out-Host
     if ($LASTEXITCODE -ge 8) { throw "robocopy addon failed" }

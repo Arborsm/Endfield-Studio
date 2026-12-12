@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import ctypes
 import json
 import os
 import shutil
@@ -81,22 +82,61 @@ def is_nativepack_dir(path: Path | str | None) -> bool:
     return all((candidate / 'nativepack' / name).is_file() for name in NATIVE_TOOL_FILES)
 
 
-def script_version(tools_dir: Path | str | None) -> int:
-    """Return the INI script version supported by ``eff_author_assets.dll`` (0 or 1).
+_SCRIPT_VERSION_SYMBOL = b'EFF_ControlProgram_ScriptVersion'
 
-    Scans the PE export symbol name without loading the DLL so Windows never
-    holds an open module handle that would block in-place upgrades, and Linux
-    hosts can inspect Windows toolchains natively.
+def _query_script_version(dll: Path) -> int:
+    """Ask ``EFF_ControlProgram_ScriptVersion`` for the INI script version it supports.
+
+    Raises when the DLL cannot be loaded or does not export the symbol. Only
+    Windows can load it; it loads through ``LoadLibraryW`` and always releases
+    the handle afterwards so an in-place tools upgrade is never blocked by this
+    probe.
+    """
+    if os.name != 'nt':
+        raise OSError('eff_author_assets.dll can only be loaded on Windows')
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.LoadLibraryW.argtypes = [ctypes.c_wchar_p]
+    kernel32.LoadLibraryW.restype = ctypes.c_void_p
+    kernel32.GetProcAddress.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    kernel32.GetProcAddress.restype = ctypes.c_void_p
+    kernel32.FreeLibrary.argtypes = [ctypes.c_void_p]
+    handle = kernel32.LoadLibraryW(str(dll))
+    if not handle:
+        raise OSError(ctypes.FormatError(ctypes.get_last_error()))
+    try:
+        symbol = kernel32.GetProcAddress(handle, _SCRIPT_VERSION_SYMBOL)
+        if not symbol:
+            raise AttributeError(_SCRIPT_VERSION_SYMBOL.decode('ascii'))
+        return _invoke_script_version(ctypes.CFUNCTYPE(ctypes.c_uint)(symbol))
+    finally:
+        kernel32.FreeLibrary(handle)
+
+def _invoke_script_version(function: Any) -> int:
+    function.argtypes = []
+    function.restype = ctypes.c_uint
+    return int(function())
+
+def script_version(tools_dir: Path | str | None) -> int | None:
+    """Return the INI script version supported by ``eff_author_assets.dll``.
+
+    Loads the DLL and calls ``EFF_ControlProgram_ScriptVersion`` (1, 2, 3, ...)
+    for the real capability. ``0`` means there is no tools directory or no
+    readable DLL, or it has no such export. ``None`` means the version is
+    unknown: the DLL could not be loaded or called on this host but does export
+    the symbol, which does not tell which version it returns. Never raises.
     """
     if not tools_dir:
         return 0
-    dll = Path(tools_dir) / 'nativepack' / 'eff_author_assets.dll'
+    dll = (Path(tools_dir) / 'nativepack' / 'eff_author_assets.dll').resolve()
     try:
-        data = dll.read_bytes()
+        return _query_script_version(dll)
+    except Exception:  # noqa: BLE001 - any load/call failure leaves the version unknown
+        pass
+    try:
+        has_export = _SCRIPT_VERSION_SYMBOL in dll.read_bytes()
     except OSError:
         return 0
-    return 1 if b'EFF_ControlProgram_ScriptVersion' in data else 0
-
+    return None if has_export else 0
 
 def installed_tools(resources_root: Path | str | None) -> Path | None:
     """Return the tools directory installed under one ``eff-resources`` root."""

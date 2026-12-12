@@ -39,6 +39,43 @@ class TestNativeToolsFastPath(unittest.TestCase):
             self.assertEqual(found, tools.resolve())
 
 
+class TestSharedToolsOutdatedHint(unittest.TestCase):
+    def _probe(self, addon_version: str, script_version):
+        with tempfile.TemporaryDirectory() as td:
+            parent = Path(td) / 'addons' / 'EFF_Blender'
+            parent.mkdir(parents=True)
+            (parent / '__init__.py').write_text(
+                'bl_info = {"version": (%d, %d, %d)}\n' % tuple(map(int, addon_version.split('.'))), encoding='utf-8'
+            )
+            for rel in ('eiem_format.py', 'eiem_native_export.py', 'nativepack/author_source.py'):
+                target = parent / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text('# stub\n', encoding='utf-8')
+            tools = Path(td).resolve() / 'dependencies' / 'eff-resources' / 'tools' / 'abc'
+            tools.mkdir(parents=True)
+            resolver = DependencyResolver(Path(td), interactive=False, allow_download=False)
+            from studio.deps import native_tools
+            from studio.i18n import tr
+            with mock.patch.object(DependencyResolver, 'find_eff_native_tools', return_value=tools), \
+                 mock.patch.object(native_tools, 'script_version', return_value=script_version), \
+                 mock.patch.object(native_tools, 'installed_release', return_value=''):
+                info = resolver.probe_all(explicit_addon=str(parent.parent))['shared_tools']
+        expected = script_version is not None and script_version < 2
+        self.assertEqual(info['ok'], not expected)
+        if expected:
+            self.assertEqual(info['hint'], tr('deps.hint.shared_tools_outdated', required=2))
+        else:
+            self.assertNotEqual(info['hint'], tr('deps.hint.shared_tools_outdated', required=2))
+
+    def test_pinned_addon_requires_script_version_2(self):
+        self._probe('0.50.43', 1)
+        self._probe('0.50.43', 2)
+        self._probe('0.50.43', None)
+
+    def test_older_addon_accepts_script_version_1(self):
+        self._probe('0.50.42', 1)
+
+
 class TestOfficialSourcesUnification(unittest.TestCase):
     def test_character_prefabs_resolve_to_canonical_dir_and_weapons_stay_hashed(self):
         root = Path('/tmp/studio-test')

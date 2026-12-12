@@ -9,6 +9,7 @@ import subprocess
 
 from studio import platform_compat as pc
 from studio.deps import native_tools
+from studio.deps.constants import EFF_ADDON_INI_SCRIPT_VERSION
 from studio.deps.index import run_index_update_streamed
 from studio.deps.progress import emit_progress, ensure_utf8_stdio
 from studio.deps.resolver import DependencyResolver
@@ -143,14 +144,19 @@ def cli_main(argv: list[str] | None = None) -> int:
         eff_root = resolver.eff_resource_root()
         os.environ['EFF_RESOURCE_ROOT'] = str(eff_root)
         # A nativepack that another Studio data root already downloaded is used
-        # as-is when it already supports INI v1; older packs are upgraded into
-        # our active tools_root so EFF_Blender v0.50.42+ exports succeed.
+        # as-is when it already supports the INI script version of the pinned
+        # addon; older packs are upgraded into our active tools_root so exports
+        # succeed. A pack whose version cannot be determined is used as-is: it is
+        # not known to be too old, and re-downloading is not justified by it.
         existing = resolver.find_eff_native_tools()
+        existing_version = native_tools.script_version(existing)
         if (
             existing is not None
             and resolver.native_tools_are_reused(existing)
-            and native_tools.script_version(existing) >= 1
+            and (existing_version is None or existing_version >= EFF_ADDON_INI_SCRIPT_VERSION)
         ):
+            if existing_version is None:
+                print(f'[deps] shared native tools INI version unknown; using {existing}', flush=True)
             os.environ['EFF_NATIVE_TOOLS_DIR'] = str(existing)
             print(f'[deps] reusing shared native tools from {existing}', flush=True)
             emit_progress(
