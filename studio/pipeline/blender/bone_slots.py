@@ -693,11 +693,17 @@ def build_bone_slot_map(
             list(stack)
             for stack in getattr(comp, 'pass_through_conditions', ())
         ]
+        color_bindings = {
+            str(cond): dict(arm)
+            for cond, arm in (getattr(comp, 'color_bindings', None) or {}).items()
+        }
         used_vars: set[str] = set()
         for draw in comp.draws:
             used_vars |= condition_variables(draw.conditions)
         for stack in pass_stacks:
             used_vars |= condition_variables(stack)
+        for cond in color_bindings:
+            used_vars |= condition_variables([cond])
         entry: dict[str, Any] = {
             'offset': off,
             'count': count,
@@ -714,6 +720,7 @@ def build_bone_slot_map(
             'ib_skip_only': bool(getattr(comp, 'ib_skip_only', False)),
             'cpu_posed': bool(getattr(comp, 'cpu_posed', False)),
             'pass_through_conditions': pass_stacks,
+            'color_bindings': color_bindings,
             'pass_through_visible': pass_through_visible(
                 pass_stacks,
                 getattr(parsed, 'defaults', {}) or {},
@@ -810,6 +817,7 @@ def build_bone_slot_map(
             'ib_skip_only': True,
             'cpu_posed': False,
             'pass_through_conditions': [],
+            'color_bindings': {},
             'pass_through_visible': False,
             'switch_variables': [],
             'texture_only_passthrough': False,

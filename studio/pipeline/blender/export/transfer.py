@@ -281,13 +281,9 @@ def collect_hidden_targets(
         if token.casefold() in active_tokens:
             continue
         if comp_entry.get('cpu_posed'):
+            # The official mesh is redrawn as-is, so it stays visible and the
+            # exporter applies the component's textures onto it.
             if comp_entry.get('pass_through_visible', True):
-                print(
-                    'CPU_POSED_PASSTHROUGH',
-                    cid,
-                    token,
-                    '(kept visible, texture overrides not yet applied)',
-                )
                 continue
             print(
                 'CONDITIONAL_PASSTHROUGH_HIDDEN',

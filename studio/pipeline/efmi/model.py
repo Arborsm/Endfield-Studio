@@ -107,6 +107,11 @@ class ComponentDef:
     # Active condition stack of every pass-through (placeholder) draw, e.g.
     # ``[('$mask == 1',)]``. An empty tuple means unconditional redraw.
     pass_through_conditions: list[tuple[str, ...]] = field(default_factory=list)
+    # Textures in force when a pass-through draw redraws the vanilla geometry
+    # live in ``texture_refs`` (default-visible ones) and here, as the
+    # component-level counterpart of ``DrawRange.color_bindings``:
+    # ``{switch condition: {texture kind: resource}}``.
+    color_bindings: dict[str, dict[str, str]] = field(default_factory=dict)
     texture_only_passthrough: bool = False
     ib_skip_only: bool = False
     vanilla_fallback_conditions: list[str] = field(default_factory=list)

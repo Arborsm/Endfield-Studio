@@ -1624,6 +1624,55 @@ def main(argv: list[str] | None = None) -> int:
             ],
         })
 
+    def _box_conditions(box: Box) -> dict[str, Any]:
+        return {
+            var: (vals[0] if len(vals) == 1 else list(vals))
+            for var, vals in box.items()
+        }
+
+    def color_cell_overrides(
+        kind_map: Mapping[str, str], material: Any
+    ) -> tuple[dict[str, str], list[str]]:
+        """Resolve one colour cell ``{texture kind: resource}`` onto ``material``.
+
+        An empty resource maps the kind's slot to an explicit reset.
+        """
+        overrides: dict[str, str] = {}
+        warnings: list[str] = []
+        for kind, res_name in kind_map.items():
+            raw_path = (
+                efmi_resource_raw_path(res_name)
+                if res_name
+                else Path('__reset__.dds')
+            )
+            if raw_path is None:
+                warnings.append(f'missing colour texture resource {res_name}')
+                continue
+            prop, warn = resolve_material_slot_for_kind(kind, material, raw_path)
+            if warn:
+                warnings.append(warn)
+            if prop is None:
+                continue
+            if not res_name:
+                overrides[prop] = ''
+                continue
+            if prop in _EMISSIVE_PROPS:
+                is_hash_dump = 't=' in raw_path.name.lower()
+                orig_em = str(
+                    material.get('eiem_float._UseEmission', '0')
+                ).strip()
+                if (
+                    is_hash_dump
+                    and orig_em in ('0', '0.0', 'false', '')
+                    and not emissive_texture_is_nonblack(raw_path)
+                ):
+                    continue
+            final_p, note = ensure_eff_supported_texture(raw_path, prop, out)
+            if note:
+                warnings.append(note)
+            overrides[prop] = final_p
+        return overrides, warnings
+
     def efmi_resource_raw_path(resource_name: str) -> Path | None:
         info = efmi_resources.get(resource_name)
         if info is None:
@@ -1802,45 +1851,10 @@ def main(argv: list[str] | None = None) -> int:
             resolved_cells: list[tuple[Box, dict[str, str]]] = []
             cell_warnings: list[str] = []
             for box, kind_map in flat_cells:
-                prop_overrides: dict[str, str] = {}
-                for kind, res_name in kind_map.items():
-                    if not res_name:
-                        prop, _ = resolve_material_slot_for_kind(
-                            kind, base_variant_mat, Path('__reset__.dds')
-                        )
-                        if prop is not None:
-                            prop_overrides[prop] = ''
-                        continue
-                    raw_path = efmi_resource_raw_path(res_name)
-                    if raw_path is None:
-                        cell_warnings.append(
-                            f'missing colour texture resource {res_name}'
-                        )
-                        continue
-                    prop, warn = resolve_material_slot_for_kind(
-                        kind, base_variant_mat, raw_path
-                    )
-                    if warn:
-                        cell_warnings.append(warn)
-                    if prop is None:
-                        continue
-                    if prop in _EMISSIVE_PROPS:
-                        is_hash_dump = 't=' in raw_path.name.lower()
-                        orig_em = str(
-                            base_variant_mat.get('eiem_float._UseEmission', '0')
-                        ).strip()
-                        if (
-                            is_hash_dump
-                            and orig_em in ('0', '0.0', 'false', '')
-                            and not emissive_texture_is_nonblack(raw_path)
-                        ):
-                            continue
-                    final_p, note = ensure_eff_supported_texture(
-                        raw_path, prop, out
-                    )
-                    if note:
-                        cell_warnings.append(note)
-                    prop_overrides[prop] = final_p
+                prop_overrides, warnings = color_cell_overrides(
+                    kind_map, base_variant_mat
+                )
+                cell_warnings.extend(warnings)
                 if obj.get('efmi_ttl_draw') and prop_overrides.get('_BaseMap'):
                     # TTL capture draws need the coverage mask baked into EVERY
                     # colour-variant diffuse, not just the base material —
@@ -2728,10 +2742,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if use_efmi_materials:
         passthrough_seen = set(passthrough_objects)
+        # A component that keeps the official mesh (texture-only override or a
+        # CPU-posed ``draw = from_caller``) carries its textures onto that mesh.
         for cid, comp_entry in sorted(components.items()):
             if (
                 cid in recon_cids
-                or not comp_entry.get('texture_only_passthrough')
+                or not (
+                    comp_entry.get('texture_only_passthrough')
+                    or comp_entry.get('cpu_posed')
+                )
                 or not comp_entry.get('textures')
             ):
                 continue
@@ -2768,6 +2787,82 @@ def main(argv: list[str] | None = None) -> int:
                 'warnings': warnings,
                 'passthrough': True,
             })
+
+        # Switch-conditional textures of a component drawn on the official
+        # mesh: one official-mesh copy per switch state, same partitioning and
+        # slot resolution as the colour variants of reconstructed meshes.
+        if use_efmi_switches:
+            for cid, comp_entry in sorted(components.items()):
+                arms = _prune_redundant_color_complements(
+                    _normalize_color_binding_arms(comp_entry.get('color_bindings')),
+                    switch_domains,
+                )
+                off = official_by_component.get(cid)
+                if not arms or cid in recon_cids or off is None or off in occupied:
+                    continue
+                cells = _reset_uncovered_color_cells(
+                    [
+                        (box, cell)
+                        for boxes, cell in _refine_state_partition(
+                            [{}],
+                            arms,
+                            switch_domains,
+                            efmi_defaults,
+                            dynamic_variables,
+                            toggle_aliases,
+                            persist_variables,
+                            float_switch_domains,
+                            time_variables,
+                        )
+                        for box in boxes
+                    ],
+                    arms,
+                    efmi_defaults,
+                )
+                slot_idx = int(comp_entry.get('material_slot', 0))
+                source = (
+                    off.data.materials[slot_idx]
+                    if slot_idx < len(off.data.materials)
+                    else None
+                )
+                if source is None or not cells or len(cells) == 1 and not cells[0][0]:
+                    continue
+                for index, (box, kind_map) in enumerate(cells):
+                    target = off
+                    if index:
+                        target = off.copy()
+                        target.data = off.data.copy()
+                        target.name = f'{off.name[:44]}__cvar{index}'
+                        link_col = (
+                            off.users_collection[0]
+                            if off.users_collection
+                            else bpy.context.scene.collection
+                        )
+                        link_col.objects.link(target)
+                    target['efmi_colour_conditions_json'] = json.dumps(
+                        _box_conditions(box), sort_keys=True
+                    )
+                    if box:
+                        switchable[target.name] = _box_to_assignment(box)
+                    prop_overrides, cell_warnings = color_cell_overrides(
+                        kind_map, source
+                    )
+                    if prop_overrides:
+                        if target is off and off.data.users > 1:
+                            off.data = off.data.copy()
+                        clone = source.copy()
+                        clone.name = f'{source.name[:46]}_CV{index}'
+                        apply_overrides_to_material_clone(clone, prop_overrides)
+                        target.data.materials[slot_idx] = clone
+                    colour_variant_reports.append({
+                        'object': target.name,
+                        'source_object': off.name,
+                        'conditions': _box_conditions(box),
+                        'textures': dict(prop_overrides),
+                        'warnings': cell_warnings,
+                    })
+                    if index:
+                        passthrough_objects.append(target)
 
     export_objects = bound + hidden_targets + passthrough_objects
     if shape_probe and not bake_shapes:

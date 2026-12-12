@@ -7,6 +7,7 @@ from itertools import product
 import re
 from typing import Any
 
+from studio.pipeline.efmi.component_scan import PASS_THROUGH_DRAW_RE
 from studio.pipeline.efmi.component_scan import resolve_section_name
 from studio.pipeline.efmi.expressions import eval_condition_default
 from studio.pipeline.efmi.expressions import eval_default_expression
@@ -41,6 +42,16 @@ _VAR_ASSIGN_RE = re.compile(r'^(?:local\s+)?\$([\\\w]+)\s*=\s*(-?\d+)\s*$', re.I
 _VAR_TOKEN_RE = re.compile(r'\$([\\\w]+)')
 _CUTOUT_SLOTS = frozenset({'ps-t61', 'ps-t116'})
 
+# ``Alias !== null``: a test on whether a resource alias is bound.
+_ALIAS_NULL_TEST_RE = re.compile(
+    r'\b(Resource\w+)\s*(!?==+)\s*null\b', re.IGNORECASE
+)
+# ``Alias = ref ResourceX`` / ``Alias = ResourceX`` / ``Alias = null``: a named
+# slot holding a texture until a helper binds it to ``ps-tN``.
+_RESOURCE_ALIAS_ASSIGN_RE = re.compile(
+    rf'^(Resource[^\s=;\\]+)\s*=\s*{_REF_KW}(Resource[^\s;]+|null)\s*$',
+    re.IGNORECASE,
+)
 _POOL_COPY_RE = re.compile(
     r'^(Pool\w+)\s*\[[^\]]*\]\s*=\s*copy\s+(Resource[^\s,;]+)', re.IGNORECASE
 )
@@ -526,6 +537,96 @@ def _format_bound_material_slots(
     return bindings
 
 
+def _switch_arm_bindings(
+    arms: list[tuple[str, dict[str, str]]],
+    saved: dict[str, str],
+    outer_conditions: list[str],
+    saw_else: bool,
+    switch_domains_cf: dict[str, list[int]],
+    dynamic_cf: set[str],
+) -> dict[str, dict[str, str]]:
+    """Fold the arms of a user-switch block into ``{condition: {key: value}}`` entries.
+
+    ``arms`` are ``(branch condition, net change)`` pairs where an empty value
+    clears the key and ``saved`` is the state on block entry.  The same merge
+    serves texture kinds and resource aliases.  Without an ``else`` the states
+    matching no arm get a complementary entry restoring ``saved``; keys that do
+    not vary between arms are dropped, except that a repeated value is still
+    recorded so that the neighbours' values do not leak into it.
+    """
+    if not arms or not all(
+        _is_user_switch_branch(c, switch_domains_cf, dynamic_cf) for c, _ in arms if c
+    ):
+        return {}
+    non_empty_arms = [(c, d) for c, d in arms if d]
+    all_arms = list(arms)
+    if not saw_else:
+        comp_cond = simplify_else_over_domain(
+            compose_branch_condition([c for c, _ in all_arms], None),
+            switch_domains_cf,
+        )
+        comp_vars = sorted({v for c, _ in all_arms for v in re.findall(r'\$[\\\w]+', c)})
+        is_satisfiable = True
+        if comp_vars and len(comp_vars) <= 4:
+            dom_lists: list[list[int]] = []
+            for cv in comp_vars:
+                dl = switch_domains_cf.get(cv.casefold())
+                if dl is None and '\\' in cv:
+                    dl = switch_domains_cf.get(
+                        ('$' + cv.rsplit('\\', 1)[-1]).casefold()
+                    )
+                if not dl:
+                    dom_lists = []
+                    break
+                dom_lists.append(dl)
+            if dom_lists:
+                is_satisfiable = any(
+                    eval_condition_default(comp_cond, dict(zip(comp_vars, combo)))
+                    is True
+                    for combo in product(*dom_lists)
+                )
+        if is_satisfiable:
+            touched = {k for _, d in non_empty_arms for k in d}
+            all_arms.append(
+                (comp_cond, {k: saved.get(k, '') for k in touched})
+            )
+    distinct_per_key: dict[str, set[str]] = {}
+    for _, delta in all_arms:
+        for k, v in delta.items():
+            distinct_per_key.setdefault(k, set()).add(v)
+    varying = {k for k, vals in distinct_per_key.items() if len(vals) >= 2}
+    if varying:
+        record_arms, record_keys = all_arms, varying
+    else:
+        # An independent `if $var == N` chain can repeat the same texture: the
+        # arm of the last value then equals the state already applied at
+        # defaults and does not vary.  It still has to be recorded, or that
+        # value falls through to the vanilla material while its neighbours use
+        # the authored texture.
+        record_arms = non_empty_arms
+        record_keys = {k for _, d in non_empty_arms for k, v in d.items() if v}
+    out: dict[str, dict[str, str]] = {}
+    for arm_cond, delta in record_arms:
+        arm_entry = {k: v for k, v in delta.items() if k in record_keys}
+        if not arm_entry:
+            continue
+        # Nested branches (`if $writing … if $haircolor`) must keep the outer
+        # condition; otherwise every outer arm overwrites the inner key and
+        # only the default texture survives.
+        full_arm_cond = (
+            ' && '.join(
+                f'({part})'
+                for part in [*outer_conditions, *([arm_cond] if arm_cond else [])]
+                if part
+            )
+            if outer_conditions
+            else arm_cond
+        )
+        norm_cond = simplify_else_over_domain(full_arm_cond, switch_domains_cf)
+        out.setdefault(norm_cond, {}).update(arm_entry)
+    return out
+
+
 def _is_secondary_filter_slot(slot_tok: str, current_tex: dict[str, str], kind: str) -> bool:
     """Return True when ``ps-t[Filter_*_MaxPot]`` would clobber base ``Diffuse``."""
     if not slot_tok.startswith('ps-t['):
@@ -611,6 +712,11 @@ def _filter_user_conditions(
     kept: list[str] = []
     for cond in cond_stack:
         low = cond.lower()
+        # A test on a resource alias (``Alias !== null``) is the caller's own
+        # binding state, resolved while tracing, never a switch a user sets.
+        low = _ALIAS_NULL_TEST_RE.sub('', low).strip()
+        if not low:
+            continue
         if any(
             tok in low
             for tok in (
@@ -843,6 +949,21 @@ class TextureHelperTracer:
         self.dynamic_variables = set(dynamic_variables or ())
 
     @staticmethod
+    def _record_alias_arms(
+        out_color_bindings: dict | list | None,
+        alias_arms: dict[str, str] | None,
+        cond_str: str,
+        kind: str | None,
+    ) -> None:
+        """Add ``{caller switch condition: {kind: resource}}`` arms for one alias bind."""
+        if not isinstance(out_color_bindings, dict) or not alias_arms or kind is None:
+            return
+        for c_expr, c_res in alias_arms.items():
+            if cond_str:
+                c_expr = f'{c_expr} && ({cond_str})'
+            out_color_bindings.setdefault(ConditionExpr(c_expr), {})[kind] = c_res
+
+    @staticmethod
     def extract_slot_format_hints(cond_stack: list[str]) -> dict[str, str]:
         return extract_slot_format_hints(cond_stack)
 
@@ -854,7 +975,21 @@ class TextureHelperTracer:
         visited: set[str] | None = None,
         direct_colors: dict[str, dict[str, str]] | None = None,
         var_env: dict[str, int] | None = None,
+        caller_aliases: dict[str, str] | None = None,
+        caller_alias_bindings: dict[str, dict[str, str]] | None = None,
+        out_slots: dict[str, tuple[str, str]] | None = None,
+        caller_slot_kinds: dict[str, str] | None = None,
     ) -> None:
+        """Trace ``helper_name``; ``caller_aliases`` / ``caller_alias_bindings`` are the
+        resource aliases the calling command list holds, unconditional and per
+        switch condition, used to resolve ``ps-tN = Alias`` binds;
+        ``caller_slot_kinds`` maps the sampler slots the caller already bound to
+        their texture kind.
+
+        ``out_slots`` receives the final ``ps-tN`` binds as ``{slot: (kind,
+        resource)}``; an empty resource means the helper rebinds the slot to
+        nothing, which retires whatever the caller had bound there.
+        """
         root_trace = direct_colors is None
         if direct_colors is None:
             direct_colors = {}
@@ -890,8 +1025,18 @@ class TextureHelperTracer:
             return
         visited.add(helper_name)
         branches = BranchTracker()
-        aliases: dict[str, str] = {}
+        aliases: dict[str, str] = {
+            name.casefold(): target
+            for name, target in (caller_aliases or {}).items()
+            if target
+        }
+        # Caller arms arrive as ``{condition: {alias: resource}}``; the tracer
+        # indexes them the other way round.
         alias_colors: dict[str, dict[str, str]] = {}
+        for cond, arms in (caller_alias_bindings or {}).items():
+            for name, res_name in arms.items():
+                if res_name:
+                    alias_colors.setdefault(name.casefold(), {})[cond] = res_name
         alias_re = re.compile(
             rf'^(Resource\w+)\s*=\s*{_REF_KW}(Resource[^\s;]+)', re.IGNORECASE
         )
@@ -913,8 +1058,17 @@ class TextureHelperTracer:
         eval_frames: list[dict[str, bool]] = []
 
         def _verdict(cond: str) -> bool | None:
+            # ``Alias !== null`` asks whether the caller left the alias bound.
+            cond = _ALIAS_NULL_TEST_RE.sub(_alias_null_test, cond)
             env = {'$' + str(k).lstrip('$'): v for k, v in local_vars.items()}
             return _eval_sc(cond, env)
+
+        def _alias_null_test(match: re.Match) -> str:
+            value = aliases.get(match.group(1).casefold())
+            if value is None:
+                return match.group(0)
+            bound = bool(value)
+            return '1 == 1' if bound == (match.group(2) == '!==') else '1 == 0'
 
         def _frames_active() -> bool:
             return all(fr['active'] for fr in eval_frames)
@@ -973,11 +1127,11 @@ class TextureHelperTracer:
             h_conds = branches.conditions
             am = alias_re.match(st)
             if am:
-                alias_name, target_res = am.group(1), am.group(2)
+                alias_name, target_res = am.group(1).casefold(), am.group(2)
                 if (
                     not target_res.lower().startswith('ps-t')
-                    and 'backup' not in alias_name.lower()
-                    and 'saved' not in alias_name.lower()
+                    and 'backup' not in alias_name
+                    and 'saved' not in alias_name
                 ):
                     vis = default_condition_visible(h_conds, self.defaults)
                     if vis or alias_name not in aliases:
@@ -985,6 +1139,10 @@ class TextureHelperTracer:
                     cond_str = user_condition_key(h_conds)
                     if cond_str:
                         alias_colors.setdefault(alias_name, {})[cond_str] = target_res
+                    else:
+                        # An unconditional reassignment retires the caller's
+                        # conditional arms of this alias.
+                        alias_colors.pop(alias_name, None)
                 continue
             rm = re.fullmatch(r'run\s*=\s*(\S+)', st, re.IGNORECASE)
             if rm:
@@ -995,12 +1153,14 @@ class TextureHelperTracer:
                     visited,
                     direct_colors,
                     var_env=dict(local_vars),
+                    caller_aliases=aliases,
+                    caller_alias_bindings=alias_colors,
                 )
                 continue
             tx = self.texture_bind_re.search(st)
             if tx:
                 kind = self.texture_kind_names.get(tx.group(1).lower(), tx.group(1))
-                res_name = aliases.get(tx.group(2), tx.group(2))
+                res_name = aliases.get(tx.group(2).casefold(), tx.group(2))
                 if (
                     res_name in self.resources
                     and self.resources[res_name].normalized_filename
@@ -1012,30 +1172,60 @@ class TextureHelperTracer:
             if pm:
                 slot_name = pm.group(1).lower()
                 raw_res = pm.group(2)
-                resolved = aliases.get(raw_res, raw_res)
+                raw_cf = raw_res.casefold()
+                resolved, chain = raw_res, [raw_cf]
+                while resolved.casefold() in aliases:
+                    resolved = aliases[resolved.casefold()]
+                    if resolved.casefold() in chain:
+                        break
+                    chain.append(resolved.casefold())
+                # The alias chain back to the caller names the binding's role
+                # (``ResourceCurrentN``); the static slot table only answers
+                # when no link does.
+                kind = next(
+                    (
+                        named for link in chain[:-1]
+                        if (named := self.infer_texture_kind(link)) is not None
+                    ),
+                    None,
+                )
+                if kind is None:
+                    kind = _infer_ps_slot_kind(
+                        slot_name, resolved, h_conds, self.infer_texture_kind
+                    )
+                if kind is None:
+                    kind = (caller_slot_kinds or {}).get(slot_name)
+                # Last-write-wins unless an arm visible at defaults binds
+                # the slot, exactly like ``out_textures`` below.
+                records_slot = out_slots is not None and kind is not None and (
+                    slot_name not in out_slots
+                    or default_condition_visible(h_conds, self.defaults)
+                )
                 if (
                     resolved not in self.resources
                     or not self.resources[resolved].normalized_filename
                 ):
-                    continue
-                kind = _infer_ps_slot_kind(
-                    slot_name, resolved, h_conds, self.infer_texture_kind
-                )
-                if kind is None and raw_res != resolved:
-                    kind = _infer_ps_slot_kind(
-                        slot_name, raw_res, h_conds, self.infer_texture_kind
+                    if records_slot:
+                        out_slots[slot_name] = (kind, '')
+                    self._record_alias_arms(
+                        out_color_bindings, alias_colors.get(raw_cf),
+                        user_condition_key(h_conds) if kind is not None else '',
+                        kind,
                     )
+                    continue
+                if records_slot:
+                    out_slots[slot_name] = (kind, resolved)
                 if kind in ('Diffuse', 'NormalMap', 'LightMap', 'HighLightMap', 'Emissive'):
                     if default_condition_visible(h_conds, self.defaults) or kind not in out_textures:
                         out_textures[kind] = resolved
                     cond_str = user_condition_key(h_conds)
                     if cond_str:
                         direct_colors.setdefault(cond_str, {})[kind] = resolved
-                    if isinstance(out_color_bindings, dict) and raw_res in alias_colors:
-                        for c_expr, c_res in alias_colors[raw_res].items():
-                            out_color_bindings.setdefault(
-                                ConditionExpr(c_expr), {}
-                            )[kind] = c_res
+                    # The caller's switch arms of this alias are texture arms
+                    # of this slot whatever its current value is.
+                    self._record_alias_arms(
+                        out_color_bindings, alias_colors.get(raw_cf), cond_str, kind
+                    )
 
         if root_trace and isinstance(out_color_bindings, dict):
             for c_expr, slot_map in direct_colors.items():
@@ -1100,8 +1290,13 @@ class _TexBranchFrame:
     outer_conditions: list[str]
     saved_tex: dict[str, str]
     saved_ps_slots: dict[str, tuple[str, str]]
+    # Resource aliases in force on block entry, and the net change the current
+    # arm made to them (``''`` = cleared); merged exactly like texture arms.
+    saved_aliases: dict[str, str] = field(default_factory=dict)
+    current_alias_delta: dict[str, str] = field(default_factory=dict)
     had_draw: bool = False
     arms: list[tuple[str, dict[str, str]]] = field(default_factory=list)
+    alias_arms: list[tuple[str, dict[str, str]]] = field(default_factory=list)
     material_passes: dict[str, dict[str, tuple[str, str]]] = field(default_factory=dict)
     current_delta: dict[str, str] = field(default_factory=dict)
     saw_else: bool = False
@@ -1123,6 +1318,8 @@ class _TexBranchFrame:
 
     def record_arm(self, condition, guard, slots):
         self.arms.append((condition, dict(self.current_delta)))
+        self.alias_arms.append((condition, dict(self.current_alias_delta)))
+        self.current_alias_delta = {}
         bindings = _format_bound_material_slots(guard, slots, self.current_delta)
         if bindings:
             self.material_passes[condition] = bindings
@@ -1248,14 +1445,7 @@ def collect_component_draws(
             continue
         seen_section_keys.add(sec_key)
 
-        if any(
-            re.match(
-                r'^(?:draw\s*=\s*from_caller|drawindexed(?:instanced)?\s*=\s*(?:INDEX_COUNT\b|auto\b))',
-                raw.strip(),
-                re.IGNORECASE,
-            )
-            for raw in section.lines
-        ):
+        if any(PASS_THROUGH_DRAW_RE.match(raw.strip()) for raw in section.lines):
             for pass_cid in cids_for_section:
                 components.setdefault(pass_cid, ComponentDef(pass_cid)).cpu_posed = True
 
@@ -1280,6 +1470,10 @@ def collect_component_draws(
         current_resources: dict[str, str] = {}
         current_texture_refs: dict[str, str] = {}
         current_ps_slots: dict[str, tuple[str, str]] = {}
+        # Resource aliases (``Diffuse = ref ResourceX``) the caller holds, and
+        # the switch-conditional alias arms reachable from this command list.
+        current_aliases: dict[str, str] = {}
+        pending_alias_bindings: dict[str, dict[str, str]] = {}
         slot_backups: dict[str, tuple[str, str] | None] = {}
         cutout_selected_res: str | None = None
         active_cutouts: list[tuple[tuple[str, ...], str]] = []
@@ -1455,6 +1649,9 @@ def collect_component_draws(
                     slot_tok = pm.group(1).lower()
                     rhs_tok = pm.group(2)
                     rhs_cf = rhs_tok.casefold()
+                    if rhs_cf in current_aliases:
+                        rhs_tok = current_aliases[rhs_cf] or 'null'
+                        rhs_cf = rhs_tok.casefold()
                     if rhs_cf == 'null' or rhs_cf in slot_backups or (
                         rhs_tok not in resources
                         and ('backup' in rhs_cf or 'saved' in rhs_cf or 'save' in rhs_cf or 'slotentry' in rhs_cf)
@@ -1544,6 +1741,7 @@ def collect_component_draws(
                         outer_conditions=outer_conds,
                         saved_tex=dict(current_texture_refs),
                         saved_ps_slots=dict(current_ps_slots),
+                        saved_aliases=dict(current_aliases),
                         saved_ttl=(
                             pending_ttl_first,
                             pending_ttl_count,
@@ -1592,7 +1790,9 @@ def collect_component_draws(
                     current_texture_refs = dict(tex_stack[-1].saved_tex)
                     current_ps_slots = dict(tex_stack[-1].saved_ps_slots)
                     current_resources = dict(tex_stack[-1].saved_res)
+                    current_aliases = dict(tex_stack[-1].saved_aliases)
                     tex_stack[-1].current_delta = {}
+                    tex_stack[-1].current_alias_delta = {}
                     (
                         pending_ttl_first,
                         pending_ttl_count,
@@ -1639,7 +1839,9 @@ def collect_component_draws(
                     current_texture_refs = dict(tex_stack[-1].saved_tex)
                     current_ps_slots = dict(tex_stack[-1].saved_ps_slots)
                     current_resources = dict(tex_stack[-1].saved_res)
+                    current_aliases = dict(tex_stack[-1].saved_aliases)
                     tex_stack[-1].current_delta = {}
+                    tex_stack[-1].current_alias_delta = {}
                     tex_stack[-1].saw_else = True
                     (
                         pending_ttl_first,
@@ -1731,6 +1933,7 @@ def collect_component_draws(
                         # pre-block texture/resource state unless saved_res was empty.
                         current_texture_refs = dict(frame.saved_tex)
                         current_ps_slots = dict(frame.saved_ps_slots)
+                        current_aliases = dict(frame.saved_aliases)
                         if frame.saved_res:
                             current_resources = dict(frame.saved_res)
                         elif frame.default_res is not None:
@@ -1748,6 +1951,20 @@ def collect_component_draws(
                         ]
                         applied_default = False
                         current_ps_slots = dict(frame.saved_ps_slots)
+                        merged_aliases = dict(frame.saved_aliases)
+                        for arm_cond, delta in frame.alias_arms:
+                            if default_condition_visible(
+                                [*frame.outer_conditions, *([arm_cond] if arm_cond else [])],
+                                defaults,
+                                dynamic_set,
+                            ):
+                                for ak, av in delta.items():
+                                    if av:
+                                        merged_aliases[ak] = av
+                                    else:
+                                        merged_aliases.pop(ak, None)
+                                break
+                        current_aliases = merged_aliases
                         for arm_cond, delta in frame.arms:
                             full_arm = [*frame.outer_conditions, arm_cond]
                             if is_non_lod0_branch(full_arm):
@@ -1768,111 +1985,28 @@ def collect_component_draws(
                                 break
                         current_texture_refs = merged if applied_default else dict(frame.saved_tex)
 
-                        if non_empty_arms and all(
-                            _is_user_switch_branch(c, switch_domains_cf, dynamic_cf)
-                            for c, _ in frame.arms
-                            if c
-                        ):
-                            all_arms = list(frame.arms)
-                            if not frame.saw_else and len(all_arms) >= 1:
-                                comp_cond = compose_branch_condition(
-                                    [c for c, _ in all_arms], None
-                                )
-                                comp_cond = simplify_else_over_domain(
-                                    comp_cond, switch_domains_cf
-                                )
-                                # Check whether `comp_cond` is satisfiable on the
-                                # finite Cartesian domain of referenced switches.
-                                comp_vars = sorted({
-                                    v
-                                    for c, _ in all_arms
-                                    for v in re.findall(r'\$[\\\w]+', c)
-                                })
-                                is_satisfiable = True
-                                if comp_vars and len(comp_vars) <= 4:
-                                    dom_lists: list[list[int]] = []
-                                    for cv in comp_vars:
-                                        dl = switch_domains_cf.get(cv.casefold())
-                                        if dl is None and '\\' in cv:
-                                            dl = switch_domains_cf.get(
-                                                ('$' + cv.rsplit('\\', 1)[-1]).casefold()
-                                            )
-                                        if not dl:
-                                            dom_lists = []
-                                            break
-                                        dom_lists.append(dl)
-                                    if dom_lists:
-                                        is_satisfiable = any(
-                                            eval_condition_default(
-                                                comp_cond,
-                                                dict(zip(comp_vars, combo)),
-                                            )
-                                            is True
-                                            for combo in product(*dom_lists)
-                                        )
-                                if is_satisfiable:
-                                    touched_kinds = {
-                                        k for _, d in non_empty_arms for k in d
-                                    }
-                                    fallback_delta = {
-                                        k: frame.saved_tex.get(k, '')
-                                        for k in touched_kinds
-                                    }
-                                    all_arms.append((comp_cond, fallback_delta))
-                            distinct_per_kind: dict[str, set[str]] = {}
-                            for _, delta in all_arms:
-                                for k, v in delta.items():
-                                    distinct_per_kind.setdefault(k, set()).add(v)
-                            varying_kinds = {
-                                k
-                                for k, vals in distinct_per_kind.items()
-                                if len(vals) >= 2
-                            }
-                            record_arms = all_arms
-                            record_kinds = varying_kinds
-                            if not varying_kinds:
-                                # An independent `if $var == N` chain can repeat
-                                # the same texture: the arm of the last value then
-                                # equals the state already applied at defaults and
-                                # does not vary.  It still has to be recorded, or
-                                # that value falls through to the vanilla material
-                                # while its neighbours use the authored texture.
-                                record_arms = non_empty_arms
-                                record_kinds = {
-                                    k
-                                    for _, delta in non_empty_arms
-                                    for k, v in delta.items()
-                                    if v
-                                }
-                            if record_kinds:
-                                for arm_cond, delta in record_arms:
-                                    # Nested branches (`if $writing … if $haircolor`)
-                                    # must keep the outer condition; otherwise every
-                                    # outer arm overwrites the inner key and only the
-                                    # default texture survives.
-                                    if frame.outer_conditions:
-                                        full_arm_cond = ' && '.join(
-                                            f'({part})'
-                                            for part in [
-                                                *frame.outer_conditions,
-                                                *([arm_cond] if arm_cond else []),
-                                            ]
-                                            if part
-                                        )
-                                    else:
-                                        full_arm_cond = arm_cond
-                                    norm_cond = simplify_else_over_domain(
-                                        full_arm_cond, switch_domains_cf
-                                    )
-                                    arm_entry = {
-                                        k: v
-                                        for k, v in delta.items()
-                                        if k in record_kinds
-                                    }
-                                    if arm_entry:
-                                        pending_color_bindings.setdefault(
-                                            ConditionExpr(norm_cond), {}
-                                        ).update(arm_entry)
+                        for cond, arm in _switch_arm_bindings(
+                            frame.arms,
+                            frame.saved_tex,
+                            frame.outer_conditions,
+                            frame.saw_else,
+                            switch_domains_cf,
+                            dynamic_cf,
+                        ).items():
+                            pending_color_bindings.setdefault(
+                                ConditionExpr(cond), {}
+                            ).update(arm)
+                        for cond, arm in _switch_arm_bindings(
+                            frame.alias_arms,
+                            frame.saved_aliases,
+                            frame.outer_conditions,
+                            frame.saw_else,
+                            switch_domains_cf,
+                            dynamic_cf,
+                        ).items():
+                            pending_alias_bindings.setdefault(cond, {}).update(
+                                arm
+                            )
                 continue
 
             condition_stack = branches.conditions
@@ -1884,6 +2018,26 @@ def collect_component_draws(
                 )
                 continue
 
+            alias_assign = _RESOURCE_ALIAS_ASSIGN_RE.match(code)
+            if alias_assign and not cutout_alias_re.match(code):
+                alias_name = alias_assign.group(1).casefold()
+                target = alias_assign.group(2)
+                resolved = current_aliases.get(target, target)
+                if resolved.lower() == 'null' or (
+                    resolved not in resources
+                    or not resources[resolved].normalized_filename
+                ):
+                    new_value = ''
+                else:
+                    new_value = resolved
+                current_aliases[alias_name] = new_value
+                if tex_stack:
+                    tex_stack[-1].current_alias_delta[alias_name] = new_value
+                else:
+                    # A top-level assignment supersedes earlier conditional arms.
+                    for arm in pending_alias_bindings.values():
+                        arm.pop(alias_name, None)
+                continue
             ca = cutout_alias_re.match(code)
             if ca:
                 user_conds = _filter_user_conditions(condition_stack, dynamic_cf)
@@ -1923,11 +2077,7 @@ def collect_component_draws(
                     comp.resources[key] = resource_name
                     current_resources[key] = resource_name
 
-            if re.match(
-                r'^(?:draw\s*=\s*from_caller|drawindexed(?:instanced)?\s*=\s*(?:INDEX_COUNT\b|auto\b))',
-                code,
-                re.IGNORECASE,
-            ):
+            if PASS_THROUGH_DRAW_RE.match(code):
                 comp.cpu_posed = True
                 pass_stack = tuple(condition_stack)
                 if (
@@ -1937,6 +2087,13 @@ def collect_component_draws(
                     )
                 ):
                     comp.pass_through_conditions.append(pass_stack)
+                    if not pass_stack:
+                        # Vanilla geometry redrawn with no condition: the
+                        # textures in force are this component's material.
+                        for kind, res_name in current_texture_refs.items():
+                            comp.texture_refs.setdefault(kind, res_name)
+                for cond, arm in pending_color_bindings.items():
+                    comp.color_bindings.setdefault(str(cond), {}).update(arm)
 
             disp_assign = re.fullmatch(
                 r'(\$\w*draw\w*)\s*=\s*(\d+)', code, re.IGNORECASE
@@ -2281,15 +2438,36 @@ def collect_component_draws(
                         continue
                     helper_tex: dict[str, str] = {}
                     helper_colors: dict[str, dict[str, str]] = {}
+                    helper_slots: dict[str, tuple[str, str]] = {}
                     trace_texture_helper(
                         helper_name,
                         helper_tex,
                         helper_colors,
                         var_env=dict(variables),
+                        caller_aliases=current_aliases,
+                        caller_alias_bindings={
+                            str(k): dict(v)
+                            for k, v in pending_alias_bindings.items()
+                        },
+                        out_slots=helper_slots,
+                        caller_slot_kinds={
+                            slot: kind for slot, (kind, _res) in current_ps_slots.items()
+                        },
                     )
+                    # A helper rebinding a sampler slot replaces whatever the
+                    # caller held there, including binding it to nothing.
+                    for slot, (kind, res_name) in helper_slots.items():
+                        old = current_ps_slots.pop(slot, None)
+                        if old is not None and old[0] != kind:
+                            _recompute_from_ps_slots(old[0])
+                        if res_name:
+                            _record_tex_binding(kind, res_name, from_ps_slot=slot)
+                        else:
+                            _recompute_from_ps_slots(kind)
                     if helper_tex:
                         for hk, hv in helper_tex.items():
-                            _record_tex_binding(hk, hv)
+                            if not any(kind == hk for kind, _ in helper_slots.values()):
+                                _record_tex_binding(hk, hv)
                     if helper_colors:
                         for ck, cv in helper_colors.items():
                             pending_color_bindings.setdefault(

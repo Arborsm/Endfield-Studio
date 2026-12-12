@@ -5,6 +5,34 @@ import re
 
 from studio.pipeline.efmi.model import ComponentDef, IniSection
 
+# Shader draw commands: the only INI keys that issue geometry.  A section
+# holding one draws in its own right; anything else only forwards through
+# ``run =``.
+DRAW_COMMANDS = frozenset({
+    'draw',
+    'drawauto',
+    'drawindexed',
+    'drawinstanced',
+    'drawindexedinstanced',
+    'drawindirect',
+})
+_DRAW_COMMAND_LINE_RE = re.compile(r'^\s*(\w+)\s*=', re.IGNORECASE)
+
+
+def is_draw_command_line(raw: str) -> bool:
+    """Return True when ``raw`` assigns to a draw command key (comments ignored)."""
+    match = _DRAW_COMMAND_LINE_RE.match(raw.partition(';')[0])
+    return match is not None and match.group(1).lower() in DRAW_COMMANDS
+
+
+# Draw commands whose operands defer the geometry to the intercepted call
+# instead of stating it: the caller's own draw is replayed.
+PASS_THROUGH_DRAW_RE = re.compile(
+    r'^(?:%s)\s*=\s*(?:from_caller|auto|INDEX_COUNT\b)'
+    % '|'.join(sorted(DRAW_COMMANDS, key=len, reverse=True)),
+    re.IGNORECASE,
+)
+
 
 def build_section_map(sections: list[IniSection]) -> dict[str, IniSection]:
     """Index INI sections by name and namespace-qualified CommandList/CustomShader path."""
@@ -239,7 +267,6 @@ def discover_component_entrypoints(
     named_comp_override_re = re.compile(
         r'TextureOverride_Component[A-Za-z]\w*', re.IGNORECASE
     )
-    draw_probe_re = re.compile(r'drawindexed', re.IGNORECASE)
     section_map = build_section_map(sections)
     cid_tier: dict[int, int] = {}
 
@@ -255,7 +282,11 @@ def discover_component_entrypoints(
         return None
 
     def has_draw_lines(sec: IniSection) -> bool:
-        return any(draw_probe_re.search(raw) for raw in sec.lines)
+        # Any draw command makes a section a draw entry point in its own right
+        # (``draw = from_caller`` redraws the caller's geometry just like an
+        # explicit ``drawindexed`` does); only sections that purely delegate
+        # through ``run =`` are forwarders.
+        return any(is_draw_command_line(raw) for raw in sec.lines)
 
     def _is_lod_alias_target(target_name: str, tier: int) -> bool:
         if tier <= 0:
