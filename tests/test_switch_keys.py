@@ -42,9 +42,8 @@ class KeyMapTests(unittest.TestCase):
 
     def test_punctuation_and_unknown_tokens(self) -> None:
         self.assertEqual(split_key_chord('/'), ([], '/'))
-        # EFF has no ']' key name; keep it so validation rejects it and the
-        # exporter picks a documented fallback key.
-        self.assertEqual(split_key_chord('VK_OEM_6'), ([], 'OEM_6'))
+        # ']' maps to EFF's own RIGHTBRACKET name (input_keys.def).
+        self.assertEqual(split_key_chord('VK_OEM_6'), ([], 'RIGHTBRACKET'))
         self.assertEqual(normalize_key_token('key_f9'), 'F9')
 
     def test_empty_input(self) -> None:

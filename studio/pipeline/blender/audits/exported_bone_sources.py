@@ -168,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
             if donor:
                 slot_donors[gs] = donor
 
-    cp = configparser.ConfigParser(interpolation=None)
+    cp = configparser.ConfigParser(interpolation=None, delimiters=('=',))
     cp.optionxform = str  # type: ignore[assignment]
     cp.read(package / 'mod.ini', encoding='utf-8-sig')
 

@@ -309,3 +309,95 @@ class TextureVariantFallbackTests(unittest.TestCase):
             self.assertIn('visible=($switch_2 == 1)', text)
             self.assertIn('visible=($switch_2 == 0)', text)
             self.assertIn('persist $switch_2=1', text)
+
+    def _parameter_mode(self, mod_header: str) -> tuple[str, str]:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            mod_root = root / 'mod'
+            (mod_root / 'Textures').mkdir(parents=True)
+            (mod_root / 'Textures' / 'a.dds').write_bytes(b'A')
+            (mod_root / 'Textures' / 'b.dds').write_bytes(b'B')
+            official = root / 'official'
+            (official / 'materials').mkdir(parents=True)
+            (official / 'materials' / 'M_test.mat').write_text(
+                'format=EFFMAT\nname=M_test\ntexture._BaseMap=TextureT_test_D_0\n', encoding='utf-8')
+            (official / 'mod.ini').write_text(
+                '[TextureT_test_D_0]\npath=textures/T_test_D.png\n'
+                'source=assets/test/t_test_d.tga\nname=T_test_D\nlinear=false\n', encoding='utf-8')
+            package = root / 'package'
+            package.mkdir()
+            (package / 'mod.ini').write_text(
+                mod_header
+                + '[Constants]\npersist $switch_2=0\n\n'
+                + '[ReplaceT]target.asset=T\nparts=PartA\n\n'
+                + '[MaterialM_test]\npath=materials/M_test.effres\nsource.asset=M_test\n\n'
+                + '[PartPartA]\nmesh=MeshA\nvisible=1\nmaterial=MaterialM_test\nmaterial_slot=0\n\n'
+                + '[MeshA]\npath=meshes/A.effres\n',
+                encoding='utf-8')
+            variants = [{
+                'section': 'TextureT_test_D_0', 'variable': '$tint', 'key': 'F2',
+                'values': [0, 1], 'default': 0,
+                'choices': {'0': 'Textures/a.dds', '1': 'Textures/b.dds'},
+            }]
+            reports = apply_texture_variants(package, variants, official, mod_root)
+            self.assertEqual(len(reports), 1, reports)
+            text = (package / 'mod.ini').read_text(encoding='utf-8')
+            return text, reports[0]['switch']
+
+    def test_parameter_sections_follow_numeric_script_version(self):
+        # Any script version >= 1 reads [Parameter_*]; older/absent/garbage uses Constants.
+        for header, expects_parameter in (
+            ('[Mod]\nformat=3\nid=Test\ncontrols=ini\nscript_version=1\n\n', True),
+            ('[Mod]\nformat=3\nid=Test\ncontrols=ini\nscript_version=4\n\n', True),
+            ('[Mod]\nformat=3\nid=Test\ncontrols=ini\nscript_version=0\n\n', False),
+            ('[Mod]\nformat=3\nid=Test\ncontrols=ini\n', False),
+            ('[Mod]\nformat=3\nid=Test\ncontrols=ini\nscript_version=yes\n\n', False),
+        ):
+            with self.subTest(header=header.replace('\n', '|')):
+                text, switch = self._parameter_mode(header)
+                # The new switch is declared either as a [Parameter_*] section or
+                # as a Constants persist line, never both and never neither.
+                in_parameter = f'[Parameter_{switch.lstrip("$")}]' in text
+                in_constants = f'persist {switch}=0' in text
+                self.assertEqual(in_parameter, expects_parameter)
+                self.assertEqual(in_constants, not expects_parameter)
+
+    def test_ini_v2_export_gets_persisted_parameter_not_constants(self):
+        # mod.ini as EFF_Blender 0.50.43 exports it: script_version=2 + assembly_version=1.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            mod_root = root / 'mod'
+            (mod_root / 'Textures').mkdir(parents=True)
+            (mod_root / 'Textures' / 'a.dds').write_bytes(b'A')
+            (mod_root / 'Textures' / 'b.dds').write_bytes(b'B')
+            official = root / 'official'
+            (official / 'materials').mkdir(parents=True)
+            (official / 'materials' / 'M_test.mat').write_text(
+                'format=EFFMAT\nname=M_test\ntexture._BaseMap=TextureT_test_D_0\n', encoding='utf-8')
+            (official / 'mod.ini').write_text(
+                '[TextureT_test_D_0]\npath=textures/T_test_D.png\n'
+                'source=assets/test/t_test_d.tga\nname=T_test_D\nlinear=false\n', encoding='utf-8')
+            package = root / 'package'
+            (package / 'textures').mkdir(parents=True)
+            (package / 'mod.ini').write_text(
+                '[Mod]\nformat=3\nid=Test\ncontrols=ini\nassembly_version=1\nscript_version=2\n\n'
+                '[Constants]\npersist $color=1\n\n'
+                '[Parameter_color]\nvariable=$color\ntype=int\ndefault=1\nmin=0\nmax=1\npersist=true\n\n'
+                '[KeySwitch1]\nkey=F1\ntype=cycle\n$color=1,0\nlabel=Color\n\n'
+                '[ReplaceT]target.asset=T\nparts=PartA\n\n'
+                '[MaterialM_test]\npath=materials/M_test.effres\nsource.asset=M_test\n\n'
+                '[PartPartA]\nmesh=MeshA\nvisible=1\nmaterial=MaterialM_test\nmaterial_slot=0\n\n'
+                '[MeshA]\npath=meshes/A.effres\n', encoding='utf-8')
+            variants = [{
+                'section': 'TextureT_test_D_0', 'variable': '$tint', 'key': 'F2',
+                'values': [0, 1], 'default': 0,
+                'choices': {'0': 'Textures/a.dds', '1': 'Textures/b.dds'},
+            }]
+            self.assertEqual(len(apply_texture_variants(package, variants, official, mod_root)), 1)
+            text = (package / 'mod.ini').read_text(encoding='utf-8')
+            self.assertIn('[Parameter_switch_2]\nvariable=$switch_2\ntype=int\ndefault=0\nmin=0\nmax=1\npersist=true\n', text)
+            self.assertNotIn('persist $switch_2', text)
+            # The pre-existing declaration the plugin wrote is left untouched.
+            self.assertIn('[Constants]\npersist $color=1\n', text)
+            self.assertIn('[Parameter_color]\nvariable=$color\ntype=int\ndefault=1\nmin=0\nmax=1\npersist=true\n', text)
+            self.assertIn('assembly_version=1\nscript_version=2', text)

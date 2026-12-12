@@ -577,21 +577,21 @@ class OemKeymapAndExportHealthTests(unittest.TestCase):
         self.assertEqual(format_eff_key_display('NUMPADPLUS'), 'Numpad+')
         self.assertEqual(format_eff_key_display('NUMPADMINUS'), 'Numpad-')
 
-    def test_unsupported_oem_keys_normalize_and_allocate_clean_fallbacks(self) -> None:
+    def test_oem_punctuation_keys_map_to_eff_input_keys_def_names(self) -> None:
         expected_tokens = {
-            'VK_OEM_COMMA': 'OEM_COMMA',
-            ',': 'OEM_COMMA',
-            'COMMA': 'OEM_COMMA',
-            'VK_OEM_4': 'OEM_4',
-            '[': 'OEM_4',
-            'VK_OEM_6': 'OEM_6',
-            ']': 'OEM_6',
-            'VK_OEM_1': 'OEM_1',
-            ';': 'OEM_1',
-            'VK_OEM_7': 'OEM_7',
-            "'": 'OEM_7',
-            'VK_OEM_5': 'OEM_5',
-            '\\': 'OEM_5',
+            'VK_OEM_COMMA': 'COMMA',
+            ',': 'COMMA',
+            'COMMA': 'COMMA',
+            'VK_OEM_4': 'LEFTBRACKET',
+            '[': 'LEFTBRACKET',
+            'VK_OEM_6': 'RIGHTBRACKET',
+            ']': 'RIGHTBRACKET',
+            'VK_OEM_1': 'SEMICOLON',
+            ';': 'SEMICOLON',
+            'VK_OEM_7': 'QUOTE',
+            "'": 'QUOTE',
+            'VK_OEM_5': 'BACKSLASH',
+            '\\': 'BACKSLASH',
         }
         used: set[str] = set()
         for raw, canon in expected_tokens.items():
@@ -599,8 +599,8 @@ class OemKeymapAndExportHealthTests(unittest.TestCase):
                 self.assertEqual(normalize_key_token(raw), canon)
                 _, key = split_key_chord(f'no_modifiers {raw}')
                 self.assertEqual(key, canon)
-                # Must not emit raw unparseable punctuation into EFF Format-3 mod.ini.
-                self.assertIsNone(validate_eff_key(normalize_switch_chord(raw)))
+                # The canonical name is a real EFF key, so the chord validates as-is.
+                self.assertEqual(validate_eff_key(normalize_switch_chord(raw)), canon)
                 allocated = allocate_switch_key(raw, used, validate_eff_key)
                 self.assertEqual(validate_eff_key(allocated), allocated)
 

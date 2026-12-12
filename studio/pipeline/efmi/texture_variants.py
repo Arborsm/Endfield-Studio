@@ -585,7 +585,7 @@ def apply_texture_variants(package: Path, variants: list[dict], official_package
             extra = [name for base, clones in additions.items() if base in names for name in clones]
             if extra:
                 _set_kv(replace, 'parts', ','.join(names + extra))
-        # KeySwitch + Parameter (INI script v1) or Constants (legacy).
+        # KeySwitch + Parameter (INI script v1+) or Constants (legacy).
         ordered = [default] + [value for value in sorted(texture_sections) if value != default]
         indices = [int(m.group(1)) for s in sections if s.name.startswith('KeySwitch')
                    for m in [re.fullmatch(r'KeySwitch(\d+)', s.name)] if m]
@@ -593,7 +593,11 @@ def apply_texture_variants(package: Path, variants: list[dict], official_package
             f'key={key}', 'type=cycle', f'{switch}={",".join(str(v) for v in ordered)}',
             f'label={label}',
         ]))
-        if script_version == '1':
+        try:
+            parameter_sections = int(script_version) >= 1
+        except ValueError:
+            parameter_sections = False
+        if parameter_sections:
             param_name = f'Parameter_{switch.lstrip("$")}'
             if param_name in used_sections:
                 suffix = 2

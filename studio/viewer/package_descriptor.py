@@ -5,8 +5,10 @@ offline tools can inspect EFF packages without importing RPC transport modules.
 """
 from __future__ import annotations
 
+import base64
 import json
 import re
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -211,6 +213,34 @@ def _parse_vec_csv(raw: str, expected: int) -> list[float] | None:
         return None
 
 
+# Line-oriented like the upstream reader (``eiem_format``), which visits the
+# payload line by line and lets a later record replace an earlier one.
+_EFF_MATERIAL_IMPORT_RE = re.compile(r'^;(EFF_MATERIAL_IMPORT(?:_ZLIB)?)=(.*)$', re.M)
+
+
+def parse_eff_material_import(payload: str) -> dict[str, Any] | None:
+    """Decode the ``;EFF_MATERIAL_IMPORT`` author record embedded in an EFFMAT payload.
+
+    ``EFF_Blender`` < 0.50.43 stores the Unity JSON snapshot as plain text
+    (``;EFF_MATERIAL_IMPORT={...}``); 0.50.43+ stores it as
+    ``;EFF_MATERIAL_IMPORT_ZLIB=<base64(zlib(JSON))>``. Returns the decoded
+    document, or ``None`` when no record is present or it cannot be decoded.
+    """
+    match = None
+    for match in _EFF_MATERIAL_IMPORT_RE.finditer(payload):
+        pass
+    if match is None:
+        return None
+    raw = match.group(2)
+    try:
+        if match.group(1) == 'EFF_MATERIAL_IMPORT_ZLIB':
+            raw = zlib.decompress(base64.b64decode(raw, validate=True)).decode('utf-8')
+        doc = json.loads(raw)
+    except (ValueError, zlib.error):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
 def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[str, Any]]:
     """Decode EFFMAT text and embedded Unity JSON dumps into viewer shader properties."""
     out: dict[str, dict[str, Any]] = {}
@@ -263,10 +293,9 @@ def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[
                 effmat_textures[k[8:]] = v
 
         # 2. Embedded Unity JSON dump (author-exported .eff packages)
-        imp_m = re.search(r';EFF_MATERIAL_IMPORT=(\{.*?\})\s*?$', payload, re.S)
-        if imp_m:
+        doc = parse_eff_material_import(payload)
+        if doc:
             try:
-                doc = json.loads(imp_m.group(1))
                 val = doc.get('value') or {}
                 keywords = [kw for kw in (val.get('m_ValidKeywords') or []) if isinstance(kw, str)]
                 saved = val.get('m_SavedProperties') or {}
@@ -1082,75 +1111,69 @@ def resolve_toon_textures(ctx: Any, model: dict[str, Any]) -> dict[str, dict[str
                 slots[slot] = {'rootId': root_id, 'relativePath': rel, 'ref': asset}
 
         # 2. Embedded Unity EFF_MATERIAL_IMPORT texture patches
-        if 'EFF_MATERIAL_IMPORT' in payload:
-            m = re.search(r';EFF_MATERIAL_IMPORT=(\{.*?\})\s*?$', payload, re.S)
-            if m:
-                try:
-                    doc = json.loads(m.group(1))
-                except ValueError:
-                    doc = None
-                if doc:
-                    value = doc.get('value') or {}
-                    props = value.get('m_SavedProperties') or {}
-                    texenvs = props.get('m_TexEnvs') or []
-                    slot_names = {}
-                    for idx, env in enumerate(texenvs):
-                        first = env.get('first') if isinstance(env, dict) else None
-                        if isinstance(first, str):
-                            slot_names[idx] = first
-                    patches = doc.get('texturePatches') or doc.get('patches') or []
-                    if not patches:
-                        for v in doc.values():
-                            if (
-                                isinstance(v, list)
-                                and v
-                                and isinstance(v[0], dict)
-                                and 'field' in v[0]
-                            ):
-                                patches = v
-                                break
-                    slot_assets = {}
-                    for patch in patches:
-                        field = str(patch.get('field', ''))
-                        pm = re.match(
-                            r'\$\.m_SavedProperties\.m_TexEnvs\[(\d+)\]\.second\.m_Texture',
-                            field,
-                        )
-                        if pm and patch.get('asset'):
-                            slot_assets[int(pm.group(1))] = str(patch['asset'])
-                    for idx, asset in slot_assets.items():
-                        slot = slot_names.get(idx, '')
-                        if slot not in interesting:
-                            continue
-                        rel = f'textures/{asset}.png'
-                        if (src_dir / rel).is_file():
-                            slots[slot] = {'rootId': root_id, 'relativePath': rel, 'ref': asset}
+        doc = parse_eff_material_import(payload)
+        if doc:
+            value = doc.get('value') or {}
+            props = value.get('m_SavedProperties') or {}
+            texenvs = props.get('m_TexEnvs') or []
+            slot_names = {}
+            for idx, env in enumerate(texenvs):
+                first = env.get('first') if isinstance(env, dict) else None
+                if isinstance(first, str):
+                    slot_names[idx] = first
+            patches = doc.get('texturePatches') or doc.get('patches') or []
+            if not patches:
+                for v in doc.values():
+                    if (
+                        isinstance(v, list)
+                        and v
+                        and isinstance(v[0], dict)
+                        and 'field' in v[0]
+                    ):
+                        patches = v
+                        break
+            slot_assets = {}
+            for patch in patches:
+                field = str(patch.get('field', ''))
+                pm = re.match(
+                    r'\$\.m_SavedProperties\.m_TexEnvs\[(\d+)\]\.second\.m_Texture',
+                    field,
+                )
+                if pm and patch.get('asset'):
+                    slot_assets[int(pm.group(1))] = str(patch['asset'])
+            for idx, asset in slot_assets.items():
+                slot = slot_names.get(idx, '')
+                if slot not in interesting:
+                    continue
+                rel = f'textures/{asset}.png'
+                if (src_dir / rel).is_file():
+                    slots[slot] = {'rootId': root_id, 'relativePath': rel, 'ref': asset}
 
-                # 3. Converter-embedded IMPORT `textures` table: each slot carries
-                # the absolute `importedFile` of the official-source PNG captured
-                # at conversion time. Mod .mat files often ship ONLY the IMPORT
-                # blob (no plain-text texture.* overrides), so this table is the
-                # sole binding evidence for material_binding-inherited materials.
-                # Map by filename back into the official character source so the
-                # viewer renders inherited materials instead of falling back to
-                # blank/default shading (the rainbow/garbled-material artifact).
-                    tex_table = doc.get('textures')
-                    if isinstance(tex_table, dict):
-                        for slot, entry in tex_table.items():
-                            if slot not in interesting or not isinstance(entry, dict):
-                                continue
-                            imported = str(entry.get('importedFile') or '').strip()
-                            if not imported:
-                                continue
-                            fname = imported.replace(chr(92), '/').rsplit('/', 1)[-1]
-                            if not fname:
-                                continue
-                            rel = f'textures/{fname}'
-                            if (src_dir / rel).is_file():
-                                slots.setdefault(
-                                    slot,
-                                    {'rootId': root_id, 'relativePath': rel, 'ref': fname[:-4] if fname.lower().endswith('.png') else fname},
-                                )
+            # 3. Converter-embedded IMPORT `textures` table: each slot carries
+            # the absolute `importedFile` of the official-source PNG captured
+            # at conversion time. Mod .mat files often ship ONLY the IMPORT
+            # blob (no plain-text texture.* overrides), so this table is the
+            # sole binding evidence for material_binding-inherited materials.
+            # Map by filename back into the official character source so the
+            # viewer renders inherited materials instead of falling back to
+            # blank/default shading (the rainbow/garbled-material artifact).
+            tex_table = doc.get('textures')
+            if isinstance(tex_table, dict):
+                for slot, entry in tex_table.items():
+                    if slot not in interesting or not isinstance(entry, dict):
+                        continue
+                    imported = str(entry.get('importedFile') or '').strip()
+                    if not imported:
+                        continue
+                    fname = imported.replace(chr(92), '/').rsplit('/', 1)[-1]
+                    if not fname:
+                        continue
+                    rel = f'textures/{fname}'
+                    if (src_dir / rel).is_file():
+                        slots.setdefault(
+                            slot,
+                            {'rootId': root_id, 'relativePath': rel, 'ref': fname[:-4] if fname.lower().endswith('.png') else fname},
+                        )
         if slots:
             out[mat_key] = slots
     return out

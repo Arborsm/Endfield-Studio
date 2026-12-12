@@ -4,9 +4,10 @@ EFF's C++ runtime key parser (``reference/upstream/EFF/src/eiem_keys.h``) and
 ``EFF_Blender`` (``eiem_blender_controls.validate_switch_key`` /
 ``author_format3._key_chord``) accept a strict finite key vocabulary:
 ``A``-``Z``, ``0``-``9``, ``F1``-``F24``, ``NUMPAD0``-``NUMPAD9``, navigation
-keys, ``TILDE`` (``VK_OEM_3``), ``/`` / ``SLASH`` (``VK_OEM_2``), and numpad
-operators (``NUMPADPLUS``, ``NUMPADMINUS``, ``NUMPADMULTIPLY``,
-``NUMPADDIVIDE``, ``NUMPADDECIMAL``).
+keys, the punctuation keys ``TILDE`` (``VK_OEM_3``), ``/`` (``VK_OEM_2``),
+``COMMA``, ``SEMICOLON``, ``LEFTBRACKET``, ``RIGHTBRACKET``, ``QUOTE`` and
+``BACKSLASH``, and numpad operators (``NUMPADPLUS``, ``NUMPADMINUS``,
+``NUMPADMULTIPLY``, ``NUMPADDIVIDE``, ``NUMPADDECIMAL``).
 
 3DMigoto / EFMI INIs write Win32 ``VK_*`` names, ASCII punctuation literals,
 space-separated modifier lists, and negative modifier guards (``no_ctrl``,
@@ -79,10 +80,9 @@ _NEGATIVE_MODIFIER_TOKENS: frozenset[str] = frozenset({
 })
 
 #: EFMI / Win32 / d3dx virtual-key and punctuation names mapped to EFF tokens.
-#: OEM keys with direct or operator equivalents in ``eiem_keys.h`` map to valid
-#: EFF runtime keys; OEM keys absent from ``eiem_keys.h`` (``[ ] ; ' \ ,``)
-#: normalize to canonical ``OEM_*`` names so ``validate_eff_key`` / ``EFF_Blender``
-#: cleanly allocate non-conflicting fallback keys instead of emitting broken INIs.
+#: OEM punctuation keys map to the canonical names of EFF's ``input_keys.def``
+#: (``SEMICOLON``, ``LEFTBRACKET``, ``RIGHTBRACKET``, ``BACKSLASH``, ``QUOTE``,
+#: ``COMMA``), so ``validate_eff_key`` and ``EFF_Blender`` accept them directly.
 EFMI_KEY_ALIASES: dict[str, str] = {
     # Navigation & editing keys
     'VK_UP': 'UP',
@@ -177,48 +177,42 @@ EFMI_KEY_ALIASES: dict[str, str] = {
     'VK_DIVIDE': 'NUMPADDIVIDE',
     'DIVIDE': 'NUMPADDIVIDE',
     'NUMPAD_SLASH': 'NUMPADDIVIDE',
-    # Remaining Win32 OEM punctuation keys (canonicalized to OEM_* tokens)
-    'VK_OEM_COMMA': 'OEM_COMMA',
-    'OEM_COMMA': 'OEM_COMMA',
-    ',': 'OEM_COMMA',
-    '<': 'OEM_COMMA',
-    'COMMA': 'OEM_COMMA',
-    'VK_OEM_4': 'OEM_4',
-    'OEM_4': 'OEM_4',
-    '[': 'OEM_4',
-    '{': 'OEM_4',
-    'LBRACKET': 'OEM_4',
-    'LEFTBRACKET': 'OEM_4',
-    'LEFT_BRACKET': 'OEM_4',
-    'OPENBRACKET': 'OEM_4',
-    'VK_OEM_6': 'OEM_6',
-    'OEM_6': 'OEM_6',
-    ']': 'OEM_6',
-    '}': 'OEM_6',
-    'RBRACKET': 'OEM_6',
-    'RIGHTBRACKET': 'OEM_6',
-    'RIGHT_BRACKET': 'OEM_6',
-    'CLOSEBRACKET': 'OEM_6',
-    'VK_OEM_1': 'OEM_1',
-    'OEM_1': 'OEM_1',
-    ';': 'OEM_1',
-    ':': 'OEM_1',
-    'SEMICOLON': 'OEM_1',
-    'COLON': 'OEM_1',
-    'VK_OEM_7': 'OEM_7',
-    'OEM_7': 'OEM_7',
-    "'": 'OEM_7',
-    '"': 'OEM_7',
-    'APOSTROPHE': 'OEM_7',
-    'QUOTE': 'OEM_7',
-    'VK_OEM_5': 'OEM_5',
-    'OEM_5': 'OEM_5',
-    'VK_OEM_102': 'OEM_5',
-    'OEM_102': 'OEM_5',
-    '\\': 'OEM_5',
-    '|': 'OEM_5',
-    'BACKSLASH': 'OEM_5',
-    'PIPE': 'OEM_5',
+    # Remaining Win32 OEM punctuation keys
+    'VK_OEM_COMMA': 'COMMA',
+    ',': 'COMMA',
+    '<': 'COMMA',
+    'COMMA': 'COMMA',
+    'VK_OEM_4': 'LEFTBRACKET',
+    '[': 'LEFTBRACKET',
+    '{': 'LEFTBRACKET',
+    'LBRACKET': 'LEFTBRACKET',
+    'LEFTBRACKET': 'LEFTBRACKET',
+    'LEFT_BRACKET': 'LEFTBRACKET',
+    'OPENBRACKET': 'LEFTBRACKET',
+    'VK_OEM_6': 'RIGHTBRACKET',
+    ']': 'RIGHTBRACKET',
+    '}': 'RIGHTBRACKET',
+    'RBRACKET': 'RIGHTBRACKET',
+    'RIGHTBRACKET': 'RIGHTBRACKET',
+    'RIGHT_BRACKET': 'RIGHTBRACKET',
+    'CLOSEBRACKET': 'RIGHTBRACKET',
+    'VK_OEM_1': 'SEMICOLON',
+    ';': 'SEMICOLON',
+    ':': 'SEMICOLON',
+    'SEMICOLON': 'SEMICOLON',
+    'COLON': 'SEMICOLON',
+    'VK_OEM_7': 'QUOTE',
+    "'": 'QUOTE',
+    '"': 'QUOTE',
+    'APOSTROPHE': 'QUOTE',
+    'QUOTE': 'QUOTE',
+    'VK_OEM_5': 'BACKSLASH',
+    'VK_OEM_102': 'BACKSLASH',
+    'OEM_102': 'BACKSLASH',
+    '\\': 'BACKSLASH',
+    '|': 'BACKSLASH',
+    'BACKSLASH': 'BACKSLASH',
+    'PIPE': 'BACKSLASH',
 }
 for _index in range(10):
     EFMI_KEY_ALIASES[f'VK_NUMPAD{_index}'] = f'NUMPAD{_index}'
