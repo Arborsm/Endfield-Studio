@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: nightly-main
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   nightly-windows:
