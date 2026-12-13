@@ -321,3 +321,18 @@ outputs/exports/gilberta-formal-fixed2
 ### 附带发现（非根因）
 
 切换器触发热重载的瞬间恰逢其在 `mods`/`mod_library` 间搬移目录，EFF prepare 阶段目录迭代偶发 `recursive_directory_iterator::operator++: 系统找不到指定的路径` 整代拒载；属竞态，EFF 自动重试 2 秒后均自愈，无需处理。
+
+## 2026-12-13 批次 M13 端到端重导出（Linux + Wine，Blender 5.2.5）
+
+新包名，未覆盖任何历史包；均为离线验证，未进游戏。环境：`EFMI_WINE_PREFIX=$HOME/.cache/endfield-studio-wine`。日志在 `work/m13-run/`。
+
+| 样例 | 包 | 结果 | 转换报告 | `analyze` |
+|---|---|---|---|---|
+| Si-Dragon in Jade Silk v1.41 | `outputs/exports/m13-si-dragon` | `rc=0`，503 s（`FAST-TOTAL 483.99s`），211 Part / 73 mesh | `guard_variants: []`，`shader_variants` 12 collapsed / 12 dropped，`post_export_failures: []` | `fail`：仅 `inflation`（worst_ratio_delta 0.761，丝袜 Forward 范围与两个 7134 顶点 Part）；`known_limitations` 为空（D1 `stale_export` 已消失） |
+| Ardelia Summer Flower FA018 v1.1 | `work/m13-run/fakegame/plugin/mods/m13-ardelia`（安装到假游戏目录） | `rc=0`，50 s，29 Part | `guard_variants: []`，`shader_variants` 空，`post_export_failures: []` | `fail`：仅 `inflation`（3.62）；`known_limitations` 为空 |
+| Kay Sugar Rush | `outputs/exports/m13-kay-sugar-rush` | `rc=0`，86 s，46 mesh | `guard_variants` 1 组（C8 `224610:116208`，三成员均 `solved_visible: true`，`kept_all`），`shader_variants` 4/4，`post_export_failures: []` | `fail`：仅 `overlap`（3 对，全部 `same_range_guard_variant`，即上面那一组的三两组合，M12 的不合并决定所致） |
+
+- **Ardelia 对照**：同一命令只把 `command_parser.py` 换回 HEAD 导出 `outputs/exports/m13-ardelia-headparser`。归一化包 id 与开关 id 后 `mod.ini` 逐行相同（546 行），mesh 文件名与大小全部相同；`analyze` 的 `inflation` 数值与 Part 完全相同。结论：Ardelia 的可见产物不受本批影响，`inflation` 失败早已存在。
+- **Si-Dragon 的 `inflation`**：未做同样的 HEAD 对照（HEAD 解析多 12 条 draw，导出峰值内存更高；本次导出最低可用内存 688 MB）。[INFERENCE] 失败的 Part 对应的 Forward draw 在 HEAD 里同样存在且同样导出，本批只去掉了它们的重复兄弟，所以判断为既有问题。
+- **内存**：Si-Dragon 导出阶段 Blender 占用接近整机上限（可用内存最低 688–979 MB，zram 交换 12–14 GB），需要单独跑、跑前清掉其它大进程。第一次尝试用默认 `work/official-blend-cache` 时，导出器以“旧工程未保留完整原生来源”失败：该缓存里的 jsspsi `.blend` 是旧的，必须用带原生来源清单的缓存（`work/m13-coord/official-cache`）或新建空缓存目录。
+- **outguard 真实目录树**：假游戏目录 `work/m13-run/fakegame` 里预置同名包（`mod.ini`/`persist.json`/`preview.png`）。不带 `--force-out` 时 1 s 内以 `install target is not empty` 退出，没有启动 Blender，`plugin/` 树 sha256 不变；带 `--force-out` 时导出、安装成功，旧包整体移到 `plugin/_studio_backups/m13-ardelia.backup-20261213-233349`，三个文件与原件 sha256 相同，邻居包 `precious-pkg` 未动；日志打印两条推导出的已安装根。

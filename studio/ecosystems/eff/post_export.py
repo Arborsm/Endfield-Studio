@@ -1,11 +1,14 @@
 """Post-export diffuse baking, audit verification, preview copy, install, and health summary."""
 from __future__ import annotations
 
+import itertools
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import sys
+from datetime import datetime
 from typing import Any
 
 from studio.deps.progress import emit_progress
@@ -156,6 +159,77 @@ def check_install_target(out: Path, install_root: Path, *, force: bool = False) 
     return target
 
 
+#: Backups of replaced packages live beside the game's mod folders, not inside
+#: them: EFF loads every sub-directory of ``plugin/mods`` and
+#: ``plugin/mod_library`` as a mod, so a backup kept inside would show up as a
+#: second copy of the package.  ``plugin/_studio_backups`` is a sibling of both,
+#: which also keeps the move on the same filesystem.
+BACKUP_DIR_NAME = '_studio_backups'
+
+
+def backup_replaced_target(target: Path, *, stamp: str | None = None) -> Path:
+    """Move ``target`` into the backup folder and return where it went.
+
+    A forced install deletes the package it replaces, including the user's
+    switches and preview.  Keeping a copy first is the only way back.  The
+    move is a rename when the backup folder is on the same filesystem and a
+    copy followed by a removal otherwise; on return ``target`` no longer
+    exists and the backup holds what it did.  A symlinked ``target`` is
+    backed up as the link: the directory it points at is never moved.
+
+    On failure ``OutputDirError`` is raised and nothing is replaced.  The
+    target is untouched unless the copy completed and only removing the
+    original failed; the error then names the complete backup.  A partial
+    copy is removed.
+    """
+    target = Path(target)
+    # Resolve the parent only: resolving ``target`` would follow a symlinked
+    # package to wherever it points and move that directory instead.
+    target = target.parent.resolve() / target.name
+    backup_root = target.parent.parent / BACKUP_DIR_NAME
+    stamp = stamp or datetime.now().strftime('%Y%m%d-%H%M%S')
+    backup = backup_root / f'{target.name}.backup-{stamp}'
+    for suffix in itertools.count(1):
+        if not backup.exists() and not backup.is_symlink():
+            break
+        candidate = backup_root / f'{target.name}.backup-{stamp}-{suffix}'
+        if not candidate.exists() and not candidate.is_symlink():
+            backup = candidate
+            break
+    try:
+        backup_root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise OutputDirError(
+            f'cannot create the backup folder {backup_root} for the replaced package '
+            f'{target}; nothing was replaced: {exc}'
+        ) from exc
+    try:
+        os.replace(target, backup)
+        return backup
+    except OSError as exc:
+        if target.is_symlink():
+            raise OutputDirError(
+                f'could not move the replaced package link {target} to {backup}; '
+                f'nothing was replaced: {exc}'
+            ) from exc
+    try:
+        shutil.copytree(target, backup)
+    except (OSError, shutil.Error) as exc:
+        shutil.rmtree(backup, ignore_errors=True)
+        raise OutputDirError(
+            f'could not copy the replaced package {target} to {backup}; '
+            f'nothing was replaced: {exc}'
+        ) from exc
+    try:
+        shutil.rmtree(target)
+    except OSError as exc:
+        raise OutputDirError(
+            f'backed up the replaced package to {backup}, but removing {target} '
+            f'failed part-way; nothing was installed: {exc}'
+        ) from exc
+    return backup
+
+
 def install_exported_package(
     out: Path,
     install_root: Path,
@@ -183,7 +257,8 @@ def install_exported_package(
     if not dry:
         target_root.mkdir(parents=True, exist_ok=True)
         if target.exists():
-            shutil.rmtree(target)
+            backup = backup_replaced_target(target)
+            print('BACKUP', backup, flush=True)
         if not keep_out_copy:
             try:
                 shutil.move(str(out), str(target))

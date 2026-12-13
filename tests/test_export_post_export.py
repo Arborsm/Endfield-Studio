@@ -17,6 +17,7 @@ from studio.core.export_manifest import (
 import studio.pipeline.adapters as registry
 from studio.pipeline.adapters import Adapter, AdapterContext, AdapterReport, adapter_names
 from studio.pipeline.adapters import apply_adapters
+from studio.ecosystems.eff.post_export import backup_replaced_target
 from studio.ecosystems.eff.post_export import check_install_target
 from studio.ecosystems.eff.post_export import install_exported_package
 from studio.pipeline.blender.export.entry import FATAL_POST_EXPORT_STAGES
@@ -27,6 +28,7 @@ from studio.pipeline.blender.export.entry import ttl_export_args
 from studio.pipeline.blender.export.entry import ttl_material_token_arg
 from studio.pipeline.blender.export.outguard import OutputDirError, check_output_dir
 from studio.pipeline.blender.export.outguard import installed_roots_for
+from studio.pipeline.blender.export.outguard import installed_roots_from_game
 
 
 def _boom(context):
@@ -420,6 +422,106 @@ class InstallPackageTests(unittest.TestCase):
         # forced replacement.
         self.assertFalse((final_out / '.eff_managed').exists())
 
+    def test_a_forced_replacement_keeps_a_backup_outside_the_mod_folders(self):
+        out = self._export()
+        package = self._installed_in_mods()
+        before = self._tree(package)
+        install_exported_package(
+            out, self.plugin / 'mods', keep_out_copy=False, force=True
+        )
+        backups = list((self.plugin / '_studio_backups').iterdir())
+        self.assertEqual(len(backups), 1, backups)
+        backup = backups[0]
+        self.assertTrue(backup.name.startswith(f'{package.name}.backup-'), backup.name)
+        # The user's package comes back exactly as it was, switches and preview
+        # included.
+        self.assertEqual(self._tree(backup), before)
+        # EFF loads every sub-directory of the mod folders, so the backup lives
+        # beside them instead of inside.
+        for root in ('mods', 'mod_library'):
+            self.assertNotIn(self.plugin / root, backup.parents)
+            self.assertFalse((self.plugin / root / backup.name).exists())
+
+    def test_a_failed_backup_keeps_both_the_package_and_the_export(self):
+        out = self._export()
+        package = self._installed_in_mods()
+        (self.plugin / '_studio_backups').write_text('not a folder')
+        before = self._tree(package)
+        out_before = self._tree(out)
+        with self.assertRaises(OutputDirError):
+            install_exported_package(
+                out, self.plugin / 'mods', keep_out_copy=False, force=True
+            )
+        self.assertEqual(self._tree(package), before)
+        self.assertEqual(self._tree(out), out_before)
+
+    def test_two_backups_with_the_same_stamp_do_not_overwrite_each_other(self):
+        first = self._installed_in_mods('A')
+        (first / 'first.txt').write_text('one')
+        second = self._installed_in_mods('B')
+        (second / 'second.txt').write_text('two')
+        stamp = '20260101-000000'
+        backup_a = backup_replaced_target(first, stamp=stamp)
+        backup_b = backup_replaced_target(second, stamp=stamp)
+        self.assertNotEqual(backup_a, backup_b)
+        self.assertEqual((backup_a / 'first.txt').read_text(), 'one')
+        self.assertEqual((backup_b / 'second.txt').read_text(), 'two')
+
+    def test_a_backup_onto_another_filesystem_copies_the_package(self):
+        package = self._installed_in_mods()
+        before = self._tree(package)
+        with mock.patch(
+            'studio.ecosystems.eff.post_export.os.replace',
+            side_effect=OSError(18, 'Invalid cross-device link'),
+        ):
+            backup = backup_replaced_target(package)
+        self.assertEqual(self._tree(backup), before)
+        self.assertFalse(package.exists())
+
+    def test_a_failed_copy_onto_another_filesystem_leaves_no_partial_backup(self):
+        package = self._installed_in_mods()
+        before = self._tree(package)
+        real_copytree = shutil.copytree
+        calls = []
+
+        def copy_then_fail(src, dst, *args, **kwargs):
+            # The first file lands, the next one fills the disk.
+            if calls:
+                raise OSError(28, 'No space left on device')
+            calls.append(src)
+            return shutil.copy2(src, dst, *args, **kwargs)
+
+        def failing_copytree(src, dst, *args, **kwargs):
+            # ``shutil`` recurses into sub-folders through the patched name and
+            # passes the copy function on positionally.
+            if not args:
+                kwargs['copy_function'] = copy_then_fail
+            return real_copytree(src, dst, *args, **kwargs)
+
+        with mock.patch(
+            'studio.ecosystems.eff.post_export.os.replace',
+            side_effect=OSError(18, 'Invalid cross-device link'),
+        ), mock.patch(
+            'studio.ecosystems.eff.post_export.shutil.copytree', side_effect=failing_copytree
+        ):
+            with self.assertRaises(OutputDirError):
+                backup_replaced_target(package)
+        self.assertEqual(self._tree(package), before)
+        self.assertEqual(list((self.plugin / '_studio_backups').iterdir()), [])
+
+    def test_a_symlinked_package_is_backed_up_as_the_link(self):
+        elsewhere = self.fs_root / 'elsewhere' / 'pkg'
+        elsewhere.mkdir(parents=True)
+        (elsewhere / 'mod.ini').write_text('[Mod]\n')
+        link = self.plugin / 'mods' / 'linked'
+        link.symlink_to(elsewhere, target_is_directory=True)
+        backup = backup_replaced_target(link)
+        # The link moved; the directory it points at stayed where it was.
+        self.assertTrue(backup.is_symlink())
+        self.assertEqual(backup.parent, self.plugin / '_studio_backups')
+        self.assertFalse(link.exists() or link.is_symlink())
+        self.assertEqual((elsewhere / 'mod.ini').read_text(), '[Mod]\n')
+
     def test_a_package_in_the_library_is_not_replaced_without_force(self):
         for folder in ('mod_library', 'mods'):
             with self.subTest(folder=folder):
@@ -526,6 +628,18 @@ class InstallPackageTests(unittest.TestCase):
         self.assertEqual(installed_roots_for(self.plugin), ())
         self.assertEqual(installed_roots_for(self.home / 'Documents'), ())
 
+    def test_installed_roots_come_from_the_game_directory(self):
+        game = self.plugin.parent
+        self.assertEqual(
+            installed_roots_from_game(game),
+            (self.plugin / 'mods', self.plugin / 'mod_library'),
+        )
+        # Only folders that exist can hold a package.
+        (self.plugin / 'mod_library').rmdir()
+        self.assertEqual(installed_roots_from_game(game), (self.plugin / 'mods',))
+        self.assertEqual(installed_roots_from_game(None), ())
+        self.assertEqual(installed_roots_from_game(self.home / 'Documents'), ())
+
 class InstalledRootGuardTests(_GuardedDirMixin, unittest.TestCase):
     """``installed_roots`` turns the game's mod folders into protected ground."""
 
@@ -559,6 +673,15 @@ class InstalledRootGuardTests(_GuardedDirMixin, unittest.TestCase):
                 self.assertEqual(
                     self._check(package, installed_roots=self.roots, force=True), package
                 )
+
+    def test_the_game_directory_protects_its_packages_without_install(self):
+        # Without ``--install`` the folders are learned from the game directory.
+        package = self._package('mod_library')
+        self._refused(package, installed_roots=installed_roots_from_game(self.plugin.parent))
+        self.assertEqual(
+            self._check(package, installed_roots=installed_roots_from_game(self.plugin.parent), force=True),
+            package,
+        )
 
     def test_a_fresh_export_is_still_replaced_without_force_outside_the_folders(self):
         outside = self.home / 'mod_library' / 'CharA'

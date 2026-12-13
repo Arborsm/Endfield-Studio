@@ -541,6 +541,33 @@ D 里的网格克隆、TTL/剪裁执行需要 Blender；"游戏内确认"只能 
   - **遗留**：Ardelia 和 Si-Dragon 需要用当前代码重新导出后，这项比对才有意义。重新导出依赖 Blender，本批次没有做。
 - **CHANGELOG**：补了输出目录保护与 `--force-out` 的说明，以及 `--install` 重装、`mod_library` 已安装包两条修复。`--force-out` 的含义是：允许替换没有导出标记的非空输出目录、已安装包，以及已存在的非空安装目标；它不解除一律拒绝的那一类路径。
 
+**批次 M13（2026-12-13，Blender 授权批次：outguard 加固 + 守卫变体落地）**
+
+本批次起允许运行 Blender（用户授权），用于端到端验证与重导出。
+
+- **outguard 方案 B：不带 `--install` 也保护游戏里的已安装包**。原先已安装根只在给了 `--install` 时才知道：`installed_roots_for(install_root)` 取安装目录上级下的 `mods`/`mod_library`。现在编排层在解析完依赖后，用 `DependencyResolver.resolve_game_dir(..., prompt=False)` 找游戏目录，再由新增的 `outguard.py::installed_roots_from_game(game)` 取其中实际存在的 `plugin/mods`、`plugin/mod_library`，与 `--install` 推导出的根取并集后经 `--installed-root` / fast 任务配置的 `installed_roots` 交给导出器。
+  - **取舍**：这条推导**不弹交互提问**（`resolve_game_dir` 新增 `prompt` 参数，仅本路径传 `False`）：一次转换不该为了“少保护一点”打断用户。找不到游戏目录只是保护得更少，行为与加固前逐字节一致；只有实际存在的目录才进列表（不存在的目录里没有包可保护）。
+  - **验证**：造一个含 `Endfield.exe`、`Endfield_Data/`、`plugin/mods/precious-pkg/` 的游戏目录，`--game` 指向它、`--out` 指向 `precious-pkg` 且不带 `--force-out`：日志打印 `[outguard] installed mods folders: …`，导出在 export 阶段入口以 `OutputDirError` 退出（`rc=1`），包内 `mod.ini`、`persist.json` 原样保留。单测另覆盖“推导出的根无需 `--install` 即可拒绝”。
+- **outguard 替换前备份**：`--force-out` 覆盖已存在的安装目标时，`post_export.py::backup_replaced_target` 先把旧包整体移到 `<安装目录的上级>/_studio_backups/<包名>.backup-<YYYYmmdd-HHMMSS>`，日志打印 `BACKUP <路径>`，随后才继续安装。
+  - **取舍**：备份**不能**放在 `plugin/mods`、`plugin/mod_library` 里——EFF 会把这两个目录的每个子目录当成 mod 加载，备份会被读成同名 mod 的第二份。`_studio_backups` 与两者同级，通常是同文件系统内的 rename（不复制、不快照）；跨文件系统时退化为复制后删除。时间戳重名时追加 `-1`、`-2`。备份失败（目录建不出、复制失败）以 `OutputDirError` 中止安装，旧包与导出产物都原样保留。备份不自动清理。
+  - **验证**：单测覆盖“强制替换后备份内容与旧包逐字节相同且不落在 mod 目录内”“备份失败时旧包与导出产物都不动”“同一时间戳两次替换不互相覆盖”“跨文件系统（`os.replace` 抛 EXDEV）走复制路径”。
+- **`STALE_EXPORT_REASON` 保持英文**：`analyze` 的报告文案历来是英文（其余降级/警告文案同样是英文），界面层由 i18n 翻译，不为一条常量单独改语言。
+- **outguard 复核（接手 worker）**：独立复读代码与测试后保留方案 B 与备份的设计，修了 `backup_replaced_target` 两处与文档承诺不符的地方。
+  - **符号链接**：原实现先 `Path(target).resolve()`，安装目标若是指向别处的符号链接，会把链接**指向的真实目录**（可能在 `plugin/` 之外）整体移走，备份也放到那个目录的上两级。现在只解析父目录，链接本身被移入 `_studio_backups`，它指向的目录不动；跨文件系统回退遇到链接直接拒绝。
+  - **跨文件系统失败**：原实现把 `copytree` 与 `rmtree` 放在同一个 `try` 里。复制半途失败会留下残缺备份；复制成功、删除失败时目标已被删掉一部分，错误文案却说“没有替换”。现在复制失败先清掉残缺备份再报错（目标原样）；删除失败时报错写明完整备份的位置与“目标已部分删除、未安装”。
+  - **验证**：新增两条单测（链接只移链接、复制失败不留残缺备份）。把函数体换回原实现时这两条都失败，换回修复后 54 条全过。`installed_roots_from_game` 与 `prompt=False` 路径逐行复核无问题：编排层推导用的 `(args.game, char_info.get('game') or saved_settings.get('game_dir'))` 与同文件里生成官方源时那次 `resolve_game_dir` 调用完全一致，两处不会给出不同的游戏目录。
+- **`$draw_count` 调用点参数：上一个 worker 的改动回退，改为解析阶段折叠**。
+  - **回退了什么、为什么**：glm 的方案给每条 draw 挂 `DrawRange.call_parameters`，再在重建（`draw_defaults`）、导出器（`object_call_parameters` → `switch_condition_alternatives`）、DrawPlan、`analyze` 四处各自把这份取值叠到默认值上求守卫。它的 Si-Dragon 端到端在 `DEGENERATE_TRIANGLES_REPAIRED` 后 27 分钟无输出、换页耗尽。本批没有逐行定位那次挂死；回退依据是：四个消费者各自叠加、同一事实四份口径，导出器那一路对每个对象都重新求解；而且解析器本来就跟踪这个值。补丁原样存在 `work/m13-blender/glm-draw-count-binding.patch`（602 行，未提交，本地）。保留了它在 `command_parser.py` 里的 `VariableStateTracker.assigned_on_path` 与 `_tracked_var_key`，删掉 `_call_parameter_bindings`、`call_parameters` 字段及其在 `model`/`draw_plan`/`guard_variants`/`reconstruct`/`export/entry`/`analyze` 里的全部消费点。
+  - **新口径**：`_resolve_tracked_conditions` 接收 `proven`（路径上赋过值的变量）。已证明的运行时变量用跟踪值折叠，并覆盖同叶名的声明默认值；守卫为真就去掉，为假就不生成这条 draw。下游不需要任何新字段。
+  - **调试中发现的两处问题**：一是 `replay_external_draws` 把运行时变量也塞进了 `replay_switch_cf`（`command_parser.py` 中构造 `replay_switch_cf` 的第三个循环），于是 `is_switch` 先拦下了 `$draw_count`，`proven` 完全不起作用。glm 那版能“生效”是因为它绕开了这条折叠路径。现在只有非运行时的受保护名字（真开关、persist）继续拦截。二是 `assigned_on_path` 在 `endif` 时恢复分支前的集合，一个分支前已证明、臂内又被改写的变量会被误当成已证明（Sugar Rush `Kay_Toes_MixedTransparency.ini:262-268` 就会被错误折叠）。现在任一臂里赋过值的名字在 `endif` 后都撤销证明，并向外层帧传递。
+  - **去重键**：守卫折叠后，同范围的着色器分支条件完全相同，`external_draw_seen` 按先到先得把 Transparent 与直绘回退静默吃掉（插桩确认）。去重键加入段名 `pending_name` 后，它们交给 `drop_shader_variant_draws` 合并并逐条记入 `shader_variants.collapsed`。语料 19 包里这一改动没有带来额外变化。
+  - **变化范围（解析器逐 draw 对比 HEAD）**：只有 Si-Dragon（121→109）、Ardelia（41→36）和 champagne（125→125，30 条段名变化）三包变化，其余 16 包完全相同。逐条证据见 `docs/conversion-pipeline.md` 的“调用点参数”一节。champagne 的 `$v007`（`Kay.ini:129-134`、`:4447`）是同一类调用点参数，HEAD 选错了分支，属于本批的连带修复。
+  - **golden 快照**：`tests/fixtures/corpus*` 被 `.gitignore:62` 忽略，只在本地。重写后两套快照各只有上述三包变化：Si-Dragon、Ardelia 的 `draw_count`/`draw_plan`/`states`/`z_summary` 与贴图快照变化，原因是 draw 数减少；champagne 只有 `states` 与贴图 `draws` 变化，原因是段名变化。旧快照备份在 `/tmp/m13snap`。
+  - **Si-Dragon 的守卫变体正例不再成立**：M12 记录的 6 组只是 `$draw_count` 没求值的产物。求值后每个范围只剩一个着色器分支，`guard_variants` 为空，改由 `shader_variants`（12 条 collapsed）报告。Sugar Rush 的 1 组不受影响。
+  - **测试**：新增 `tests/test_efmi_call_parameters.py`，4 条，夹具按 Si-Dragon / Sugar Rush 的真实结构写成：每个调用点按自己的值决定守卫；在已关闭臂里赋值不算；同一赋值在路径上就算；臂内改写后撤销证明。其中“路径上就算”一条在 HEAD 上失败（守卫保持未决）。
+- **端到端（Blender 5.2.5 / Wine）**：Si-Dragon `rc=0`，503 s（glm 版本 27 分钟以上无输出被停；coordinator 记录的改动前基线是 444 s），报告 `shader_variants` 12/12、`guard_variants` 空、`post_export_failures` 空，D1 的 `stale_export` 消失。Ardelia `rc=0`，50 s；对照导出（只换回 HEAD 解析器）在归一化包 id 后 `mod.ini` 逐行相同、mesh 大小全同。Sugar Rush `rc=0`，86 s，真实报告 `guard_variants` 1 组、三成员 `solved_visible: true`。三包的 `analyze` verdict 都是 `fail`：Si-Dragon 与 Ardelia 是 `inflation`，Ardelia 已用对照证明是既有问题，Si-Dragon 是推断；Sugar Rush 是 `overlap`，即 M12 不合并的那一组。详见 `docs/sample-status.md`。
+- **遗留**：(1) Si-Dragon `inflation` 是否既有，未做 HEAD 对照导出（内存余量不足）。(2) `inflation` 在 Ardelia/Si-Dragon 上的根因未查：`ratio_delta` 0.47–0.76，混合透明的 `CommandListSubmit` 与丝袜 Forward Part 比源 draw 多出大量重复位置，形态像自定义法线写入失败后按角拆点。(3) 同范围着色器分支合并是否在游戏里少一层（`ps-t17`/`ps-t20` 格式守卫），需要游戏内确认。(4) 组件自身命令列表里的直接 draw 还没用路径证明折叠，目前语料里没有需要它的实例。
+
 ### 4.1 导出器的别名展开（2026-12-12 修复，不属于任何批次）
 
 导出器读的不是解析结果，而是重建阶段写进场景的自定义属性。`efmi_conditions` 由
