@@ -61,6 +61,15 @@ jobs:
         shell: cmd
         run: plugins\eff-mod-switcher\build.bat
 
+      # The three source invariants (switch alignment, material edits, overlap)
+      # and the stored sample-library snapshots, on synthetic mods.  No sample
+      # library is available here, so the snapshot comparison against it skips
+      # (it needs EFMI_CORPUS_ROOT); the snapshots' own shape is still checked.
+      - name: Analyze invariants & sample snapshots (no sample library)
+        shell: pwsh
+        run: |
+          python -m unittest tests.test_analyze_invariants -v
+
       - name: Verify Python syntax, unit tests & i18n catalogs
         shell: pwsh
         run: |

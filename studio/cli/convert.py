@@ -323,11 +323,31 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument('--no-switches', action='store_true')
     ap.add_argument(
+        '--force-out',
+        action='store_true',
+        help=(
+            'replace an existing non-empty --out directory that has no export marker, '
+            'an installed package in the game\'s mods/mod_library, or an existing '
+            'non-empty --install target'
+        ),
+    )
+    ap.add_argument(
         '--no-body-base',
         action='store_true',
         help=(
             'do not add a complement-gated official-body base Part; use when the '
-            'mod already draws a full body in every switch state'
+            'mod already draws a full body in every switch state '
+            '(same as --adapter body_base=off)'
+        ),
+    )
+    ap.add_argument(
+        '--adapter',
+        action='append',
+        default=[],
+        metavar='NAME=on|off',
+        help=(
+            'switch one post-export adapter on or off; repeatable, for example '
+            '--adapter body_base=off'
         ),
     )
     ap.add_argument(
@@ -414,7 +434,16 @@ def main(argv: list[str] | None = None) -> int:
     raw_argv = sys.argv[1:] if argv is None else list(argv)
     if raw_argv and raw_argv[0] == '--deps-action':
         return deps_cli_main(['--action', *raw_argv[1:]])
-    args = build_arg_parser().parse_args(argv)
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    # A misspelled adapter name or value is a usage error: report it here, with
+    # the valid names, instead of failing deep inside the conversion.
+    from studio.pipeline.adapters import resolve_adapter_switches
+
+    try:
+        args.adapter_switches = resolve_adapter_switches(args.adapter or [])
+    except ValueError as exc:
+        parser.error(str(exc))
     return run_conversion(
         args,
         root=ROOT,

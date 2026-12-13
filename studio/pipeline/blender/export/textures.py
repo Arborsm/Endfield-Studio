@@ -8,6 +8,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -21,6 +23,7 @@ from studio.paths import data_root as _data_root  # noqa: E402
 from studio.pipeline.efmi.linear_dds import rgba8_unorm_dds  # noqa: E402
 from studio.pipeline.efmi.texture_pixels import compose_untinted_rgba  # noqa: E402
 from studio.pipeline.efmi.texture_pixels import load_rgba  # noqa: E402
+from studio.pipeline.blender.export.bones import json_prop  # noqa: E402
 
 _TEXCONV_PATH: Path | None = None
 _TEXCONV_SEARCHED = False
@@ -910,6 +913,238 @@ def resolve_material_slot_for_kind(
     )
 
 
+#: ``source`` of an ``efmi_baked_diffuse_variants_json`` row the exporter
+#: baked, one diffuse per state of a TTL opacity key.  A row without it is a
+#: mod-original variant (``reconstruct.py``), which the colour-variant stage
+#: bakes as every other TTL diffuse.
+TTL_VARIANT_SOURCE = 'ttl_states'
+
+
+def ttl_variants_are_stepped(variants: Any) -> bool:
+    """Whether ``variants`` are the exporter's per-state TTL bakes.
+
+    Only rows all marked ``source == TTL_VARIANT_SOURCE`` are; anything else
+    (absent, unreadable, unmarked or mixed) is treated as mod originals, so
+    properties written before the marker existed behave as they did.
+    """
+    return (
+        isinstance(variants, list)
+        and bool(variants)
+        and all(
+            isinstance(variant, dict)
+            and variant.get('source') == TTL_VARIANT_SOURCE
+            for variant in variants
+        )
+    )
+
+
+def bake_ttl_colour_variants(
+    obj: Any, textures: Sequence[str], mod_root: Path, cache_dir: Path,
+    *, stepped: bool, compress_bc7: bool = True,
+) -> list[str]:
+    """Bake the TTL alpha into each ``textures`` a colour variant will bind.
+
+    ``obj`` is the TTL draw the variants belong to; its ``Mask`` override,
+    alpha and mask settings name the bake.  A ``stepped`` draw's textures are
+    returned untouched: they were baked per opacity state and the bake would
+    overwrite each state's alpha with the default one.
+    """
+    if stepped:
+        return list(textures)
+    overrides = json_prop(obj, 'efmi_texture_overrides_json', {})
+    mask_rel = ((overrides or {}).get('Mask') or {}).get('path')
+    mask = (mod_root / mask_rel).resolve() if mask_rel else None
+    if mask is not None and not mask.is_file():
+        mask = None
+    alpha_raw = obj.get('efmi_ttl_alpha')
+    alpha = float(alpha_raw) if alpha_raw is not None else 1.0
+    return [
+        str(
+            bake_ttl_diffuse(
+                texture,
+                mask,
+                int(obj.get('efmi_ttl_mask_channel', 0) or 0),
+                alpha,
+                cache_dir,
+                invert=bool(obj.get('efmi_ttl_mask_invert', False)),
+                compress_bc7=compress_bc7,
+            ).resolve()
+        )
+        for texture in textures
+    ]
+
+
+@dataclass(frozen=True)
+class TtlBakePlan:
+    """What ``bake_ttl_diffuse`` is to be called with for one TTL draw.
+
+    ``variants`` is empty for one bake at ``alpha``.  Otherwise it holds one
+    ``(state index, alpha)`` per reachable step of the opacity key, in key
+    order, and ``default_state`` is the step the base diffuse is baked at.
+    """
+
+    alpha: float
+    mask_channel: int
+    mask_invert: bool
+    variants: tuple[tuple[int, float], ...] = ()
+    default_state: int = 0
+    #: The switch variable the ``conditions`` of each variant name.
+    variable: str = ''
+
+
+def decided_ttl_bake_plan(
+    decision: Any,
+    stepped_allowed: bool,
+    float_domains: Mapping[str, Sequence[Any]],
+    defaults_int: Mapping[str, int],
+    box: Mapping[str, Any],
+    expr: str | None,
+    defaults: Mapping[str, Any],
+) -> TtlBakePlan | None:
+    """Return the bake plan the TTL adapter's decision settles for a draw.
+
+    ``decision`` is a decoded ``MaterialDecision`` (``None`` when the draw has
+    none or the payload cannot be read); ``None`` comes back unless it carries
+    an opacity (a merged decision keeps the first adapter as its ``source``
+    whichever one gave the opacity), and the caller then bakes by its
+    fallback path.
+    ``stepped_allowed`` is whether the exporter may write one diffuse per
+    switch state (colour switches on, nothing pre-baked); without it every
+    opacity is one bake, as on the fallback path.
+
+    A stepped opacity keeps the steps the exporter can reach: the states the
+    draw's own assignment box (``box``) rules out are not baked, exactly as
+    the fallback path does.  Each step's alpha is read by the exporter's own
+    expression reader (``eval_scalar_expression``), so a decided draw bakes
+    the numbers the fallback path bakes; the decision's own value stands in
+    only when that reader cannot evaluate the expression.
+    """
+    from studio.pipeline.blender.export.conditions import eval_scalar_expression
+
+    opacity = getattr(decision, 'opacity', None)
+    if opacity is None:
+        return None
+    channel = opacity.mask_channel if opacity.mask_channel in (0, 1, 2, 3) else 0
+    invert = bool(opacity.mask_invert)
+    single = TtlBakePlan(
+        alpha=1.0 if opacity.alpha is None else max(0.0, float(opacity.alpha)),
+        mask_channel=channel,
+        mask_invert=invert,
+    )
+    if opacity.kind != 'cycle' or not stepped_allowed:
+        return single
+    states = float_domains.get(opacity.variable)
+    if states is None or not opacity.levels:
+        return single
+    allowed_states: set[int] | None = None
+    for box_var, box_vals in box.items():
+        if box_var.casefold() == opacity.variable.casefold():
+            allowed_states = set(box_vals)
+            break
+    by_state = {index: level for index, level in enumerate(opacity.levels)}
+    reachable = [
+        index for index in range(min(len(states), len(opacity.levels)))
+        if allowed_states is None or index in allowed_states
+    ]
+    alphas = {
+        index: _plan_alpha(expr, defaults, opacity.variable, states[index], by_state[index].alpha)
+        for index in reachable
+    }
+    if len(reachable) >= 2:
+        default_state = defaults_int.get(opacity.variable, 0)
+        return TtlBakePlan(
+            alpha=alphas.get(default_state, alphas[reachable[0]]),
+            mask_channel=channel,
+            mask_invert=invert,
+            variants=tuple((index, alphas[index]) for index in reachable),
+            default_state=default_state if default_state in alphas else reachable[0],
+            variable=opacity.variable,
+        )
+    if reachable:
+        return TtlBakePlan(
+            alpha=alphas[reachable[0]], mask_channel=channel, mask_invert=invert
+        )
+    return single
+
+
+def _plan_alpha(
+    expr: str | None,
+    defaults: Mapping[str, Any],
+    variable: str,
+    value: Any,
+    decided: float | None,
+) -> float:
+    from studio.pipeline.blender.export.conditions import eval_scalar_expression
+
+    alpha = eval_scalar_expression(expr, {**defaults, variable: value}) if expr else None
+    if alpha is None:
+        alpha = decided
+    return max(0.0, float(alpha if alpha is not None else 1.0))
+
+
+def decided_texture_overrides(
+    draw_textures: dict[str, Any] | None,
+    decision_raw: Any,
+    resources: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Apply a draw's material decision to its texture table.
+
+    ``draw_textures`` is the ``efmi_texture_overrides_json`` payload
+    (``{kind: {resource, path}}``), ``decision_raw`` the
+    ``efmi_material_decision_json`` property beside it.  A kind the decision
+    settles takes the decided resource and the file that resource loads; a
+    kind it does not settle is left exactly as the parser bound it.  With no
+    usable decision (absent, unreadable, a newer payload) the table is
+    returned as it is, which keeps the fallback path unchanged.
+
+    Returns ``(table, warnings)``.  A decided resource whose file cannot be
+    found is reported and left out: the exporter then warns about the missing
+    kind exactly as it does for a parser binding without a file.  A decided
+    resource that differs from the one the parser bound for that kind is
+    reported too, and still exported: the two tables are filled by different
+    rules, and the decision is the one that settles the kind.
+    """
+    from studio.pipeline.efmi.material_decisions import (
+        decode_material_decision,
+    )
+
+    if not decision_raw:
+        return draw_textures, []
+    decision = decode_material_decision(decision_raw)
+    if decision is None or not decision.textures:
+        return draw_textures, []
+    table = dict(draw_textures or {})
+    warnings: list[str] = []
+    for kind, resource in decision.textures.items():
+        # ``resources`` is either the parsed ``{name: ResourceDef}`` table or
+        # the ``{name: {filename, normalized_filename}}`` scene property.
+        definition = (resources or {}).get(resource)
+        if isinstance(definition, Mapping):
+            path = definition.get('normalized_filename')
+        else:
+            path = getattr(definition, 'normalized_filename', None)
+        if not path:
+            warnings.append(
+                f'{kind}: {decision.source} decided {resource}, '
+                f'which has no texture file; kept the parser binding'
+            )
+            continue
+        # The decision and the parser's table are filled by different rules
+        # and may name different resources for one kind.  The decision is
+        # what is exported; the disagreement is only reported.
+        bound = (draw_textures or {}).get(kind)
+        bound_resource = (
+            str(bound.get('resource', '') or '') if isinstance(bound, Mapping) else ''
+        )
+        if bound_resource and bound_resource != resource:
+            warnings.append(
+                f'{kind}: {decision.source} decided {resource} where the parser '
+                f'bound {bound_resource}; the decision is exported'
+            )
+        table[kind] = {'resource': resource, 'path': path}
+    return table, warnings
+
+
 def material_texture_overrides(
     entry: dict[str, Any],
     source_mat: Any,
@@ -931,8 +1166,25 @@ def material_texture_overrides(
             continue
         path = (Path(mod_root) / rel).resolve()
         if not path.is_file():
-            warnings.append(f'{kind}: missing texture file {path}')
-            continue
+            # The INI spells the file one way (``_n.dds``), the disk another
+            # (``_N.dds``).  A case-insensitive filesystem loads either; here
+            # take the one name that folds to the same, when it is the only one.
+            target_cf = path.name.casefold()
+            parent = path.parent
+            folded = [
+                cand
+                for cand in (parent.iterdir() if parent.is_dir() else ())
+                if cand.is_file() and cand.name.casefold() == target_cf
+            ]
+            if len(folded) == 1:
+                warnings.append(
+                    f'{kind}: no file named {path.name}; using {folded[0].name} '
+                    f'(differs only in letter case)'
+                )
+                path = folded[0]
+            else:
+                warnings.append(f'{kind}: missing texture file {path}')
+                continue
         prop, warn = resolve_material_slot_for_kind(kind, source_mat, path)
         if warn:
             warnings.append(warn)

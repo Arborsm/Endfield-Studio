@@ -30,6 +30,7 @@ def parsed_mod_summary(parsed: ParsedMod) -> dict:
                 'hash': comp.hash,
                 'match_index_count': comp.match_index_count,
                 'ib_skip_only': comp.ib_skip_only,
+                'taken_over': comp.taken_over,
                 'resources': comp.resources,
                 'texture_refs': comp.texture_refs,
                 'draws': [

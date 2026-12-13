@@ -63,11 +63,15 @@ export WINEPREFIX="$HOME/Games/endfield"
 
 ## Quick start
 
+Run it with the project's virtual environment, which has the dependencies the
+CLI imports:
+
 ```bash
-python -m studio.cli.convert \
+.venv/bin/python -m studio.cli.convert \
   --mod /path/to/EFMI/Mod \
   --non-interactive --yes \
-  --audit
+  --audit \
+  --official-blend-cache /path/to/empty-cache-dir
 ```
 
 * `--mod` is a plain EFMI/XXMI directory (`mod.ini` + `Buffers/`/`Meshes/` + `Textures/`).
@@ -240,6 +244,29 @@ already set:
 * The GUI inherits `WINEPREFIX` / `EFMI2EFF_DEPS_DIR` from whatever launched it.
   A desktop launcher should export them, or rely on the automatic prefix
   discovery described above.
+
+## Verified on a Linux host (2026-12-12)
+
+The following was measured on one machine (Wine prefix `~/.wine`); treat it as
+an orientation, not a guarantee.
+
+* **Blender runs through Wine** (`/usr/bin/wine` → `~/.wine`, `blender.exe` from
+  `dependencies/blender`). On this machine the download was reused rather than
+  repeated: the unpacked Blender takes **927 MB** under `dependencies/blender`,
+  and `dependencies/_downloads` holds **392 MB**, including
+  `blender-5.2.5-windows-x64.zip`. Budget about 1.3 GB for both.
+* **Use an empty `--official-blend-cache` directory.** A cache written earlier
+  by the Windows Studio may hold Windows paths, which the Linux host cannot
+  resolve. With a fresh cache directory a full Moonlit export exited with code 0
+  in about **68 s** (64 files, 124 MB); `studio.cli.analyze` still reports
+  `fail 5 / ok 4 / warn 1` on that package, the same verdict as on the earlier
+  export — the analyze result does not change with the cache directory.
+* **`work/` and `reports/` contain Wine `Z:\…` paths.** Job files, logs and
+  reports record the host filesystem the way Wine sees it (`Z:\run\media\…`).
+  The output package (`out/`) and the cache directory contain no such paths.
+  Copying `work/` or `reports/` to native Windows, or opening them under a
+  different Wine prefix or drive mapping, may therefore break path references
+  in them.
 
 ## Limitations
 

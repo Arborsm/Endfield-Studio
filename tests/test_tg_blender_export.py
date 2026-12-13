@@ -59,6 +59,7 @@ from studio.pipeline.blender.reconstruct import extract_float_key_swaps
 from studio.pipeline.blender.reconstruct import extract_persist_variables
 from studio.pipeline.blender.reconstruct import genuine_component_texture_refs
 from studio.pipeline.blender.reconstruct import load_draw_buffers_safe
+from studio.pipeline.blender.reconstruct import resolve_draw_texture_overrides
 from studio.pipeline.efmi.buffers import decode_texcoords
 from studio.pipeline.efmi.linear_dds import rgba8_unorm_dds
 from studio.pipeline.efmi.model import IniSection
@@ -529,6 +530,50 @@ class MultiSlotMaterialAndEmissionTests(unittest.TestCase):
             )
             self.assertIn('_EmissionMap', spec_glow)
 
+    def _normal_map_case(self, names: list[str], referenced: str):
+        """A donor with a bump slot and ``names`` next to one another on disk."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tex_dir = Path(tmp) / 'Textures'
+            tex_dir.mkdir()
+            for name in names:
+                (tex_dir / name).write_bytes(
+                    rgba8_unorm_dds(np.zeros((4, 4, 4), dtype=np.uint8), srgb=False)
+                )
+            donor = {'eiem_texture._BumpMap': 'textures/bump.png'}
+            return material_texture_overrides(
+                {'textures': {'NormalMap': {'path': f'Textures/{referenced}'}}},
+                donor,
+                Path(tmp),
+                Path(tmp) / 'out',
+            )
+
+    def test_a_texture_whose_name_differs_only_in_case_is_used(self) -> None:
+        # The INI spells the file `_n.dds`, the disk has `_N.dds`: one name
+        # folds to the INI's, so the texture is bound and the guess is named.
+        spec, warnings = self._normal_map_case(['hair_N.dds'], 'hair_n.dds')
+        self.assertEqual([Path(path).name for path in spec.values()], ['hair_N.dds'])
+        self.assertEqual(warnings, [
+            'NormalMap: no file named hair_n.dds; using hair_N.dds '
+            '(differs only in letter case)'
+        ])
+
+    def test_two_names_that_differ_only_in_case_keep_the_texture_missing(self) -> None:
+        # Both `hair_n.dds` and `hair_N.dds` fold to what the INI names; which
+        # one is meant cannot be known, so the binding stays missing.
+        spec, warnings = self._normal_map_case(
+            ['hair_n.dds', 'hair_N.dds'], 'HAIR_n.dds'
+        )
+        self.assertEqual(spec, {})
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].startswith('NormalMap: missing texture file '))
+        self.assertTrue(warnings[0].endswith('HAIR_n.dds'))
+
+    def test_a_texture_that_is_missing_keeps_its_missing_warning(self) -> None:
+        spec, warnings = self._normal_map_case(['other.dds'], 'hair_n.dds')
+        self.assertEqual(spec, {})
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].startswith('NormalMap: missing texture file '))
+
     def test_2d_highlight_map_never_clobbers_1d_spec_ramp_lut(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -922,6 +967,53 @@ class MultiSlotMaterialAndEmissionTests(unittest.TestCase):
             {'$color': [0, 1]},
         )
         self.assertEqual(len(kept), 2)
+
+
+class DrawTextureMergeTests(unittest.TestCase):
+    """What a draw's merged material textures are: the parser's bindings over
+    the component's, with vanilla dumps and staged slot copies left out."""
+
+    @staticmethod
+    def _parsed(*names: str):
+        return SimpleNamespace(resources={
+            name: ResourceDef(name=name, filename=f'{name}.dds') for name in names
+        })
+
+    @staticmethod
+    def _draw(**texture_refs: str):
+        return SimpleNamespace(texture_refs=dict(texture_refs))
+
+    def test_texture_named_after_its_slot_is_kept(self) -> None:
+        # ``ResourceTexture_ps-t13_Body_D`` is the body diffuse a mod extracted
+        # from ps-t13; the slot number in its name is not a staging marker.
+        parsed = self._parsed('ResourceTexture_ps-t13_Body_D')
+        merged = resolve_draw_texture_overrides(
+            self._draw(Diffuse='ResourceTexture_ps-t13_Body_D'), {}, parsed,
+        )
+        self.assertEqual(
+            merged, {'Diffuse': {
+                'resource': 'ResourceTexture_ps-t13_Body_D',
+                'path': 'ResourceTexture_ps-t13_Body_D.dds',
+            }},
+        )
+
+    def test_staged_slot_copy_never_reaches_the_material(self) -> None:
+        # The mod parks ps-t0 in ``*Backup*`` while it borrows the slot; the
+        # draw binds the staging copy, the component the clean texture.
+        parsed = self._parsed('ResourceDressBackupDiffuse', 'Resource_Dress_D')
+        merged = resolve_draw_texture_overrides(
+            self._draw(Diffuse='ResourceDressBackupDiffuse'),
+            {'Diffuse': 'Resource_Dress_D'}, parsed,
+        )
+        self.assertEqual(merged['Diffuse']['resource'], 'Resource_Dress_D')
+
+    def test_draw_texture_survives_a_staged_component_fallback(self) -> None:
+        parsed = self._parsed('ResourceSlotEntryBodyD', 'Resource_Body_D')
+        merged = resolve_draw_texture_overrides(
+            self._draw(Diffuse='Resource_Body_D'),
+            {'Diffuse': 'ResourceSlotEntryBodyD'}, parsed,
+        )
+        self.assertEqual(merged['Diffuse']['resource'], 'Resource_Body_D')
 
 
 class ShapeBindingsAndCompilerTests(unittest.TestCase):

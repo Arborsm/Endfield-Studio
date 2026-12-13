@@ -147,7 +147,7 @@ pnpm --dir apps/studio-desktop tauri dev
 <details>
 <summary>仓库结构与打包命令</summary>
 
-- `studio/` — Python 后端、三生态适配（`eff` / `efmi` / `bem`）、双转换管线、Auto-LOD 与 UV 贴图优化、离线 3D 查看器解码、CLI 与 95 方法 JSON-RPC sidecar。
+- `studio/` — Python 后端、三生态适配（`eff` / `efmi` / `bem`）、双转换管线、Auto-LOD 与 UV 贴图优化、离线 3D 查看器解码、CLI 与 JSON-RPC sidecar（后端注册 108 个方法，其中 96 个在 `RpcMethodMap` 里有类型）。
 - `apps/studio-desktop/` — Tauri 2 + React 19 + Three.js 桌面端。
 - `apps/studio-installer/` — Tauri 2 + React 19 Windows 自定义安装器（事务式升级、实时主题预览、首次运行预配置、按模块依赖安装）。
 - `plugins/eff-mod-switcher/` — C++17 游戏内换装面板插件（`eff_mod_switcher.dll`）。

@@ -6,6 +6,7 @@ from itertools import product
 import re
 from typing import Any
 
+from studio.pipeline.adapters.ini_lines import section_source
 from studio.pipeline.efmi.command_parser import BranchTracker
 from studio.pipeline.efmi.command_parser import PS_SLOT_TO_KIND
 from studio.pipeline.efmi.command_parser import _extract_ttl_alpha_expr
@@ -21,6 +22,8 @@ from studio.pipeline.efmi.model import ComponentDef
 from studio.pipeline.efmi.model import ConditionExpr
 from studio.pipeline.efmi.model import DrawRange
 from studio.pipeline.efmi.model import IniSection
+from studio.pipeline.efmi.rabbitfx_slots import HANDOFF_KEYS, LIBRARY_SLOT_KINDS, handoff_kind
+from studio.pipeline.efmi.rabbitfx_slots import is_library_slot
 from studio.pipeline.efmi.visibility import default_condition_visible
 from studio.pipeline.efmi.visibility import is_runtime_scope_variable
 
@@ -177,7 +180,7 @@ def parse_raw_crossib_components(
     )
     raw_named_tex_re = re.compile(
         rf'^Resource\\(?:EFMITTL|RabbitFX)\\'
-        rf'(Diffuse|LightMap|HighLightMap|NormalMap|GlowMap|Emissive|Rainmap|Mask|FXMap)'
+        rf'({"|".join(HANDOFF_KEYS)})'
         rf'\s*=\s*{_REF_KW}([^\s;]+)',
         re.IGNORECASE,
     )
@@ -196,18 +199,6 @@ def parse_raw_crossib_components(
     backup_from_ps_re = re.compile(
         rf'^(Resource[^\s=;]+)\s*=\s*{_REF_KW}(ps-t\d+)\s*$', re.IGNORECASE
     )
-
-    texture_kind_names = {
-        'diffuse': 'Diffuse',
-        'lightmap': 'LightMap',
-        'highlightmap': 'HighLightMap',
-        'normalmap': 'NormalMap',
-        'glowmap': 'Emissive',
-        'emissive': 'Emissive',
-        'rainmap': 'Rainmap',
-        'mask': 'Mask',
-        'fxmap': 'FXMap',
-    }
 
     switch_domains_cf: dict[str, list[int]] = {}
     for k, v in (key_swaps or {}).items():
@@ -410,6 +401,35 @@ def parse_raw_crossib_components(
         seen_raw_draws: set[tuple] = set()
         skip_conditions: list[tuple[str, ...]] = []
         fallback_tex_refs: dict[str, str] = {}
+        # Hand-offs to effect libraries seen since the previous draw, newest
+        # per kind last: ``(file, section, line, kind, resource)``.  The same
+        # record ``command_parser`` keeps, so a draw from either path is
+        # matched to its verdict the same way.
+        pending_handoffs: list[tuple[str, str, int, str, str]] = []
+        _handoff_mod_root = getattr(
+            getattr(infer_texture_kind, '__self__', None), 'root', None
+        )
+
+        def _record_handoff(
+            sec: IniSection, line_no: int, kind: str, resource: str,
+            conditions: list[str],
+        ) -> None:
+            if is_non_lod0_branch(conditions) or any(
+                _is_shadow_only_guard(c) for c in conditions
+            ):
+                return
+            if kind in ('DiscardMap', 'RainMap', 'FXMap'):
+                # Effect data the library's own shader reads; it never enters
+                # a material slot, so the decision channel need not hear of it.
+                return
+            kept = [item for item in pending_handoffs if item[3] != kind]
+            header = getattr(sec, 'source_line', None)
+            kept.append((
+                section_source(_handoff_mod_root, sec), sec.name,
+                line_no + 1 if header is None else header + line_no + 1,
+                kind, resource,
+            ))
+            pending_handoffs[:] = kept
 
         def _is_non_switch_guard(cond: str) -> bool:
             low = cond.strip().lower()
@@ -894,6 +914,7 @@ def parse_raw_crossib_components(
                         pending_ttl_alpha_expr = None
                         pending_ttl_mask_channel = None
                         is_ttl_draw = True
+                        ttl_source = 'library'
                     else:
                         ttl_alpha = None
                         ttl_alpha_expr = None
@@ -951,7 +972,13 @@ def parse_raw_crossib_components(
 
                         material = raw_named_tex_re.match(code)
                         if material:
-                            kind = texture_kind_names[material.group(1).lower()]
+                            kind = handoff_kind(material.group(1))
+                            _record_handoff(
+                                sec, line_no, kind,
+                                'null' if material.group(2).casefold() == 'null'
+                                else material.group(2),
+                                _full_conditions(),
+                            )
                             rhs_res = material.group(2)
                             if rhs_res.lower() == 'null':
                                 current_raw_tex.pop(kind, None)
@@ -977,6 +1004,42 @@ def parse_raw_crossib_components(
                             slot_low = slot_tok.lower()
                             resource_name = tex.group(2)
                             res_cf = resource_name.casefold()
+                            # A cutout slot bound directly is a cut-out, as on
+                            # the main path.  It is decided before the library
+                            # branch, which would otherwise swallow ``ps-t61``
+                            # (an FXMap slot) as a hand-off and drop the
+                            # cut-out.  A null bind and a restore of a saved
+                            # slot are not cut-outs.
+                            cutout_bind = (
+                                slot_low in ('ps-t61', 'ps-t116')
+                                and res_cf != 'null'
+                                and res_cf not in ps_backups
+                                and _is_cutout_resource(resource_name, slot_low)
+                            )
+                            if cutout_bind:
+                                user_c = _filter_user_conditions(
+                                    _full_conditions(), dynamic_cf
+                                )
+                                active_cutouts = [
+                                    (c, r)
+                                    for c, r in active_cutouts
+                                    if c != user_c
+                                ]
+                                active_cutouts.append((user_c, resource_name))
+                                if not is_library_slot(slot_low):
+                                    continue
+                            if is_library_slot(slot_low):
+                                # A slot RabbitFX owns: its meaning is the
+                                # library's, not a guess from the resource name.
+                                # Recorded as a hand-off like on the main path
+                                # (a restore of a saved slot too), for the draw
+                                # that follows.
+                                _record_handoff(
+                                    sec, line_no, LIBRARY_SLOT_KINDS[slot_low],
+                                    'null' if res_cf == 'null' else resource_name,
+                                    _full_conditions(),
+                                )
+                                continue
                             if res_cf == 'null' or res_cf in ps_backups:
                                 restored = ps_backups.get(res_cf)
                                 old = ps_slots.pop(slot_low, None)
@@ -1057,6 +1120,9 @@ def parse_raw_crossib_components(
                     ):
                         continue
                     draw_tex = dict(current_raw_tex)
+                    # This draw takes the hand-offs seen since the previous one.
+                    draw_handoffs = tuple(pending_handoffs)
+                    pending_handoffs.clear()
                     draw_colors = {
                         ConditionExpr(k): dict(v)
                         for k, v in pending_colors.items()
@@ -1108,12 +1174,14 @@ def parse_raw_crossib_components(
                                     count=count,
                                     first=first,
                                     conditions=final_conds,
+                                    handoffs=draw_handoffs,
                                     mesh_name=pending_mesh_name,
                                     commented_vertex_count=pending_vertex_count,
                                     ttl=is_ttl_draw,
                                     ttl_alpha=ttl_alpha,
                                     ttl_alpha_expr=ttl_alpha_expr,
                                     ttl_mask_channel=ttl_mask_channel,
+                                    ttl_source='library',
                                     color_bindings=dict(draw_colors),
                                     cutout_refs=list(active_cutouts),
                                     resources=final_res,

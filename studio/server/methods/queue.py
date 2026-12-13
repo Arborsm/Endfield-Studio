@@ -28,9 +28,9 @@ _METADATA_KEYS = {
 _EDITABLE_KEYS = {
     'enabled', 'character', 'eff', 'installDir', 'out', 'lods',
     'switches', 'colors', 'ttl', 'ttlMaterialToken', 'physics',
-    'bakeShapes', 'shapeProbe', 'bodyBase', 'regenerateSource',
+    'bakeShapes', 'shapeProbe', 'bodyBase', 'adapters', 'regenerateSource',
     'dropParts', 'collapseSwitches', 'switchKeys', 'switchLabels',
-    'backend', 'legacyMultiprocess', 'keepBlends', 'profile',
+    'backend', 'legacyMultiprocess', 'keepBlends', 'forceOut', 'profile',
     'audit', 'maxTextureSize', 'allowDownload', 'targetEcosystem',
     'optimizeTextures', 'textureTier', 'textureGenerateMips', 'textureCompressRgba',
     'autoLod', 'autoLodPreset', 'autoLodProtectFace', 'autoLodProtectHair', 'autoLodLockBorder',

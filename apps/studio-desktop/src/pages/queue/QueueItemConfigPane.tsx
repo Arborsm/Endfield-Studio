@@ -108,6 +108,7 @@ export function countItemOverrides(item: QueueItemRecord): number {
   }
   if (item.optimizeTextures === false && Number(item.maxTextureSize || 0) !== 0) n++;
   if (item.bodyBase === false) n++;
+  if (Object.values(item.adapters ?? {}).some((on) => on === false)) n++;
   if (item.bakeShapes || item.shapeProbe) n++;
   if (item.physics === 'inherit') n++;
   if (item.switches === false) n++;
@@ -125,6 +126,7 @@ export function countItemOverrides(item: QueueItemRecord): number {
   if (item.legacyMultiprocess) n++;
   if (item.audit) n++;
   if (item.keepBlends) n++;
+  if (item.forceOut) n++;
   if (item.allowDownload === false) n++;
   if (item.staticOnly) n++;
   if (item.bemName?.trim()) n++;
@@ -175,6 +177,10 @@ export function buildCliPreview(item: QueueItemRecord, targetEco: 'eff' | 'bem')
     }
   }
   if (item.bodyBase === false) a.push('--no-body-base');
+  // Same order and spelling as the backend's command builder.
+  for (const name of Object.keys(item.adapters ?? {}).sort()) {
+    a.push(`--adapter ${name}=${item.adapters?.[name] ? 'on' : 'off'}`);
+  }
   if (item.bakeShapes) a.push('--bake-shapes');
   if (item.shapeProbe) a.push('--shape-probe');
   if (item.physics === 'inherit') a.push('--physics inherit');
@@ -194,6 +200,7 @@ export function buildCliPreview(item: QueueItemRecord, targetEco: 'eff' | 'bem')
   if (item.legacyMultiprocess) a.push('--legacy-multiprocess');
   if (item.audit) a.push('--audit');
   if (item.keepBlends) a.push('--keep-blends');
+  if (item.forceOut) a.push('--force-out');
   if (item.allowDownload === false) a.push('--no-download');
   return a.join(' ');
 }
@@ -1020,6 +1027,10 @@ export function QueueItemConfigPane({
                     <div className="studio-cfg-row">
                       <strong style={{ fontSize: 12.5 }}>{t('queue.keepBlends', '保留中间 .blend (--keep-blends)')}</strong>
                       <Switch checked={Boolean(item.keepBlends)} disabled={isLocked} onChange={(_e, d) => onPatch({ keepBlends: d.checked })} />
+                    </div>
+                    <div className="studio-cfg-row">
+                      <strong style={{ fontSize: 12.5 }}>{t('queue.forceOut', '强制替换已存在且非空的输出目录或 --install 安装目标，包括游戏 mods/mod_library 里的已安装包 (--force-out)')}</strong>
+                      <Switch checked={Boolean(item.forceOut)} disabled={isLocked} onChange={(_e, d) => onPatch({ forceOut: d.checked })} />
                     </div>
                     <div className="studio-cfg-row">
                       <strong style={{ fontSize: 12.5 }}>{t('queue.noDownload', '禁止自动下载依赖 (--no-download)')}</strong>

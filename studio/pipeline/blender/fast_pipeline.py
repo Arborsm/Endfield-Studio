@@ -37,6 +37,7 @@ from studio.pipeline.blender.runtime import ensure_eff_addon  # noqa: E402
 from studio.pipeline.efmi.bone_offsets import resolve_draw_bone_offset  # noqa: E402
 from studio.pipeline.efmi.parser import load_mesh_buffers  # noqa: E402
 from studio.pipeline.efmi.parser import parse_mod  # noqa: E402
+from studio.pipeline.blender.export.entry import ttl_export_args  # noqa: E402
 
 
 def _stage_timer(name: str, t0: float) -> float:
@@ -101,6 +102,7 @@ def _reconstruct_into_scene(
     preview_dir: Path,
     manifest_path: Path,
     diffuse_manifest: Any = None,
+    adapter_switches: dict[str, bool] | None = None,
 ) -> list[Any]:
     start = time.time()
     scene = bpy.context.scene
@@ -110,6 +112,7 @@ def _reconstruct_into_scene(
     shape_specs = br.extract_shape_control_specs(parsed)
     shapes_by_buffer = br.load_draw_shape_keys(mod_root, parsed)
     diffuse_variants = br.read_diffuse_variants(diffuse_manifest)
+    decisions = br.material_decisions_for(mod_root, parsed, adapter_switches)
 
     root_col = br.new_collection('EFMI Reconstructed')
     manifest: dict[str, Any] = {
@@ -123,7 +126,7 @@ def _reconstruct_into_scene(
             for name, res in parsed.resources.items()
         },
         'objects': [],
-        'warnings': [],
+        'warnings': br.unclaimed_shape_warnings(parsed),
     }
 
     created_objects: list[Any] = []
@@ -250,6 +253,9 @@ def _reconstruct_into_scene(
                         ensure_ascii=False,
                         separators=(',', ':'),
                     )
+                decision = decisions.get((cid, draw_index))
+                if decision is not None:
+                    br.write_material_decision(obj, decision)
                 created_objects.append(obj)
                 entry = {
                     'object': obj.name,
@@ -506,6 +512,10 @@ def _run_script_in_process(script_path: Path, script_args: list[str]) -> None:
     sys.argv = [str(script_path), '--', *script_args]
     try:
         runpy.run_path(str(script_path), run_name='__main__')
+    except SystemExit as exc:
+        # The scripts run in this process; a failing one must not end the pipeline.
+        if int(exc.code or 0):
+            raise SystemExit(exc.code) from exc
     finally:
         sys.argv = old_argv
 
@@ -709,6 +719,7 @@ def main() -> int:
         work_dir / 'texture-previews',
         reports_dir / f'{stem}-reconstruct.json',
         cfg.get('diffuse_manifest'),
+        cfg.get('adapters'),
     )
     print(f'[FAST-RECONSTRUCT] reconstructed_objects={len(created_objs)}', flush=True)
     t = _stage_timer('reconstruct', t)
@@ -749,13 +760,9 @@ def main() -> int:
     ]
     if cfg.get('efmi_materials', True):
         export_args.append('--efmi-materials')
-    if cfg.get('ttl_transparent', True):
-        export_args.append('--ttl-transparent')
-    if cfg.get('ttl_material_token'):
-        export_args.extend([
-            '--ttl-material-token',
-            str(cfg['ttl_material_token']),
-        ])
+    export_args.extend(ttl_export_args(
+        bool(cfg.get('ttl_transparent', True)), str(cfg.get('ttl_material_token') or ''),
+    ))
     if cfg.get('efmi_switches', True):
         export_args.append('--efmi-switches')
     if not cfg.get('color_switches', True):
@@ -769,6 +776,10 @@ def main() -> int:
         export_args.append('--bake-shapes')
     if cfg.get('body_base', True) is False:
         export_args.append('--no-body-base')
+    if cfg.get('force_out'):
+        export_args.append('--force-out')
+    for installed_root in cfg.get('installed_roots') or []:
+        export_args.extend(['--installed-root', str(installed_root)])
     if cfg.get('shape_probe'):
         export_args.append('--shape-probe')
 

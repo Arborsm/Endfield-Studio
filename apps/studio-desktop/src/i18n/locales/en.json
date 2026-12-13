@@ -563,6 +563,7 @@
     "effSource": "Custom official .eff source (--eff)",
     "emptyHint": "Drop EFMI mod folders or archives here to begin",
     "emptyTitle": "Add mods to configure conversion options",
+    "forceOut": "Force replacing an existing non-empty output or --install target, including installed packages in the game's mods/mod_library (--force-out)",
     "fullLogs": "Full logs",
     "inheritDefault": "Inherit default",
     "installDir": "Custom install directory (--install)",

@@ -35,6 +35,7 @@ from studio.pipeline.efmi.expressions import eval_default_expression
 from studio.pipeline.efmi.packed_shapes import packed_draw_shapes
 from studio.pipeline.efmi.parser import parse_mod
 from studio.pipeline.efmi.resources import resource_path
+from studio.pipeline.efmi.draw_plan import expand_condition, expand_toggle_aliases
 from studio.pipeline.efmi.switch_states import switch_states
 from studio.pipeline.shared.bone_slots import resolve_slot_map_from_catalog
 
@@ -381,6 +382,18 @@ def _draw_geometry_conditions(draw: Any) -> list[str]:
     return list(getattr(draw, 'conditions', ()) or ())
 
 
+def _expanded_conditions(draw: Any, parsed: Any) -> str:
+    """A draw's geometry condition stack with ``[CommandListProcessToggles]`` aliases expanded.
+
+    The parser folds a compound alias (``$draw_x = ($a == -1) && ($b == 0)``)
+    into a synthesised ``$swapvar_*_x_*`` variable; substituting the source
+    expression back lets ``draw_switch_conditions`` report the real switches.
+    """
+    conditions = _draw_geometry_conditions(draw)
+    sources = expand_toggle_aliases(parsed)
+    return expand_condition(' && '.join(conditions), sources)
+
+
 def _draw_is_default_visible(draw: Any, state: dict[str, int], conditions: list[str] | None = None) -> bool:
     for cond in (_draw_geometry_conditions(draw) if conditions is None else conditions):
         val = eval_default_expression(cond, state)
@@ -496,7 +509,7 @@ def _analyze_switch_groups(parsed: Any, matched_by_efmi: dict[int, dict[str, Any
         if comp is None:
             continue
         for draw in comp.draws:
-            cond_text = ' && '.join(_draw_geometry_conditions(draw))
+            cond_text = _expanded_conditions(draw, parsed)
             cache_key = (efmi_cid, cond_text)
             if cache_key not in condition_cache:
                 obj = {'efmi_component': efmi_cid, 'efmi_conditions': cond_text}
@@ -548,7 +561,7 @@ def _draw_bem_predicate(
     var_meta: dict[str, dict[str, Any]],
 ) -> Any:
     """Compile an EFMI draw's switch conditions into a BEM 1.1 boolean predicate (or ``False`` if dead)."""
-    obj = {'efmi_component': efmi_cid, 'efmi_conditions': ' && '.join(_draw_geometry_conditions(draw))}
+    obj = {'efmi_component': efmi_cid, 'efmi_conditions': _expanded_conditions(draw, parsed)}
     conds = draw_switch_conditions(obj, parsed.toggle_aliases, parsed.key_swaps)
     clauses: list[Any] = []
     for var, states in conds:

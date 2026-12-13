@@ -334,5 +334,133 @@ class SwitchArmMergeTests(unittest.TestCase):
         )
 
 
+class TakenOverTests(unittest.TestCase):
+    """``taken_over``: the entry's run chain skips the original draw."""
+
+    @staticmethod
+    def _parse(ini_text: str):
+        import tempfile
+        from pathlib import Path
+        from studio.pipeline.efmi.parser import parse_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'mod.ini').write_text(ini_text, encoding='utf-8')
+            return parse_mod(root)
+
+    def _ini(self, entry_lines: str, callback_lines: str) -> str:
+        return (
+            '[Constants]\n'
+            'global $object_guid = 1\n'
+            'global $mod_enabled = 1\n'
+            'global $draw_a = 1\n'
+            '\n'
+            '[TextureOverride_EntryPoint_Component7]\n'
+            'hash = cde12708\n'
+            'match_index_count = 11958\n'
+            + entry_lines +
+            '\n[CommandList_Component_DrawInstances]\n'
+            'handling = skip\n'
+            '\n'
+            '[CommandList_Draw_Component7]\n'
+            'ib = ref Resource_Component7_IB\n'
+            + callback_lines +
+            '\n[Resource_Component7_IB]\n'
+            'filename = Meshes/Component7_IB.buf\n'
+        )
+
+    def test_skip_entry_with_custom_draw_is_taken_over(self):
+        parsed = self._parse(self._ini(
+                'if $mod_enabled && DRAW_TYPE == 4\n'
+                '    handling = skip\n'
+                '    run = CommandList_Draw_Component7\n'
+                'endif\n',
+                'if $draw_a\n    drawindexed = 37140, 0, 0\nendif\n'))
+        comp = parsed.components[7]
+        self.assertEqual(len(comp.draws), 1)
+        self.assertTrue(comp.taken_over)
+        self.assertFalse(comp.ib_skip_only)
+        self.assertFalse(comp.texture_only_passthrough)
+
+    def test_skip_through_shared_command_list_is_taken_over(self):
+        parsed = self._parse(self._ini(
+                'if $mod_enabled && DRAW_TYPE == 4\n'
+                r'    CommandList\EFMIv1\Callback_Component_DrawCustom = ref CommandList_Draw_Component7' + '\n'
+                '    run = CommandList_Component_DrawInstances\n'
+                'endif\n',
+                'if $draw_a\n    drawindexed = 37140, 0, 0\nendif\n'))
+        self.assertTrue(parsed.components[7].taken_over)
+        self.assertEqual(len(parsed.components[7].draws), 1)
+
+    def test_texture_passthrough_without_skip_is_not_taken_over(self):
+        parsed = self._parse(self._ini(
+                'if $mod_enabled && DRAW_TYPE == 4\n'
+                r'    run = CommandList\EFMIv1\OverrideTextures' + '\n'
+                'endif\n',
+                'draw = from_caller\n'))
+        comp = parsed.components[7]
+        self.assertFalse(comp.taken_over)
+        self.assertTrue(comp.texture_only_passthrough)
+
+    def test_custom_draw_without_skip_is_not_taken_over(self):
+        parsed = self._parse(self._ini(
+                'if $mod_enabled && DRAW_TYPE == 4\n'
+                '    run = CommandList_Draw_Component7\n'
+                'endif\n',
+                'if $draw_a\n    drawindexed = 37140, 0, 0\nendif\n'))
+        comp = parsed.components[7]
+        self.assertFalse(comp.taken_over)
+        self.assertEqual(len(comp.draws), 1)
+
+    def test_summary_carries_taken_over(self):
+        import json
+        from studio.pipeline.efmi.summary import parsed_mod_summary
+
+        parsed = self._parse(self._ini(
+                'handling = skip\n',
+                'if $draw_a\n    drawindexed = 37140, 0, 0\nendif\n'))
+        summary = json.loads(json.dumps(parsed_mod_summary(parsed)))
+        self.assertTrue(summary['components']['7']['taken_over'])
+        self.assertFalse(
+            parsed_mod_summary(self._parse(self._ini(
+                'run = CommandList_Draw_Component7\n',
+                'if $draw_a\n    drawindexed = 37140, 0, 0\nendif\n',
+            )))['components']['7']['taken_over']
+        )
+
+
+class PrimaryIniChoiceTests(unittest.TestCase):
+    """Without ``mod.ini`` the sole active INI in the directory is primary."""
+
+    def test_sole_ini_is_chosen_without_mod_ini(self):
+        import tempfile
+        from pathlib import Path
+        from studio.pipeline.efmi.parser import parse_mod
+
+        ini = (
+            '[Constants]\nglobal $object_guid = 1\n\n'
+            '[CommandList]\nps-t1 = null\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'AuthorName.ini').write_text(ini, encoding='utf-8')
+            parsed = parse_mod(root)
+            self.assertEqual(parsed.ini_path.name, 'AuthorName.ini')
+
+    def test_disabled_and_backup_inis_are_not_primary(self):
+        import tempfile
+        from pathlib import Path
+        from studio.pipeline.efmi.parser import parse_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'DISABLED_old.ini').write_text(
+                '[Constants]\nglobal $object_guid = 2\n', encoding='utf-8')
+            (root / 'AuthorName.ini').write_text(
+                '[Constants]\nglobal $object_guid = 1\n', encoding='utf-8')
+            parsed = parse_mod(root)
+            self.assertEqual(parsed.ini_path.name, 'AuthorName.ini')
+
+
 if __name__ == '__main__':
     unittest.main()

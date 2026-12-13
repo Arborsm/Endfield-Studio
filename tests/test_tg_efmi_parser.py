@@ -1,6 +1,8 @@
 """Comprehensive unit tests for EFMI / 3DMigoto / XXMI semantic engine (Subsystem B)."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 from pathlib import Path
 import struct
@@ -62,6 +64,90 @@ def _write_dummy_dds(
     hdr[84:88] = b'DX10'
     hdr[128:132] = struct.pack('<I', dxgi_fmt)
     path.write_bytes(bytes(hdr))
+
+
+_STOCKING_SHADER_VARIANT_INI = (
+    '[Constants]\n'
+    'global persist $stocking_mode = 0\n'
+    'global persist $stocking_opacity = 0.7\n'
+    'global $stocking_highlight_mode = 0\n'
+    'global $stocking_debug = 0\n'
+    '[KeySock]\n'
+    'key = 8\n'
+    'type = cycle\n'
+    '$stocking_mode = 0,1\n'
+    '[KeyOpacity]\n'
+    'key = ctrl alt ,\n'
+    'type = cycle\n'
+    '$stocking_opacity = 1,0.85,0.7\n'
+    '[KeyHi]\n'
+    'key = ctrl alt .\n'
+    'type = cycle\n'
+    '$stocking_highlight_mode = 0,1\n'
+    '[TextureOverride_EntryPoint_Component0]\n'
+    'hash = 11112222\n'
+    'match_index_count = 60\n'
+    'CommandList\\EFMIv1\\Callback_Component_DrawCustom = ref CommandList_Draw_Component0\n'
+    '[CommandList_Draw_Component0]\n'
+    'ib = ref Resource_IB\n'
+    'vb0 = ref Resource_VB0\n'
+    'vb1 = ref Resource_VB1\n'
+    'vb2 = ref Resource_VB2\n'
+    'ps-t16 = ref Resource_Sock\n'
+    'if $stocking_mode == 0\n'
+    '    run = CommandListStockingSilkDraw\n'
+    'endif\n'
+    '[CommandListStockingSilkDraw]\n'
+    'if $stocking_opacity < 1\n'
+    '    Resource\\EFMITTL\\Mask = ref Resource_Mask\n'
+    '    $\\EFMITTL\\first = 0\n'
+    '    $\\EFMITTL\\count = 60\n'
+    '    $\\EFMITTL\\alpha = $stocking_opacity / 0.3\n'
+    '    if vs == 202 && ps == 1718.1 && $stocking_highlight_mode == 1\n'
+    '        if $stocking_debug == 1\n'
+    '            run = CustomShaderStockingAnisoTTLCheck\n'
+    '        else\n'
+    '            run = CustomShaderStockingAnisoTTL\n'
+    '        endif\n'
+    '    else\n'
+    '        run = CommandList\\EFMITTL\\Draw\n'
+    '    endif\n'
+    'else\n'
+    '    if vs == 202 && ps == 1718.1 && $stocking_highlight_mode == 1\n'
+    '        if $stocking_debug == 1\n'
+    '            run = CustomShaderStockingAnisoCheck\n'
+    '        else\n'
+    '            run = CustomShaderStockingAniso\n'
+    '        endif\n'
+    '    else\n'
+    '        drawindexed = 60, 0, 0\n'
+    '    endif\n'
+    'endif\n'
+    '[CustomShaderStockingAnisoTTLCheck]\n'
+    'ps = .\\res\\aniso\\ty_aniso_probe.hlsl\n'
+    'run = CommandList\\EFMITTL\\Draw\n'
+    '[CustomShaderStockingAnisoTTL]\n'
+    'ps = .\\res\\aniso\\ty_aniso_stocking.hlsl\n'
+    'run = CommandList\\EFMITTL\\Draw\n'
+    '[CustomShaderStockingAnisoCheck]\n'
+    'ps = .\\res\\aniso\\ty_aniso_probe.hlsl\n'
+    'drawindexed = 60, 0, 0\n'
+    '[CustomShaderStockingAniso]\n'
+    'ps = .\\res\\aniso\\ty_aniso_stocking.hlsl\n'
+    'drawindexed = 60, 0, 0\n'
+    '[Resource_Sock]\n'
+    'filename = Textures/sock.dds\n'
+    '[Resource_Mask]\n'
+    'filename = Textures/mask.dds\n'
+    '[Resource_IB]\n'
+    'filename = ib.buf\n'
+    '[Resource_VB0]\n'
+    'filename = vb0.buf\n'
+    '[Resource_VB1]\n'
+    'filename = vb1.buf\n'
+    '[Resource_VB2]\n'
+    'filename = vb2.buf\n'
+)
 
 
 class TgEfmiParserTests(unittest.TestCase):
@@ -584,6 +670,10 @@ class TgEfmiParserTests(unittest.TestCase):
             skip_comps = [c for c in parsed.components.values() if c.ib_skip_only]
             self.assertEqual(len(skip_comps), 1)
             self.assertEqual(skip_comps[0].match_index_count, 60)
+            # The standalone ``handling = skip`` override hides the original
+            # without redrawing; component 0's entry point does not skip.
+            self.assertTrue(skip_comps[0].taken_over)
+            self.assertFalse(c0.taken_over)
 
             bufs = load_mesh_buffers(root, parsed, c0.resources)
             self.assertEqual(bufs['blend_mode'], 'static')
@@ -833,87 +923,7 @@ class TgEfmiParserTests(unittest.TestCase):
             _write_dummy_dds(root / 'Textures' / 'sock.dds')
             _write_dummy_dds(root / 'Textures' / 'mask.dds')
             (root / 'mod.ini').write_text(
-                '[Constants]\n'
-                'global persist $stocking_mode = 0\n'
-                'global persist $stocking_opacity = 0.7\n'
-                'global $stocking_highlight_mode = 0\n'
-                'global $stocking_debug = 0\n'
-                '[KeySock]\n'
-                'key = 8\n'
-                'type = cycle\n'
-                '$stocking_mode = 0,1\n'
-                '[KeyOpacity]\n'
-                'key = ctrl alt ,\n'
-                'type = cycle\n'
-                '$stocking_opacity = 1,0.85,0.7\n'
-                '[KeyHi]\n'
-                'key = ctrl alt .\n'
-                'type = cycle\n'
-                '$stocking_highlight_mode = 0,1\n'
-                '[TextureOverride_EntryPoint_Component0]\n'
-                'hash = 11112222\n'
-                'match_index_count = 60\n'
-                'CommandList\\EFMIv1\\Callback_Component_DrawCustom = ref CommandList_Draw_Component0\n'
-                '[CommandList_Draw_Component0]\n'
-                'ib = ref Resource_IB\n'
-                'vb0 = ref Resource_VB0\n'
-                'vb1 = ref Resource_VB1\n'
-                'vb2 = ref Resource_VB2\n'
-                'ps-t16 = ref Resource_Sock\n'
-                'if $stocking_mode == 0\n'
-                '    run = CommandListStockingSilkDraw\n'
-                'endif\n'
-                '[CommandListStockingSilkDraw]\n'
-                'if $stocking_opacity < 1\n'
-                '    Resource\\EFMITTL\\Mask = ref Resource_Mask\n'
-                '    $\\EFMITTL\\first = 0\n'
-                '    $\\EFMITTL\\count = 60\n'
-                '    $\\EFMITTL\\alpha = $stocking_opacity / 0.3\n'
-                '    if vs == 202 && ps == 1718.1 && $stocking_highlight_mode == 1\n'
-                '        if $stocking_debug == 1\n'
-                '            run = CustomShaderStockingAnisoTTLCheck\n'
-                '        else\n'
-                '            run = CustomShaderStockingAnisoTTL\n'
-                '        endif\n'
-                '    else\n'
-                '        run = CommandList\\EFMITTL\\Draw\n'
-                '    endif\n'
-                'else\n'
-                '    if vs == 202 && ps == 1718.1 && $stocking_highlight_mode == 1\n'
-                '        if $stocking_debug == 1\n'
-                '            run = CustomShaderStockingAnisoCheck\n'
-                '        else\n'
-                '            run = CustomShaderStockingAniso\n'
-                '        endif\n'
-                '    else\n'
-                '        drawindexed = 60, 0, 0\n'
-                '    endif\n'
-                'endif\n'
-                '[CustomShaderStockingAnisoTTLCheck]\n'
-                'ps = .\\res\\aniso\\ty_aniso_probe.hlsl\n'
-                'run = CommandList\\EFMITTL\\Draw\n'
-                '[CustomShaderStockingAnisoTTL]\n'
-                'ps = .\\res\\aniso\\ty_aniso_stocking.hlsl\n'
-                'run = CommandList\\EFMITTL\\Draw\n'
-                '[CustomShaderStockingAnisoCheck]\n'
-                'ps = .\\res\\aniso\\ty_aniso_probe.hlsl\n'
-                'drawindexed = 60, 0, 0\n'
-                '[CustomShaderStockingAniso]\n'
-                'ps = .\\res\\aniso\\ty_aniso_stocking.hlsl\n'
-                'drawindexed = 60, 0, 0\n'
-                '[Resource_Sock]\n'
-                'filename = Textures/sock.dds\n'
-                '[Resource_Mask]\n'
-                'filename = Textures/mask.dds\n'
-                '[Resource_IB]\n'
-                'filename = ib.buf\n'
-                '[Resource_VB0]\n'
-                'filename = vb0.buf\n'
-                '[Resource_VB1]\n'
-                'filename = vb1.buf\n'
-                '[Resource_VB2]\n'
-                'filename = vb2.buf\n',
-                encoding='utf-8',
+                _STOCKING_SHADER_VARIANT_INI, encoding='utf-8',
             )
             parsed = parse_mod(root)
 
@@ -931,6 +941,34 @@ class TgEfmiParserTests(unittest.TestCase):
             non_ttl[0].conditions,
             ['$stocking_mode == 0', '!($stocking_opacity < 1)'],
         )
+
+    def test_dropped_shader_variants_are_reported_on_the_parse(self) -> None:
+        # The same mod as the test above: its two probe branches are dropped.
+        # Nothing is merged here, so ``collapsed`` stays empty.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_dummy_dds(root / 'Textures' / 'sock.dds')
+            _write_dummy_dds(root / 'Textures' / 'mask.dds')
+            (root / 'mod.ini').write_text(_STOCKING_SHADER_VARIANT_INI, encoding='utf-8')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                parsed = parse_mod(root)
+
+        self.assertEqual(parsed.shader_variants['collapsed'], [])
+        dropped = parsed.shader_variants['dropped']
+        shader_guard = 'vs == 202 && ps == 1718.1 && $stocking_highlight_mode == 1'
+        self.assertEqual(
+            [(row['component'], row['first'], row['count'], row['dropped'], row['conditions']) for row in dropped],
+            [
+                (0, 0, 60, 'CustomShaderStockingAnisoTTL', ['$stocking_mode == 0', '$stocking_opacity < 1', shader_guard]),
+                (0, 0, 60, 'CustomShaderStockingAniso', ['$stocking_mode == 0', '!($stocking_opacity < 1)', shader_guard]),
+            ],
+        )
+        # The stdout note is unchanged by the structured report.
+        self.assertIn('SHADER_VARIANT_DRAWS_DROPPED 2', out.getvalue())
+        self.assertNotIn('SHADER_VARIANT_DRAWS_COLLAPSED', out.getvalue())
+        # What survived is what the test above expects.
+        self.assertEqual(len(parsed.components[0].draws), 2)
 
     def test_key_swap_labels_ignore_commented_assigns_and_trailing_comments(
         self,

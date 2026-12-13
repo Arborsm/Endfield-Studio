@@ -42,6 +42,7 @@ from studio.pipeline.efmi.model import ModComponent  # noqa: F401
 from studio.pipeline.efmi.model import ModDraw  # noqa: F401
 from studio.pipeline.efmi.model import ModModel  # noqa: F401
 from studio.pipeline.efmi.model import ParsedMod
+from studio.pipeline.efmi.time_variables import scan_time_variables
 from studio.pipeline.efmi.model import ResourceDef
 from studio.pipeline.efmi.panel_cycles import panel_cycle_domains
 from studio.pipeline.efmi.panel_cycles import panel_float_domains
@@ -51,6 +52,7 @@ from studio.pipeline.efmi.postprocess import filter_non_color_pass_draws
 from studio.pipeline.efmi.postprocess import harvest_command_list_default_textures
 from studio.pipeline.efmi.postprocess import harvest_fallback_component_textures
 from studio.pipeline.efmi.postprocess import resolve_skeleton_layout
+from studio.pipeline.efmi.rabbitfx_slots import HANDOFF_KEYS
 from studio.pipeline.efmi.raw_crossib import parse_raw_crossib_components
 from studio.pipeline.efmi.resources import collect_resources
 from studio.pipeline.efmi.resources import read_structured  # noqa: F401
@@ -81,7 +83,6 @@ _OBJECT_ENTRY_RE = re.compile(
     re.IGNORECASE,
 )
 
-
 def _ini_object_guid(sections: list[IniSection]) -> int | None:
     """Extract ``global $object_guid = N`` from a parsed INI's ``[Constants]``."""
     for sec in sections:
@@ -92,7 +93,6 @@ def _ini_object_guid(sections: list[IniSection]) -> int | None:
             if m:
                 return int(m.group(1))
     return None
-
 
 def _collect_secondary_ini_sections(
     root: Path, ini_path: Path, primary_guid: int | None = None
@@ -151,7 +151,6 @@ def _collect_secondary_ini_sections(
         extra.extend(secs)
     return extra
 
-
 _BACKUP_INI_TOKENS = frozenset({
     'bak',
     'backup',
@@ -160,7 +159,6 @@ _BACKUP_INI_TOKENS = frozenset({
     'original',
     'persistbak',
 })
-
 
 def _is_backup_ini_copy(path: Path, ini_path: Path) -> bool:
     """Return True for backup/original copies associated with the primary INI.
@@ -185,7 +183,6 @@ def _is_backup_ini_copy(path: Path, ini_path: Path) -> bool:
         return False
     parts = [part for part in re.split(r'[._\-]+', suffix) if part]
     return any(part in _BACKUP_INI_TOKENS for part in parts)
-
 
 def _collect_backup_ini_sections(root: Path, ini_path: Path) -> list[IniSection]:
     """Parse backup/original copies of the primary INI as read-only metadata.
@@ -214,7 +211,6 @@ def _collect_backup_ini_sections(root: Path, ini_path: Path) -> list[IniSection]
             continue
         imported.extend(backup_sections)
     return imported
-
 
 def _collect_external_namespace_sections(
     root: Path, existing_sections: list[IniSection], pre_kv: dict[str, str]
@@ -285,7 +281,6 @@ def _collect_external_namespace_sections(
                     imported.append(sec)
     return imported
 
-
 def _canonical_switch_key(
     name: str, key_swaps: dict[str, dict[str, Any]]
 ) -> str | None:
@@ -302,7 +297,6 @@ def _canonical_switch_key(
                 return k
     return None
 
-
 def _clean_row_label(raw_label: str) -> str:
     label = raw_label.strip()
     m = re.match(
@@ -313,7 +307,6 @@ def _clean_row_label(raw_label: str) -> str:
     if m and m.group(1).strip():
         return m.group(1).strip()
     return label
-
 
 def _canonicalize_lockstep_switches(
     sections: list[IniSection],
@@ -467,7 +460,6 @@ def _canonicalize_lockstep_switches(
             if isinstance(alias_val[0], str) and alias_val[0] in remap:
                 alias_val[0] = remap[alias_val[0]]
 
-
 def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
     """Parse an EFMI / 3DMigoto / XXMI mod directory into a ``ParsedMod``."""
     root = Path(root)
@@ -475,8 +467,6 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         ini_path = root / ini_name
     elif (root / 'mod.ini').is_file():
         ini_path = root / 'mod.ini'
-    elif (root / 'zhuangfangyi.ini').is_file():
-        ini_path = root / 'zhuangfangyi.ini'
     else:
         candidates = [
             p
@@ -487,7 +477,10 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
             candidates = sorted(root.glob('*.ini'))
         if not candidates:
             raise ValueError(f'{root}: no .ini file found')
-        ini_path = _choose_primary_ini(root, candidates)
+        if len(candidates) == 1:
+            ini_path = candidates[0]
+        else:
+            ini_path = _choose_primary_ini(root, candidates)
 
     pre_kv, sections = parse_ini(ini_path)
     secondary_sections = _collect_secondary_ini_sections(
@@ -642,7 +635,7 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
     )
     texture_bind_re = re.compile(
         r'Resource\\(?:EFMITTL|RabbitFx)\\'
-        r'(Diffuse|LightMap|HighLightMap|NormalMap|GlowMap|Emissive|Rainmap|Mask|FXMap)'
+        rf'({"|".join(HANDOFF_KEYS)})'
         r'\s*=\s*(?:(?:ref|res|reference)\s+)?(Resource[^\s;]+)',
         re.IGNORECASE,
     )
@@ -650,17 +643,6 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         r'^ps-t(?:\d+|\[[^\]]+\])\s*=\s*(?:(?:ref|res|reference)\s+)?(Resource[^\s;]+)',
         re.IGNORECASE,
     )
-    texture_kind_names = {
-        'diffuse': 'Diffuse',
-        'lightmap': 'LightMap',
-        'highlightmap': 'HighLightMap',
-        'normalmap': 'NormalMap',
-        'glowmap': 'Emissive',
-        'emissive': 'Emissive',
-        'rainmap': 'Rainmap',
-        'mask': 'Mask',
-        'fxmap': 'FXMap',
-    }
 
     texture_inference = TextureKindInference(root, resources)
     _dds_dims = texture_inference.dds_dims
@@ -709,7 +691,6 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         draw_re,
         ttl_run_re,
         texture_bind_re,
-        texture_kind_names,
         resources,
         defaults,
         infer_texture_kind,
@@ -730,7 +711,6 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         draw_re,
         texture_bind_re,
         ps_tex_bind_re,
-        texture_kind_names,
         resources,
         defaults,
         infer_texture_kind,
@@ -761,7 +741,6 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         mesh_comment_re,
         texture_bind_re,
         ps_tex_bind_re,
-        texture_kind_names,
         resources,
         components,
         infer_texture_kind,
@@ -777,6 +756,10 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         ),
     )
 
+    # ``parse_raw_crossib_components`` mutates ``components`` in place and
+    # draws only when no EFMI entrypoint component exists.  Audit only: never
+    # serialized into DrawPlan or the texture snapshots.
+    parse_path = 'main' if components else 'raw_crossib'
     parse_raw_crossib_components(
         sections,
         resources,
@@ -853,8 +836,12 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
     filter_non_color_pass_draws(components)
 
     dropped_shader_variants = 0
+    collapsed_variants: list[dict[str, Any]] = []
+    dropped_variants: list[dict[str, Any]] = []
     for _ in range(8):
-        dropped_now = drop_shader_variant_draws(components)
+        dropped_now = drop_shader_variant_draws(
+            components, collapsed=collapsed_variants, dropped_rows=dropped_variants
+        )
         dropped_shader_variants += dropped_now
         if not dropped_now:
             break
@@ -864,6 +851,8 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
             dropped_shader_variants,
             '(custom-shader branch shares its geometry with the plain draw)',
         )
+    if collapsed_variants:
+        print('SHADER_VARIANT_DRAWS_COLLAPSED', collapsed_variants)
 
     conditional_texture_overrides = extract_conditional_texture_overrides(
         all_sections, resources, all_known_switches, dynamic_variables
@@ -946,13 +935,16 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         key_swaps=key_swaps,
         has_merged_skeleton=has_merged_skeleton,
         toggle_aliases=toggle_aliases,
+        parse_path=parse_path,
         all_sections=all_sections,
         backup_ini_sections=backup_ini_sections,
         dynamic_variables=dynamic_variables,
         persist_variables=persist_variables,
+        time_variables=scan_time_variables(all_sections),
         float_key_swaps=float_key_swaps,
         conditional_texture_overrides=conditional_texture_overrides,
         shape_controls=shape_controls,
+        shader_variants={'collapsed': collapsed_variants, 'dropped': dropped_variants},
     )
     assign_inverse_atlas_uv(parsed)
     return parsed

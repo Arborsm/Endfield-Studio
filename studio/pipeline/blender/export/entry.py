@@ -9,6 +9,7 @@ sections.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from collections.abc import Mapping
 import contextlib
 import inspect
@@ -49,6 +50,8 @@ from studio.pipeline.blender.export.cutouts import load_cutout_plane_from_resour
 from studio.pipeline.blender.export.cutouts import parse_object_cutout_refs  # noqa: E402
 from studio.pipeline.blender.export.cutouts import partition_cutout_states  # noqa: E402
 from studio.pipeline.blender.export.cutouts import partition_pixel_cutout_states  # noqa: E402
+from studio.core.export_manifest import write_export_partial  # noqa: E402
+from studio.pipeline.blender.export.outguard import check_output_dir  # noqa: E402
 from studio.pipeline.blender.export.materials import material_slot_for_object  # noqa: E402
 from studio.pipeline.blender.export.materials import should_neutralize_inherited_hair_brow_mask  # noqa: E402
 from studio.pipeline.blender.export.materials import transfer_author_channels  # noqa: E402
@@ -62,7 +65,13 @@ from studio.pipeline.blender.export.textures import _dds_is_srgb  # noqa: E402
 from studio.pipeline.blender.export.textures import activate_material_alpha_cutout  # noqa: E402
 from studio.pipeline.blender.export.textures import activate_material_emission  # noqa: E402
 from studio.pipeline.blender.export.textures import bake_cutout_diffuse  # noqa: E402
+from studio.pipeline.blender.export.textures import TTL_VARIANT_SOURCE  # noqa: E402
+from studio.pipeline.blender.export.textures import bake_ttl_colour_variants  # noqa: E402
 from studio.pipeline.blender.export.textures import bake_ttl_diffuse  # noqa: E402
+from studio.pipeline.blender.export.textures import ttl_variants_are_stepped  # noqa: E402
+from studio.pipeline.blender.export.textures import decided_texture_overrides  # noqa: E402
+from studio.pipeline.blender.export.textures import decided_ttl_bake_plan  # noqa: E402
+from studio.pipeline.efmi.material_decisions import decode_material_decision  # noqa: E402
 from studio.pipeline.blender.export.textures import emissive_texture_is_nonblack  # noqa: E402
 from studio.pipeline.blender.export.textures import ensure_eff_supported_texture  # noqa: E402
 from studio.pipeline.blender.export.textures import material_supports_pixel_cutout  # noqa: E402
@@ -75,6 +84,7 @@ from studio.pipeline.blender.export.transfer import filter_unmodified_targets  #
 from studio.pipeline.blender.export.transfer import repair_degenerate_triangles  # noqa: E402
 from studio.pipeline.blender.export.transfer import sanitize_vertex_groups  # noqa: E402
 from studio.pipeline.blender.runtime import ensure_eff_addon  # noqa: E402
+from studio.pipeline.efmi.draw_plan import expand_condition  # noqa: E402
 
 _EMISSIVE_PROPS = frozenset({'_EmissionMap', '_EmissiveTex', '_EmissionTex'})
 _DONOR_SNAPSHOT_PREFIXES = (
@@ -195,6 +205,88 @@ def _parse_json_scene_prop(scene: Any, key: str, default: Any) -> Any:
         return json.loads(raw)
     except (TypeError, ValueError):
         return default
+
+
+def object_condition_text(
+    obj: Mapping[str, Any], alias_sources: Mapping[str, str] | None = None
+) -> str:
+    """Return an object's draw condition, with ``[CommandListProcessToggles]`` aliases expanded.
+
+    ``efmi_conditions`` is written at reconstruction time from the raw draw
+    stack, so a compound alias (``$draw_x``, folded by the parser into a
+    synthesised ``$swapvar_*_x_*`` variable) still appears under that name.
+    Expanding it here is what lets the solver and the domain synthesis below
+    see the switches the author gated the draw on.
+    """
+    return expand_condition(
+        str(obj.get('efmi_conditions', '') or ''), alias_sources or {}
+    )
+
+
+def synthesize_persist_switch_domains(
+    condition_texts: Iterable[str],
+    persist_variables: Iterable[str],
+    switch_domains: Mapping[str, Any],
+    float_switch_domains: Mapping[str, Any],
+    dynamic_variables: Iterable[str],
+    key_swaps: Mapping[str, Any],
+    efmi_defaults: Mapping[str, Any],
+) -> list[str]:
+    """Give every unbound persist variable its switch domain; return the new ones.
+
+    Persist variables without any ``[Key*]`` binding are still user-facing
+    toggles: GUI menus write them through namespaced click handlers, and
+    authors also ship them as manual-edit options.  When a visibility condition
+    references such a variable, its switch domain is synthesized from the
+    compared integer values so the geometry survives as a switchable variant
+    instead of being dropped as permanently hidden.  Framework guard
+    variables, runtime-computed state, and machine-generated per-draw plumbing
+    (``$draw_component_<n>_<hash>``) are excluded.  ``switch_domains`` and
+    ``key_swaps`` are updated in place.
+    """
+    synthesized_persist: list[str] = []
+    combined_conditions = '\n'.join(condition_texts)
+    for var in sorted(persist_variables):
+        if (
+            var in switch_domains
+            or var in float_switch_domains
+            or var in dynamic_variables
+            or _is_efmi_framework_guard_var(var, key_swaps)
+            or re.fullmatch(
+                r'\$draw_(?:component_|c)\d+_(?:component_\d+_)?[0-9a-f]{8}(?:_\d{3})?',
+                var.lower(),
+            )
+        ):
+            continue
+        if not re.search(re.escape(var) + r'(?![\w\\])', combined_conditions):
+            continue
+        values: set[int] = set()
+        for match in re.finditer(
+            re.escape(var) + r'\s*==\s*(-?\d+)', combined_conditions
+        ):
+            values.add(int(match.group(1)))
+        for match in re.finditer(
+            re.escape(var) + r'\s*!=\s*(-?\d+)', combined_conditions
+        ):
+            values.add(int(match.group(1)))
+        if re.search(re.escape(var) + r'(?![\w\\])\s*(?:&&|\|\||$)', combined_conditions, re.M):
+            values.add(1)
+        default_raw = efmi_defaults.get(var)
+        if isinstance(default_raw, (int, float)) and math.isfinite(float(default_raw)):
+            values.add(int(round(float(default_raw))))
+        if len(values) < 2:
+            values.update((0, 1))
+        domain = sorted(values)
+        switch_domains[var] = domain
+        key_swaps[var] = {
+            'section': '',
+            'key': '',
+            'type': 'cycle',
+            'condition': '',
+            'values': domain,
+        }
+        synthesized_persist.append(var)
+    return synthesized_persist
 
 
 def _assignment_to_box(assignment: list[tuple[str, Any]] | None) -> Box:
@@ -610,6 +702,83 @@ def nudge_shape_meshes(objects: list[Any], delta: float = 1e-3) -> list[str]:
     return nudged
 
 
+#: Stages whose failure leaves a package the game cannot load correctly; the
+#: export then exits non-zero.  Every other post-export stage only degrades
+#: fidelity, and its failure is reported without failing the export.
+FATAL_POST_EXPORT_STAGES = frozenset({'ini_normalize'})
+
+
+def post_export_error(exc: BaseException) -> str:
+    return f'{type(exc).__name__}: {exc}'
+
+
+def run_post_export_stage(
+    stage: str,
+    action: Callable[[], Any],
+    default: Any,
+    failures: list[dict[str, str]],
+) -> Any:
+    """Run one post-export stage; on an exception record it and return ``default``.
+
+    The caller keeps printing the stage's value under its usual tag, so the
+    report keeps its shape; ``failures`` gains ``{stage, error}`` and
+    ``post_export_exit_code`` decides whether that fails the export.
+    """
+    try:
+        return action()
+    except Exception as exc:
+        error = post_export_error(exc)
+        failures.append({'stage': stage, 'error': error})
+        print(f'{stage.upper()}_FAILED', error)
+        return default
+
+
+def post_export_exit_code(failures: list[dict[str, str]]) -> int:
+    """2 when a fatal stage failed (the package is not usable), else 0."""
+    return 2 if any(f['stage'] in FATAL_POST_EXPORT_STAGES for f in failures) else 0
+
+
+def ttl_material_token_arg(args: list[str], ttl_on: bool) -> str | None:
+    """Return the ``--ttl-material-token`` value, or ``None`` while TTL is off.
+
+    A token names the official material the TTL approximation is cloned from.
+    It means nothing while TTL export is off (``--ttl-transparent`` is left
+    out for ``--no-ttl``): the token is then not looked up, so one the
+    desktop app still sends is not validated and cannot fail the export.
+    """
+    if not ttl_on:
+        return None
+    for i, arg in enumerate(args):
+        if arg == '--ttl-material-token' and i + 1 < len(args):
+            return args[i + 1]
+    return None
+
+def ttl_export_args(ttl_on: bool, token: str) -> list[str]:
+    """Return the TTL flags the exporter is given.
+
+    ``--ttl-transparent`` is passed only while TTL export is on, and the token
+    only together with it: it names the official material the TTL
+    approximation is cloned from, so it means nothing while TTL is off.
+    """
+    if not ttl_on:
+        return []
+    return ['--ttl-transparent'] + (['--ttl-material-token', token] if token else [])
+
+
+def installed_root_args(args: list[str]) -> tuple[Path, ...]:
+    """Return the paths given as ``--installed-root PATH``.
+
+    The orchestrator passes the game's mod folders this way when the export
+    is installed into one of them; the output guard treats what sits below
+    these folders as installed packages.
+    """
+    return tuple(
+        Path(args[i + 1]).resolve()
+        for i, arg in enumerate(args)
+        if arg == '--installed-root' and i + 1 < len(args)
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Export the attached EFMI conversion scene to an EFF Format 3 package."""
     import bpy
@@ -635,12 +804,14 @@ def main(argv: list[str] | None = None) -> int:
     use_efmi_switches = '--efmi-switches' in args
     bake_shapes = '--bake-shapes' in args
     add_body_base = '--no-body-base' not in args
+    force_out = '--force-out' in args
+    installed_roots = installed_root_args(args)
     shape_probe = '--shape-probe' in args
     use_efmi_color_switches = (
         use_efmi_switches and '--no-color-switches' not in args
     )
-    ttl_material_token: str | None = None
     switch_overrides: dict[str, Any] = {}
+    ttl_material_token = ttl_material_token_arg(args, use_ttl_transparent)
     for i, arg in enumerate(args):
         if arg == '--report' and i + 1 < len(args):
             report_path = Path(args[i + 1]).resolve()
@@ -648,8 +819,6 @@ def main(argv: list[str] | None = None) -> int:
             lod_levels = [
                 int(x) for x in args[i + 1].split(',') if x.strip()
             ]
-        if arg == '--ttl-material-token' and i + 1 < len(args):
-            ttl_material_token = args[i + 1]
         if arg == '--switch-overrides' and i + 1 < len(args):
             try:
                 switch_overrides = json.loads(
@@ -660,6 +829,14 @@ def main(argv: list[str] | None = None) -> int:
 
     slot_map = json.loads(map_path.read_text(encoding='utf-8-sig'))
     components = {int(k): v for k, v in slot_map['components'].items()}
+    # Refuse an unsafe output directory before any export work, since the
+    # package directory is deleted and recreated below.
+    out_mod_root = Path(str(slot_map.get('mod_root') or ''))
+    if not out_mod_root.is_absolute():
+        out_mod_root = (ROOT / out_mod_root).resolve()
+    check_output_dir(
+        out, out_mod_root, ROOT, force=force_out, installed_roots=installed_roots
+    )
     donor_only_components = {
         int(k): v
         for k, v in (slot_map.get('donor_only_components') or {}).items()
@@ -837,62 +1014,27 @@ def main(argv: list[str] | None = None) -> int:
         if source in float_switch_domains:
             float_switch_domains[tail] = list(float_switch_domains[source])
 
-    # Persist variables without any `[Key*]` binding are still user-facing
-    # toggles: GUI menus write them through namespaced click handlers, and
-    # authors also ship them as manual-edit options. When object visibility
-    # conditions reference such a variable, synthesize its switch domain from
-    # the compared integer values so the geometry survives as a switchable
-    # variant instead of being dropped as permanently hidden. Framework guard
-    # variables, runtime-computed state, and machine-generated per-draw
-    # plumbing (`$draw_component_<n>_<hash>`) are excluded.
-    condition_texts: list[str] = []
-    for obj in all_reconstructed:
-        condition_texts.append(str(obj.get('efmi_conditions', '') or ''))
-        condition_texts.append(
-            str(obj.get('efmi_colour_conditions_json', '') or '')
-        )
-    combined_conditions = '\n'.join(condition_texts)
-    synthesized_persist: list[str] = []
-    for var in sorted(persist_variables):
-        if (
-            var in switch_domains
-            or var in float_switch_domains
-            or var in dynamic_variables
-            or _is_efmi_framework_guard_var(var, key_swaps)
-            or re.fullmatch(
-                r'\$draw_(?:component_|c)\d+_(?:component_\d+_)?[0-9a-f]{8}(?:_\d{3})?',
-                var.lower(),
-            )
-        ):
-            continue
-        if not re.search(re.escape(var) + r'(?![\w\\])', combined_conditions):
-            continue
-        values: set[int] = set()
-        for match in re.finditer(
-            re.escape(var) + r'\s*==\s*(-?\d+)', combined_conditions
-        ):
-            values.add(int(match.group(1)))
-        for match in re.finditer(
-            re.escape(var) + r'\s*!=\s*(-?\d+)', combined_conditions
-        ):
-            values.add(int(match.group(1)))
-        if re.search(re.escape(var) + r'(?![\w\\])\s*(?:&&|\|\||$)', combined_conditions, re.M):
-            values.add(1)
-        default_raw = efmi_defaults.get(var)
-        if isinstance(default_raw, (int, float)) and math.isfinite(float(default_raw)):
-            values.add(int(round(float(default_raw))))
-        if len(values) < 2:
-            values.update((0, 1))
-        domain = sorted(values)
-        switch_domains[var] = domain
-        key_swaps[var] = {
-            'section': '',
-            'key': '',
-            'type': 'cycle',
-            'condition': '',
-            'values': domain,
-        }
-        synthesized_persist.append(var)
+    # Persist variables without a `[Key*]` binding still get a switch domain
+    # (see ``synthesize_persist_switch_domains``); the conditions it scans are
+    # alias-expanded, like the ones the solver is given below.
+    alias_sources: dict[str, str] = dict(
+        _parse_json_scene_prop(scene, 'efmi_toggle_alias_sources_json', {}) or {}
+    )
+    condition_texts: list[str] = [
+        object_condition_text(obj, alias_sources) for obj in all_reconstructed
+    ] + [
+        str(obj.get('efmi_colour_conditions_json', '') or '')
+        for obj in all_reconstructed
+    ]
+    synthesized_persist = synthesize_persist_switch_domains(
+        condition_texts,
+        persist_variables,
+        switch_domains,
+        float_switch_domains,
+        dynamic_variables,
+        key_swaps,
+        efmi_defaults,
+    )
     if synthesized_persist:
         print(
             'SYNTHESIZED_PERSIST_SWITCH_DOMAINS',
@@ -904,8 +1046,9 @@ def main(argv: list[str] | None = None) -> int:
     always_hidden: set[str] = set()
     alternatives_by_object: dict[str, list[Any]] = {}
     for obj in list(all_reconstructed):
+        condition_text = object_condition_text(obj, alias_sources)
         alternatives = switch_condition_alternatives(
-            obj,
+            {'efmi_conditions': condition_text, 'efmi_component': obj['efmi_component']},
             toggle_aliases,
             switch_domains,
             efmi_defaults,
@@ -920,7 +1063,7 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 'CONDITION_ALWAYS_HIDDEN',
                 obj.name,
-                obj.get('efmi_conditions', ''),
+                condition_text,
             )
             continue
         if use_efmi_switches and alternatives is not None:
@@ -1335,11 +1478,25 @@ def main(argv: list[str] | None = None) -> int:
                     draw_textures = None
                 if isinstance(draw_textures, dict):
                     material_entry['textures'] = draw_textures
+            # An adapter's decision on this draw (``efmi_material_decision_json``,
+            # written at reconstruction) settles the texture kinds it names;
+            # the parser's table stays in force for every other kind, and for
+            # the whole draw when no adapter decided anything.
+            decision_warnings: list[str] = []
+            if ef.get('efmi_material_decision_json'):
+                decided_textures, decision_warnings = decided_texture_overrides(
+                    material_entry.get('textures'),
+                    ef.get('efmi_material_decision_json'),
+                    efmi_resources,
+                )
+                if decided_textures is not None:
+                    material_entry['textures'] = decided_textures
             if ttl_transparent:
                 material_entry['ttl_mask_used'] = True
             material_spec, material_warnings = material_texture_overrides(
                 material_entry, base_mat, mod_root, out
             )
+            material_warnings = decision_warnings + material_warnings
 
             ttl_baked = False
             ttl_alpha_expr = str(ef.get('efmi_ttl_alpha_expr') or '').strip()
@@ -1349,7 +1506,67 @@ def main(argv: list[str] | None = None) -> int:
                 if eval_def is not None:
                     resolved_ttl_alpha = max(0.0, float(eval_def))
 
-            if ttl_transparent and material_spec.get('_BaseMap'):
+            # The TTL adapter's decision on this draw's opacity
+            # (``efmi_material_decision_json``) names the bake: one diffuse per
+            # step of the opacity key it kept, or one at the alpha it kept.
+            # A draw it did not decide, or a payload it cannot read, takes the
+            # fallback path below, unchanged.
+            ttl_plan = decided_ttl_bake_plan(
+                decode_material_decision(ef.get('efmi_material_decision_json')),
+                use_efmi_color_switches and not ef.get('efmi_baked_diffuse_variants_json'),
+                float_switch_domains,
+                efmi_defaults_int,
+                _assignment_to_box(switchable.get(ef.name)) if use_efmi_switches else {},
+                ttl_alpha_expr,
+                efmi_defaults,
+            ) if ttl_transparent and material_spec.get('_BaseMap') else None
+            if ttl_plan is not None:
+                raw_base_map = material_spec['_BaseMap']
+                mask = (
+                    (material_entry.get('textures') or {}).get('Mask') or {}
+                ).get('path')
+                mask_path = mod_root / mask if mask else None
+                ttl_channel = ttl_plan.mask_channel
+                ttl_invert = ttl_plan.mask_invert
+                ttl_cache_dir = map_path.parent / 'ttl-textures'
+                if ttl_plan.variants:
+                    variant_rows: list[dict[str, Any]] = []
+                    default_baked: Path | None = None
+                    for st_idx, st_alpha in ttl_plan.variants:
+                        baked_p = bake_ttl_diffuse(
+                            raw_base_map,
+                            mask_path,
+                            ttl_channel,
+                            st_alpha,
+                            ttl_cache_dir,
+                            invert=ttl_invert,
+                        )
+                        variant_rows.append({
+                            'conditions': {ttl_plan.variable: st_idx},
+                            'texture': str(baked_p),
+                            'source': TTL_VARIANT_SOURCE,
+                        })
+                        if st_idx == ttl_plan.default_state:
+                            default_baked = baked_p
+                    material_spec['_BaseMap'] = str(
+                        default_baked or variant_rows[0]['texture']
+                    )
+                    ef['efmi_baked_diffuse_variants_json'] = json.dumps(
+                        variant_rows
+                    )
+                else:
+                    material_spec['_BaseMap'] = str(
+                        bake_ttl_diffuse(
+                            raw_base_map,
+                            mask_path,
+                            ttl_channel,
+                            ttl_plan.alpha,
+                            ttl_cache_dir,
+                            invert=ttl_invert,
+                        )
+                    )
+                ttl_baked = True
+            elif ttl_transparent and material_spec.get('_BaseMap'):
                 raw_base_map = material_spec['_BaseMap']
                 mask = (
                     (material_entry.get('textures') or {}).get('Mask') or {}
@@ -1419,6 +1636,7 @@ def main(argv: list[str] | None = None) -> int:
                             variant_rows.append({
                                 'conditions': {fvar: st_idx},
                                 'texture': str(baked_p),
+                                'source': TTL_VARIANT_SOURCE,
                             })
                             if st_idx == def_idx:
                                 default_baked = baked_p
@@ -1720,35 +1938,16 @@ def main(argv: list[str] | None = None) -> int:
                     # TTL capture draws need the coverage mask baked into EVERY
                     # colour variant, not just the base material — otherwise
                     # switching colour states silently falls back to opaque.
-                    _ovr = json_prop(obj, 'efmi_texture_overrides_json', {}) or {}
-                    _mask_rel = (_ovr.get('Mask') or {}).get('path')
-                    _mask_p = (
-                        (mod_root / _mask_rel).resolve() if _mask_rel else None
+                    # Rows the exporter baked per opacity state already
+                    # carry their state's alpha: a rebake at the default
+                    # alpha would flatten every state to it.
+                    textures = bake_ttl_colour_variants(
+                        obj, [tex for _, tex in prepared], mod_root,
+                        map_path.parent / 'ttl-textures',
+                        stepped=ttl_variants_are_stepped(joint_variants),
                     )
-                    if _mask_p is not None and not _mask_p.is_file():
-                        _mask_p = None
-                    _ttl_channel = int(obj.get('efmi_ttl_mask_channel', 0) or 0)
-                    _ttl_alpha_raw = obj.get('efmi_ttl_alpha')
-                    _ttl_alpha = (
-                        float(_ttl_alpha_raw) if _ttl_alpha_raw is not None else 1.0
-                    )
-                    _ttl_invert = bool(obj.get('efmi_ttl_mask_invert', False))
-                    _ttl_cache = map_path.parent / 'ttl-textures'
                     prepared = [
-                        (
-                            conds,
-                            str(
-                                bake_ttl_diffuse(
-                                    tex,
-                                    _mask_p,
-                                    _ttl_channel,
-                                    _ttl_alpha,
-                                    _ttl_cache,
-                                    invert=_ttl_invert,
-                                ).resolve()
-                            ),
-                        )
-                        for conds, tex in prepared
+                        (conds, tex) for (conds, _), tex in zip(prepared, textures)
                     ]
                 for index, (conditions, texture) in enumerate(prepared):
                     target = obj
@@ -1859,28 +2058,15 @@ def main(argv: list[str] | None = None) -> int:
                     # TTL capture draws need the coverage mask baked into EVERY
                     # colour-variant diffuse, not just the base material —
                     # otherwise switching colour states falls back to opaque.
-                    _ovr = json_prop(obj, 'efmi_texture_overrides_json', {}) or {}
-                    _mask_rel = (_ovr.get('Mask') or {}).get('path')
-                    _mask_p = (
-                        (mod_root / _mask_rel).resolve() if _mask_rel else None
-                    )
-                    if _mask_p is not None and not _mask_p.is_file():
-                        _mask_p = None
-                    _ttl_alpha_raw = obj.get('efmi_ttl_alpha')
-                    prop_overrides['_BaseMap'] = str(
-                        bake_ttl_diffuse(
-                            prop_overrides['_BaseMap'],
-                            _mask_p,
-                            int(obj.get('efmi_ttl_mask_channel', 0) or 0),
-                            (
-                                float(_ttl_alpha_raw)
-                                if _ttl_alpha_raw is not None
-                                else 1.0
-                            ),
-                            map_path.parent / 'ttl-textures',
-                            invert=bool(obj.get('efmi_ttl_mask_invert', False)),
-                        ).resolve()
-                    )
+                    # Same rule as the baked-variant loop above: a diffuse
+                    # the exporter already baked per opacity state keeps it.
+                    prop_overrides['_BaseMap'] = bake_ttl_colour_variants(
+                        obj, [prop_overrides['_BaseMap']], mod_root,
+                        map_path.parent / 'ttl-textures',
+                        stepped=ttl_variants_are_stepped(
+                            json_prop(obj, 'efmi_baked_diffuse_variants_json', [])
+                        ),
+                    )[0]
                 resolved_cells.append((box, prop_overrides))
 
             if cell_warnings:
@@ -2431,7 +2617,9 @@ def main(argv: list[str] | None = None) -> int:
             off = official_by_component.get(cid)
             if off is None:
                 continue
-            fb_expr = combine_conditions(fallback_conds)
+            fb_expr = expand_condition(
+                combine_conditions(fallback_conds), alias_sources
+            )
             fb_alts = switch_condition_alternatives(
                 {'efmi_conditions': fb_expr},
                 toggle_aliases,
@@ -2975,8 +3163,17 @@ def main(argv: list[str] | None = None) -> int:
         f'hidden={sum(o.hide_render for o in export_objects)} '
         f'hidden_targets={len(hidden_targets)} lods={lod_levels}'
     )
+    check_output_dir(
+        out, out_mod_root, ROOT, force=force_out, installed_roots=installed_roots
+    )
     if out.exists():
         shutil.rmtree(out)
+    # Mark the emptied directory as an interrupted export until the export
+    # manifest replaces this marker, so a rerun is allowed to replace it.
+    try:
+        write_export_partial(out)
+    except OSError as exc:
+        print(f'EXPORT_WARNING failed to write the partial export marker: {exc}')
     out.parent.mkdir(parents=True, exist_ok=True)
 
     current_source_object: Any = None
@@ -3053,79 +3250,136 @@ def main(argv: list[str] | None = None) -> int:
             )
         },
     )
-    texture_variant_reports = []
+    failures: list[dict[str, str]] = []
+
+    def _stage(name: str, action: Callable[[], Any], default: Any) -> Any:
+        return run_post_export_stage(name, action, default, failures)
+
+    texture_variant_reports: list[Any] = []
     if use_efmi_switches and slot_map.get('texture_variants'):
-        try:
+        def _texture_variants() -> list[Any]:
             from studio.pipeline.efmi.texture_variants import apply_texture_variants
-            texture_variant_reports = apply_texture_variants(
+
+            return apply_texture_variants(
                 Path(out), slot_map['texture_variants'],
                 Path(slot_map.get('source_package') or ''), mod_root)
-            print('TEXTURE_VARIANTS', len(texture_variant_reports))
-        except Exception as exc:
-            print('TEXTURE_VARIANTS_FAILED', exc)
-    material_repairs = {'clone_files': 0, 'hair_materials': {'sections': 0, 'materials': 0}}
-    try:
+
+        texture_variant_reports = _stage('texture_variants', _texture_variants, [])
+        print('TEXTURE_VARIANTS', len(texture_variant_reports))
+
+    def _material_repairs() -> dict[str, Any]:
         from studio.pipeline.efmi.texture_variants import repair_package_materials
-        material_repairs = repair_package_materials(Path(out))
-        print('MATERIAL_REPAIRS', material_repairs)
-    except Exception as exc:
-        print('MATERIAL_REPAIRS_FAILED', exc)
-    vanilla_base_reports = []
-    if add_body_base and slot_map.get('local_bone_palettes'):
-        print('BODY_BASE_SKIPPED_LOCAL_PALETTE', len(slot_map['local_bone_palettes']))
-    elif add_body_base:
-        try:
-            from EFF_Blender import eiem_format as _mesh_format
-            from studio.pipeline.efmi.vanilla_base import add_body_base_part
-            vanilla_base_reports = add_body_base_part(
-                Path(out),
-                Path(slot_map.get('source_package') or ''),
-                mesh_reader=_mesh_format.read_format3_mesh_resource,
-            )
-            print('BODY_BASE', vanilla_base_reports)
-        except Exception as exc:
-            print('BODY_BASE_FAILED', exc)
 
-    try:
-        from studio.pipeline.efmi.resource_dedupe import dedupe_resource_package
-        dedupe_reports = dedupe_resource_package(Path(out))
-        if dedupe_reports.get('meshes') or dedupe_reports.get('materials'):
-            print('RESOURCE_DEDUPE', dedupe_reports)
-    except Exception as exc:
-        print('MESH_DEDUPE_FAILED', exc)
+        return repair_package_materials(Path(out))
 
-    try:
-        from studio.pipeline.efmi.package_ini import (
-            inherit_official_material_params,
-            inherit_official_transparency,
-            normalize_package_ini,
-            promote_shape_control_sections,
+    material_repairs = _stage(
+        'material_repairs', _material_repairs,
+        {'clone_files': 0, 'hair_materials': {'sections': 0, 'materials': 0}},
+    )
+    print('MATERIAL_REPAIRS', material_repairs)
+    # Post-export adapters.  ``--adapters JSON`` carries the switches resolved
+    # on the host (``--adapter NAME=on|off`` merged with the legacy flags) and
+    # wins over ``--no-body-base``; without it that flag still applies on its
+    # own.  Every adapter is reported, including the ones that do not run.
+    adapter_switches: dict[str, bool] = {}
+    for i, arg in enumerate(args):
+        if arg == '--adapters' and i + 1 < len(args):
+            try:
+                adapter_switches = {
+                    str(k): bool(v) for k, v in json.loads(args[i + 1]).items()
+                }
+            except (TypeError, ValueError) as exc:
+                print('ADAPTER_SWITCHES_INVALID', exc)
+    adapter_switches.setdefault('body_base', add_body_base)
+    adapter_reasons: dict[str, str] = {}
+    if not adapter_switches['body_base'] and '--adapters' not in args:
+        adapter_reasons['body_base'] = 'disabled by --no-body-base'
+    local_palettes = slot_map.get('local_bone_palettes')
+    if local_palettes:
+        # Part-local bone palettes cannot be reproduced on a cloned mesh, so
+        # the base Part is never added for such a package.
+        adapter_reasons['body_base'] = (
+            f'{len(local_palettes)} parts use local bone palettes'
         )
-        print('SHAPE_CONTROLS', promote_shape_control_sections(Path(out)))
-        try:
-            from studio.paths import data_root as _package_data_root
-            print(
-                'TRANSPARENCY_INHERIT',
-                inherit_official_transparency(
-                    Path(out),
-                    Path(_package_data_root()) / 'inputs' / 'eff-character-sources',
-                ),
-            )
-        except Exception as exc:
-            print('TRANSPARENCY_INHERIT_FAILED', exc)
-        try:
-            print(
-                'MATERIAL_PARAMS_INHERIT',
-                inherit_official_material_params(
-                    Path(out),
-                    Path(_package_data_root()) / 'inputs' / 'eff-character-sources',
-                ),
-            )
-        except Exception as exc:
-            print('MATERIAL_PARAMS_INHERIT_FAILED', exc)
-        print('INI_NORMALIZED', normalize_package_ini(Path(out)))
-    except Exception as exc:
-        print('INI_NORMALIZE_FAILED', exc)
+        if adapter_switches['body_base']:
+            print('BODY_BASE_SKIPPED_LOCAL_PALETTE', len(local_palettes))
+
+    def _adapters() -> list[dict[str, Any]]:
+        from EFF_Blender import eiem_format as _mesh_format
+        from studio.pipeline.adapters import AdapterContext, apply_adapters
+
+        return apply_adapters(
+            AdapterContext(
+                mod_root=mod_root,
+                package=out,
+                official_package=Path(slot_map.get('source_package') or ''),
+                extras={
+                    'mesh_reader': _mesh_format.read_format3_mesh_resource,
+                    # Whether the export may bake one diffuse per switch state;
+                    # the TTL adapter's report is written for this export.
+                    'stepped_allowed': use_efmi_color_switches,
+                },
+            ),
+            adapter_switches,
+            adapter_reasons,
+        )
+
+    adapter_reports: list[dict[str, Any]] = []
+    adapter_reports = _stage('adapters', _adapters, []) or []
+    for adapter_report in adapter_reports:
+        if adapter_report['name'] == 'body_base':
+            print('BODY_BASE', adapter_report)
+
+    def _resource_dedupe() -> dict[str, Any]:
+        from studio.pipeline.efmi.resource_dedupe import dedupe_resource_package
+
+        return dedupe_resource_package(Path(out))
+
+    dedupe_reports = _stage('resource_dedupe', _resource_dedupe, {})
+    if any(dedupe_reports.get(key) for key in ('meshes', 'materials', 'parts')):
+        print('RESOURCE_DEDUPE', dedupe_reports)
+
+    def _shape_controls() -> Any:
+        from studio.pipeline.efmi.package_ini import promote_shape_control_sections
+
+        return promote_shape_control_sections(Path(out))
+
+    print('SHAPE_CONTROLS', _stage('shape_controls', _shape_controls, None))
+
+    def _inherit(action: Any) -> Any:
+        from studio.paths import data_root as _package_data_root
+
+        return action(
+            Path(out),
+            Path(_package_data_root()) / 'inputs' / 'eff-character-sources',
+        )
+
+    def _transparency() -> Any:
+        from studio.pipeline.efmi.package_ini import inherit_official_transparency
+
+        return _inherit(inherit_official_transparency)
+
+    print(
+        'TRANSPARENCY_INHERIT',
+        _stage('transparency_inherit', _transparency, None),
+    )
+
+    def _material_params() -> Any:
+        from studio.pipeline.efmi.package_ini import inherit_official_material_params
+
+        return _inherit(inherit_official_material_params)
+
+    print(
+        'MATERIAL_PARAMS_INHERIT',
+        _stage('material_params_inherit', _material_params, None),
+    )
+
+    def _normalize_ini() -> Any:
+        from studio.pipeline.efmi.package_ini import normalize_package_ini
+
+        return normalize_package_ini(Path(out))
+
+    print('INI_NORMALIZED', _stage('ini_normalize', _normalize_ini, None))
 
     from EFF_Blender import eiem_format
     from studio.pipeline.efmi.packed_shapes import bind_interpolated_channels
@@ -3166,6 +3420,8 @@ def main(argv: list[str] | None = None) -> int:
         'switches_unmapped': switches_unmapped,
         'texture_variants': texture_variant_reports,
         'material_repairs': material_repairs,
+        'adapters': adapter_reports,
+        'post_export_failures': list(failures),
         'export': {
             k: result.get(k)
             for k in (
@@ -3181,14 +3437,37 @@ def main(argv: list[str] | None = None) -> int:
         'efmi_switches': use_efmi_switches,
         'output': str(out),
     }
+
+    def _guard_variants_report() -> dict[str, Any]:
+        import contextlib
+        import io
+
+        from studio.pipeline.efmi.draw_plan import build_draw_plan
+        from studio.pipeline.efmi.guard_variants import export_report_section
+        from studio.pipeline.efmi.guard_variants import solved_visibility
+        from studio.pipeline.efmi.parser import parse_mod
+
+        # The slot map names the mod directory the scene was built from.
+        with contextlib.redirect_stdout(io.StringIO()):
+            parsed = parse_mod(mod_root)
+            solved = solved_visibility(build_draw_plan(parsed), parsed.components)
+        return export_report_section(parsed, solved)
+
+    guard_variants_report: dict[str, Any] = _stage(
+        'guard_variants_report', _guard_variants_report, {})
+    print('GUARD_VARIANTS', len(guard_variants_report.get('guard_variants') or []))
+    report.update(guard_variants_report)
     if report_path:
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8'
         )
+    exit_code = post_export_exit_code(failures)
+    if exit_code:
+        print('POST_EXPORT_FAILED', exit_code, json.dumps(failures, ensure_ascii=False))
     print('DONE')
-    return 0
+    return exit_code
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

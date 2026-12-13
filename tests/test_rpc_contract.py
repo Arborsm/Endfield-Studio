@@ -138,6 +138,54 @@ class ConvertCommandTest(unittest.TestCase):
         cmd = build_convert_command(self._ctx(), {'modDir': 'x', 'maxTextureSize': 0})
         self.assertNotIn('--max-texture-size', ' '.join(cmd))
 
+    def test_force_out_is_opt_in(self):
+        from studio.server.methods.efmi import build_convert_command
+        on = build_convert_command(self._ctx(), {'modDir': 'x', 'forceOut': True})
+        self.assertIn('--force-out', on)
+        base = build_convert_command(self._ctx(), {'modDir': 'x'})
+        self.assertNotIn('--force-out', base)
+        self.assertEqual(
+            build_convert_command(self._ctx(), {'modDir': 'x', 'forceOut': False}), base
+        )
+
+    def test_force_out_survives_the_queue_patch_allowlist(self):
+        # A key missing from ``_EDITABLE_KEYS`` is dropped by queue.update, so
+        # the desktop switch would look saved but never reach the CLI.
+        from studio.server.methods.queue import _EDITABLE_KEYS
+        self.assertIn('forceOut', _EDITABLE_KEYS)
+
+    def test_adapters_map_to_sorted_adapter_flags(self):
+        from studio.server.methods.efmi import build_convert_command
+        cmd = build_convert_command(self._ctx(), {
+            'modDir': 'x', 'adapters': {'zz_last': True, 'body_base': False},
+        })
+        self.assertEqual(
+            cmd[cmd.index('--adapter'):],
+            ['--adapter', 'body_base=off', '--adapter', 'zz_last=on'],
+        )
+
+    def test_absent_or_empty_adapters_leave_the_command_unchanged(self):
+        from studio.server.methods.efmi import build_convert_command
+        base = build_convert_command(self._ctx(), {'modDir': 'x', 'bodyBase': False})
+        empty = build_convert_command(
+            self._ctx(), {'modDir': 'x', 'bodyBase': False, 'adapters': {}}
+        )
+        self.assertEqual(empty, base)
+        self.assertNotIn('--adapter', base)
+        self.assertIn('--no-body-base', base)
+
+    def test_non_boolean_adapter_value_is_rejected(self):
+        from studio.server.methods.efmi import build_convert_command
+        from studio.server.rpc import JsonRpcError
+
+        # The server surface reports a bad parameter as an RPC error, as it
+        # does for every other invalid option.
+        with self.assertRaises(JsonRpcError) as raised:
+            build_convert_command(self._ctx(), {'modDir': 'x', 'adapters': {'body_base': 'off'}})
+        self.assertIn("'body_base'", str(raised.exception))
+        with self.assertRaises(JsonRpcError):
+            build_convert_command(self._ctx(), {'modDir': 'x', 'adapters': ['body_base']})
+
 
 class SidecarSession:
     """Drive a real backend subprocess for lifecycle/contract tests."""

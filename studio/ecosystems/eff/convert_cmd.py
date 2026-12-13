@@ -69,6 +69,17 @@ def build_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
         cmd.append('--shape-probe')
     if opts.get('bodyBase') is False:
         cmd.append('--no-body-base')
+    # ``adapters`` maps a post-export adapter name to on/off.  Only real
+    # booleans are accepted: anything else is a bug in the caller, not a value
+    # to guess at.  Sorted so the command line is stable for tests and logs.
+    adapters = opts.get('adapters')
+    if adapters is not None and not isinstance(adapters, dict):
+        raise ValueError('adapters must be an object mapping adapter names to booleans')
+    for name in sorted(adapters or {}):
+        enabled = adapters[name]
+        if not isinstance(enabled, bool):
+            raise ValueError(f'adapter {name!r} must be true or false, got {enabled!r}')
+        cmd += ['--adapter', f'{name}={"on" if enabled else "off"}']
     if opts.get('colors') is False:
         cmd.append('--no-colors')
     if opts.get('ttl') is False:
@@ -87,6 +98,8 @@ def build_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
         cmd.append('--legacy-multiprocess')
     if opts.get('keepBlends'):
         cmd.append('--keep-blends')
+    if opts.get('forceOut'):
+        cmd.append('--force-out')
     for item in (opts.get('dropParts') or []):
         glob_str = str(item or '').strip()
         if glob_str:

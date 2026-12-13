@@ -66,10 +66,14 @@
 
 ### 4.1 梨诺 mod 身份匹配（2026-12-01 实测）
 
-`inputs/efmi-mods/Liino Moonlit Violet Ver Zenkashiki/mod.ini` 18 个组件入口 hash 对照 `catalog/chr_0035_liino.json`：
+`inputs/efmi-mods/Liino Moonlit Violet Ver Zenkashiki/mod.ini` 18 个组件入口 hash 对照 `catalog/chr_0035_liino.json`
+（这里的 18 是 `global $component_count = 18` 对应的 LOD0 入口 `[TextureOverride_EntryPoint_Component0..17]`，
+`mod.ini:25`、`:782–1002`。另有 15 个 `[TextureOverride_EntryPoint_ComponentN_LOD1]` 入口，`mod.ini:1018–1203`，
+不计入这 18 个；转换器解析结果里的 31 个组件是 18 加上其中 13 个被单独登记的 LOD1 入口，
+见 `docs/converter-architecture-roadmap.md` 第 1 节）：
 
 - **16/18 命中** catalog `entries`，`match_index_count` 与原生索引数全部一致（如 mod C0 idx=48909 → catalog C13 hair；mod C7 idx=11958 → catalog C0 body）。
-- 2 个未命中（mod C8 idx=2052、C11 idx=726）——不对应任何原生部件索引数，推断为 mod 自添加装饰件；BEM/EFF 替换模型都无法直接表达新增部件（与本项目 SKIPPED_UNMAPPED_COMPONENTS 同类）。
+- 2 个未命中（mod C8 idx=2052、C11 idx=726）——不是 mod 自添加的部件：这两个数正是 catalog C1 `S_actor_liino_brow_01_lod0` 两个子网格的 `index_count`（2052 + 726 = 2778，即该部件的 `original_index_count`），catalog 没有为 brow 提供入口 hash，`identity_issues` 把它记为多子网格。反过来，catalog 里有入口 hash 的 C17 `S_actor_liino_skill_02_lod0`（`a22c91d5`，37329）在 mod 中没有对应入口。（2026-12-12 复核，原文"推断为 mod 自添加装饰件"作废。）对真正新增的部件，BEM/EFF 替换模型无法直接表达（与本项目 SKIPPED_UNMAPPED_COMPONENTS 同类），这两个不属于这种情况。
 - catalog `excluded_components` 为空；`identity_issues` 仅 brow（多子网格）一条。
 
 ### 4.2 骨骼顺序交叉验证

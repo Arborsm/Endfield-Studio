@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import json
 import os
 from pathlib import Path
@@ -31,6 +31,7 @@ from studio.ecosystems.eff.blender_runner import normalize_switch_variable
 from studio.ecosystems.eff.blender_runner import parse_switch_assignments
 from studio.ecosystems.eff.blender_runner import rel_or_abs
 from studio.ecosystems.eff.post_export import bake_diffuse_variants
+from studio.ecosystems.eff.post_export import check_install_target
 from studio.ecosystems.eff.post_export import copy_mod_preview
 from studio.ecosystems.eff.post_export import copy_official_skeletons
 from studio.ecosystems.eff.post_export import install_exported_package
@@ -41,6 +42,40 @@ from studio.i18n import set_language
 from studio.i18n import tr
 from studio.paths import DATA_ROOT_ENV
 from studio.paths import export_data_root_env
+from studio.pipeline.blender.export.entry import ttl_export_args
+from studio.pipeline.blender.export.outguard import installed_roots_for
+
+
+def resolve_adapter_settings(
+    opts: dict[str, Any],
+    *,
+    no_body_base: bool = False,
+    explicit: Mapping[str, bool] | None = None,
+) -> dict[str, bool]:
+    """Merge every source of adapter switches into ``{name: enabled}``.
+
+    The more specific a source, the more it wins: an explicit
+    ``--adapter NAME=...`` beats the legacy ``--no-body-base``, which beats the
+    profile, which beats the default (on).  ``body_base`` may be spelled either
+    as the profile's ``body_base`` key or in its ``adapters`` table; the table
+    is the more specific spelling and wins when both are present.  Profile
+    names that match no registered adapter are dropped.
+    """
+    from studio.pipeline.adapters import adapter_names, load_adapters
+
+    load_adapters()
+    adapters: dict[str, bool] = {name: True for name in adapter_names()}
+    adapters['body_base'] = opts.get('body_base', True) is not False
+    profiled = opts.get('adapters') or {}
+    for name, enabled in profiled.items():
+        if name in adapters:
+            adapters[name] = bool(enabled)
+    if no_body_base:
+        adapters['body_base'] = False
+    for name, enabled in (explicit or {}).items():
+        if name in adapters:
+            adapters[name] = bool(enabled)
+    return adapters
 
 
 def run_conversion(
@@ -91,11 +126,17 @@ def run_conversion(
         'bake_shapes',
         'body_base',
         'shape_probe',
+        'adapters',
     ):
         if k in char_info:
             opts[k] = char_info[k]
         if k in profile:
             opts[k] = profile[k]
+    adapters = opts['adapters'] = resolve_adapter_settings(
+        opts,
+        no_body_base=getattr(args, 'no_body_base', False),
+        explicit=getattr(args, 'adapter_switches', None) or {},
+    )
 
     stem = mod_stem(mod)
     out = (
@@ -117,6 +158,15 @@ def run_conversion(
     if not args.dry_run:
         work.mkdir(parents=True, exist_ok=True)
         reports.mkdir(parents=True, exist_ok=True)
+
+    force_out = bool(getattr(args, 'force_out', False))
+    # Refuse an install target that must not be replaced before any export
+    # work is done; the install repeats the check right before it deletes.
+    installed_roots: tuple[Path, ...] = ()
+    if args.install:
+        install_root = rel_or_abs(args.install)
+        check_install_target(out, install_root, force=force_out)
+        installed_roots = installed_roots_for(install_root)
 
     slot_map = reports / f'{stem}-bone-slot-map.json'
     recon_blend = work / '01_reconstructed.blend'
@@ -441,10 +491,10 @@ def run_conversion(
             'bake_shapes': bool(
                 getattr(args, 'bake_shapes', False) or opts.get('bake_shapes')
             ),
-            'body_base': bool(
-                not getattr(args, 'no_body_base', False)
-                and opts.get('body_base', True) is not False
-            ),
+            'body_base': bool(adapters['body_base']),
+            'force_out': force_out,
+            'installed_roots': [str(path) for path in installed_roots],
+            'adapters': adapters,
             'shape_probe': bool(
                 getattr(args, 'shape_probe', False) or opts.get('shape_probe')
             ),
@@ -486,6 +536,7 @@ def run_conversion(
         ]
         if diffuse_manifest:
             recon_args.append(diffuse_manifest)
+        recon_args.extend(['--adapters', json.dumps(adapters)])
         run_blender_fn(
             root / 'studio' / 'pipeline' / 'blender' / 'reconstruct.py',
             recon_args,
@@ -581,11 +632,11 @@ def run_conversion(
         ]
         if opts.get('efmi_materials', True):
             export_args.append('--efmi-materials')
-        if not args.no_ttl and (opts.get('ttl_transparent', True) or args.ttl_material_token):
-            export_args.append('--ttl-transparent')
-        token = args.ttl_material_token or opts.get('ttl_material_token')
-        if token:
-            export_args.extend(['--ttl-material-token', token])
+        export_args.extend(ttl_export_args(
+            not args.no_ttl
+            and (opts.get('ttl_transparent', True) or args.ttl_material_token),
+            args.ttl_material_token or opts.get('ttl_material_token') or '',
+        ))
         if opts.get('switches', True) and not args.no_switches:
             export_args.append('--efmi-switches')
         if args.no_colors or opts.get('color_switches', True) is False:
@@ -594,8 +645,13 @@ def run_conversion(
             export_args.extend(['--switch-overrides', switch_overrides_path])
         if bool(getattr(args, 'bake_shapes', False) or opts.get('bake_shapes')):
             export_args.append('--bake-shapes')
-        if getattr(args, 'no_body_base', False) or opts.get('body_base') is False:
+        if not adapters['body_base']:
             export_args.append('--no-body-base')
+        export_args.extend(['--adapters', json.dumps(adapters)])
+        if force_out:
+            export_args.append('--force-out')
+        for installed_root in installed_roots:
+            export_args.extend(['--installed-root', str(installed_root)])
         if getattr(args, 'shape_probe', False) or opts.get('shape_probe'):
             export_args.append('--shape-probe')
 
@@ -885,6 +941,7 @@ def run_conversion(
             rel_or_abs(args.install),
             keep_out_copy=bool(args.out),
             dry=args.dry_run,
+            force=force_out,
         )
     emit_progress(
         stage='pipeline',
