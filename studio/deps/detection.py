@@ -617,7 +617,13 @@ class DetectionMixin:
                 _add(tr('deps.detect.common_default_path'), Path(f'{drive}:/{rel}'))
 
         return found
-    def resolve_game_dir(self, explicit=None, configured=None):
+    def resolve_game_dir(self, explicit=None, configured=None, *, prompt=True):
+        """Return the game directory; raise ``RuntimeError`` when it is unknown.
+
+        ``prompt=False`` skips the interactive question: callers that only
+        want to know where the game's mod folders are must not interrupt a
+        conversion with a path prompt.
+        """
         candidates = []
         if explicit:
             candidates.append(('command line', Path(explicit).expanduser()))
@@ -635,6 +641,8 @@ class DetectionMixin:
         for source, candidate in self.detect_endfield_game_dirs():
             self.log(f'game directory ({source}): {candidate}')
             return candidate
+        if not prompt:
+            raise RuntimeError('game directory not found; pass --game or set EFMI_GAME')
         typed = self.ask_path(tr('deps.prompt.game_dir'))
         if typed and self.valid_game_dir(typed):
             return typed.resolve()

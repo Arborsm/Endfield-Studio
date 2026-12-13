@@ -1,6 +1,7 @@
 """Command-list execution, texture slot state, cutouts, and variant harvesting."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from dataclasses import field
 from itertools import product
@@ -377,11 +378,26 @@ class VariableStateTracker:
     the pre-branch state is restored.
     """
 
-    def __init__(self, variables: dict[str, int], branches: BranchTracker, defaults: dict | None):
+    def __init__(self, variables: dict[str, int], branches: BranchTracker, defaults: dict | None,
+                 assigned_on_path: Iterable[str] | None = None):
         self.variables = variables
         self.branches = branches
         self.defaults = dict(defaults or {})
         self.frames: list[dict[str, Any]] = []
+        #: Names whose current value was assigned on the path taken to the
+        #: current line.  A name assigned inside any arm stops counting as
+        #: proven once ``endif`` merges the arms, even when it was proven
+        #: before the ``if``: the value after the branch depends on the path
+        #: (``local $x = 0`` / ``if .. $x = 1 endif``), and the trace only
+        #: carries the default-arm approximation.
+        self.assigned_on_path: set[str] = set(assigned_on_path or ())
+
+    def assign(self, name: str, value: int) -> None:
+        """Record ``$name = value`` and mark it proven on the current path."""
+        self.variables[name] = int(value)
+        self.assigned_on_path.add(name)
+        if self.frames:
+            self.frames[-1]['arm_assigned'].add(name)
 
     def _replace(self, values: dict[str, int]) -> None:
         self.variables.clear()
@@ -391,6 +407,8 @@ class VariableStateTracker:
         self.frames.append({
             'saved': dict(self.variables),
             'default_vars': None,
+            'saved_assigned': set(self.assigned_on_path),
+            'arm_assigned': set(),
         })
 
     def _finish_arm(self) -> None:
@@ -402,6 +420,7 @@ class VariableStateTracker:
         ):
             frame['default_vars'] = dict(self.variables)
         self._replace(frame['saved'])
+        self.assigned_on_path = set(frame['saved_assigned'])
 
     def switch_arm(self) -> None:
         self._finish_arm()
@@ -412,6 +431,9 @@ class VariableStateTracker:
         self._finish_arm()
         frame = self.frames.pop()
         self._replace(frame['default_vars'] or frame['saved'])
+        self.assigned_on_path = frame['saved_assigned'] - frame['arm_assigned']
+        if self.frames:
+            self.frames[-1]['arm_assigned'] |= frame['arm_assigned']
 
 
 def _merged_var_values(
@@ -867,6 +889,7 @@ def _resolve_tracked_conditions(
     defaults: dict | None = None,
     switch_vars_cf: set[str] | None = None,
     dynamic_cf: set[str] | None = None,
+    proven: Iterable[str] | None = None,
 ) -> tuple[list[str], bool]:
     """Fold conditions over tracked constants and non-switch defaults.
 
@@ -877,7 +900,16 @@ def _resolve_tracked_conditions(
     is resolvable; user-controlled variables (key/panel/float switches and
     ``persist`` constants, all supplied via ``switch_vars_cf``) are never
     folded to defaults.
+
+    ``proven`` names tracked variables whose value was assigned on the path
+    taken to the current line (``VariableStateTracker.assigned_on_path``),
+    e.g. a call site's ``$\\NS\\draw_count = 816`` right before ``run =``.
+    That value is the one the invoked helper sees, so it folds even when the
+    variable is runtime-dynamic, and it overrides the declared default of the
+    same leaf name.  A value merged out of an ``if`` arm is not proven and
+    keeps the old protection (the ``$BShot`` case below).
     """
+    proven_set = set(proven or ())
     env: dict[str, int] = {}
     for key, value in (defaults or {}).items():
         if not isinstance(value, (int, float)):
@@ -907,19 +939,32 @@ def _resolve_tracked_conditions(
         # protection to tracked assignments.
         tk = str(key)
         tcf = tk.casefold()
-        if (switch_vars_cf and (
+        is_switch = bool(switch_vars_cf and (
             tcf in switch_vars_cf
             or ('$' + tk.lstrip('$')).casefold() in switch_vars_cf
             or ('$' + tk.rsplit('\\', 1)[-1].lstrip('$')).casefold() in switch_vars_cf
-        )) or (dynamic_cf and (
+        ))
+        is_dynamic = bool(dynamic_cf and (
             tcf in dynamic_cf
             or ('$' + tk.lstrip('$')).casefold() in dynamic_cf
             or ('$' + tk.rsplit('\\', 1)[-1].lstrip('$')).casefold() in dynamic_cf
-        )):
+        ))
+        is_proven = key in proven_set
+        # Callers may fold the dynamic names into ``switch_vars_cf`` too
+        # (``replay_external_draws``); a proven value lifts only the dynamic
+        # protection, never that of a user switch or persist variable.
+        if is_dynamic:
+            if not is_proven:
+                continue
+        elif is_switch:
             continue
         env['$' + tk.lstrip('$')] = value
         if '\\' in tk:
-            env.setdefault('$' + tk.rsplit('\\', 1)[-1], value)
+            leaf_key = '$' + tk.rsplit('\\', 1)[-1]
+            if is_proven:
+                env[leaf_key] = value
+            else:
+                env.setdefault(leaf_key, value)
     if not env:
         return list(conds), False
     kept: list[str] = []
@@ -1283,6 +1328,35 @@ class TextureHelperTracer:
                         )[kind] = res_name
 
 
+def _tracked_var_key(
+    token: str,
+    variables: dict[str, int],
+    namespace: str | None = None,
+) -> str | None:
+    """Return the ``variables`` key a ``$token`` resolves to, if any.
+
+    Cross-namespace assignments (``$\\NS\\var = N``) are stored under their
+    qualified key; an unqualified ``$var`` inside a section whose
+    ``namespace`` is ``NS`` resolves to it, and a unique leaf suffix match is
+    accepted as a last resort for helpers lacking a declared namespace.  An
+    ambiguous leaf names no single value, so it resolves to nothing.
+    """
+    if token in variables:
+        return token
+    if '\\' not in token:
+        if namespace:
+            ns_key = '\\' + namespace + '\\' + token
+            if ns_key in variables:
+                return ns_key
+        suffix = '\\' + token
+        matches = [k for k in variables if k.casefold().endswith(suffix.casefold())]
+        if len(matches) == 1:
+            return matches[0]
+        return None
+    leaf = token.rsplit('\\', 1)[-1]
+    return leaf if leaf in variables else None
+
+
 def _substitute_draw_vars(
     line: str,
     variables: dict[str, int],
@@ -1290,30 +1364,12 @@ def _substitute_draw_vars(
 ) -> str:
     """Replace ``$name`` tokens inside a drawindexed line with tracked int assignments.
 
-    Cross-namespace assignments (``$\\NS\\var = N``) are stored under their
-    qualified key; an unqualified ``$var`` inside a section whose
-    ``namespace`` is ``NS`` resolves to it, and a unique leaf suffix match is
-    accepted as a last resort for helpers lacking a declared namespace.
+    See ``_tracked_var_key`` for how a token resolves to a tracked key.
     """
 
     def repl(m: re.Match) -> str:
-        tok = m.group(1)
-        if tok in variables:
-            return str(variables[tok])
-        if '\\' not in tok:
-            if namespace:
-                ns_key = '\\' + namespace + '\\' + tok
-                if ns_key in variables:
-                    return str(variables[ns_key])
-            suffix = '\\' + tok
-            matches = [k for k in variables if k.casefold().endswith(suffix.casefold())]
-            if len(matches) == 1:
-                return str(variables[matches[0]])
-            return m.group(0)
-        leaf = tok.rsplit('\\', 1)[-1]
-        if leaf in variables:
-            return str(variables[leaf])
-        return m.group(0)
+        key = _tracked_var_key(m.group(1), variables, namespace)
+        return m.group(0) if key is None else str(variables[key])
 
     return _VAR_TOKEN_RE.sub(repl, line)
 
@@ -1812,7 +1868,9 @@ def collect_component_draws(
             # inside HammingDistance / Format checks: keep the initial `0` default!
             var_assign = _VAR_ASSIGN_RE.match(code)
             if var_assign:
-                variables[var_assign.group(1)] = int(var_assign.group(2))
+                variable_branches.assign(
+                    var_assign.group(1), int(var_assign.group(2))
+                )
 
             if low_code.startswith('if '):
                 outer_conds = branches.conditions
@@ -2592,6 +2650,10 @@ def collect_component_draws(
                         )
                         if pending_mask_res
                         else None,
+                        # Variables the caller assigned on the path to this
+                        # ``run`` (same arm, or unconditional): the invoked
+                        # helper's guards on them are decidable per invocation.
+                        set(variable_branches.assigned_on_path),
                     ))
                     continue
                 dm = draw_re.search(
@@ -2749,6 +2811,7 @@ def replay_external_draws(
             int | None, int | None, float | None, str | None, int | None
         ] = (None, None, None, None, None),
         inherited_mask: tuple[str, float | None] | None = None,
+        inherited_parameters: Iterable[str] | None = None,
     ) -> None:
         if depth >= 8:
             return
@@ -2799,7 +2862,8 @@ def replay_external_draws(
         ) = inherited_ttl
         local_variables: dict[str, int] = dict(inherited_variables or {})
         local_variable_branches = VariableStateTracker(
-            local_variables, local_branches, defaults_map
+            local_variables, local_branches, defaults_map,
+            assigned_on_path=inherited_parameters,
         )
         ps_any_re = re.compile(
             rf'^(ps-t(?:\d+|\[[^\]]+\]))\s*=\s*{_REF_KW}(Resource[^\s;]+)',
@@ -2879,7 +2943,9 @@ def replay_external_draws(
 
             var_assign = _VAR_ASSIGN_RE.match(code)
             if var_assign:
-                local_variables[var_assign.group(1)] = int(var_assign.group(2))
+                local_variable_branches.assign(
+                    var_assign.group(1), int(var_assign.group(2))
+                )
 
             if low_code.startswith('if '):
                 local_variable_branches.push_if()
@@ -2998,6 +3064,7 @@ def replay_external_draws(
                             pending_ttl_mask_channel,
                         ),
                         inherited_mask,
+                        set(local_variable_branches.assigned_on_path),
                     )
                 continue
 
@@ -3061,7 +3128,7 @@ def replay_external_draws(
                 continue
             conditions, _dead_branch = _resolve_tracked_conditions(
                 conditions, local_variables, defaults_map, replay_switch_cf,
-                dynamic_cf,
+                dynamic_cf, local_variable_branches.assigned_on_path,
             )
             if _dead_branch:
                 continue
@@ -3140,6 +3207,11 @@ def replay_external_draws(
                 tuple(sorted(draw_textures.items())),
                 tuple(sorted(runtime_slots.items())),
                 tuple(draw_cutouts),
+                # The drawing section: shader branches over one range
+                # (``CustomShaderPrivateC2`` / ``...Transparent`` / the plain
+                # fallback) are distinct draws; same-range merging belongs to
+                # ``drop_shader_variant_draws``, which reports what it merges.
+                pending_name,
             )
             if key in external_draw_seen:
                 continue
@@ -3193,6 +3265,7 @@ def replay_external_draws(
             else (None, None, None, None, None)
         )
         inherited_mask = rest[8] if len(rest) > 8 else None
+        inherited_params = rest[9] if len(rest) > 9 else None
         append_external_draws(
             section_name,
             conditions,
@@ -3206,6 +3279,7 @@ def replay_external_draws(
             inherited_colors,
             inherited_ttl,
             inherited_mask,
+            inherited_params,
         )
 
 

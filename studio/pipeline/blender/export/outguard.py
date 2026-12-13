@@ -17,6 +17,7 @@ __all__ = [
     'OutputDirError',
     'check_output_dir',
     'installed_roots_for',
+    'installed_roots_from_game',
 ]
 
 #: Files that mark a directory as written by this exporter.  The conversion
@@ -134,3 +135,20 @@ def installed_roots_for(install_root: Path) -> tuple[Path, ...]:
         return ()
     plugin = resolved.parent
     return (plugin / 'mods', plugin / 'mod_library')
+
+
+def installed_roots_from_game(game: Path | None) -> tuple[Path, ...]:
+    """Return the game's mod folders when ``game`` is its install directory.
+
+    A conversion run without ``--install`` still writes into a directory the
+    exporter deletes first, and a wrong ``--out`` may point at a package the
+    game already loads.  ``--install`` is not the only way to learn where those
+    packages live: the game directory is.  Only folders that exist are
+    returned — a missing folder holds no package to protect.
+    """
+    if game is None:
+        return ()
+    plugin = Path(game).resolve() / 'plugin'
+    return tuple(
+        folder for folder in (plugin / 'mods', plugin / 'mod_library') if folder.is_dir()
+    )

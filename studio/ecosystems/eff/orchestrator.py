@@ -44,6 +44,7 @@ from studio.paths import DATA_ROOT_ENV
 from studio.paths import export_data_root_env
 from studio.pipeline.blender.export.entry import ttl_export_args
 from studio.pipeline.blender.export.outguard import installed_roots_for
+from studio.pipeline.blender.export.outguard import installed_roots_from_game
 
 
 def resolve_adapter_settings(
@@ -183,6 +184,30 @@ def run_conversion(
         allow_download=not args.no_download,
     )
 
+    saved_settings = load_settings()
+
+    # ``--install`` is not the only way to learn where the game keeps its
+    # packages: the game directory is.  A conversion that writes into
+    # ``plugin/mods`` or ``plugin/mod_library`` without ``--install`` would
+    # otherwise delete an installed package like any other directory.  The
+    # lookup never prompts, and an unknown game directory just protects less.
+    try:
+        game_dirs = resolver.resolve_game_dir(
+            args.game,
+            char_info.get('game') or saved_settings.get('game_dir'),
+            prompt=False,
+        )
+    except (RuntimeError, OSError):
+        game_dirs = None
+    derived_roots = installed_roots_from_game(game_dirs)
+    if derived_roots:
+        print(
+            '[outguard] installed mods folders: '
+            + ', '.join(str(path) for path in derived_roots),
+            flush=True,
+        )
+    installed_roots = tuple(dict.fromkeys((*installed_roots, *derived_roots)))
+
     prefab = args.prefab or char_info.get('prefab')
     if args.eff:
         eff = rel_or_abs(args.eff).resolve()
@@ -214,8 +239,6 @@ def run_conversion(
                 'official .eff package is required (--eff, --character, or --prefab)'
             )
         eff = canonical_package_path(data_dir, prefab).resolve()
-
-    saved_settings = load_settings()
 
     needs_source = args.regenerate_source or not (eff / 'mod.ini').is_file()
     if offline_source and needs_source:
