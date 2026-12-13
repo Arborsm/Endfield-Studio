@@ -1331,7 +1331,7 @@ def draw_switch_conditions(
     key_swaps: Mapping[str, Any] | None = None,
 ) -> list[tuple[str, Any]]:
     """Recognize a conjunction of independent, parenthesized switch predicates."""
-    text = str(obj.get('efmi_conditions', '')).strip()
+    text = strip_outer_parens(str(obj.get('efmi_conditions', '')).strip())
     if not text:
         return []
     top_or = split_top_level(text, '||')

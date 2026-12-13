@@ -55,9 +55,49 @@ class ResourceDedupeTests(unittest.TestCase):
             self.assertFalse((root / 'meshes' / 'b.effres').exists())
             self.assertFalse((root / 'materials' / 'm2.effres').exists())
             text = (root / 'mod.ini').read_text(encoding='utf-8')
-            self.assertIn('[PartB]\nmesh=MeshA\nmaterial=MaterialM1\n', text)
+            # Key-for-key equal to PartA now: the Part pass removes it.
+            self.assertNotIn('[PartB]', text)
+            self.assertIn('[PartA]\nmesh=MeshA\nmaterial=MaterialM1\n', text)
             self.assertIn('[PartC]\nmesh=MeshC\nmaterial=MaterialM3\n', text)
 
+    def test_identical_parts_are_merged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._package(root)
+            # After the mesh and material passes ``PartA`` and ``PartB`` are
+            # key-for-key equal: one Part stays and the list drops the other.
+            ini = root / 'mod.ini'
+            ini.write_text(
+                ini.read_text(encoding='utf-8')
+                + '\n[ReplaceBody]\nparts=PartA,PartB,PartC,PartB\n',
+                encoding='utf-8',
+            )
+            report = dedupe_resource_package(root)
+            self.assertEqual(report['parts']['removed_parts'], 1)
+            text = ini.read_text(encoding='utf-8')
+            self.assertNotIn('[PartB]', text)
+            self.assertIn('parts=PartA,PartC\n', text)
+
+    def test_parts_that_differ_only_in_visible_are_both_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._package(root)
+            ini = root / 'mod.ini'
+            text = ini.read_text(encoding='utf-8')
+            # Same mesh and material, another ``visible=``: the condition may
+            # be the only thing telling two pass branches apart.
+            ini.write_text(
+                text.replace(
+                    '[PartB]\nmesh=MeshB\nmaterial=MaterialM2\nvisible=1\n',
+                    '[PartB]\nmesh=MeshA\nmaterial=MaterialM1\nvisible=($switch_1 == 1)\n',
+                ) + '\n[ReplaceBody]\nparts=PartA,PartB\n',
+                encoding='utf-8',
+            )
+            report = dedupe_resource_package(root)
+            self.assertEqual(report['parts'], {})
+            text = ini.read_text(encoding='utf-8')
+            self.assertIn('[PartB]\nmesh=MeshA', text)
+            self.assertIn('parts=PartA,PartB', text)
     def test_meshes_with_different_skeletons_are_not_shared(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

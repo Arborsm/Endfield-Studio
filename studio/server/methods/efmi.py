@@ -47,8 +47,16 @@ def inspect_mod(mod_dir: Path) -> dict:
     from studio.pipeline.efmi.compute_diffuse import panel_diffuse_recipes
     import studio.pipeline.efmi.parser as recon
     from studio.pipeline.efmi.switch_states import switch_states
+    from studio.pipeline.efmi.draw_plan import expand_condition
+    from studio.pipeline.efmi.draw_plan import expand_toggle_aliases
 
     parsed = recon.parse_mod(mod_dir)
+    alias_sources = expand_toggle_aliases(parsed)
+
+    def expanded_conditions(draw) -> str:
+        """A draw's condition stack with ``[CommandListProcessToggles]`` aliases expanded."""
+        return expand_condition(combine_conditions(draw.conditions), alias_sources)
+
     diffuse_recipes = panel_diffuse_recipes(parsed)
     total_draws = sum(len(c.draws) for c in parsed.components.values())
     ttl_draws = sum(1 for c in parsed.components.values() for d in c.draws if d.ttl)
@@ -87,7 +95,7 @@ def inspect_mod(mod_dir: Path) -> dict:
                         var_values_seen.setdefault(var, set()).add(int(cb.get('value', 0)))
                     except (TypeError, ValueError):
                         pass
-            obj = {'efmi_component': cid, 'efmi_conditions': combine_conditions(d.conditions)}
+            obj = {'efmi_component': cid, 'efmi_conditions': expanded_conditions(d)}
             for condition in draw_switch_conditions(obj, parsed.toggle_aliases, parsed.key_swaps):
                 var, states = condition
                 groups.setdefault(var, []).append(obj)

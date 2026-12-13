@@ -324,6 +324,45 @@ def _find_fit_position_config(
     return None
 
 
+def draw_resource_names(comp: Any, draw: Any) -> dict[str, str]:
+    """Return the resource binding in force for one draw.
+
+    A command list may rebind ``ib``/``vb*`` between draws (including a buffer
+    of another component).  The component binding is only the default; the
+    draw's own entries override it.
+    """
+    names = dict(getattr(comp, 'resources', None) or {})
+    names.update(getattr(draw, 'resources', None) or {})
+    return {str(key): str(value) for key, value in names.items()}
+
+
+def draw_buffer_cache_key(resource_names: dict[str, str]) -> tuple[tuple[str, str], ...]:
+    """Return the cache key of the mesh streams a draw binding uses."""
+    return tuple(
+        (key, str(resource_names.get(key, '') or ''))
+        for key in ('ib', 'vb0', 'vb1', 'vb2', 'vb3')
+    )
+
+
+def load_draw_mesh_buffers(
+    root: Path, parsed: ParsedMod, comp: Any, draw: Any, cache: dict | None = None,
+) -> dict[str, np.ndarray | str]:
+    """Load the mesh streams bound for ``draw``, optionally through ``cache``.
+
+    ``load_mesh_buffers`` alone cannot know which binding was active when the
+    draw was issued; passing the component default is wrong for cross-buffer
+    draws.  The cache key includes every mesh stream slot, not only ``ib`` and
+    ``vb0``, so UV/skinning streams cannot leak across bindings either.
+    """
+    names = draw_resource_names(comp, draw)
+    if cache is None:
+        return load_mesh_buffers(root, parsed, names)
+    key = draw_buffer_cache_key(names)
+    if key not in cache:
+        cache[key] = load_mesh_buffers(root, parsed, names)
+    return cache[key]
+
+
 def load_mesh_buffers(
     root: Path, parsed: ParsedMod, resource_names: dict[str, str]
 ) -> dict[str, np.ndarray | str]:

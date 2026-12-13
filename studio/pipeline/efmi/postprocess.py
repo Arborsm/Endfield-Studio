@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+from collections.abc import Mapping
 from typing import Callable
 
 from studio.paths import data_root
@@ -12,6 +13,7 @@ from studio.pipeline.efmi.ini_parser import parse_ini
 from studio.pipeline.efmi.model import ComponentDef
 from studio.pipeline.efmi.model import IniSection
 from studio.pipeline.efmi.model import ResourceDef
+from studio.pipeline.efmi.rabbitfx_slots import handoff_kind
 from studio.pipeline.efmi.texture_hash import _parse_texture_override_bindings
 from studio.pipeline.efmi.texture_hash import is_unmodified_texture_dump
 from studio.pipeline.efmi.texture_hash import official_texture_hashes
@@ -301,16 +303,14 @@ def harvest_fallback_component_textures(
 
 
 
+# The resource name runs to the first whitespace or comment: a name may carry
+# a hyphen (``Resource_Body-D``) or start with one after ``Resource``, and
+# ``[\w.]+`` stopped at it, looked up the truncated name and found nothing.
 _RABBIT_BIND_RE = re.compile(
     r'Resource\\(?:EFMITTL|RabbitFX)\\([A-Za-z0-9_]+)\s*=\s*'
-    r'(?:(?:ref|res|reference)\s+)?(Resource[\w.]+)',
+    r'(?:(?:ref|res|reference)\s+)?(Resource[^\s;]+)',
     re.IGNORECASE,
 )
-_KIND_NAMES = {
-    'diffuse': 'Diffuse', 'lightmap': 'LightMap', 'highlightmap': 'HighLightMap',
-    'normalmap': 'NormalMap', 'glowmap': 'Emissive', 'emissive': 'Emissive',
-    'rainmap': 'Rainmap', 'mask': 'Mask', 'fxmap': 'FXMap',
-}
 _MODULE_POOL_SPLIT = re.compile(r'\\')
 
 
@@ -327,18 +327,31 @@ def _draw_component_sections(sections, cid: int):
 
 
 
-# Effect-data / backup textures must never occupy a material's semantic slots.
-# RabbitFx ps-t14/ps-t15 noise+ramp textures, ``ModC_Vanilla_T*`` backups and
-# ``*_Backup_*`` resources are shader-private data — when one of them already
-# sits in ``component.texture_refs`` (collected from a backup/restore branch),
-# the correct RabbitFx Diffuse/LightMap/NormalMap binding must override it.
+# Transient / dumped textures must never occupy a material's semantic slots.
+# A vanilla dump (``vanilla_t14_*.dds``, the game's own texture of ps-t14
+# saved by a mod) and the staging names a mod parks a slot under while it
+# borrows it (``*Backup*``, ``*Saved*``, ``SlotEntry*``, ``CutoutSelected``)
+# are shader-private data — when one of them already sits in
+# ``component.texture_refs`` (collected from a backup/restore branch), the
+# correct RabbitFx Diffuse/LightMap/NormalMap binding must override it.
+#
+# The staging names are the ones ``command_parser`` refuses to bind
+# (``_is_backup_or_null_resource``), so both layers agree on what is a
+# staging name.  A slot number in a name is NOT one: a mod's extracted
+# textures are routinely named after the slot they came from
+# (``ResourceTexture_ps-t13_Body_D`` is the body diffuse), so a ``ps-t1\d``
+# pattern here would drop every such texture.
 _POLLUTED_RESOURCE_RE = re.compile(
-    r'(ps-t1\d|vanilla_t1\d|backup|_backup_|slotbackup)', re.IGNORECASE
+    r'(vanilla_t1\d|backup|saved|slotentry|cutoutselected)', re.IGNORECASE
 )
 
 
-def _is_polluted_binding(resource_name: str, resources: dict[str, ResourceDef]) -> bool:
-    """True when ``resource_name`` is shader effect-data, not a real material texture."""
+def is_polluted_binding(resource_name: str, resources: Mapping[str, Any]) -> bool:
+    """True when ``resource_name`` is a vanilla dump or a staging name, not a material texture.
+
+    Decided on the resource name and on the file it loads, so a staging
+    alias of a clean file and a clean alias of a dumped file are both caught.
+    """
     if _POLLUTED_RESOURCE_RE.search(resource_name or ''):
         return True
     resource = resources.get(resource_name)
@@ -405,7 +418,7 @@ def harvest_command_list_default_textures(
                     )
                 if verdict is False:
                     continue
-                kind = _KIND_NAMES.get(match.group(1).casefold(), match.group(1))
+                kind = handoff_kind(match.group(1))
                 resource_name = match.group(2)
                 resource = resources.get(resource_name)
                 if resource is None or not resource.normalized_filename:
@@ -413,7 +426,7 @@ def harvest_command_list_default_textures(
                 current[kind] = resource_name
             for kind, resource_name in current.items():
                 existing = component.texture_refs.get(kind)
-                if existing and not _is_polluted_binding(existing, resources):
+                if existing and not is_polluted_binding(existing, resources):
                     continue
                 component.texture_refs[kind] = resource_name
                 filled += 1
@@ -423,8 +436,8 @@ def harvest_command_list_default_textures(
     # Arcane-style mods bind ``Resource\RabbitFx\Diffuse`` directly inside the
     # component's ``[TextureOverride_*]`` section (next to ``run = CommandList\RabbitFx\SetTextures``)
     # instead of a ``CommandList_Draw_ComponentN`` body.  Without these bindings the
-    # converter falls back to the RabbitFx ps-t14/ps-t15 effect-data textures and
-    # exports them as _BaseMap/_BumpMap — the rainbow-artifact regression.
+    # converter used to fall back to unrelated noise/staging textures and export
+    # them as _BaseMap/_BumpMap — the rainbow-artifact regression.
     override_bind_re = _RABBIT_BIND_RE
     for cid, component in sorted(components.items()):
         if not component.hash:
@@ -444,7 +457,7 @@ def harvest_command_list_default_textures(
                 match = override_bind_re.search(line)
                 if not match:
                     continue
-                kind = _KIND_NAMES.get(match.group(1).casefold(), match.group(1))
+                kind = handoff_kind(match.group(1))
                 resource_name = match.group(2)
                 resource = resources.get(resource_name)
                 if resource is None or not resource.normalized_filename:
@@ -452,7 +465,7 @@ def harvest_command_list_default_textures(
                 current[kind] = resource_name
             for kind, resource_name in current.items():
                 existing = component.texture_refs.get(kind)
-                if existing and not _is_polluted_binding(existing, resources):
+                if existing and not is_polluted_binding(existing, resources):
                     continue
                 component.texture_refs[kind] = resource_name
                 filled += 1
@@ -465,7 +478,12 @@ def apply_ib_skip_components(
     sections: list[IniSection],
     components: dict[int, ComponentDef],
 ) -> None:
-    """Register empty-draw ``handling = skip`` overrides as ``ib_skip_only`` components."""
+    """Register empty-draw ``handling = skip`` overrides as ``ib_skip_only`` components.
+
+    Such an override *is* the skip, so every component registered here is
+    ``taken_over`` as well: the official draw is suppressed and nothing of the
+    author's replaces it.
+    """
     existing_match_counts = {
         c.match_index_count for c in components.values() if c.match_index_count
     }
@@ -534,6 +552,7 @@ def apply_ib_skip_components(
             ),
             bone_index_offset=next_cid * 4096,
             ib_skip_only=True,
+            taken_over=True,
         )
 
 

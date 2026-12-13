@@ -1,4 +1,6 @@
 """Unit tests for untinted and TTL diffuse texture baking."""
+import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -9,6 +11,8 @@ from PIL import Image
 
 from studio.pipeline.blender.export import textures as export_textures
 from studio.pipeline.blender.export.textures import bake_ttl_diffuse, bake_untinted_diffuse
+from studio.pipeline.blender.export.textures import bake_ttl_colour_variants
+from studio.pipeline.blender.export.textures import ttl_variants_are_stepped
 from studio.pipeline.efmi.linear_dds import rgba8_unorm_dds
 
 
@@ -57,3 +61,154 @@ class DiffuseBakeTests(unittest.TestCase):
 
             flat_decoded = export_textures._read_uncompressed_rgba8_dds(flat)
             np.testing.assert_array_equal(flat_decoded[..., 3], np.full((2, 2), 128, dtype=np.uint8))
+
+
+class TtlSteppedVariantTests(unittest.TestCase):
+    """The colour-variant stage leaves the exporter's per-state TTL bakes alone.
+
+    ``efmi_baked_diffuse_variants_json`` carries two kinds of row: the
+    mod-original variants ``reconstruct.py`` binds (unmarked), which every
+    colour variant has baked like any other TTL diffuse, and the exporter's
+    own bake, one per state of a TTL opacity key (``source: ttl_states``),
+    whose alpha that bake would overwrite with the default state's.
+    """
+
+    def _setUp(self):
+        root = Path(self._tmp.name)
+        base = root / 'diffuse.dds'
+        mask = root / 'mask.dds'
+        base_pixels = np.full((1, 4, 4), [10, 20, 30, 255], dtype=np.uint8)
+        mask_pixels = np.array([[[255, 0, 0, 255], [204, 0, 0, 255],
+                                 [153, 0, 0, 255], [102, 0, 0, 255]]], dtype=np.uint8)
+        base.write_bytes(rgba8_unorm_dds(base_pixels, srgb=True))
+        mask.write_bytes(rgba8_unorm_dds(mask_pixels, srgb=False))
+        self.base, self.mask = base, mask
+        self.cache = root / 'ttl'
+
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self._setUp()
+
+    def _bake(self, path, opacity):
+        return bake_ttl_diffuse(path, self.mask, 0, opacity, self.cache,
+                                compress_bc7=False)
+
+    def _alpha(self, path):
+        return export_textures._decode_rgba(Path(path))[..., 3][0].tolist()
+
+    def _rows(self, alphas, source):
+        rows = []
+        for state, alpha in enumerate(alphas):
+            rows.append({
+                'conditions': {'$opacity': state},
+                'texture': str(self._bake(self.base, alpha)),
+            })
+            if source is not None:
+                rows[-1]['source'] = source
+        return rows
+
+    def test_only_rows_marked_ttl_states_are_the_exporters_per_state_bakes(self):
+        self.assertTrue(ttl_variants_are_stepped(self._rows([0.5, 1.0], 'ttl_states')))
+        # Unmarked rows, as every property written before the marker, are
+        # mod originals; so are a mixed or unreadable list.
+        self.assertFalse(ttl_variants_are_stepped(self._rows([0.5, 1.0], None)))
+        self.assertFalse(ttl_variants_are_stepped(self._rows([0.5], 'ttl_states')
+                                                  + self._rows([1.0], None)))
+        for other in ([], 'not json', [{'source': 'other'}], None, {'source': 'ttl_states'},
+                      [{'texture': 'a.dds'}]):
+            self.assertFalse(ttl_variants_are_stepped(other))
+
+    def test_a_stepped_draw_keeps_each_states_alpha_and_is_not_baked_again(self):
+        obj = {'efmi_texture_overrides_json': json.dumps({'Mask': {'path': 'mask.dds'}}),
+               'efmi_ttl_alpha': 0.5}
+        rows = self._rows([0.25, 0.5, 1.0], 'ttl_states')
+        textures = [row['texture'] for row in rows]
+        before = [self._alpha(path) for path in textures]
+        with patch.object(export_textures, 'bake_ttl_diffuse') as bake:
+            result = bake_ttl_colour_variants(
+                obj, textures, Path(self._tmp.name), self.cache,
+                stepped=ttl_variants_are_stepped(rows))
+        bake.assert_not_called()
+        self.assertEqual(result, textures)
+        self.assertEqual([self._alpha(path) for path in result], before)
+
+    def test_a_mod_original_draw_is_baked_at_the_draws_alpha(self):
+        obj = {'efmi_texture_overrides_json': json.dumps({'Mask': {'path': 'mask.dds'}}),
+               'efmi_ttl_alpha': 0.5}
+        rows = self._rows([0.25, 1.0], None)
+        textures = [row['texture'] for row in rows]
+        result = bake_ttl_colour_variants(
+            obj, textures, Path(self._tmp.name), self.cache,
+            stepped=ttl_variants_are_stepped(rows), compress_bc7=False)
+        self.assertEqual(len(result), len(textures))
+        for path in result:
+            # mask 255, 204, 153, 102 at alpha 0.5
+            np.testing.assert_array_equal(self._alpha(path), [128, 102, 76, 51])
+
+    def test_typhoeus_and_arcane_stepped_bakes_keep_their_states(self):
+        """The two sample-library packages that step TTL opacity through a key.
+
+        The real adapter decision plans the bakes; what a colour variant then
+        binds keeps each state's alpha instead of the default state's, which
+        a rebake wrote before.
+        """
+        root = os.environ.get('EFMI_CORPUS_ROOT')
+        if not root or not Path(root).is_dir():
+            self.skipTest('EFMI_CORPUS_ROOT does not name an existing directory')
+        from studio.cli.analyze import corpus_mod_root
+        from studio.pipeline.adapters import AdapterContext, decide_materials
+        from studio.pipeline.blender.export.textures import decided_ttl_bake_plan
+        from studio.pipeline.efmi.material_decisions import decode_material_decision
+        from studio.pipeline.efmi.material_decisions import serialize_material_decision
+
+        for package, variable, default_state in (
+            ('Typhoeus：Nya Tech & GUI_Animation_llx4', '$stocking_opacity', 2),
+            ('DISABLED_Arcane：Libertas & Gui_Animation_llx4', '$gauze_op', 8),
+        ):
+            with self.subTest(package=package):
+                if not (Path(root) / package).is_dir():
+                    self.skipTest(f'{package} is not in the sample library')
+                found = corpus_mod_root(Path(root) / package)
+                decisions = decide_materials(AdapterContext(
+                    mod_root=found['root'], package=None, official_package=None,
+                    parsed=found['parsed']))
+                plans = []
+                for cid, component in found['parsed'].components.items():
+                    for index, draw in enumerate(component.draws):
+                        if not draw.ttl:
+                            continue
+                        plan = decided_ttl_bake_plan(
+                            decode_material_decision(serialize_material_decision(
+                                decisions[(cid, index)])),
+                            True, dict(found['parsed'].float_key_swaps),
+                            {variable: default_state}, {}, draw.ttl_alpha_expr,
+                            dict(found['parsed'].defaults))
+                        self.assertEqual(plan.variable, variable)
+                        self.assertEqual(plan.default_state, default_state)
+                        self.assertGreater(len(plan.variants), 1)
+                        plans.append(plan)
+                self.assertTrue(plans)
+                plan = plans[0]
+                rows = [{
+                    'conditions': {plan.variable: state},
+                    'texture': str(self._bake(self.base, alpha)),
+                    'source': 'ttl_states',
+                } for state, alpha in plan.variants]
+                obj = {'efmi_texture_overrides_json': json.dumps({'Mask': {'path': 'mask.dds'}}),
+                       'efmi_ttl_alpha': plan.alpha}
+                textures = [row['texture'] for row in rows]
+                before = [self._alpha(path)[3] for path in textures]
+                result = bake_ttl_colour_variants(
+                    obj, textures, Path(self._tmp.name), self.cache,
+                    stepped=ttl_variants_are_stepped(rows))
+                self.assertEqual(result, textures)
+                # Distinct states bake distinct alphas and all survive.
+                # 102/255 * alpha, saturating at 255.
+                expected = [min(255, round(102 * alpha)) for _, alpha in plan.variants]
+                self.assertEqual(before, expected)
+                self.assertGreater(len(set(expected)), 1)
+                # What the old rebake wrote: the default state's alpha everywhere.
+                rebaked = [self._alpha(self._bake(path, plan.alpha))[3] for path in textures]
+                self.assertNotEqual(rebaked, before)
+                self.assertEqual(len(set(rebaked)), 1)

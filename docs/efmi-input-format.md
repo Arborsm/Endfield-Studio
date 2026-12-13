@@ -32,7 +32,7 @@
 - 原生 XXMI / SSMT CrossIB 直写：`TextureOverride_<hash>_<count>` 与 `TextureOverride_LOD0.<hash>_<count>_<first>`（按局部骨骼调色板映射）；
 - 手写 TextureOverride 直写：`TextureOverride_IB_<hash>_<名称>_Component1`（hash/计数在 section 内 `hash =`、`match_index_count =`），以及任何直接包含 `drawindexed` 行的 `TextureOverride*` 段（如 `TextureOverrideEndministratorNear`、`TextureOverrideUpper_LOD0`）；
 - 绘制语句同时支持 `drawindexed = <count>, <first>, 0` 与 `drawindexedinstanced = <count>, INSTANCE_COUNT, <first>, ...`，其中 count/first 可以是先行赋值的 `$var` 整数变量（如 `$count = 81654` + `drawindexedinstanced = $count,1,0,0,0`，以及对象系统 mod 中 `drawindexed = $v034, $v037, 0` 这类在 `run =` 调用点之间逐臂赋值的参数对）；回放目标 section 内的 `run = <helper>` 会携带调用方的 buffer 绑定、条件栈与变量表递归展开。`if` 块内的整数变量赋值按**分支作用域**生效：赋值对同一分支臂内后续的 `run =` / `drawindexed` 可见，不会泄漏到 `elif/else` 兄弟臂；`endif` 后只保留默认状态实际会执行臂的终态，含 `ps->`/`vs->` 等运行时探针的不可求值分支在 `endif` 后恢复进入分支前的值。因此对象系统 mod 可以在每个 shader 分支内临时设置 `$v954/$v955` draw range，而不会把上一条分支的 stale range 错用到当前绘制；
-- 贴图绑定除 `Resource\EFMITTL\*` / `Resource\RabbitFx\*` 外，也兼容单层/多层辅助贴图 CommandList（`run = CommandListSetTextures*`、`CommandListZfModifiedTextureSlotsApply_*`、`CommandList*Material*`）、资源别名间接引用（`ResourceSelectedDiffuse = ref Resource_Texture_*`）、非绘制 helper 中直接绑定最终资源的高槽位 `ps-t70/71/72`（常见于 RabbitFX save/bind/restore 包装，按资源名/DDS 语义推断 Diffuse、LightMap、NormalMap）、`ps-t*->Format == DXGI_FORMAT_*` 格式提示、DDS 文件头 DXGI 格式探测，以及 `[TextureOverride_Texture*]` 的组件范围回退；非绘制辅助 CommandList 中由用户开关嵌套 `if/elif/else` 选择的直接 `ps-t* = ref Resource*` 绑定会保留为按条件分派的 `color_bindings`，运行时/LOD/着色器 pass 守卫会被滤除，默认态分支仍只写基础贴图，非默认分支才生成材质变体；
+- 贴图绑定除 `Resource\EFMITTL\*` / `Resource\RabbitFx\*` 外，也兼容单层/多层辅助贴图 CommandList（`run = CommandListSetTextures*`、`CommandListZfModifiedTextureSlotsApply_*`、`CommandList*Material*`）、资源别名间接引用（`ResourceSelectedDiffuse = ref Resource_Texture_*`）、RabbitFX 自有槽位上的直接绑定 `ps-t60/61/70..74`（`studio/pipeline/efmi/rabbitfx_slots.py::LIBRARY_SLOT_KINDS` 按槽位号给出语义，不按资源名或 DDS 格式猜；绑定记为 draw 的交接，由 `rabbitfx_textures` 适配器决定去向）、`ps-t*->Format == DXGI_FORMAT_*` 格式提示、DDS 文件头 DXGI 格式探测，以及 `[TextureOverride_Texture*]` 的组件范围回退；非绘制辅助 CommandList 中由用户开关嵌套 `if/elif/else` 选择的直接 `ps-t* = ref Resource*` 绑定会保留为按条件分派的 `color_bindings`，运行时/LOD/着色器 pass 守卫会被滤除，默认态分支仍只写基础贴图，非默认分支才生成材质变体；
 - 对同一绘制前以不同 GPU pass 为条件的贴图分支，若静态默认分支只绑定底色，且另一分支通过正向 DXGI 判断明确绑定同一底色及完整 P/N，转换器会补齐缺失的 P/N。候选不唯一或改用了其它底色时保留默认分支；后续槽位还原会清除补齐的绑定。
 - 拆分图集的 UV 识别要求计算着色器把换算结果写回绘制使用的顶点常量缓冲区，并且命令表能把换算、绘制条件和材质贴图对应起来。
 - 同目录下非 `DISABLED*` 的 `IBSkip*.ini` 中的 `handling = skip` 节会自动吸收为空绘制隐藏组件，确保原皮中被跳过但未在主 INI 重绘的子部件（例如 `cloth_02`/`cloth_05`）同步隐藏。兄弟 `LOD*.ini` 中重复声明同一 Component 的 entrypoint 时，主 INI 的 LOD0 entrypoint 优先，次级 LOD 文件不会被误当作替换主网格重放。
@@ -76,7 +76,7 @@ Component 由 EFMI command list 定义，常见字段：
 
 当前重建会为每个 draw range 生成一个独立 mesh。暂时按 `np.unique(ib[first:first+count])` 提取 compact vertex set；这意味着共享顶点或异常 draw range 必须单独审计。`vb0/vb1/vb2` 不要求等长：D3D11 各 vertex stream 本来可以独立定长，合法 mod 可能复用长 position/blend stream 同时绑定较短的 UV stream（Si_Ink_Mist Component14）；校验标准是 draw range 实际引用的最大 vertex index 不得越出最短 stream，而不是所有 stream 长度相等。
 
-EFMI 1.45/1.46 样例中已确认 command list 是状态式的：同一个 `CommandList_Draw_Component<N>` 内可以在两条 draw 之间重新绑定 `ib/vb0/vb1/vb2`，也可以重新绑定 RabbitFx/EFMITTL/ps-t* 贴图。解析器按 draw 保存 resource/texture snapshot，且只有非 LOD0 分支（如 `$lod_level == 1`）不覆盖 LOD0 buffer；`if $lod_level == 0` 内的跨组件 buffer 切换必须正常更新 `vb0/vb1/vb2`（否则会用错误组件的 VB 解码新 IB 导致几何炸模）。在 Raw XXMI 的 `if $var == N` 分支内，`ps-t*` 贴图绑定严格按分支作用域隔离，避免自定义发型贴图泄漏到原皮分支。
+EFMI 1.45/1.46 样例中已确认 command list 是状态式的：同一个 `CommandList_Draw_Component<N>` 内可以在两条 draw 之间重新绑定 `ib/vb0/vb1/vb2`，也可以重新绑定 RabbitFx/EFMITTL/ps-t* 贴图。解析器按 draw 保存 resource/texture snapshot，且只有非 LOD0 分支（如 `$lod_level == 1`）不覆盖 LOD0 buffer；`if $lod_level == 0` 内的跨组件 buffer 切换必须正常更新 `vb0/vb1/vb2`（否则会用错误组件的 VB 解码新 IB 导致几何炸模）。需要几何的纯 Python 消费者必须使用 `studio/pipeline/efmi/buffers.py::load_draw_mesh_buffers`（或等价的逐 draw snapshot），不能只把 `ComponentDef.resources` 传给 `load_mesh_buffers`；同一 `(first,count)` 在不同绑定下可以是两条不同 draw。在 Raw XXMI 的 `if $var == N` 分支内，`ps-t*` 贴图绑定严格按分支作用域隔离，避免自定义发型贴图泄漏到原皮分支。
 
 `drawindexed = 0, 0, 0` 是空绘制；`count <= 3` 的三角形在角色样例中是隐藏原组件的退化占位，不作为可见几何重建，但解析器会在 Component 上累计 `degenerate_draw_count` 作为“确实出现过退化 draw”的证据。匹配了官方 mesh 但没有重建 draw 的 Component 仍会在导出时隐藏对应官方 mesh。
 
@@ -155,6 +155,8 @@ merged skeleton 的 pose 侧语义（nahida 逆向，与本仓库全局槽位表
 - `&&` / `||` 组合（含 `[CommandListProcessToggles]` 中的复合别名赋值，如 `$alias = ($swapvar_toggle_0 == -1) && ($swapvar_toggle_7 == -1)`）。
 
 `parse_mod()`（配合统一的开关状态解析模块 `studio/pipeline/efmi/switch_states.py`）会从前置 `global $xxx = N`、`[Constants]` 里的未注释 `global` 语句，以及 `[CommandListProcessToggles]` 的单变量与复合条件求值收集默认状态并生成 `toggle_aliases`（同源变量的多个互斥复合表达式自动折叠为单个多态开关，零值裸变量在默认态视为隐藏）。当活跃 INI 被自动化改写、persist 默认值只残留在主 INI 的 backup/original/persist 副本中时，这些副本的 `[Constants]` 只作为缺失默认值补源；活跃 INI 中仍存在的声明优先。`global` 初始值不等于最终默认值；梨诺、CB2057 等样例大量 `$draw_*`/随机别名变量会先写成 1，再由 `CommandListProcessToggles` 计算为 0/1。`default_condition_visible()` 仍只是默认状态近似：未知变量按可见处理，不猜测。
+
+时间驱动变量单独进入 `ParsedMod.time_variables`：`[Present]` 顶层无条件执行的 `$var = time` 是墙钟时间别名；在含 `time` 条件的分支里自增的 `$var = $var + N` 是帧计数器，稳态同样趋向无穷。两者都不是用户开关。导出器与 DrawPlan 共用 `studio/pipeline/efmi/time_variables.py::scan_time_variables` 的发现结果；比较式只有一侧随时间增长时按稳态常量折叠（例如动画结束后 `$v127 > $v117` 可恒真），两侧都随时间增长或关系无法判定时仍按不可判定处理。
 
 ### 方向嵌套循环状态机与泛化翻译层（Tangtang 类 EFMI v1 技能轮盘换装）
 
@@ -327,7 +329,7 @@ mod 贴图常沿用官方命名，该表是分类器的第一优先级依据；`
 - `Emissive → _EmissionMap`（次选 `_EmissiveTex`，仅当源官方材质存在对应槽时写入）
 - `NormalMap → _BumpMap`；donor material 没有 `_BumpMap` 但有 `_SplitNormalMap` 时使用 `_SplitNormalMap`；两者都不存在时跳过并记录 warning，不能强行创建一个上游 exporter 无法证明的 normal slot
 - `LightMap → _MetallicGlossMap`（语义近似，过滤 `<512×512` 与全黑掩码图，需要实机验证）
-- `FXMap` / `Cutout`（绑定至 `ps-t61` / `ps-t116`）由 `studio/pipeline/blender/export/cutouts.py` 在 DirectX UV 空间采样并按开关状态裁剪紧缩三角面；其余未证明对应槽位的 `Mask` 跳过并记录 warning；`CommandList\RabbitFX\SetTextures`/`Run` 属于外部 XXMI 运行时辅助插件（不在 mod INI 内定义），mod 中的 `Resource\RabbitFX\Diffuse/NormalMap/LightMap` 已由直接正则解析。
+- `FXMap` / `Cutout`（绑定至 `ps-t61` / `ps-t116`）由 `studio/pipeline/blender/export/cutouts.py` 在 DirectX UV 空间采样并按开关状态裁剪紧缩三角面；其余未证明对应槽位的 `Mask`（以及 `DecalOverlay`）直接跳过，不产生 warning（`studio/pipeline/blender/export/textures.py::material_texture_overrides` 只在有警告文本时才记录，这两种语义的映射函数返回空）；`CommandList\RabbitFX\SetTextures`/`Run` 属于外部 XXMI 运行时辅助插件（不在 mod INI 内定义），mod 中的 `Resource\RabbitFX\Diffuse/NormalMap/LightMap` 已由直接正则解析。
 
 ## 空绘制/隐藏替换
 
@@ -337,6 +339,13 @@ mod 贴图常沿用官方命名，该表是分类器的第一优先级依据；`
 - 梨诺：`Component17 → cloth_02`。
 
 这些不是解析漏掉的 mesh；导出时应对目标 official mesh 输出 `handling=skip`/隐藏替换语义。
+
+"原版是否还被画"由两个互补的字段表达：
+
+- `ib_skip_only`：入口跳过了原版绘制，且作者没有补上任何自定义绘制（隐藏替换）；
+- `taken_over`：入口的 run 链里有 `handling = skip`，无论作者是否补画。它可以直接写在入口上，也可以藏在入口调用的共用初始化器里（对象系统的 `run = CommandList_Component_DrawInstances`，其第一行就是 `handling = skip`）。带自定义绘制的接管组件只有 `taken_over` 为真，所以"原版几何是否还画"应以 `taken_over` 为准。
+
+要回答"某个开关状态下作者到底画了什么"，用 `studio/pipeline/efmi/draw_plan.py` 的 `build_draw_plan(parsed)`；它给出的 `DrawPlan` 见 `docs/conversion-pipeline.md` 的"导出后适配器与绘制计划"。
 
 ## 新样例接入检查清单
 

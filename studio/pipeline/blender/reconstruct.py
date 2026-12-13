@@ -42,6 +42,8 @@ from studio.pipeline.efmi.parser import compact_range  # noqa: E402
 from studio.pipeline.efmi.parser import default_condition_visible  # noqa: E402
 from studio.pipeline.efmi.parser import load_mesh_buffers  # noqa: E402
 from studio.pipeline.efmi.parser import parse_mod  # noqa: E402
+from studio.pipeline.efmi.draw_plan import expand_toggle_aliases  # noqa: E402
+from studio.pipeline.efmi.time_variables import parsed_time_variables  # noqa: E402
 from studio.pipeline.efmi.user_state import read_persisted_user_state  # noqa: E402
 
 _THIS_RES_RE = re.compile(
@@ -60,14 +62,64 @@ def parse_args(argv: list[str] | None = None) -> list[Path | None]:
         args = sys.argv[sys.argv.index('--') + 1 :] if '--' in sys.argv else []
     else:
         args = list(argv)
-    if len(args) < 4:
+    positional = [x for x in args if not x.startswith('--')]
+    if len(positional) < 4:
         raise SystemExit(
             'usage: studio/pipeline/blender/reconstruct.py -- '
-            '<mod_root> <output_blend> <preview_dir> <manifest_json>'
+            '<mod_root> <output_blend> <preview_dir> <manifest_json> '
+            '[<diffuse_manifest>] [--adapters JSON]'
         )
-    return [Path(x) for x in args[:4]] + [
-        Path(args[4]) if len(args) > 4 else None
+    return [Path(x) for x in positional[:4]] + [
+        Path(positional[4]) if len(positional) > 4 else None
     ]
+
+
+def parse_adapter_switches(argv: list[str] | None = None) -> dict[str, bool] | None:
+    """Return the ``--adapters JSON`` switches after ``--``, or ``None``."""
+    if argv is None:
+        args = sys.argv[sys.argv.index('--') + 1 :] if '--' in sys.argv else []
+    else:
+        args = list(argv)
+    for i, arg in enumerate(args):
+        if arg == '--adapters' and i + 1 < len(args):
+            try:
+                return {str(k): bool(v) for k, v in json.loads(args[i + 1]).items()}
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def material_decisions_for(
+    mod_root: Path,
+    parsed: Any,
+    adapter_switches: Mapping[str, bool] | None = None,
+) -> dict[tuple[int, int], Any]:
+    """Return the adapters' material decisions for ``parsed``, keyed by draw.
+
+    ``None`` switches mean every adapter runs; a switched-off adapter decides
+    nothing, so its draws keep the fallback path.
+    """
+    from studio.pipeline.adapters import AdapterContext, decide_materials
+
+    return decide_materials(
+        AdapterContext(
+            mod_root=mod_root,
+            package=None,
+            official_package=None,
+            parsed=parsed,
+        ),
+        adapter_switches,
+    )
+
+
+def write_material_decision(obj: Any, decision: Any) -> None:
+    """Attach ``decision`` to ``obj`` beside ``efmi_texture_overrides_json``."""
+    from studio.pipeline.efmi.material_decisions import (
+        DECISION_PROP,
+        serialize_material_decision,
+    )
+
+    obj[DECISION_PROP] = serialize_material_decision(decision)
 
 
 def reset_scene() -> Any:
@@ -193,42 +245,25 @@ def resolve_draw_texture_overrides(
     extra_draw_refs: Mapping[str, str] | None = None,
 ) -> dict[str, dict[str, str]]:
     """Merge ``draw.texture_refs`` over verified ``comp_fallbacks``."""
-    import re as _re
-
-    # RabbitFx ps-t14/ps-t15 noise+ramp textures, ``ModC_Vanilla_T*`` and
-    # ``*_Backup_*`` resources are shader-private effect data, never material
-    # input.  Backup/restore branches bind them onto ps-t slots and the naive
-    # merge then exports them as _BaseMap/_BumpMap (the rainbow regression).
-    # They must neither occupy a semantic slot nor override a clean fallback.
-    polluted_re = _re.compile(
-        r'(ps-t1\d|vanilla_t1\d|backup|_backup_|slotbackup)', _re.IGNORECASE
-    )
-
-    def _polluted(resource_name: str) -> bool:
-        if polluted_re.search(resource_name or ''):
-            return True
-        resource = parsed.resources.get(resource_name)
-        if resource is not None:
-            fname = (resource.normalized_filename or '').lower()
-            stem = fname.rsplit('.', 1)[0].rsplit('/', 1)[-1].rsplit('\\', 1)[-1]
-            if polluted_re.search(stem):
-                return True
-        return False
+    # One rule for what is a vanilla dump or a staging name, shared with
+    # ``postprocess``: a draw's or a component's binding to one of them never
+    # reaches a material slot, so the clean binding overrides it.
+    from studio.pipeline.efmi.postprocess import is_polluted_binding as _polluted
 
     draw_refs = {
         k: v
         for k, v in (getattr(draw, 'texture_refs', {}) or {}).items()
-        if not _polluted(v)
+        if not _polluted(v, parsed.resources)
     }
     src_tex = dict(comp_fallbacks)
     src_tex.update(draw_refs)
     if extra_draw_refs:
         for k, v in extra_draw_refs.items():
-            if not _polluted(v):
+            if not _polluted(v, parsed.resources):
                 src_tex.setdefault(k, v)
     texture_meta: dict[str, dict[str, str]] = {}
     for kind, resource_name in src_tex.items():
-        if _polluted(resource_name):
+        if _polluted(resource_name, parsed.resources):
             continue
         resource = parsed.resources.get(resource_name)
         if resource and resource.normalized_filename:
@@ -1108,6 +1143,7 @@ def clone_mesh_object(
         'efmi_runtime_texture_slots_json',
         'efmi_baked_diffuse_variants_json',
         'efmi_texture_overrides_json',
+        'efmi_material_decision_json',
         'hidden_by_default_key_state',
     ):
         if stale_key in obj:
@@ -1175,6 +1211,23 @@ def load_draw_shape_keys(mod_root: Path, parsed: Any) -> dict[Path, list[Any]]:
         by_buffer.setdefault(base, []).append(shape)
     return by_buffer
 
+def unclaimed_shape_warnings(parsed: Any) -> list[str]:
+    """Name every morph compute pass that no shape extractor converts.
+
+    ``load_draw_shape_keys`` collects what the extractors recognise and says
+    nothing about the sections they skip.  This is the counterpart that keeps
+    a mod's unconverted shape channels from vanishing without a report line.
+    """
+    from studio.pipeline.efmi.shape_coverage import unclaimed_shape_passes
+
+    sections = getattr(parsed, 'all_sections', None) or parsed.sections
+    return [
+        f'{pass_["where"]}: cs={pass_["shader"]} morphs vertex buffer '
+        f'{pass_["writes"]} from {pass_["reads"]}; no shape extractor '
+        f'converts this binding, its shape channels are not exported as shape keys'
+        for pass_ in unclaimed_shape_passes(sections, parsed.resources)
+    ]
+
 
 def write_scene_efmi_metadata(
     scene: Any,
@@ -1212,64 +1265,13 @@ def write_scene_efmi_metadata(
     # every frame, so the variable tracks wall-clock time (as opposed to a
     # one-shot trigger timestamp captured inside a conditional branch).
     # Export folds steady-state comparisons against these variables.
-    time_vars: set[str] = set()
-    for section in (getattr(parsed, 'all_sections', None) or getattr(parsed, 'sections', ()) or ()):
-        if not section.name.casefold().startswith('present'):
-            continue
-        depth = 0
-        for raw in section.lines:
-            line = raw.partition(';')[0].strip()
-            low = line.lower()
-            if re.match(r'^if\b', low):
-                depth += 1
-                continue
-            if low == 'endif':
-                depth = max(0, depth - 1)
-                continue
-            if depth:
-                continue
-            m_time = re.match(r'^(\$[\\\w]+)\s*=\s*time\s*$', line, re.IGNORECASE)
-            if not m_time:
-                continue
-            var = m_time.group(1)
-            time_vars.add(var)
-            if section.namespace and '\\' not in var:
-                time_vars.add(f'$\\{section.namespace}\\{var[1:]}')
     # Time-driven frame counters (``$TShot = $TShot + 1`` inside an
     # ``if time >= ...`` block, e.g. costume-change transition sequences)
     # saturate at +infinity in steady state, exactly like wall-clock time
-    # aliases, so they fold through the same export path.
-    for section in (getattr(parsed, 'all_sections', None) or getattr(parsed, 'sections', ()) or ()):
-        sec_name = section.name.casefold()
-        if sec_name.startswith('key') or sec_name.startswith('present'):
-            continue
-        depth = 0
-        time_depth: list[int] = []
-        for raw in section.lines:
-            line = raw.partition(';')[0].strip()
-            low = line.lower()
-            if re.match(r'^if\b', low):
-                depth += 1
-                if re.search(r'\btime\b', low):
-                    time_depth.append(depth)
-                continue
-            if low == 'endif':
-                while time_depth and time_depth[-1] >= depth:
-                    time_depth.pop()
-                depth = max(0, depth - 1)
-                continue
-            if not time_depth or depth < time_depth[-1]:
-                continue
-            m_inc = re.match(
-                r'^(\$[^\s=]+)\s*=\s*(?:\1\s*\+\s*[0-9.]+|[0-9.]+\s*\+\s*\1)\s*$',
-                line,
-            )
-            if not m_inc:
-                continue
-            var = m_inc.group(1)
-            time_vars.add(var)
-            if section.namespace and '\\' not in var:
-                time_vars.add(f'$\\{section.namespace}\\{var[1:]}')
+    # aliases, so they fold through the same export path.  The parser owns
+    # discovery of both forms; the exporter and DrawPlan must fold the same
+    # variables.
+    time_vars = parsed_time_variables(parsed)
     scene['efmi_time_variables_json'] = json.dumps(
         sorted(time_vars), ensure_ascii=False, separators=(',', ':')
     )
@@ -1295,6 +1297,15 @@ def write_scene_efmi_metadata(
         ensure_ascii=False,
         separators=(',', ':'),
     )
+    # Source expressions of the ``[CommandListProcessToggles]`` aliases.  The
+    # exporter re-reads each object's raw condition text, which still names a
+    # compound alias (``$draw_x``) rather than the switches it was built from,
+    # and substitutes these before solving it.
+    scene['efmi_toggle_alias_sources_json'] = json.dumps(
+        expand_toggle_aliases(parsed),
+        ensure_ascii=False,
+        separators=(',', ':'),
+    )
     scene['efmi_conditional_texture_overrides_json'] = json.dumps(
         cond_tex_overrides, ensure_ascii=False, separators=(',', ':')
     )
@@ -1313,6 +1324,7 @@ def main(argv: list[str] | None = None) -> int:
     mod_root, output_blend, preview_dir, manifest_path, diffuse_manifest = (
         parse_args(argv)
     )
+    adapter_switches = parse_adapter_switches(argv)
     assert mod_root is not None
     assert output_blend is not None
     assert preview_dir is not None
@@ -1323,6 +1335,7 @@ def main(argv: list[str] | None = None) -> int:
     shape_specs = extract_shape_control_specs(parsed)
     shapes_by_buffer = load_draw_shape_keys(mod_root, parsed)
     diffuse_variants = read_diffuse_variants(diffuse_manifest)
+    decisions = material_decisions_for(mod_root, parsed, adapter_switches)
 
     root_col = new_collection('EFMI Reconstructed')
     manifest: dict[str, Any] = {
@@ -1337,7 +1350,7 @@ def main(argv: list[str] | None = None) -> int:
             for name, res in parsed.resources.items()
         },
         'objects': [],
-        'warnings': [],
+        'warnings': unclaimed_shape_warnings(parsed),
         'notes': [
             'Geometry, UV0, encoded normals and numeric merged-skeleton vertex groups were reconstructed.',
             'Bone names, original skeleton hierarchy, exact material parameters and EFMITTL translucency are resolved during official attach and export.',
@@ -1417,6 +1430,9 @@ def main(argv: list[str] | None = None) -> int:
                         ensure_ascii=False,
                         separators=(',', ':'),
                     )
+                decision = decisions.get((cid, draw_index))
+                if decision is not None:
+                    write_material_decision(obj, decision)
                 entry: dict[str, Any] = {
                     'object': obj.name,
                     'component': cid,

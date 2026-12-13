@@ -10,6 +10,7 @@ from typing import Any
 
 from studio.deps.progress import emit_progress
 from studio.i18n import tr
+from studio.pipeline.blender.export.outguard import OutputDirError
 
 
 def bake_diffuse_variants(mod: Path, work: Path) -> Path | None:
@@ -126,16 +127,48 @@ def validate_export_audits(
         raise SystemExit('Post-export Blender audit failed: ' + '; '.join(audit_errors))
 
 
+def check_install_target(out: Path, install_root: Path, *, force: bool = False) -> Path:
+    """Refuse an install target that must not be replaced; return the target.
+
+    The target is ``<install_root>/<name of out>``.  The orchestrator calls
+    this before the export starts, and ``install_exported_package`` calls it
+    again right before it deletes anything.  An existing non-empty target is
+    replaced only with `force`, whatever it holds: its export manifest, if
+    any, only says which export the package was installed from, and the
+    user's switches and preview live beside it.  Never replaced, `force` or
+    not: the install root itself, an existing file, the export directory
+    (``out``) itself, or a directory above ``out``, which would delete the
+    export that is to be installed.
+    """
+    target = Path(install_root).resolve() / Path(out).name
+    resolved_out = Path(out).resolve()
+    resolved = target.resolve()
+    if resolved == target.parent:
+        raise OutputDirError(f'install target is the install directory itself: {target}')
+    if resolved == resolved_out or resolved in resolved_out.parents:
+        raise OutputDirError(f'install target is the export directory or above it: {target}')
+    if target.exists() and not target.is_dir():
+        raise OutputDirError(f'install target exists and is not a directory: {target}')
+    if target.is_dir() and not force and any(target.iterdir()):
+        raise OutputDirError(
+            f'install target is not empty; pass --force-out to replace it: {target}'
+        )
+    return target
+
+
 def install_exported_package(
     out: Path,
     install_root: Path,
     *,
     keep_out_copy: bool,
     dry: bool = False,
+    force: bool = False,
 ) -> Path:
     """Install the exported package into ``mods`` or ``mod_library``."""
-    target_root = install_root.resolve()
+    target_root = Path(install_root).resolve()
     is_library = target_root.name.lower() == 'mod_library'
+    # The check reads the disk only, so a dry run refuses the same targets.
+    target = check_install_target(out, target_root, force=force)
     emit_progress(
         stage='pipeline',
         step='install',
@@ -146,7 +179,6 @@ def install_exported_package(
         ),
         percent=95,
     )
-    target = target_root / out.name
     final_out = out
     if not dry:
         target_root.mkdir(parents=True, exist_ok=True)

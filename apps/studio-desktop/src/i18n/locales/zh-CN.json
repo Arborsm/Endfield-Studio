@@ -571,6 +571,7 @@
     "effSource": "自定义官方 .eff 源 (--eff)",
     "emptyHint": "拖入 EFMI 模组目录或压缩包至此即可开始",
     "emptyTitle": "添加模组即可逐项配置转换参数",
+    "forceOut": "强制替换已存在且非空的输出目录或 --install 安装目标，包括游戏 mods/mod_library 里的已安装包 (--force-out)",
     "fullLogs": "完整日志",
     "inheritDefault": "继承默认",
     "installDir": "独立安装目录 (--install)",

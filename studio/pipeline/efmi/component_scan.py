@@ -234,6 +234,7 @@ def discover_component_entrypoints(
     """Discover EFMI component entrypoints and map draw command lists to component IDs."""
     components: dict[int, ComponentDef] = {}
     draw_section_to_cids: dict[str, list[int]] = {}
+    taken_over_cids: set[int] = set()
     comp_id_assign_re = re.compile(
         r'^\$\\EFMIv1\\component_id\s*=\s*(\d+)', re.IGNORECASE
     )
@@ -484,6 +485,8 @@ def discover_component_entrypoints(
             continue
         cid_tier[cid] = tier
         comp = components.setdefault(cid, ComponentDef(cid))
+        if _entry_suppresses_original(section, section_map):
+            taken_over_cids.add(cid)
         commands = [
             line.partition(';')[0].strip().casefold() for line in section.lines
         ]
@@ -529,6 +532,9 @@ def discover_component_entrypoints(
         is_alias_only = register_draw_sections(section, cid, tier=tier)
         if is_alias_only:
             comp.texture_only_passthrough = True
+
+    for cid in taken_over_cids:
+        components[cid].taken_over = True
 
     if components and deferred_named_overrides:
         seen_mc = {

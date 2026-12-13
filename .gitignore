@@ -58,3 +58,6 @@ apps/studio-installer/src-tauri/payload/
 
 # Tauri generated schemas
 apps/*/src-tauri/gen/
+
+tests/fixtures/
+staged/

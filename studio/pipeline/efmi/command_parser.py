@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from dataclasses import field
 from itertools import product
+from pathlib import Path
 import re
 from typing import Any
 
@@ -15,6 +16,7 @@ from studio.pipeline.efmi.model import ComponentDef
 from studio.pipeline.efmi.model import ConditionExpr
 from studio.pipeline.efmi.model import DrawRange
 from studio.pipeline.efmi.model import IniSection
+from studio.pipeline.efmi.rabbitfx_slots import LIBRARY_SLOT_KINDS, handoff_kind
 from studio.pipeline.efmi.visibility import default_condition_visible
 from studio.pipeline.efmi.visibility import is_runtime_scope_variable
 
@@ -651,11 +653,21 @@ def _infer_ps_slot_kind(
         slot_hints = getattr(owner, 'slot_format_hints', None)
         if isinstance(slot_hints, dict):
             hint = slot_hints.get(slot_tok)
-    # Non-standard effect-data slots (RabbitFx ps-t14/ps-t15 and friends) carry
-    # shader-private data textures.  Their ``ps-tN->Format`` guards describe the
-    # pixel format of that data, NOT the semantic role — an SRGB noise/ramp
-    # texture is not a Diffuse map.  For slots outside PS_SLOT_TO_KIND, only a
-    # name-driven classification is trusted; the bare format hint is not.
+    # Slots outside PS_SLOT_TO_KIND (ps-t14/ps-t15 and friends) have no fixed
+    # semantic: in the corpus they are bound to name-inferable material maps
+    # (mostly Diffuse, some Normal/LightMap), to backups of game slots
+    # swapped in and out (usually guarded by ``ps-tN->Format`` checks, either
+    # directly or through match variables computed from them), and to opaque
+    # names such as ``Resource082``.  They are NOT RabbitFx effect-data
+    # slots: RabbitFX's own slots are ps-t60/61/70..74 (see
+    # ``rabbitfx_slots.LIBRARY_SLOTS``), and the corpus mods
+    # that feed RabbitFX bind ps-t14/15 only to ordinary material maps or
+    # game-slot backups, handing textures over via ``Resource\RabbitFX\*``.
+    # Their ``ps-tN->Format`` guards
+    # describe the pixel format of the bound texture, NOT its semantic role —
+    # an SRGB texture is not necessarily a Diffuse map.  For slots outside
+    # PS_SLOT_TO_KIND only a name-driven classification is trusted; the bare
+    # format hint is not.
     standard_slot = slot_tok in PS_SLOT_TO_KIND
     kind = infer_texture_kind(resource_name, format_hint=hint if standard_slot else None)
     if kind is None and '[' in slot_tok:
@@ -663,6 +675,39 @@ def _infer_ps_slot_kind(
     if kind is None:
         kind = PS_SLOT_TO_KIND.get(slot_tok)
     return kind
+
+
+#: Pixel-shader slots RabbitFX 2.8 owns, and the kind a binding written
+#: straight against one is recorded as (``efmi/rabbitfx_slots.py`` keeps the
+#: table).  Such a binding is the same hand-off as
+#: ``Resource\\RabbitFX\\<Name>``, so it is recorded as one and never
+#: guessed into a material kind by name/format inference.
+RABBITFX_OWNED_SLOTS: frozenset[str] = frozenset(LIBRARY_SLOT_KINDS)
+_RABBITFX_SLOT_KINDS: dict[str, str] = LIBRARY_SLOT_KINDS
+
+
+def _handoff_source(section: IniSection, mod_root: Any = None) -> str:
+    """Return ``section``'s INI relative to the mod root, as the adapters name it.
+
+    The same spelling ``adapters/ini_lines.py::section_source`` gives a
+    binding, so a draw's hand-off and the adapter's verdict on it meet.
+    """
+    source_ini = getattr(section, 'source_ini', None)
+    if source_ini is None:
+        return ''
+    path = Path(source_ini)
+    if mod_root is not None:
+        try:
+            return path.relative_to(Path(mod_root)).as_posix()
+        except ValueError:
+            return path.name
+    return path.name
+
+
+def _handoff_line(section: IniSection, line_index: int) -> int:
+    """Return the 1-based file line of ``section.lines[line_index]``."""
+    header = getattr(section, 'source_line', None)
+    return line_index + 1 if header is None else header + line_index + 1
 
 
 def _is_backup_or_null_resource(name: str) -> bool:
@@ -930,7 +975,6 @@ class TextureHelperTracer:
         draw_re,
         ttl_run_re,
         texture_bind_re,
-        texture_kind_names,
         resources,
         defaults,
         infer_texture_kind,
@@ -941,7 +985,6 @@ class TextureHelperTracer:
         self.draw_re = draw_re
         self.ttl_run_re = ttl_run_re
         self.texture_bind_re = texture_bind_re
-        self.texture_kind_names = texture_kind_names
         self.resources = resources
         self.defaults = defaults
         self.infer_texture_kind = infer_texture_kind
@@ -1159,7 +1202,7 @@ class TextureHelperTracer:
                 continue
             tx = self.texture_bind_re.search(st)
             if tx:
-                kind = self.texture_kind_names.get(tx.group(1).lower(), tx.group(1))
+                kind = handoff_kind(tx.group(1))
                 res_name = aliases.get(tx.group(2).casefold(), tx.group(2))
                 if (
                     res_name in self.resources
@@ -1350,7 +1393,6 @@ def collect_component_draws(
     draw_re,
     texture_bind_re,
     ps_tex_bind_re,
-    texture_kind_names,
     resources,
     defaults,
     infer_texture_kind,
@@ -1480,6 +1522,35 @@ def collect_component_draws(
         variables: dict[str, int] = {}
         variable_branches = VariableStateTracker(variables, branches, defaults)
         seen_draws: set[tuple] = set()
+        # Hand-offs to effect libraries seen since the previous draw, newest
+        # per ``(kind)`` last: ``(file, section, line, kind, resource)``.
+        pending_handoffs: list[tuple[str, str, int, str, str]] = []
+        _handoff_mod_root = getattr(
+            getattr(infer_texture_kind, '__self__', None), 'root', None
+        )
+
+        def _record_handoff(
+            section: IniSection,
+            line_index: int,
+            kind: str,
+            resource: str,
+            extra_conditions: list[str] | tuple[str, ...] = (),
+        ) -> None:
+            conditions = list(branches.conditions) + list(extra_conditions)
+            if is_non_lod0_branch(conditions) or any(
+                _is_shadow_only_guard(c) for c in conditions
+            ):
+                return
+            if kind in ('DiscardMap', 'RainMap', 'FXMap'):
+                # Effect data the library's own shader reads; it never enters
+                # a material slot, so the decision channel need not hear of it.
+                return
+            kept = [item for item in pending_handoffs if item[3] != kind]
+            kept.append((
+                _handoff_source(section, _handoff_mod_root), section.name,
+                _handoff_line(section, line_index), kind, resource,
+            ))
+            pending_handoffs[:] = kept
 
         def _recompute_from_ps_slots(
             removed_kind: str | None,
@@ -1565,7 +1636,7 @@ def collect_component_draws(
             if depth > 6:
                 return
             h_branches = BranchTracker()
-            for h_raw in helper_sec.lines:
+            for index, h_raw in enumerate(helper_sec.lines):
                 hst = h_raw.partition(';')[0].strip()
                 if not hst:
                     continue
@@ -1627,14 +1698,15 @@ def collect_component_draws(
 
                 rnull = rabbitfx_null_re.match(hst)
                 if rnull:
-                    k = texture_kind_names.get(rnull.group(1).lower(), rnull.group(1))
+                    k = handoff_kind(rnull.group(1))
                     current_texture_refs.pop(k, None)
                     continue
 
                 tx = texture_bind_re.search(hst)
                 if tx:
-                    k = texture_kind_names.get(tx.group(1).lower(), tx.group(1))
+                    k = handoff_kind(tx.group(1))
                     rname = tx.group(2)
+                    _record_handoff(helper_sec, index, k, rname, h_branches.conditions)
                     if k == 'FXMap' and _is_cutout_resource(rname):
                         _set_cutout(user_conds, rname)
                     elif (
@@ -1681,13 +1753,23 @@ def collect_component_draws(
                         if _is_cutout_resource(rhs_tok, slot_tok):
                             _set_cutout(user_conds, rhs_tok)
                         continue
+                    if slot_tok in RABBITFX_OWNED_SLOTS:
+                        # A slot RabbitFX owns: its meaning is the library's
+                        # (``LIBRARY_SLOT_KINDS``), not a guess from the resource
+                        # name.  Record the hand-off for the decision channel
+                        # and let the draw that follows carry it.
+                        _record_handoff(
+                            helper_sec, index, _RABBITFX_SLOT_KINDS[slot_tok],
+                            rhs_tok if rhs_cf != 'null' else 'null',
+                            extra_conditions=h_branches.conditions,
+                        )
+                        continue
                     if (
                         slot_tok.startswith('ps-t')
                         and slot_tok[4:].isdigit()
                         and int(slot_tok[4:]) >= 60
                     ):
-                        # High ps-t70/71/72 mirror slots in ZfBunTexturesBegin:
-                        # allow Diffuse/LightMap/NormalMap when named explicitly.
+                        # Other high slots: the name is the only evidence.
                         kind = infer_texture_kind(rhs_tok)
                     else:
                         kind = _infer_ps_slot_kind(
@@ -2134,9 +2216,7 @@ def collect_component_draws(
 
             rnull = rabbitfx_null_re.match(code)
             if rnull:
-                kind = texture_kind_names.get(
-                    rnull.group(1).lower(), rnull.group(1)
-                )
+                kind = handoff_kind(rnull.group(1))
                 current_texture_refs.pop(kind, None)
                 if tex_stack:
                     tex_stack[-1].current_delta[kind] = ''
@@ -2144,8 +2224,9 @@ def collect_component_draws(
 
             tex = texture_bind_re.search(code)
             if tex:
-                kind = texture_kind_names.get(tex.group(1).lower(), tex.group(1))
+                kind = handoff_kind(tex.group(1))
                 resource_name = tex.group(2)
+                _record_handoff(section, line_index, kind, resource_name)
                 if kind == 'FXMap' and _is_cutout_resource(resource_name):
                     user_conds = _filter_user_conditions(condition_stack, dynamic_cf)
                     _set_cutout(user_conds, resource_name)
@@ -2158,6 +2239,11 @@ def collect_component_draws(
                 slot_tok = pm.group(1).lower()
                 rhs_tok = pm.group(2)
                 rhs_cf = rhs_tok.casefold()
+                if slot_tok in RABBITFX_OWNED_SLOTS:
+                    _record_handoff(
+                        section, line_index, _RABBITFX_SLOT_KINDS[slot_tok],
+                        rhs_tok if rhs_cf != 'null' else 'null',
+                    )
                 user_conds = _filter_user_conditions(condition_stack, dynamic_cf)
                 if rhs_cf == 'null' or rhs_cf in slot_backups or (
                     rhs_tok not in resources
@@ -2293,9 +2379,10 @@ def collect_component_draws(
                             first=arm_first,
                             conditions=arm_conditions,
                             mesh_name=pending_mesh_name,
-                            commented_vertex_count=pending_vertex_count,
-                            ttl=True,
-                            ttl_alpha=arm_alpha,
+                             commented_vertex_count=pending_vertex_count,
+                             ttl=True,
+                             ttl_source='library',
+                             ttl_alpha=arm_alpha,
                             ttl_alpha_expr=arm_alpha_expr,
                             ttl_mask_channel=arm_mask_ch,
                             color_bindings=draw_colors,
@@ -2556,6 +2643,8 @@ def collect_component_draws(
             if key in seen_draws:
                 continue
             seen_draws.add(key)
+            handoffs = tuple(pending_handoffs)
+            pending_handoffs.clear()
             draw = DrawRange(
                 component_id=cid,
                 count=count,
@@ -2571,6 +2660,7 @@ def collect_component_draws(
                 cutout_refs=draw_cutouts,
                 resources=draw_resources,
                 texture_refs=draw_textures,
+                handoffs=handoffs,
             )
             selection = (
                 material_sites.get((id(section), line_index))
@@ -2596,7 +2686,6 @@ def replay_external_draws(
     mesh_comment_re,
     texture_bind_re,
     ps_tex_bind_re,
-    texture_kind_names,
     resources,
     components,
     infer_texture_kind,
@@ -2641,6 +2730,9 @@ def replay_external_draws(
             )
     deduped_sections = list({id(s): s for s in section_map.values()}.values())
     resolve_pool_copy = make_pool_copy_resolver(deduped_sections, components)
+    _handoff_mod_root = getattr(
+        getattr(infer_texture_kind, '__self__', None), 'root', None
+    )
 
     def append_external_draws(
         section_name: str,
@@ -2713,6 +2805,24 @@ def replay_external_draws(
             rf'^(ps-t(?:\d+|\[[^\]]+\]))\s*=\s*{_REF_KW}(Resource[^\s;]+)',
             re.IGNORECASE,
         )
+        # Hand-offs to effect libraries seen since the previous draw of this
+        # helper, newest per kind last: ``(file, section, line, kind, resource)``.
+        pending_handoffs: list[tuple[str, str, int, str, str]] = []
+
+        def _record_handoff(
+            kind: str, resource: str, extra_conditions: list[str] | tuple[str, ...]
+        ) -> None:
+            conditions = list(prefix_conditions) + list(extra_conditions)
+            if is_non_lod0_branch(conditions) or any(
+                _is_shadow_only_guard(c) for c in conditions
+            ):
+                return
+            kept = [item for item in pending_handoffs if item[3] != kind]
+            kept.append((
+                _handoff_source(target, _handoff_mod_root), target.name,
+                _handoff_line(target, line_index), kind, resource,
+            ))
+            pending_handoffs[:] = kept
 
         for line_index, raw in enumerate(target.lines):
             stripped = raw.strip()
@@ -2814,7 +2924,8 @@ def replay_external_draws(
 
             tex = texture_bind_re.search(code)
             if tex:
-                kind = texture_kind_names.get(tex.group(1).lower(), tex.group(1))
+                kind = handoff_kind(tex.group(1))
+                _record_handoff(kind, tex.group(2), local_conditions)
                 if not _is_backup_or_null_resource(tex.group(2)):
                     target_texture_refs[kind] = tex.group(2)
                 continue
@@ -2823,6 +2934,15 @@ def replay_external_draws(
             if ps_tex:
                 slot_tok = ps_tex.group(1).lower()
                 res_name = ps_tex.group(2)
+                if slot_tok in RABBITFX_OWNED_SLOTS:
+                    # A slot RabbitFX owns keeps the library's meaning (see
+                    # ``collect_component_draws``); record it, do not guess.
+                    _record_handoff(
+                        _RABBITFX_SLOT_KINDS[slot_tok],
+                        res_name if res_name.casefold() != 'null' else 'null',
+                        local_conditions,
+                    )
+                    continue
                 is_high_slot = (
                     slot_tok.startswith('ps-t')
                     and slot_tok[4:].isdigit()
@@ -2902,9 +3022,14 @@ def replay_external_draws(
                 continue
 
             is_ttl_draw = is_ttl_comment
+            # The commented ``;EFMI TTL:`` form names no library call: its
+            # origin is undetermined until a ``CommandList\EFMITTL\Draw`` line
+            # is seen.
+            ttl_source = 'unknown'
             if ttl_run_re.match(code):
                 if pending_ttl_first is None or pending_ttl_count is None:
                     continue
+                ttl_source = 'library'
                 count, first = pending_ttl_count, pending_ttl_first
                 ttl_alpha = pending_ttl_alpha
                 ttl_alpha_expr = pending_ttl_alpha_expr
@@ -2996,6 +3121,7 @@ def replay_external_draws(
                 is_ttl_draw = True
                 ttl_alpha = inherited_mask[1]
                 ttl_mask_channel = 0
+                ttl_source = 'borrowed'
             draw_cutouts = list(inherited_cutouts or ())
             draw_colors = {
                 ConditionExpr(k): dict(v)
@@ -3018,6 +3144,8 @@ def replay_external_draws(
             if key in external_draw_seen:
                 continue
             external_draw_seen.add(key)
+            handoffs = tuple(pending_handoffs)
+            pending_handoffs.clear()
             draw = DrawRange(
                 component_id=target_component,
                 count=count,
@@ -3029,11 +3157,13 @@ def replay_external_draws(
                 ttl_alpha=ttl_alpha,
                 ttl_alpha_expr=ttl_alpha_expr,
                 ttl_mask_channel=ttl_mask_channel,
+                ttl_source=ttl_source,
                 color_bindings=draw_colors,
                 cutout_refs=draw_cutouts,
                 resources=draw_resources,
                 texture_refs=draw_textures,
                 runtime_texture_slots=dict(runtime_slots),
+                handoffs=handoffs,
             )
             selection = (
                 material_sites.get((id(target), line_index))
@@ -3285,9 +3415,34 @@ def _strip_runtime_implementation_conditions(conditions: list[str]) -> tuple[str
     return tuple(stripped)
 
 
-def drop_shader_variant_draws(components: dict) -> int:
-    """Drop custom-shader draws when their plain fallback draws the same range."""
+def drop_shader_variant_draws(
+    components: dict,
+    *,
+    collapsed: list[dict[str, Any]] | None = None,
+    dropped_rows: list[dict[str, Any]] | None = None,
+) -> int:
+    """Drop custom-shader draws when their plain fallback draws the same range.
+
+    ``collapsed`` collects one row per draw the last pass merges away: its
+    component and index range, the draw kept in its place, and the conditions
+    the two share.  ``dropped_rows`` collects one row per draw any pass
+    *drops* outright: its component, index range, mesh name and conditions
+    before the drop.  Nothing is collected for a list that is omitted.
+    """
     dropped = 0
+
+    def _note_dropped(component: Any, ids: set[int], rows: list[dict[str, Any]] | None) -> None:
+        if rows is None:
+            return
+        for draw in component.draws:
+            if id(draw) in ids:
+                rows.append({
+                    'component': component.component_id,
+                    'first': int(draw.first),
+                    'count': int(draw.count),
+                    'dropped': str(getattr(draw, 'mesh_name', '') or ''),
+                    'conditions': [str(c) for c in (draw.conditions or ())],
+                })
 
     def _is_negated_pass_chain(cond: str, pass_vars: set[str]) -> bool:
         parts = [part.strip() for part in str(cond).split('&&')]
@@ -3383,6 +3538,7 @@ def drop_shader_variant_draws(components: dict) -> int:
                             break
                     if id(positive) in pre_drop_ids:
                         break
+        _note_dropped(component, pre_drop_ids, dropped_rows)
         if pre_drop_ids:
             component.draws = [
                 draw for draw in component.draws if id(draw) not in pre_drop_ids
@@ -3457,6 +3613,7 @@ def drop_shader_variant_draws(components: dict) -> int:
                 if rewritten.strip():
                     rewritten_conditions.append(rewritten)
             other_draw.conditions = rewritten_conditions
+        _note_dropped(component, drop_ids, dropped_rows)
         if drop_ids:
             component.draws = [
                 draw for draw in component.draws if id(draw) not in drop_ids
@@ -3471,11 +3628,15 @@ def drop_shader_variant_draws(components: dict) -> int:
             textures_key = tuple(
                 sorted((getattr(draw, 'texture_refs', None) or {}).items())
             )
+            # ``ttl_source`` is part of the key: a library TTL draw and a mask
+            # the parser lent the TTL path to are one range drawn twice, but
+            # they are two different things that happen to bake alike.
             implementation_groups.setdefault(
                 (
                     int(draw.first),
                     int(draw.count),
                     bool(draw.ttl),
+                    str(getattr(draw, 'ttl_source', '') or ''),
                     resources_key,
                     textures_key,
                 ),
@@ -3499,6 +3660,18 @@ def drop_shader_variant_draws(components: dict) -> int:
                 runtime_drop_ids.update(
                     id(draw) for draw in equivalent_draws[1:]
                 )
+                if collapsed is not None:
+                    for draw in equivalent_draws[1:]:
+                        collapsed.append({
+                            'component': component.component_id,
+                            'first': int(draw.first),
+                            'count': int(draw.count),
+                            'kept': str(survivor.mesh_name),
+                            'dropped': str(draw.mesh_name),
+                            'ttl_source': str(getattr(draw, 'ttl_source', '') or ''),
+                            'conditions': list(stripped_conditions),
+                        })
+        _note_dropped(component, runtime_drop_ids, dropped_rows)
         if runtime_drop_ids:
             component.draws = [
                 draw

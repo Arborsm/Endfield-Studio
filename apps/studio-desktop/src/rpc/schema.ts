@@ -267,6 +267,7 @@ export interface QueueItemRecord {
   bakeShapes?: boolean;
   shapeProbe?: boolean;
   bodyBase?: boolean;
+  adapters?: Record<string, boolean>;
   regenerateSource?: boolean;
   dropParts?: string[];
   collapseSwitches?: string[];
@@ -275,6 +276,7 @@ export interface QueueItemRecord {
   backend?: string;
   legacyMultiprocess?: boolean;
   keepBlends?: boolean;
+  forceOut?: boolean;
   profile?: string;
   audit?: boolean;
   maxTextureSize?: number;

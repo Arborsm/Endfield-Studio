@@ -39,6 +39,9 @@ class IniSection:
     lines: list[str] = field(default_factory=list)
     namespace: str = ''
     source_ini: Path | None = None
+    #: 1-based line of the section header in ``source_ini``; ``None`` for a
+    #: section built in memory rather than read from a file.
+    source_line: int | None = None
 
 
 @dataclass
@@ -71,6 +74,13 @@ class DrawRange:
     ttl_alpha: float | None = None
     ttl_alpha_expr: str | None = None
     ttl_mask_channel: int | None = None
+    # What made a ``ttl`` draw one: ``library`` (a ``CommandList\EFMITTL\Draw``
+    # call), ``borrowed`` (a high-slot mask, ``ps-t112``/``ps-t118``, that the
+    # parser lent its TTL-opacity path to) or ``unknown`` (the legacy commented
+    # ``;EFMI TTL:`` form).  Only a draw a parser marked ``library`` is the
+    # ``efmittl_translucency`` adapter's to decide; the default is ``unknown``
+    # because a draw built anywhere else must not be decided on a guess.
+    ttl_source: str = 'unknown'
     color_bindings: dict[str, dict[str, str]] = field(default_factory=dict)
     cutout_refs: list[tuple[tuple[str, ...], str]] = field(default_factory=list)
     resources: dict[str, str] = field(default_factory=dict)
@@ -79,6 +89,11 @@ class DrawRange:
     material_variant: bool = False
     geometry_conditions: list[str] | None = None
     inverse_atlas_uv: tuple[float, float, float, float] | None = None
+    # Where the draw's command list hands a texture to an effect library
+    # (``Resource\RabbitFx\<Name> = ref X``), as ``(file, section, line,
+    # kind, resource)`` with ``line`` the 1-based file line.  Decided and
+    # consumed by the material-decision channel (``efmi/material_decisions.py``).
+    handoffs: tuple[tuple[str, str, int, str, str], ...] = ()
 
     @property
     def triangle_count(self) -> int:
@@ -114,6 +129,12 @@ class ComponentDef:
     color_bindings: dict[str, dict[str, str]] = field(default_factory=dict)
     texture_only_passthrough: bool = False
     ib_skip_only: bool = False
+    # The entry point's run chain opens with ``handling = skip`` (directly or
+    # through a shared initialiser such as ``CommandList_Component_DrawInstances``),
+    # so the original draw never executes: whatever this component shows is the
+    # author's own draw list (or nothing).  Unlike ``ib_skip_only`` this also
+    # covers taken-over components that *do* carry custom draws.
+    taken_over: bool = False
     vanilla_fallback_conditions: list[str] = field(default_factory=list)
     degenerate_draw_count: int = 0
 
@@ -131,6 +152,10 @@ class ParsedMod:
     defaults: dict[str, int | float]
     key_swaps: dict[str, dict[str, Any]]
     has_merged_skeleton: bool = False
+    # Which parser produced ``components``: ``main`` (EFMI entrypoint
+    # components) or ``raw_crossib`` (no entrypoint; raw
+    # ``[TextureOverride_*]`` sections).  Audit metadata, not exported.
+    parse_path: str = 'main'
     toggle_aliases: dict[str, list[Any]] = field(default_factory=dict)
     # Primary + secondary INI sections (shape key shaders/pools live in sibling
     # files like KatModular/ShapekeyCtrl.ini); `sections` keeps primary-only.
@@ -144,11 +169,25 @@ class ParsedMod:
     # `$object_detected`, `$slot_active`, `$mesh_lod`, per-frame flags...).
     dynamic_variables: set[str] = field(default_factory=set)
     persist_variables: set[str] = field(default_factory=set)
+    # Variables driven by wall-clock time or time-gated frame counters.  The
+    # exporter folds comparisons against them to their steady state; DrawPlan
+    # must use the same set or it will hide geometry the export keeps.
+    time_variables: set[str] = field(default_factory=set)
     float_key_swaps: dict[str, tuple[float, ...]] = field(default_factory=dict)
     conditional_texture_overrides: list[dict[str, Any]] = field(
         default_factory=list
     )
     shape_controls: dict[str, Any] = field(default_factory=dict)
+    # What ``command_parser.drop_shader_variant_draws`` removed, for the
+    # conversion report.  ``collapsed``: one row per draw merged into another
+    # of the same range (``component``, ``first``, ``count``, ``kept``,
+    # ``dropped``, ``ttl_source``, ``conditions``).  ``dropped``: one row per
+    # draw dropped outright (``component``, ``first``, ``count``, ``dropped``,
+    # ``conditions``).  Both in removal order.  Report metadata only: neither
+    # enters the draw plan or a snapshot.
+    shader_variants: dict[str, list[dict[str, Any]]] = field(
+        default_factory=lambda: {'collapsed': [], 'dropped': []}
+    )
 
     def section(self, name: str) -> IniSection | None:
         """Look up a primary INI section by exact or case-insensitive name."""

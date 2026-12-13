@@ -18,7 +18,10 @@ from pathlib import Path
 
 from studio.pipeline.efmi.vanilla_base import _kv, _read_ini, _Section, _set_kv, _write_ini
 
-__all__ = ['dedupe_material_resources', 'dedupe_mesh_resources', 'dedupe_resource_package']
+__all__ = [
+    'dedupe_material_resources', 'dedupe_mesh_resources', 'dedupe_part_sections',
+    'dedupe_resource_package',
+]
 
 _HEADER = struct.Struct('<16sIIQQ32s')
 _ENVELOPE_MAGIC = b'EFF_AUTHOR_FILE3'
@@ -227,11 +230,73 @@ def dedupe_material_resources(package: Path | str) -> list[dict[str, object]]:
     }]
 
 
+def dedupe_part_sections(package: Path | str) -> list[dict[str, object]]:
+    """Remove Parts whose every key/value equals an earlier Part's.
+
+    Only Parts that are identical in all keys merge (a differing ``visible=``
+    keeps both: the condition may be the only thing telling two pass branches
+    apart).  Run after the mesh and material passes, so Parts of one payload
+    already name the same ``mesh=`` and ``material=`` sections.  The first
+    Part of a group stays; every ``parts=`` list that names a removed one
+    drops it.
+    """
+    root = Path(package)
+    ini_path = _package_ini(root)
+    if ini_path is None:
+        return []
+    header, sections, crlf = _read_ini(ini_path)
+    groups: dict[tuple[tuple[str, str], ...], list[_Section]] = {}
+    for section in sections:
+        if not section.name.startswith('Part'):
+            continue
+        groups.setdefault(_part_body(section), []).append(section)
+    removed: set[str] = set()
+    for rows in groups.values():
+        removed.update(section.name for section in rows[1:])
+    if not removed:
+        return []
+    # ``parts=`` lists are rewritten below; a duplicate named by any other
+    # line is referenced by something this pass does not rewrite, so it stays.
+    referenced = '\n'.join(
+        line
+        for section in sections
+        if section.name not in removed
+        for line in section.lines
+        if not line.strip().startswith('parts=')
+    )
+    removed -= {name for name in removed if name in referenced}
+    remaining = [section for section in sections if section.name not in removed]
+    rewritten = 0
+    for section in remaining:
+        names = [item.strip() for item in (_kv(section, 'parts') or '').split(',') if item.strip()]
+        if not any(name in removed for name in names):
+            continue
+        _set_kv(section, 'parts', ','.join(name for name in names if name not in removed))
+        rewritten += 1
+    _write_ini(ini_path, header, remaining, crlf)
+    return [{
+        'unique_parts': len(groups),
+        'removed_parts': len(removed),
+        'rewritten_parts_lists': rewritten,
+    }]
+
+
+def _part_body(section: _Section) -> tuple[tuple[str, str], ...]:
+    body = []
+    for line in section.lines:
+        key, _sep, value = line.partition('=')
+        if line.strip():
+            body.append((key.strip(), value.strip()))
+    return tuple(sorted(body))
+
+
 def dedupe_resource_package(package: Path | str) -> dict[str, object]:
     """Run every resource-sharing pass against one exported package."""
     meshes = dedupe_mesh_resources(package)
     materials = dedupe_material_resources(package)
+    parts = dedupe_part_sections(package)
     return {
         'meshes': meshes[0] if meshes else {},
         'materials': materials[0] if materials else {},
+        'parts': parts[0] if parts else {},
     }

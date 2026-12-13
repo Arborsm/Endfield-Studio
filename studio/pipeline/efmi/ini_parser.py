@@ -19,10 +19,13 @@ def parse_ini(path: Path) -> tuple[dict[str, str], list[IniSection]]:
     sections: list[IniSection] = []
     current: IniSection | None = None
     namespace = ''
-    for raw in path.read_text(encoding='utf-8-sig', errors='replace').splitlines():
+    for number, raw in enumerate(
+        path.read_text(encoding='utf-8-sig', errors='replace').splitlines(), start=1
+    ):
         if raw.startswith('[') and raw.rstrip().endswith(']'):
             current = IniSection(
-                raw.strip()[1:-1], namespace=namespace, source_ini=path
+                raw.strip()[1:-1], namespace=namespace, source_ini=path,
+                source_line=number,
             )
             sections.append(current)
             continue

@@ -56,6 +56,93 @@ class CommandListTextureTests(unittest.TestCase):
         self.assertGreaterEqual(filled, 1)
         self.assertEqual(component.texture_refs['Diffuse'], 'Resource_HairDiffuse.0')
 
+    def test_a_resource_name_with_hyphens_is_bound_whole(self):
+        # ``[\w.]+`` stopped at the first hyphen: ``Resource_Body-D`` was
+        # looked up as ``Resource_Body``, found nothing, and the binding was
+        # dropped on both paths that read a hand-off line.
+        names = ('Resource_Body-D', 'Resource-Body_D')
+        resources = {name: ResourceDef(name=name, filename=f'{name}.dds') for name in names}
+        draw_list = _Section('CommandList_Draw_Component1', [
+            r'Resource\RabbitFX\Diffuse = ref Resource_Body-D',
+            r'Resource\RabbitFX\NormalMap = ref Resource-Body_D ; staged',
+            'drawindexed = 41307, 0, 0',
+        ])
+        component = ComponentDef(1, draws=[DrawRange(
+            component_id=1, count=41307, first=0, conditions=[],
+            mesh_name='m', commented_vertex_count=None,
+        )])
+        filled = harvest_command_list_default_textures(
+            [draw_list], resources, {1: component}, {}
+        )
+        self.assertEqual(
+            component.texture_refs,
+            {'Diffuse': 'Resource_Body-D', 'NormalMap': 'Resource-Body_D'},
+        )
+        self.assertGreaterEqual(filled, 2)
+        override = _Section('TextureOverride_PosX_PosY_PosZ_7a378ed4', list(draw_list.lines[:2]))
+        component = self._component_with('Diffuse', 'Resource_SlotBackup')
+        component.hash = '7a378ed4'
+        harvest_command_list_default_textures([override], resources, {1: component}, {})
+        self.assertEqual(component.texture_refs['Diffuse'], 'Resource_Body-D')
+
+    def _component_with(self, kind: str, resource: str) -> ComponentDef:
+        return ComponentDef(1, draws=[DrawRange(
+            component_id=1, count=41307, first=0, conditions=[],
+            mesh_name='m', commented_vertex_count=None,
+        )], texture_refs={kind: resource})
+
+    def _harvest(self, section, resources, component) -> int:
+        return harvest_command_list_default_textures(
+            [section], resources, {1: component}, {}
+        )
+
+    def test_slot_number_in_a_texture_name_keeps_it_a_material_texture(self):
+        # A mod's extracted textures are named after the slot they came from;
+        # ``ResourceTexture_ps-t13_Body_D`` is the body diffuse, not a staging
+        # copy.  With it bound the component needs nothing from the draw list.
+        section = _Section('CommandList_Draw_Component1', [
+            r'Resource\RabbitFX\Diffuse = ref Resource_Dress_D',
+            'drawindexed = 41307, 0, 0',
+        ])
+        resources = {
+            name: ResourceDef(name=name, filename=f'{name}.dds')
+            for name in ('ResourceTexture_ps-t13_Body_D', 'Resource_Dress_D')
+        }
+        component = self._component_with('Diffuse', 'ResourceTexture_ps-t13_Body_D')
+        self.assertEqual(self._harvest(section, resources, component), 0)
+        self.assertEqual(component.texture_refs['Diffuse'], 'ResourceTexture_ps-t13_Body_D')
+
+    def test_staged_copy_of_a_slot_is_overridden_by_the_clean_binding(self):
+        # ``*SavedDiffuse`` is where a mod parks ps-t0 while it borrows the
+        # slot: never a material texture, so the draw list's binding wins.
+        section = _Section('CommandList_Draw_Component1', [
+            r'Resource\RabbitFX\Diffuse = ref Resource_Dress_D',
+            'drawindexed = 41307, 0, 0',
+        ])
+        resources = {
+            name: ResourceDef(name=name, filename=f'{name}.dds')
+            for name in ('ResourceDressSavedDiffuse', 'Resource_Dress_D')
+        }
+        component = self._component_with('Diffuse', 'ResourceDressSavedDiffuse')
+        self.assertEqual(self._harvest(section, resources, component), 1)
+        self.assertEqual(component.texture_refs['Diffuse'], 'Resource_Dress_D')
+
+    def test_vanilla_dump_of_a_slot_is_overridden_by_the_clean_binding(self):
+        # The game's own ps-t14 texture, saved by the mod and bound back onto
+        # the slot, is shader-private data (the rainbow regression).
+        section = _Section('CommandList_Draw_Component1', [
+            r'Resource\RabbitFX\Diffuse = ref Resource_Dress_D',
+            'drawindexed = 41307, 0, 0',
+        ])
+        resources = {
+            'Resource_SleeveT14': ResourceDef(
+                name='Resource_SleeveT14', filename='Textures/vanilla_t14_9f20bd71.dds'),
+            'Resource_Dress_D': ResourceDef(name='Resource_Dress_D', filename='d.dds'),
+        }
+        component = self._component_with('Diffuse', 'Resource_SleeveT14')
+        self.assertEqual(self._harvest(section, resources, component), 1)
+        self.assertEqual(component.texture_refs['Diffuse'], 'Resource_Dress_D')
+
 
 class ShapeKeySliderTests(unittest.TestCase):
     def _buffers(self, root: Path, component: int, shapes: list[list[tuple[int, tuple[float, float, float]]]]) -> None:

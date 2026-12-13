@@ -3,7 +3,7 @@
 Independent-truth numeric checks that the self-consistent audit trio cannot cover:
 
 - bone round-trip: per-vertex dominant bone path comparison (EFMI VB2 -> official
-  palette vs EFF skin -> exported palette), joined by position (X-mirrored).
+  palette vs EFF skin -> exported palette), joined by the shared position key.
 - coverage: voxel occupancy diff between source visible geometry and exported
   default-visible parts (missing arms/legs/hair class).
 - inflation: vertex duplication ratio per exported mesh (lost custom normals class).
@@ -24,12 +24,18 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures as cf
+import contextlib
+import hashlib
+import io
+
 import json
+import os
 import re
 import struct
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -38,6 +44,21 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from studio.paths import data_root as _data_root  # noqa: E402
+from studio.pipeline.blender.export.conditions import _KIND_BOXES  # noqa: E402
+from studio.pipeline.blender.export.conditions import _KIND_GUARD  # noqa: E402
+from studio.pipeline.blender.export.conditions import _EvalContext  # noqa: E402
+from studio.pipeline.blender.export.conditions import _parse_boolean_ast  # noqa: E402
+from studio.pipeline.adapters import AdapterContext  # noqa: E402
+from studio.pipeline.adapters import apply_adapters  # noqa: E402
+from studio.pipeline.blender.export.conditions import combine_conditions  # noqa: E402
+from studio.pipeline.efmi.draw_plan import build_draw_plan  # noqa: E402
+from studio.pipeline.efmi.draw_plan import expand_condition  # noqa: E402
+from studio.pipeline.efmi.draw_plan import expand_toggle_aliases  # noqa: E402
+from studio.pipeline.efmi.draw_plan import sample_product  # noqa: E402
+from studio.pipeline.efmi.guard_variants import find_guard_variants  # noqa: E402
+from studio.pipeline.efmi.guard_variants import solved_visibility  # noqa: E402
+from studio.pipeline.efmi.bone_offsets import resolve_draw_bone_offset  # noqa: E402
+from studio.pipeline.shared.bone_slots import parse_merged_skeleton_ranges  # noqa: E402
 DATA = _data_root()
 
 MOD_LIBRARY = Path('E:/Games/GRYPHLINK/games/Arknights Endfield/plugin/mod_library')
@@ -91,7 +112,7 @@ def eval_visible_expr(expr: str, variables: dict[str, int]) -> bool | None:
     """
     if not expr:
         return True
-    tokens = re.findall(r'\$\w+|==|!=|&&|\|\||!|\(|\)|\d+|true|false', expr)
+    tokens = re.findall(r'\$\w+|==|!=|&&|\|\||!|\(|\)|-?\d+|true|false', expr)
     if not tokens:
         return None
     pos = [0]
@@ -138,7 +159,7 @@ def eval_visible_expr(expr: str, variables: dict[str, int]) -> bool | None:
         if tok and tok.startswith('$'):
             op = eat()
             val = eat()
-            if op in ('==', '!=') and val and val.isdigit():
+            if op in ('==', '!=') and val and re.fullmatch(r'-?\d+', val):
                 if tok not in variables:
                     unknown[0] = True
                     return None
@@ -164,87 +185,364 @@ def eval_visible_expr(expr: str, variables: dict[str, int]) -> bool | None:
 # EFMI source side
 # ---------------------------------------------------------------------------
 
+#: Both sides are quantised to whole millimetres.  The source vertex buffer and
+#: the exported mesh lie in the same axes (a source vertex and its export keep
+#: their coordinates), so one key serves both sides.  Blender round-trip error
+#: (~1e-6) almost never crosses a 1 mm cell boundary; the vertices a cell does
+#: merge are neighbours, which share dominant bones in practice.
+_POS_SCALE = 1000.0
+
+
+def position_keys(arr) -> np.ndarray:
+    """Return the ``(n, 3)`` int64 millimetre keys of an ``(n, 3)`` position array."""
+    return np.round(np.asarray(arr, dtype=np.float64)[:, :3] * _POS_SCALE).astype(np.int64)
+
+
+def _quantized_position_records(positions, quantum: float = 1e-5) -> np.ndarray:
+    """Return one fixed-width lexical record per quantized position."""
+    pos = np.asarray(positions, dtype=np.float64)[:, :3]
+    if not len(pos):
+        return np.empty(0, dtype='S24')
+    quant = np.rint(pos / quantum).astype('<i8')
+    flat = np.ascontiguousarray(quant)
+    return flat.view('S24').reshape(-1)
+
+
+def _ordered_triangle_records(positions, tri_indices, quantum: float = 1e-5) -> np.ndarray | None:
+    """Return fixed-width corner records with each triangle canonically ordered.
+
+    Triangle identity is independent of winding, vertex rotation, and index
+    order.  Corners are quantized to 1e-5 before ordering so exact copies do
+    not depend on irrelevant binary noise, while zero-area filtering still uses
+    the unquantized positions.  ``None`` means the index count is not a
+    multiple of three.
+    """
+    tri = np.asarray(tri_indices, dtype=np.int64)
+    if tri.size % 3:
+        return None
+    tri = tri.reshape(-1, 3)
+    raw_pos = np.asarray(positions, dtype=np.float64)[:, :3]
+    if tri.size:
+        tri = tri[np.all((tri >= 0) & (tri < len(raw_pos)), axis=1)]
+    if not len(raw_pos) or not len(tri):
+        return np.empty(0, dtype='S72')
+    raw_corners = raw_pos[tri]
+    area2 = np.linalg.norm(
+        np.cross(raw_corners[:, 1] - raw_corners[:, 0], raw_corners[:, 2] - raw_corners[:, 0]),
+        axis=1,
+    )
+    tri = tri[area2 > 0]
+    if not len(tri):
+        return np.empty(0, dtype='S72')
+
+    quant = np.rint(raw_pos / quantum).astype(np.int64)
+    corners = quant[tri]
+    x, y, z = corners[:, :, 0], corners[:, :, 1], corners[:, :, 2]
+
+    def lex_less(i: int, j: int):
+        return (
+            (x[:, i] < x[:, j])
+            | ((x[:, i] == x[:, j]) & (y[:, i] < y[:, j]))
+            | ((x[:, i] == x[:, j]) & (y[:, i] == y[:, j]) & (z[:, i] < z[:, j]))
+        )
+
+    ab, ac, bc = lex_less(0, 1), lex_less(0, 2), lex_less(1, 2)
+    order = np.empty((len(corners), 3), dtype=np.int64)
+    order[:] = (0, 1, 2)  # a<b<c
+    order[ac & ~bc] = (0, 2, 1)  # a<c<b
+    order[~ab & bc & ac] = (1, 0, 2)  # b<a<c
+    order[~ab & bc & ~ac] = (1, 2, 0)  # b<c<a
+    order[~ac & ab] = (2, 0, 1)  # c<a<b
+    order[~ac & ~bc & ~ab] = (2, 1, 0)  # c<b<a
+    ordered = np.take_along_axis(corners, order[:, :, None], axis=1)
+    flat = np.ascontiguousarray(ordered.astype('<i8', copy=False)).reshape(len(ordered), 9)
+    return flat.view('S72').reshape(-1)
+
+
+def surface_digest(positions, tri_indices) -> frozenset | None:
+    """Return the triangles of a surface as order-independent corner-position keys.
+
+    Positions are quantized to 0.01 mm.  Each triangle is represented by its
+    three corner positions sorted lexicographically, so the set does not
+    depend on vertex order, index order, or triangle winding.  Zero-area
+    triangles are dropped because reconstruction drops them.  ``None`` means
+    the index count is not a multiple of three.
+    """
+    records = _ordered_triangle_records(positions, tri_indices)
+    if records is None:
+        return None
+    return frozenset(record.tobytes() for record in np.unique(records))
+
+
+def same_surface(left, right) -> bool:
+    """Return whether two triangle sets (``surface_digest``) draw the same surface."""
+    return left is not None and right is not None and bool(left) and left == right
+
+
+#: Strips the ``_lod<N>`` tail of an official mesh name.
+_LOD_FAMILY_RE = re.compile(r'_lod\d+(?:_\d+)?$', re.IGNORECASE)
+
+
+def read_official_meshes(eff_source: Path | None, eiem) -> list[dict]:
+    """Return the official meshes an ``.eff`` source holds, as plain records."""
+    meshes: list[dict] = []
+    if not eff_source or not (eff_source / 'meshes').is_dir():
+        return meshes
+    lod_token = re.compile(r'_lod(\d+)', re.IGNORECASE)
+    for p in sorted((eff_source / 'meshes').glob('*_lod*.mesh')):
+        lm = lod_token.search(p.stem)
+        try:
+            m = eiem.read_mesh(p)
+        except (OSError, ValueError, KeyError, struct.error):
+            continue
+        meshes.append({
+            'file': p.name,
+            'name': str(m.get('name') or p.stem),
+            'lod': int(lm.group(1)) if lm else 0,
+            'index_count': m['index_count'],
+            'submeshes': [tuple(sub) for sub in (m.get('submeshes') or [])],
+            'bone_paths': [b.rsplit('/', 1)[-1] for b in (m.get('bone_paths') or [])],
+            'vertices': np.asarray(m.get('vertices') or [], dtype=np.float64).reshape(-1, 3),
+            'indices': np.asarray(m.get('indices') or [], dtype=np.int64),
+        })
+    return meshes
+
+
+def merged_skeleton(parsed) -> bool:
+    """Return whether the mod's VB2 blend indices are global skeleton slots."""
+    return bool(getattr(parsed, 'has_merged_skeleton', False)) or bool(
+        parse_merged_skeleton_ranges(parsed)
+    )
+
+def draw_key_map(parsed) -> dict[tuple[int, int], tuple]:
+    """Return ``{(component id, draw ordinal): unique draw key}``.
+
+    The historical report key ``(cid, first, count)`` is kept whenever it is
+    unique.  When several draws share that range (for example the same range
+    of two rebound cross-component buffers), the ordinal is appended so their
+    geometry and visibility cannot overwrite one another.
+    """
+    counts: dict[tuple[int, int, int], int] = {}
+    for cid, component in parsed.components.items():
+        for draw in component.draws:
+            base = (cid, int(draw.first), int(draw.count))
+            counts[base] = counts.get(base, 0) + 1
+    keys: dict[tuple[int, int], tuple] = {}
+    for cid, component in parsed.components.items():
+        for index, draw in enumerate(component.draws):
+            base = (cid, int(draw.first), int(draw.count))
+            keys[(cid, index)] = base if counts[base] == 1 else (*base, index)
+    return keys
+
+
+def draw_base_key(key: tuple) -> tuple[int, int, int]:
+    """Return the reportable ``(cid, first, count)`` part of a unique draw key."""
+    return int(key[0]), int(key[1]), int(key[2])
+
+
+def draw_label(key: tuple) -> str:
+    """Return the compact report label of a unique draw key."""
+    cid, first, count = draw_base_key(key)
+    label = f'C{cid}:{first}:{count}'
+    return label if len(key) == 3 else f'{label}#{key[3]}'
+
+
+def planned_key(keymap: dict[tuple[int, int], tuple], cid: int, draw) -> tuple:
+    """Return the unique source key of a ``PlannedDraw``."""
+    index = getattr(draw, 'source_index', None)
+    if index is not None and (cid, index) in keymap:
+        return keymap[(cid, index)]
+    return (cid, int(draw.first), int(draw.count))
+
+
+def draw_resources(comp, draw) -> tuple[str, str, str]:
+    """Return the ``ib``/``vb0``/``vb2`` resource names a draw is bound to.
+
+    A draw may rebind any of them (a buffer of another component, an LOD
+    variant); the component's own binding is only the default.
+    """
+    names = dict(comp.resources or {})
+    names.update(draw.resources or {})
+    return tuple(str(names.get(key) or '') for key in ('ib', 'vb0', 'vb2'))
+
+
+def decode_draw_buffers(mod_dir: Path, parsed, comp, draw, cache: dict) -> dict | None:
+    """Decode the buffers of ``draw``'s own binding, or ``None`` when they do not decode.
+
+    ``cache`` holds one decode per distinct binding, shared by every caller.
+    """
+    from studio.pipeline.efmi.buffers import draw_buffer_cache_key
+    from studio.pipeline.efmi.buffers import draw_resource_names
+    from studio.pipeline.efmi.buffers import load_draw_mesh_buffers
+
+    names = draw_resource_names(comp, draw)
+    binding = draw_buffer_cache_key(names)
+    if binding not in cache:
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                cache[binding] = load_draw_mesh_buffers(mod_dir, parsed, comp, draw)
+        except (OSError, ValueError, KeyError, struct.error):
+            cache[binding] = None
+    return cache[binding]
+
+
+def matched_official(comp, official: list[dict]) -> tuple[dict | None, tuple | None]:
+    """Return the official mesh (and submesh, when one matched) of a component.
+
+    Chosen as the exporter's slot map chooses (``bone_slots._match_mesh``): a
+    whole mesh by exact index count, then a submesh by exact count, lowest LOD
+    tier first.
+    """
+    from studio.pipeline.blender.bone_slots import _match_mesh
+
+    mesh, sub, _slot = _match_mesh(comp, official)
+    return mesh, sub
+
+
+def official_surface(mesh: dict, sub: tuple | None) -> frozenset | None:
+    """Return the triangles of an official mesh, or of one matched submesh of it."""
+    return surface_digest(mesh['vertices'], official_sub_indices(mesh, sub))
+
+
+def official_sub_indices(mesh: dict, sub: tuple | None) -> np.ndarray:
+    """Return the indices of an official mesh, or of one matched submesh of it."""
+    indices = mesh['indices']
+    if sub is not None:
+        indices = indices[int(sub[1]):int(sub[1]) + int(sub[2])]
+    return indices
+
+
+def lod0_palette(mesh: dict, official: list[dict]) -> list[str]:
+    """Return ``mesh``'s palette in the order of its family's LOD0.
+
+    A hash may match a higher LOD that orders the same bones differently; the
+    LOD0 order is the one mod authors skin against.
+    """
+    if mesh['lod'] != 0:
+        family = _LOD_FAMILY_RE.sub('', mesh['name'])
+        lod0 = next(
+            (m for m in official
+             if m['lod'] == 0 and _LOD_FAMILY_RE.sub('', m['name']) == family),
+            None,
+        )
+        if lod0 is not None and sorted(lod0['bone_paths']) == sorted(mesh['bone_paths']):
+            return list(lod0['bone_paths'])
+    return list(mesh['bone_paths'])
+
+
+def merged_slot_table(parsed, eff_source: Path | None, eiem) -> tuple[dict[int, str], list[str]]:
+    """Return ``({global bone slot: bone leaf}, warnings)`` for a merged-skeleton mod.
+
+    A merged-skeleton mod stores *global* slots in VB2: the INI declares each
+    component's range (``parse_merged_skeleton_ranges``) and the mod loader
+    copies the palette of the component's official mesh into it.  The table is
+    built the same way, so a VB2 value is looked up as is.
+    """
+    ranges = parse_merged_skeleton_ranges(parsed)
+    if not ranges:
+        return {}, []
+    official = read_official_meshes(eff_source, eiem)
+    if not official:
+        return {}, ['merged skeleton: no official mesh readable, bone slots unresolved']
+    table: dict[int, str] = {}
+    warnings: list[str] = []
+    owner: dict[int, int] = {}
+    conflicts: set[int] = set()
+    for cid, (offset, count) in sorted(ranges.items()):
+        comp = parsed.components.get(cid)
+        if comp is None:
+            continue
+        mesh, _sub = matched_official(comp, official)
+        if mesh is None:
+            warnings.append(f'merged skeleton: C{cid} matches no official mesh, its slots are unresolved')
+            continue
+        leaves = lod0_palette(mesh, official)
+        if len(leaves) < count:
+            warnings.append(
+                f'merged skeleton: C{cid} palette has {len(leaves)} bones, '
+                f'fewer than its {count} declared slots'
+            )
+        for local, leaf in enumerate(leaves[:count]):
+            slot = offset + local
+            if slot in owner and owner[slot] != cid:
+                conflicts.add(slot)
+                warnings.append(
+                    f'merged skeleton: slot {slot} is declared by both C{owner[slot]} and C{cid}, unresolved'
+                )
+                continue
+            owner.setdefault(slot, cid)
+            table[slot] = leaf
+    for slot in conflicts:
+        table.pop(slot, None)
+    return table, warnings
+
+
 def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
     """Decode source geometry positions and bone assignments independent of the
-    pipeline's own slot map: match each component's primary match_index_count to
-    official meshes (exact count, lowest LOD tier first) and use that palette."""
+    pipeline's own slot map.
+
+    The position key is the same millimetre key the exported side uses
+    (``position_keys``).  A merged-skeleton mod's VB2 holds global slots, looked
+    up in ``merged_slot_table`` as is, with no offset added.  Otherwise a draw's
+    VB2 holds an index local to its component's palette, shifted by that
+    component's offset (``resolve_draw_bone_offset``; ``reconstruct``'s rule).
+    """
     import studio.pipeline.efmi.parser as emr
-    from studio.pipeline.efmi.buffers import load_mesh_buffers
 
-    parsed = emr.parse_mod(mod_dir)
+    # The parser prints progress notes of its own; they are not part of a report.
+    with contextlib.redirect_stdout(io.StringIO()):
+        parsed = emr.parse_mod(mod_dir)
 
-    official: list[dict] = []
-    if eff_source and (eff_source / 'meshes').is_dir():
-        lod_token = re.compile(r'_lod(\d+)', re.IGNORECASE)
-        for p in sorted((eff_source / 'meshes').glob('*_lod*.mesh')):
-            lm = lod_token.search(p.stem)
-            try:
-                m = eiem.read_mesh(p)
-            except (OSError, ValueError, KeyError, struct.error):
-                continue
-            official.append({
-                'file': p.name, 'lod': int(lm.group(1)) if lm else 0,
-                'index_count': m['index_count'],
-                'bone_paths': m.get('bone_paths') or [],
-            })
-
-    def match_official(want: int | None):
-        if not want:
-            return None
-        for lod in range(5):
-            exact = [m for m in official if m['lod'] == lod and m['index_count'] == want]
-            if exact:
-                return exact[0]
-        return None
-
-    # global position-keyed bone map: key = quantized (x,y,z) with x mirrored for EFF space
+    # position key -> [(dominant bone leaf, dominant weight, component id)]
     pos_bone: dict[tuple, list[tuple[str, float]]] = {}
     comp_info: dict[int, dict] = {}
     warnings: list[str] = []
 
-    # 1mm quantization with mirrored X: Blender round-trip epsilon noise (~1e-6)
-    # almost never crosses a 1mm cell boundary, and benign collisions only merge
-    # adjacent vertices which share dominant bones in practice
-    def quantize(arr):
-        return (np.round(arr[:, 0] * -1000.0), np.round(arr[:, 1] * 1000.0), np.round(arr[:, 2] * 1000.0))
+    official = read_official_meshes(eff_source, eiem)
+    matched: dict[int, tuple[dict | None, tuple | None]] = {}
+    palettes: dict[int, list[str]] = {}       # component id -> palette
+    for cid, comp in sorted(parsed.components.items()):
+        if not comp.draws:
+            continue
+        matched[cid] = matched_official(comp, official)
+        mesh, _sub = matched[cid]
+        if mesh is not None:
+            palettes[cid] = lod0_palette(mesh, official)
+    merged = merged_skeleton(parsed)
+    table: dict[int, str] = {}
+    if merged:
+        table, warnings = merged_slot_table(parsed, eff_source, eiem)
+    else:
+        # ``reconstruct`` shifts a draw's VB2 by the offset of the component
+        # its VB2 came from (``resolve_draw_bone_offset``); the exporter's slot
+        # map then places that component's palette at its own offset.
+        for cid, palette in palettes.items():
+            offset = int(getattr(parsed.components[cid], 'bone_index_offset', 0) or 0)
+            for local, leaf in enumerate(palette):
+                table[offset + local] = leaf
 
+    draw_splits: dict[tuple, tuple[int, int]] = {}
+    passthrough_draws: set[tuple] = set()
+    draw_position_keys: dict[tuple, set[tuple[int, int, int]]] = {}
+    keymap = draw_key_map(parsed)
+    cache: dict[tuple, dict | None] = {}
     for cid, comp in sorted(parsed.components.items()):
         if not comp.draws or getattr(comp, 'cpu_posed', False):
             continue
-        official_match = match_official(comp.match_index_count)
-        palette = []
-        if official_match:
-            palette = [p.rsplit('/', 1)[-1] for p in official_match['bone_paths']]
+        mesh = matched.get(cid, (None, None))[0]
         comp_info[cid] = {
             'match_index_count': comp.match_index_count,
             'hash': comp.hash,
-            'official_mesh': official_match['file'] if official_match else None,
-            'official_lod': official_match['lod'] if official_match else None,
-            'palette_size': len(palette),
+            'official_mesh': mesh['file'] if mesh else None,
+            'official_lod': mesh['lod'] if mesh else None,
+            'palette_size': len(palettes.get(cid, [])),
             'draws': len(comp.draws),
         }
-        if not palette:
-            continue
-        # decode once per distinct buffer set; vb2 preferred = non-LOD variant
-        cache: dict[tuple, dict] = {}
-        for draw in comp.draws:
-            resource_names = dict(comp.resources)
-            resource_names.update(draw.resources or {})
-            # Prefer the non-LOD vb2 when the command list resolved to the _LOD one
-            vb2 = resource_names.get('vb2') or ''
-            if vb2.endswith('_LOD'):
-                alt = vb2[:-4]
-                if alt in parsed.resources:
-                    resource_names['vb2'] = alt
-            key = tuple(resource_names.get(k, '') for k in ('ib', 'vb0', 'vb2'))
-            if key not in cache:
-                try:
-                    cache[key] = load_mesh_buffers(mod_dir, parsed, resource_names)
-                except (OSError, ValueError, KeyError, struct.error) as exc:
-                    warnings.append(f'C{cid}: buffer decode failed: {exc}')
-                    cache[key] = None
-            buffers = cache[key]
+        for draw_index, draw in enumerate(comp.draws):
+            draw_key = keymap[(cid, draw_index)]
+            buffers = decode_draw_buffers(mod_dir, parsed, comp, draw, cache)
             if buffers is None:
+                warnings.append(f'C{cid}: buffer decode failed')
                 continue
             try:
                 ib = buffers['ib']
@@ -258,38 +556,49 @@ def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
                 count = len(ib) - first
             if count <= 0:
                 continue
-            tri_idx = np.asarray(ib[first:first + count], dtype=np.uint32)
+            tri_idx = np.asarray(ib[first:first + count], dtype=np.uint64)
             uniq = np.unique(tri_idx)
-            uniq = uniq[uniq < len(pos)]
+            uniq = uniq[(uniq >= 0) & (uniq < len(pos))]
             if not len(uniq):
                 continue
-            p = pos[uniq]
+            keys = position_keys(pos[uniq])
+            draw_position_keys[draw_key] = {tuple(row) for row in keys}
+            draw_splits[draw_key] = (
+                len(uniq), len(np.unique(np.round(pos[uniq].astype(np.float64), 5), axis=0)),
+            )
+            # A draw whose triangles are the official mesh's own is geometrically
+            # unmodified.  Whether the official mesh covers it depends on
+            # whether the export carries a replacement Part; the checks decide.
+            mesh, sub = matched.get(cid, (None, None))
+            if mesh is not None and count == len(official_sub_indices(mesh, sub)) \
+                    and same_surface(surface_digest(pos, tri_idx), official_surface(mesh, sub)):
+                passthrough_draws.add(draw_key)
+            if not len(weights) or weights.shape[1] == 0:
+                # A static mesh has no dominant-bone truth to compare.  Its
+                # vertices are already in ``draw_position_keys`` for coverage.
+                continue
             w = weights[uniq]
-            b = blend[uniq].astype(np.uint32)
-            qx, qy, qz = quantize(p)
             dom = w.argmax(axis=1)
-            for row in range(len(uniq)):
-                bi = int(b[row, dom[row]])
-                if 0 <= bi < len(palette):
-                    leaf = palette[bi]
-                else:
-                    leaf = f'OOB{bi}'
-                wt = float(w[row, dom[row]])
-                item = (leaf, wt, cid)
-                k = (int(qx[row]), int(qy[row]), int(qz[row]))
-                entry = pos_bone.get(k)
-                if entry is None:
-                    pos_bone[k] = [item]
-                else:
-                    entry.append(item)
-
+            slots = blend[uniq][np.arange(len(uniq)), dom].astype(np.int64)
+            if not merged:
+                # The same rule reconstruct applies to a non-merged mod.  A
+                # merged mod's VB2 already holds global slots and is used as is.
+                slots = slots + resolve_draw_bone_offset(comp, draw, parsed.components)
+            for key, slot, row in zip(map(tuple, keys), slots, range(len(uniq))):
+                leaf = table.get(int(slot), f'OOB{int(slot)}')
+                pos_bone.setdefault(key, []).append((leaf, float(w[row, dom[row]]), cid))
     return {
         'parsed': parsed,
+        'mod_dir': mod_dir,
         'pos_bone': pos_bone,
         'comp_info': comp_info,
         'warnings': warnings,
+        'merged_skeleton': merged,
+        'official': official,
+        'draw_splits': draw_splits,
+        'passthrough_draws': passthrough_draws,
+        'draw_position_keys': draw_position_keys,
     }
-
 
 # ---------------------------------------------------------------------------
 # Exported package side
@@ -312,10 +621,17 @@ def load_export_side(pkg_dir: Path, eiem):
                         persist[m.group(1)] = int(v)
                     except ValueError:
                         pass
-        # some exports write `persist $switch=1` as key; handle both orders
-    if 'Constants' in sections:
-        for k, v in sections['Constants'].items():
-            for mm in re.finditer(r'(\$\w+)', k):
+    # Format-3 exports carry the runtime default in ``[Parameter_*]``; the
+    # ``persist=true`` line there is a flag, not the value.  ``[Constants]``
+    # ``persist $x = n`` remains accepted for older hand-written packages.
+    for sec_name, kv in sections.items():
+        if not sec_name.startswith('Parameter'):
+            continue
+        variable = kv.get('variable', '')
+        if variable.startswith('$'):
+            try:
+                persist[variable] = int(kv.get('default', ''))
+            except ValueError:
                 pass
 
     parts = []
@@ -370,6 +686,8 @@ def load_export_side(pkg_dir: Path, eiem):
             'bone_paths': bone_paths,
             'bone_sources': m.get('bone_sources') or [],
             'index_count': int(m['index_count']),
+            'indices': np.asarray(m.get('indices') or [], dtype=np.int64),
+            'surface': surface_digest(vtx, m.get('indices') or []),
             'file': part['mesh_path'],
         })
 
@@ -388,18 +706,18 @@ def load_export_side(pkg_dir: Path, eiem):
 
 
 def mirror_leaf_name(leaf: str) -> str:
-    """Unity->EFF conversion is a true X mirror: bones physically swap sides, so a
-    vertex skinned to a left bone in EFMI source space must land on the mirrored
-    right bone in EFF space. The correct round-trip expectation is
-    export_leaf == mirror(source_leaf), not equality."""
-    import re as _re
+    """Return ``leaf`` with its side letter swapped (``Bip001_L_Calf`` <-> ``Bip001_R_Calf``).
+
+    A diagnostic only: it names the bone a vertex would be skinned to if the
+    export had mirrored the model, which tells a side swap from any other
+    bone error.  It is not what the bone comparison expects (see
+    ``check_bone_roundtrip``).
+    """
     def repl(m):
         return 'R' if m.group(0) == 'L' else 'L'
-    # swap standalone L/R letters in common bone naming patterns
-    out = _re.sub(r'(?<=[_\s])L(?=_|)', 'R', leaf)
-    out = _re.sub(r'(?<=[_\s])R(?=_|)', 'L', out) if out == leaf else out
+    out = re.sub(r'(?<=[_\s])L(?=_|)', 'R', leaf)
+    out = re.sub(r'(?<=[_\s])R(?=_|)', 'L', out) if out == leaf else out
     if out == leaf:
-        # patterns like Bip001_LCalf / LThighTwist: letter after underscore
         if '_L' in leaf:
             out = leaf.replace('_L', '_R', 1)
         elif '_R' in leaf:
@@ -408,37 +726,47 @@ def mirror_leaf_name(leaf: str) -> str:
 
 
 def check_bone_roundtrip(efmi, export, sample_per_mesh=3000):
-    """Per-vertex dominant bone comparison joined by quantized position."""
+    """Per-vertex dominant bone comparison joined by the position key.
+
+    Both sides are keyed by ``position_keys``; a vertex matches when the
+    exported mesh skins it to the same bone the source buffer gives the
+    highest weight.  A side swap is a mismatch like any other: the source and
+    the export lie in the same axes, so no bone is expected to change side.
+    How many of the mismatches *would* pass under a mirror is reported as
+    ``mirror_compatible`` for diagnosis only.
+    """
     pos_bone = efmi['pos_bone']
     if not pos_bone:
         return {'status': 'skip', 'reason': 'no source bone data'}
     per_mesh = []
     total_cmp = total_match = total_unmatched_pos = 0
+    mismatches: dict[tuple[str, str], int] = {}
+    mirrored = 0
     for mesh in export['meshes']:
         if 'positions' not in mesh or not len(mesh['positions']):
             continue
-        pos = mesh['positions']
-        n = len(pos)
+        keys = position_keys(mesh['positions'])
+        n = len(keys)
         step = max(1, n // sample_per_mesh)
-        qx = np.round(pos[:, 0] * 1000.0).astype(np.int64)
-        qy = np.round(pos[:, 1] * 1000.0).astype(np.int64)
-        qz = np.round(pos[:, 2] * 1000.0).astype(np.int64)
         cmp_n = match = unmatched = 0
         mismatch_examples = []
         for i in range(0, n, step):
-            k = (int(qx[i]), int(qy[i]), int(qz[i]))
-            src = pos_bone.get(k)
+            src = pos_bone.get(tuple(keys[i]))
             if not src:
                 unmatched += 1
                 continue
             # dominant source bone = highest weight entry
             src_dom = max(src, key=lambda it: it[1])[0]
             cmp_n += 1
-            want = mirror_leaf_name(src_dom)
-            if want == mesh['dom_leaf'][i] or src_dom == mesh['dom_leaf'][i]:
+            got = mesh['dom_leaf'][i]
+            if src_dom == got:
                 match += 1
-            elif len(mismatch_examples) < 3:
-                mismatch_examples.append(f'{mesh["dom_leaf"][i]}<-{src_dom}')
+                continue
+            if mirror_leaf_name(src_dom) == got:
+                mirrored += 1
+            mismatches[(src_dom, got)] = mismatches.get((src_dom, got), 0) + 1
+            if len(mismatch_examples) < 3:
+                mismatch_examples.append(f'{got}<-{src_dom}')
         total_cmp += cmp_n
         total_match += match
         total_unmatched_pos += unmatched
@@ -464,34 +792,77 @@ def check_bone_roundtrip(efmi, export, sample_per_mesh=3000):
         'overall_match_rate': round(overall, 4) if overall is not None else None,
         'compared': total_cmp,
         'unmatched_positions': total_unmatched_pos,
+        # Diagnostic: mismatches that a mirrored export would explain.  Not
+        # part of the pass condition.
+        'mirror_compatible': mirrored,
+        'mismatched_bones': sum(mismatches.values()),
+        'mismatches': [
+            {'source_bone': source, 'export_bone': got, 'vertices': count}
+            for (source, got), count in sorted(mismatches.items(), key=lambda row: -row[1])[:12]
+        ],
         'worst_meshes': worst,
     }
 
 
 def check_coverage(efmi, export, voxel=0.02):
+    """Compare where the source draws geometry with where the export does.
+
+    Both sides are reduced to voxels derived from the same millimetre position
+    key (``position_keys``), independent of switch visibility.  Only a source
+    draw whose triangles are exactly the official mesh *and which the export
+    does not carry* is covered by the official mesh left in place; its voxels
+    are reported as ``passthrough_voxels`` and excluded from the missing-ratio
+    denominator.
+    """
     pos_bone = efmi['pos_bone']
-    if not pos_bone or not export['meshes']:
+    if not (pos_bone or efmi.get('draw_position_keys')) or not export['meshes']:
         return {'status': 'skip', 'reason': 'insufficient data'}
-    # source occupancy from pos_bone keys (already EFF-space quantized at 0.1mm)
-    scale = 1000.0 * voxel  # keys are 1mm units; convert to voxel units
-    src_vox = set()
-    for k in pos_bone.keys():
-        src_vox.add((int(k[0] // scale), int(k[1] // scale), int(k[2] // scale)))
-    exp_vox = set()
-    visible_tris = 0
+
+    def voxel_of(key) -> tuple[int, int, int]:
+        # keys are millimetres; floor division is the voxel they fall in
+        return tuple(int(value // (_POS_SCALE * voxel)) for value in key)
+
+    passthrough = efmi.get('passthrough_draws') or set()
+    parsed = efmi.get('parsed')
+    if parsed is not None:
+        identities = source_draw_identities(parsed)
+        exported_keys = canonical_part_keys((part['part'] for part in export['parts']), parsed)
+        # Only an unmodified draw the export does not carry is covered by the
+        # official mesh left in place.  When the export does carry a Part for
+        # the draw, that Part replaces the official mesh and must be checked.
+        passthrough = {
+            draw for draw in passthrough
+            if identities.get(draw) not in exported_keys
+        }
+    src_vox: set[tuple[int, int, int]] = set()
+    passed_vox: set[tuple[int, int, int]] = set()
+    draw_keys = efmi.get('draw_position_keys') or {}
+    if draw_keys:
+        for draw, keys in draw_keys.items():
+            target = passed_vox if draw in passthrough else src_vox
+            for key in keys:
+                target.add(voxel_of(key))
+    else:
+        # Compatibility with a caller that built ``efmi`` itself: without
+        # per-draw keys the passthrough draws cannot be separated out.
+        for key in pos_bone:
+            src_vox.add(voxel_of(key))
+
+    exp_vox: set[tuple[int, int, int]] = set()
     hidden_parts = 0
     for mesh in export['meshes']:
         if mesh.get('visible_default') is False:
             hidden_parts += 1
+        # Coverage is visibility-agnostic: switch_alignment decides whether a
+        # Part is shown in the right states.  Here a converted mesh counts as
+        # present wherever it is keyed, even when its default state hides it.
         pos = mesh.get('positions')
         if pos is None or not len(pos):
             continue
-        visible_tris += mesh.get('index_count', 0) // 3
-        vx = np.floor(pos[:, 0] / voxel).astype(np.int64)
-        vy = np.floor(pos[:, 1] / voxel).astype(np.int64)
-        vz = np.floor(pos[:, 2] / voxel).astype(np.int64)
-        for i in range(0, len(pos), max(1, len(pos) // 20000)):
-            exp_vox.add((int(vx[i]), int(vy[i]), int(vz[i])))
+        keys = position_keys(pos)
+        for key in keys[::max(1, len(keys) // 20000)]:
+            exp_vox.add(voxel_of(key))
+
     missing = src_vox - exp_vox
     extra = exp_vox - src_vox
     missing_ratio = len(missing) / max(1, len(src_vox))
@@ -513,28 +884,10 @@ def check_coverage(efmi, export, voxel=0.02):
         'extra_voxels': len(extra),
         'missing_z_range': [zmin, zmax],
         'hidden_parts': hidden_parts,
+        # Voxels occupied only by source draws that redraw official geometry;
+        # the game keeps the official mesh for those, so they are covered.
+        'passthrough_voxels': len(passed_vox),
     }
-
-
-def check_inflation(export):
-    per_mesh = []
-    worst_ratio = 1.0
-    for mesh in export['meshes']:
-        pos = mesh.get('positions')
-        if pos is None or not len(pos):
-            continue
-        n = len(pos)
-        distinct = len(np.unique(np.round(pos, 5), axis=0))
-        ratio = n / max(1, distinct)
-        worst_ratio = max(worst_ratio, ratio)
-        if ratio > 1.15:
-            per_mesh.append({'part': mesh['part'], 'vertices': n, 'distinct_positions': distinct, 'ratio': round(ratio, 3)})
-    status = 'ok'
-    if worst_ratio > 1.8:
-        status = 'fail'
-    elif worst_ratio > 1.15:
-        status = 'warn'
-    return {'status': status, 'worst_ratio': round(worst_ratio, 3), 'inflated_meshes': sorted(per_mesh, key=lambda x: -x['ratio'])[:8]}
 
 
 def check_textures(pkg_dir: Path, export, efmi):
@@ -721,9 +1074,1042 @@ def check_unresolved_bones(export, eff_source: Path | None, eiem):
 
 
 # ---------------------------------------------------------------------------
-# Report / baseline
+# Invariant checks (roadmap 2.3)
 # ---------------------------------------------------------------------------
 
+#: Past this many exported switch states the visibility comparison samples.
+MAX_EXPORT_STATES = 20000
+
+#: Suffix of an exported Part that repeats its base draw: one per material
+#: pass (``__mpassN``), per disjoint disjunction box (``__altN``), and the
+#: upstream exporter's per-slot form (``_matN``).  They all show the same
+#: source geometry.
+_VARIANT_SUFFIX_RE = re.compile(r'__(?:mpass|alt)\d+$')
+_MAT_SUFFIX_RE = re.compile(r'_mat\d+$')
+_BAD_NAME_RE = re.compile(r'[<>:"/\\|?*]')
+
+#: Names above this length are exported under a compact id.
+_COMPACT_ID_LIMIT = 28
+
+
+def draw_condition_suffix(conditions: list[str]) -> str:
+    """Return the condition suffix ``reconstruct`` appends to a draw's object name."""
+    if not conditions:
+        return ''
+    return '__' + '_'.join(
+        c.replace('$', '').replace(' ', '').replace('==', '=') for c in conditions
+    )
+
+
+def draw_object_name(cid: int, mesh_name: str, conditions: list[str]) -> str:
+    """Return the Blender object name ``reconstruct`` gives a draw.
+
+    ``C<cid>_<mesh>`` plus the raw-condition suffix (``draw_condition_suffix``),
+    sanitised and cut to 58 characters (``reconstruct.safe_name``).
+    """
+    return _BAD_NAME_RE.sub('_', f'C{cid}_{mesh_name}{draw_condition_suffix(conditions)}')[:58]
+
+
+def export_token(value: str) -> str:
+    """``eiem_native_export.token``: the characters an exported id may hold."""
+    return re.sub(r'[^A-Za-z0-9_.-]', '_', str(value))
+
+
+def compact_part_stem(name: str) -> str:
+    """Return the readable stem of the compact id of Blender object ``name``.
+
+    This is ``eiem_native_export.mesh_part_id``'s rule for names longer than
+    ``_COMPACT_ID_LIMIT``: the tokenised stem cut to 14 characters, with an
+    official ``S_actor_..._<part>_lodN_<index>`` name reduced to
+    ``<part>_<index>`` first.  The full id is this stem plus the digest of the
+    complete name (``part_identities``).
+    """
+    stem = export_token(name).removeprefix('Mesh')
+    match = re.fullmatch(r'S_actor_.+?_(?P<part>[A-Za-z]+_\d+)_lod\d+_?(?P<index>.*)', stem)
+    if match:
+        stem = '_'.join(filter(None, (match['part'], match['index'])))
+    return stem[:14].strip('._-') or 'Section'
+
+
+def part_identity_pair(blender_name: str) -> tuple[str, set[str]]:
+    """Return ``(canonical identity, acceptable identities)`` of a Blender object.
+
+    The identities carry no ``Part``/``Mesh`` prefix.  The continuous exporter
+    compacts long identifiers as ``<stem 14>_<sha256(name)[:10]>``; older
+    exporters wrote the full sanitised identifier.  The compact form is the
+    canonical comparison key, while both forms are accepted when reading a
+    package so old and new exports compare against the same source draw.
+    """
+    original = str(blender_name)
+    token = export_token(original)
+    digest = hashlib.sha256(original.encode('utf-8')).hexdigest()
+    normalized = token if token == original else token + '_' + digest[:16]
+    legacy = normalized.removeprefix('Mesh')
+    raw = original.removeprefix('Mesh')
+    if len('Mesh' + legacy) <= _COMPACT_ID_LIMIT:
+        return legacy, {legacy, raw}
+    compact = compact_part_stem(original) + '_' + digest[:10]
+    return compact, {compact, legacy, raw}
+
+
+def part_identities(blender_name: str) -> set[str]:
+    """Return every Part identity the exporter may give Blender object ``blender_name``."""
+    return part_identity_pair(blender_name)[1]
+
+
+def part_identity_key(part_name: str) -> str:
+    """Return the comparison key of an exported Part section name.
+
+    The ``Part`` prefix and a repeat suffix (``__mpassN``, ``__altN``,
+    ``_matN``) are dropped; what is left identifies the draw.
+    """
+    name = part_name[4:] if part_name.startswith('Part') else part_name
+    name = _VARIANT_SUFFIX_RE.sub('', name)
+    return _MAT_SUFFIX_RE.sub('', name)
+
+
+def blender_unique_names(names: list[str]) -> list[str]:
+    """Return ``names`` as Blender stores them: a repeat gets ``.001``, ``.002``, ...
+
+    Blender renames a new object whose name an earlier one already holds, in
+    creation order.  ``reconstruct`` creates the draws of each component in
+    draw order and the components in ascending id, which is the order the
+    caller passes.
+    """
+    seen: dict[str, int] = {}
+    unique = []
+    for name in names:
+        count = seen.get(name, 0)
+        seen[name] = count + 1
+        unique.append(name if count == 0 else f'{name}.{count:03d}')
+    return unique
+
+
+def source_draw_identity_maps(parsed) -> tuple[dict[tuple[int, int, int], str], dict[str, str]]:
+    """Return ``(canonical identities, exported-id aliases)`` for source draws.
+
+    The canonical identity is the continuous exporter's compact id for long
+    object names.  The alias map also accepts the legacy full-length id and
+    resolves either form to the canonical identity, so packages exported by
+    old and new EFF Blender versions use one comparison key.
+    """
+    keymap = draw_key_map(parsed)
+    draws = [
+        (keymap[(cid, index)],
+         draw_object_name(cid, draw.mesh_name, draw.conditions))
+        for cid, component in sorted(parsed.components.items())
+        for index, draw in enumerate(component.draws)
+    ]
+    names = blender_unique_names([name for _, name in draws])
+    canonical: dict[tuple[int, int, int], str] = {}
+    accepted: dict[tuple[int, int, int], set[str]] = {}
+    for key, name in zip((key for key, _ in draws), names):
+        canonical[key], accepted[key] = part_identity_pair(name)
+
+    aliases: dict[str, str] = {}
+    ambiguous: set[str] = set()
+    for key, names_for_key in accepted.items():
+        for name in names_for_key:
+            if name in aliases and aliases[name] != canonical[key]:
+                ambiguous.add(name)
+            else:
+                aliases[name] = canonical[key]
+    for name in ambiguous:
+        aliases.pop(name, None)
+    return canonical, aliases
+
+
+def source_draw_identities(parsed) -> dict[tuple[int, int, int], str]:
+    """Return ``{(cid, first, count): canonical exported Part identity}``."""
+    return source_draw_identity_maps(parsed)[0]
+
+
+def canonical_part_keys(part_names, parsed) -> set[str]:
+    """Return the canonical source-draw identities of exported Part section names.
+
+    Names that belong to no source draw are still returned, as their own key:
+    the caller can test membership in ``source_draw_identities`` to tell the
+    two apart.  Legacy full-length, raw object-name, and continuous compact
+    ids all resolve through the same alias map.
+    """
+    _identities, aliases = source_draw_identity_maps(parsed)
+    return {
+        aliases.get(part_identity_key(name), part_identity_key(name))
+        for name in part_names
+    }
+
+
+def _parse_key_switches(sections: dict[str, dict[str, str]]) -> dict[str, list[int]]:
+    """Return ``{exported switch variable: [values in cycle order]}``."""
+    switches: dict[str, list[int]] = {}
+    for name, kv in sections.items():
+        if not name.startswith('KeySwitch'):
+            continue
+        for key, value in kv.items():
+            if not key.startswith('$'):
+                continue
+            try:
+                switches[key] = [int(v) for v in value.split(',') if v.strip()]
+            except ValueError:
+                continue
+    return switches
+
+
+def _export_state_product(
+    switches: dict[str, list[int]],
+    max_states: int,
+    default_values: dict[str, int] | None = None,
+):
+    """Return ``(states, total, truncated)`` for the exported switch product.
+
+    A switch no ``visible=`` expression mentions carries no state and is
+    dropped first, so it cannot push the product past the cap.  ``truncated``
+    is true when the product is larger than ``max_states``; the states are
+    then the sample of ``sample_product`` (the DrawPlan's rule), which keeps
+    the default state first: it is the state a user is most likely to
+    inspect.  A switch with no default takes the first value of its cycle.
+    """
+    variables = [v for v in switches]
+    defaults = default_values or {}
+    combos, total = sample_product(
+        [switches[v] for v in variables],
+        [defaults.get(v, switches[v][0]) for v in variables],
+        max_states,
+    )
+    states = [dict(zip(variables, combo, strict=True)) for combo in combos]
+    return states, total, total > max_states
+
+
+#: The plan is built exhaustively up to this many states, the limit the
+#: ``body_base`` adapter also uses; past it the comparison is a sample.
+EXHAUSTIVE_STATE_LIMIT = 4096
+
+
+def _plan_solver(parsed, plan) -> _EvalContext:
+    """Return a solver context over exactly the switches the plan enumerates."""
+    from studio.pipeline.efmi.time_variables import parsed_time_variables
+
+    time_variables = parsed_time_variables(parsed)
+    return _EvalContext(
+        {v: values for v, values in plan.switch_domains.items()
+         if all(isinstance(x, int) for x in values)},
+        {str(k): v for k, v in (parsed.defaults or {}).items()},
+        set(parsed.dynamic_variables or ()),
+        dict(parsed.toggle_aliases or {}),
+        set(parsed.persist_variables or ()),
+        {},
+        time_variables,
+    )
+
+
+def _draw_is_comparable(ctx: _EvalContext, plan, conditions) -> bool:
+    """Return whether a draw's visibility is decided by enumerated switches.
+
+    The solver is given the alias-expanded condition, as the exporter is
+    (``entry.py::object_condition_text``), so the answer is about what the
+    author gated the draw on, not about the alias the parser folded it to.
+    A draw is comparable when the result is decided: a box over plan
+    switches, or constant.  An undecidable guard is not: the exporter leaves
+    it unconditional and the plan likewise keeps it visible rather than hide
+    geometry on a guess.  Runtime/time variables already folded to a constant
+    by the shared solver are therefore still comparable.
+    """
+    if not conditions:
+        return True
+    ast = _parse_boolean_ast(combine_conditions(conditions))
+    if ast is None:
+        return False
+    enumerated = set(plan.switch_domains)
+    kind, boxes = ctx.eval_node(ast)
+    if kind == _KIND_GUARD:
+        return False
+    return all(variable in enumerated for box in boxes for variable in box)
+
+
+def _runtime_gated_variables(plan, conditions) -> list[str]:
+    """Return the runtime-gate variables a draw's conditions mention.
+
+    The DrawPlan classifies every condition variable it cannot enumerate
+    (``DrawPlan.non_user``, reason -> variable).  A variable it reports as a
+    runtime gate or time-driven state (``$lod_level``, per-frame input state
+    such as a jet-mode flag) is set by the running game, not by a user switch.
+    The caller only treats the draw as undecidable when the shared solver
+    could not already fold the condition to a constant or switch box.
+    """
+    gates = {
+        variable
+        for variable, reason in plan.non_user.items()
+        if reason in {'runtime gate', 'time-driven state'}
+    }
+    if not gates:
+        return []
+    return sorted(gates & set(_CONDITION_VARIABLE_RE.findall(combine_conditions(conditions))))
+
+
+#: Variables in a condition text, after alias expansion.
+_CONDITION_VARIABLE_RE = re.compile(r'\$[\\\w]+')
+
+
+def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_STATES,
+                           efmi: dict | None = None, export: dict | None = None) -> dict:
+    """Invariant 2: every switch state shows the same draws in the export as in the plan.
+
+    Both sides are reduced to a *family* of visible-draw sets, one set per
+    state, and the two families are compared.  The package does not record
+    which exported ``$switch_<id>`` stands for which source variable, so
+    comparing families needs no name mapping.  It does record which Part is
+    which draw: a Part id is built from the draw's Blender object name
+    (``part_identities``), so both sides are keyed by that id.
+
+    Three kinds of draw are left out of both families and listed; each is a
+    limit of the comparison, not a pass:
+
+    - a draw gated by a runtime condition (``_draw_is_comparable``,
+      ``_runtime_gated_variables``): neither side can place it in a user
+      state, in ``excluded_undecided_draws`` and ``known_limitations``;
+    - a source draw whose geometry is the official mesh it replaces and
+      whose Part the export does not carry (``omitted_unmodified_draws``):
+      the official mesh left in place already shows that geometry;
+    - an exported Part whose geometry is the official mesh it replaces and
+      which answers to no source draw (``excluded_official_passthrough_parts``):
+      the official mesh redrawn as is.
+
+    A Part the source cannot account for is reported: an unknown id is kept
+    as itself and shows as a mismatch.  When either side is sampled the
+    result says so.  A mismatch is ``fail`` when both state spaces were
+    walked whole and ``warn`` when either was a sample: the families then
+    compared are both incomplete, so the mismatch is reported, not proved.
+    When not one export Part answers to a source draw the package did not
+    come from the current exporter's naming: the result then carries a
+    ``stale_export`` entry in ``known_limitations`` and the mismatch is
+    reported as it was, as evidence of nothing.
+    """
+    if parsed is None:
+        return {'status': 'skip', 'reason': 'no efmi source'}
+    mod_ini = pkg_dir / 'mod.ini'
+    if not mod_ini.is_file():
+        mod_ini = pkg_dir / 'mod.ini.off'
+    sections = parse_export_ini(mod_ini)['sections']
+    parts = [name for name, section in sections.items() if name.startswith('Part') and section]
+    if not parts:
+        return {'status': 'skip', 'reason': 'no Part sections'}
+    with contextlib.redirect_stdout(io.StringIO()):
+        plan = build_draw_plan(parsed, max_states=EXHAUSTIVE_STATE_LIMIT)
+
+    sources = expand_toggle_aliases(parsed)
+    solver = _plan_solver(parsed, plan)
+    identities, identity_aliases = source_draw_identity_maps(parsed)
+    keymap = draw_key_map(parsed)
+    comparable: dict[tuple, bool] = {}
+    limitations: list[dict] = []
+    for cid, component in parsed.components.items():
+        for draw_index, draw in enumerate(component.draws):
+            key = keymap[(cid, draw_index)]
+            expanded = [expand_condition(c, sources) for c in draw.conditions]
+            gates = _runtime_gated_variables(plan, expanded)
+            decidable = _draw_is_comparable(solver, plan, expanded)
+            comparable.setdefault(key, decidable)
+            if gates and not decidable:
+                limitations.append({
+                    'kind': 'runtime_gated_draw',
+                    'draw': draw_label(key),
+                    'variables': gates,
+                    'reason': 'shown only while a runtime state the switch keys cannot hold is active',
+                })
+    passthrough = efmi.get('passthrough_draws', set()) if efmi else set()
+    source_ids = set(identities.values())
+    pre_export_keys = {
+        name: identity_aliases.get(part_identity_key(name), part_identity_key(name))
+        for name in parts
+    }
+    export_source_ids = {key for key in pre_export_keys.values() if key in source_ids}
+    # An exact-official source draw is visually covered by the official mesh
+    # only when the export does not carry a Part for it.  If such a Part
+    # exists it replaces the official mesh, so its visibility is checked like
+    # any other draw.
+    omitted_passthrough = {
+        key for key in passthrough if identities.get(key) not in export_source_ids
+    }
+    excluded = {
+        draw_label(key) for key, ok in comparable.items() if not ok
+    }
+
+    def plan_key(key: tuple) -> str | None:
+        """The comparison key of a planned draw: its Part id, or ``None`` when left out."""
+        if not comparable[key] or key in omitted_passthrough:
+            return None
+        return identities[key]
+
+    # Ids of the draws that take part in the comparison.
+    compared_ids = {
+        identities[key] for key, ok in comparable.items() if ok and key not in omitted_passthrough
+    }
+
+    plan_family: set[frozenset[str]] = set()
+    for state_key in plan.state_keys:
+        visible = set()
+        for cid, component in plan.components.items():
+            for draw in component.states.get(state_key, ()):
+                key = planned_key(keymap, cid, draw)
+                name = plan_key(key)
+                if name is not None:
+                    visible.add(name)
+        plan_family.add(frozenset(visible))
+
+    expressions = {name: sections[name].get('visible', '') for name in parts}
+    # Only switches an expression mentions carry state.
+    used = {token for expr in expressions.values() for token in re.findall(r'\$\w+', expr)}
+    switches = {v: values for v, values in _parse_key_switches(sections).items() if v in used}
+    unparsed = sorted(name for name, expr in expressions.items() if eval_visible_expr(expr, dict.fromkeys(used, 0)) is None)
+    states, total, truncated = _export_state_product(
+        switches, max_states, (export or {}).get('persist') or {}
+    )
+    passthrough_parts = set()
+    if export is not None and efmi and efmi.get('official'):
+        passthrough_parts = official_passthrough_parts(
+            export, efmi['official'], replace_targets(pkg_dir)[1]
+        )
+    export_keys: dict[str, str | None] = dict(pre_export_keys)
+    unknown_parts: list[str] = []
+    matched_parts = sum(1 for key in pre_export_keys.values() if key in source_ids)
+    # A Part of a draw left out as runtime-gated is left out too.
+    excluded_ids = {identities[key] for key, ok in comparable.items() if not ok}
+    passthrough_ids = {identities[key] for key in omitted_passthrough if key in identities}
+    for name in parts:
+        if export_keys[name] in excluded_ids or export_keys[name] in passthrough_ids:
+            export_keys[name] = None
+        if export_keys[name] is not None and export_keys[name] not in compared_ids \
+                and export_keys[name] not in source_ids and name not in passthrough_parts:
+            # No draw of the source has this id: it stays as itself, so it
+            # shows in the comparison instead of vanishing.
+            unknown_parts.append(name)
+    for name in passthrough_parts:
+        # A passthrough export Part that answers to no source draw (for
+        # example an imported official skill mesh) is visual identity, not a
+        # replacement decision.  One that does answer to a source draw still
+        # replaces that draw and is compared normally.
+        if export_keys[name] not in source_ids:
+            export_keys[name] = None
+    export_family: set[frozenset[str]] = set()
+    for state in states:
+        visible = {
+            export_keys[name] for name in parts
+            if export_keys[name] is not None and eval_visible_expr(expressions[name], state) is not False
+        }
+        export_family.add(frozenset(visible))
+
+    only_export = export_family - plan_family
+    only_plan = plan_family - export_family
+    mismatches = []
+    for family, other, side in (
+        (only_export, plan_family, 'export'),
+        (only_plan, export_family, 'plan'),
+    ):
+        for visible in sorted(only_export if side == 'export' else only_plan, key=lambda s: (len(s), sorted(s)))[:3]:
+            nearest = min(other, key=lambda s: len(s ^ visible)) if other else frozenset()
+            mismatches.append({
+                'side': side,
+                'shown_here_not_there': sorted(visible - nearest)[:8],
+                'shown_there_not_here': sorted(nearest - visible)[:8],
+            })
+    sampled = truncated or plan.truncated
+    mismatches_found = bool(only_export or only_plan)
+    # A Part answers to a source draw when its id is one the current exporter
+    # would give a draw.  When none does, the export did not come from the
+    # current exporter's naming (a package exported before it changed), so
+    # the comparison has nothing to stand on and the warning says so instead
+    # of blaming the draw logic.  One matching Part is enough to keep the
+    # comparison meaningful: the others are then reported one by one in
+    # ``unknown_parts``.
+    if not matched_parts:
+        limitations.append({
+            'kind': 'stale_export',
+            'parts': sorted(parts),
+            'reason': STALE_EXPORT_REASON,
+        })
+    # A mismatch found in a sample is still a mismatch, but with a state
+    # space neither side walked whole it is not proof of one: the families
+    # compared are both incomplete.  It is reported, as a warning; only a
+    # comparison of whole state spaces fails.
+    status = ('ok' if not mismatches_found else 'warn' if sampled else 'fail')
+    result = {
+        'status': status,
+        'export_state_count': len(states),
+        'export_total_state_count': total,
+        'sampled': sampled,
+        'plan_state_count': len(plan.state_keys),
+        'plan_total_state_count': plan.total_state_count,
+        'compared_draws': sum(
+            1 for key, ok in comparable.items() if ok and key not in omitted_passthrough
+        ),
+        'excluded_undecided_draws': sorted(excluded),
+        'official_passthrough_draws': sorted(draw_label(key) for key in passthrough),
+        'omitted_unmodified_draws': sorted(draw_label(key) for key in omitted_passthrough),
+        'official_passthrough_parts': sorted(passthrough_parts),
+        'excluded_official_passthrough_parts': sorted(
+            name for name in passthrough_parts if export_keys.get(name) is None
+        ),
+        'unknown_parts': sorted(unknown_parts),
+        'known_limitations': limitations,
+        'unparsed_expressions': unparsed,
+        'mismatches': mismatches,
+    }
+    return result
+
+
+def replace_targets(pkg_dir: Path) -> tuple[dict[int, str], dict[str, str]]:
+    """Return ``({component id: official asset}, {Part name: official asset})``.
+
+    Both come from the package's Replace sections: ``parts`` lists the Parts
+    that replace ``target.asset``.  A Part id starts with ``C<component id>_``
+    when it is an author's draw, or with another name when it redraws an
+    imported official Part.
+    """
+    mod_ini = pkg_dir / 'mod.ini'
+    if not mod_ini.is_file():
+        mod_ini = pkg_dir / 'mod.ini.off'
+    targets: dict[int, str] = {}
+    part_targets: dict[str, str] = {}
+    for name, section in parse_export_ini(mod_ini)['sections'].items():
+        if not name.startswith('Replace'):
+            continue
+        target = section.get('target.asset', '')
+        if not target:
+            continue
+        for part in (section.get('parts') or '').split(','):
+            part = part.strip()
+            if not part:
+                continue
+            part_targets[part] = target
+            found = re.match(r'PartC(\d+)_', part)
+            if found:
+                targets.setdefault(int(found.group(1)), target)
+    return targets, part_targets
+
+
+def exported_targets(pkg_dir: Path) -> dict[int, str]:
+    """Return ``{component id: official mesh}`` from the package's Replace sections.
+
+    Each author draw's Part id is ``PartC<component id>_...`` and its Replace
+    section names the mesh that Part replaces, so the package records the
+    grouping invariant 1 needs without a Blender slot map.
+    """
+    return replace_targets(pkg_dir)[0]
+
+
+def overlap_targets(pkg_dir: Path, efmi) -> dict[int, str]:
+    """Return the Replace grouping for overlap, including omitted unmodified draws.
+
+    The export has no ``Replace`` entry for a source draw it intentionally
+    leaves to the official mesh (for example an unmodified iris or hair
+    shadow).  The package therefore cannot name that component's target, but
+    the independent official-mesh match in ``efmi['comp_info']`` can.  Fill
+    only those gaps; package Replace data stays authoritative where present.
+    """
+    targets = exported_targets(pkg_dir)
+    for cid, info in (efmi.get('comp_info') or {}).items():
+        official = (info or {}).get('official_mesh')
+        if cid not in targets and official:
+            targets[cid] = str(official).rsplit('.mesh', 1)[0]
+    return targets
+
+
+def official_surfaces(mesh: dict) -> list[frozenset | None]:
+    """Return the triangle sets an official mesh draws: itself, and each of its submeshes."""
+    surfaces = [surface_digest(mesh['vertices'], mesh['indices'])]
+    for sub in mesh['submeshes']:
+        surfaces.append(surface_digest(
+            mesh['vertices'], mesh['indices'][int(sub[1]):int(sub[1]) + int(sub[2])]
+        ))
+    return surfaces
+
+
+def official_passthrough_parts(export, official: list[dict], part_targets: dict[str, str]) -> set[str]:
+    """Return the exported Parts whose triangles are those of the mesh they replace.
+
+    Such a Part shows the official geometry unchanged (the whole mesh, or one
+    of its submeshes); the source mod shows the same geometry by drawing the
+    same triangles, so the two are one and the same surface.  Decided on the
+    vertex and index data, never on the Part's name.
+    """
+    by_asset = {mesh['file'].rsplit('.', 1)[0]: mesh for mesh in official}
+    surfaces_by_file: dict[str, list[frozenset | None]] = {}
+    passed: set[str] = set()
+    for mesh in export['meshes']:
+        target = by_asset.get(part_targets.get(mesh['part']) or '')
+        if target is None or 'surface' not in mesh:
+            continue
+        if target['file'] not in surfaces_by_file:
+            surfaces_by_file[target['file']] = official_surfaces(target)
+        surfaces = surfaces_by_file[target['file']]
+        if any(same_surface(mesh['surface'], want) for want in surfaces):
+            passed.add(mesh['part'])
+    return passed
+
+
+def check_inflation(export, efmi=None) -> dict:
+    """Report how far each exported mesh duplicates vertex positions, against its source draw.
+
+    A mesh repeats a position wherever the author split one vertex into
+    several for a UV or normal seam.  That is in the source buffer already, so
+    it is not something the export added: the mesh is judged by how much more
+    it duplicates than the source draw it was made from (``ratio_delta``).
+    A mesh with no source draw to compare (an official mesh redrawn as is) is
+    listed with ``source_ratio=None`` and not judged.
+    """
+    per_mesh = []
+    identities, identity_aliases = (
+        source_draw_identity_maps(efmi['parsed']) if efmi and efmi.get('parsed') else ({}, {})
+    )
+    by_identity = {identity: key for key, identity in identities.items()}
+    splits = (efmi or {}).get('draw_splits') or {}
+    worst_delta = 0.0
+    worst_ratio = 1.0
+    for mesh in export['meshes']:
+        pos = mesh.get('positions')
+        if pos is None or not len(pos):
+            continue
+        n = len(pos)
+        distinct = len(np.unique(np.round(pos, 5), axis=0))
+        ratio = n / max(1, distinct)
+        worst_ratio = max(worst_ratio, ratio)
+        raw_key = part_identity_key(mesh['part'])
+        split = splits.get(by_identity.get(identity_aliases.get(raw_key, raw_key)))
+        source_ratio = (split[0] / max(1, split[1])) if split else None
+        delta = ratio - source_ratio if source_ratio is not None else None
+        if delta is not None:
+            worst_delta = max(worst_delta, delta)
+        if ratio > _INFLATION_REPORT_RATIO:
+            per_mesh.append({
+                'part': mesh['part'],
+                'vertices': n,
+                'distinct_positions': distinct,
+                'ratio': round(ratio, 3),
+                'source_ratio': round(source_ratio, 3) if source_ratio is not None else None,
+                'ratio_delta': round(delta, 3) if delta is not None else None,
+            })
+    # A mesh is inflated by the export when it repeats at least this much
+    # more of its positions than its source draw does.  0.05 is five times the
+    # float error of a Blender round trip (which never merges or splits a
+    # vertex) and well under the smallest real split, a single seam vertex
+    # doubled in a 40-vertex mesh (delta 0.025 for 1 in 40... see the tests),
+    # so it separates noise from a lost custom-normal or UV split.
+    inflated = [m for m in per_mesh if m['ratio_delta'] is not None and m['ratio_delta'] > _INFLATION_DELTA]
+    status = 'ok'
+    if any(m['ratio_delta'] > _INFLATION_FAIL_DELTA for m in inflated):
+        status = 'fail'
+    elif inflated:
+        status = 'warn'
+    return {
+        'status': status,
+        'worst_ratio': round(worst_ratio, 3),
+        'worst_ratio_delta': round(worst_delta, 3),
+        'inflated_meshes': sorted(inflated, key=lambda x: -x['ratio_delta'])[:8],
+        'split_meshes': sorted(per_mesh, key=lambda x: -x['ratio'])[:8],
+    }
+
+
+#: Meshes above this duplication ratio are listed (they repeat a position).
+_INFLATION_REPORT_RATIO = 1.15
+#: Duplication the export added over the source draw: warn above, fail at
+#: double this.
+_INFLATION_DELTA = 0.05
+_INFLATION_FAIL_DELTA = 0.4
+# ---------------------------------------------------------------------------
+# Material legality (roadmap 2.3 invariant 3)
+# ---------------------------------------------------------------------------
+
+#: Edit key kinds the runtime EFFMAT parser accepts, plus its header keys
+#: (``reference/upstream/EFF/src/eiem_author_material_edits.h``).  A key of
+#: any other kind throws there and the whole Material is rejected.
+EFFMAT_EDIT_KINDS = frozenset({
+    'float', 'int', 'value4', 'color', 'texture_scale', 'texture_offset',
+    'keyword', 'remove', 'tag', 'texture', 'render_queue',
+    'format', 'version', 'overrides', 'source', 'name', 'shader',
+})
+
+
+def _effmat_lines(path: Path) -> list[str] | None:
+    """Return the lines of a material payload, or ``None`` when there is none.
+
+    Covers both spellings the exporter writes: plain-text ``format=EFFMAT``
+    and a Format-3 kind-2 envelope whose payload is the same text.
+    """
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if raw.startswith(b'format=EFFMAT'):
+        payload = raw
+    elif raw.startswith(b'EFF_AUTHOR_FILE3') and len(raw) >= 72:
+        try:
+            _magic, _version, kind, metadata_bytes, payload_bytes = struct.unpack('<16sIIQQ', raw[:40])
+        except struct.error:
+            return None
+        if kind != 2:
+            return None
+        payload = raw[72 + metadata_bytes:72 + metadata_bytes + payload_bytes]
+    else:
+        return None
+    try:
+        return payload.decode('utf-8-sig', 'strict').splitlines()
+    except UnicodeDecodeError:
+        return None
+
+
+def check_material_edits(pkg_dir: Path) -> dict:
+    """Invariant 3: every ``.mat`` edit key uses a kind the runtime accepts.
+
+    Scans ``.mat`` files and ``materials/*.effres`` resources.  An unknown
+    kind makes the runtime reject that Material, so the mod falls back to the
+    official one; the offending keys are reported per file.
+    """
+    bad: dict[str, list[str]] = {}
+    scanned = 0
+    for path in sorted(pkg_dir.rglob('*')):
+        if not path.is_file():
+            continue
+        suffix = path.suffix.lower()
+        if not (suffix == '.mat' or (suffix == '.effres' and path.parent.name.lower() == 'materials')):
+            continue
+        lines = _effmat_lines(path)
+        if lines is None:
+            continue
+        scanned += 1
+        keys = set()
+        for line in lines:
+            line = line.strip()
+            if not line or line.startswith((';', '#')) or '=' not in line:
+                continue
+            key = line.split('=', 1)[0].strip()
+            if key.split('.', 1)[0] not in EFFMAT_EDIT_KINDS:
+                keys.add(key)
+        if keys:
+            bad[path.relative_to(pkg_dir).as_posix()] = sorted(keys)
+    if not scanned:
+        return {'status': 'skip', 'reason': 'no material resources in the package'}
+    return {
+        'status': 'fail' if bad else 'ok',
+        'materials_scanned': scanned,
+        'bad_keys': [{'file': name, 'keys': keys} for name, keys in sorted(bad.items())][:12],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Source geometry (roadmap 2.3 invariant 1)
+# ---------------------------------------------------------------------------
+
+#: Vertices closer than this on every axis count as the same point.  0.01 mm
+#: is far below any authored offset between separate shells and well above
+#: the float error of a buffer round trip.
+_COINCIDENT_TOLERANCE = 1e-5
+
+#: Two draws count as the same surface when they share at least this many
+#: vertex positions *and* at least this fraction of the smaller draw.  Both
+#: are needed: a seam between two neighbouring meshes shares a handful of
+#: vertices however large the draws are, and a tiny sub-mesh can share many
+#: with a big one while being a layer drawn over it rather than a copy.
+_COINCIDENT_MIN_VERTICES = 16
+_COINCIDENT_MIN_FRACTION = 0.1
+
+
+def missing_buffer_reason(parsed, mod_dir: Path) -> str | None:
+    """Return why the mod's vertex buffers cannot be read, or ``None`` if they can.
+
+    Checked before any decode so a summary can say its numbers are
+    unavailable rather than report the empty result a missing file leaves.
+    """
+    # A component's mesh streams are whatever its ``ib`` and ``vb0`` bind
+    # to.  Mod authors name the resources freely (``Resource102``,
+    # ``Resource_IB``, ``Meshes/...-Index.buf``), so the resource *name*
+    # says nothing; the binding does.  Per-vertex streams a draw does not
+    # use (``vb1`` onwards) are left to the decoder.
+    drawn = [component for component in parsed.components.values() if component.draws]
+    absent: list[str] = []
+    for component in drawn:
+        for draw in component.draws:
+            names = dict(component.resources or {})
+            names.update(draw.resources or {})
+            for slot in ('ib', 'vb0'):
+                resource = (parsed.resources or {}).get(names.get(slot))
+                # No resource, or a buffer with no file (an in-memory pool): the
+                # decoder resolves where such bytes come from, or fails trying.
+                if resource is None or not resource.filename:
+                    continue
+                filename = resource.normalized_filename
+                if not (mod_dir / filename).is_file() and filename not in absent:
+                    absent.append(filename)
+    if absent:
+        return f'{len(absent)} declared mesh buffer file(s) are absent, e.g. {absent[0]}'
+    if not drawn:
+        return 'the mod has no component with a draw'
+    return None
+
+
+def load_draw_geometry(parsed, mod_dir: Path) -> tuple[dict, str | None]:
+    """Return ``({(cid, first, count): {'z', 'points', 'triangles'}}, reason)``.
+
+    ``reason`` explains why the geometry is unavailable when it is; the
+    dict is then empty.  Each draw is read from its own ``ib``/``vb0``
+    binding (``decode_draw_buffers``), so a draw that rebinds another
+    component's index buffer is read from that buffer, not from its
+    component's.  ``points`` are the quantised (x, y, z) keys of the draw's
+    vertices and ``triangles`` the set of its triangles (as corner-key
+    triples), for the coincident-surface tests.
+    """
+    reason = missing_buffer_reason(parsed, mod_dir)
+    if reason is not None:
+        return {}, reason
+    geometry: dict[tuple, dict] = {}
+    decoded: dict[tuple, dict | None] = {}
+    failures: list[str] = []
+    keymap = draw_key_map(parsed)
+    for cid, component in sorted(parsed.components.items()):
+        for draw_index, draw in enumerate(component.draws):
+            draw_key = keymap[(cid, draw_index)]
+            buffers = decode_draw_buffers(mod_dir, parsed, component, draw, decoded)
+            if buffers is None:
+                if f'C{cid}' not in failures:
+                    failures.append(f'C{cid}')
+                continue
+            indices = np.asarray(buffers['ib'])
+            positions = buffers['positions']
+            span = indices[draw.first:draw.first + draw.count]
+            if span.size == 0:
+                continue
+            used = np.unique(span)
+            used = used[(used >= 0) & (used < len(positions))]
+            point_records = _quantized_position_records(positions[used], _COINCIDENT_TOLERANCE)
+            in_range = span[(span >= 0) & (span < len(positions))]
+            if in_range.size == 0:
+                continue
+            triangle_span = in_range[:in_range.size // 3 * 3]
+            triangle_records = _ordered_triangle_records(positions, triangle_span, _COINCIDENT_TOLERANCE)
+            if triangle_records is None:
+                triangle_records = np.empty(0, dtype='S72')
+            # Corner keys rather than vertex ids: a triangle another draw
+            # builds from its own vertices at the same positions is the same.
+            geometry[draw_key] = {
+                'z': (float(positions[in_range, 2].min()), float(positions[in_range, 2].max())),
+                'points': frozenset(record.tobytes() for record in np.unique(point_records)),
+                'triangles': frozenset(record.tobytes() for record in np.unique(triangle_records)),
+            }
+    if failures and not geometry:
+        return {}, 'mesh buffers failed to decode: ' + ', '.join(failures[:4])
+    return geometry, None
+
+
+def draw_z_summary(parsed, mod_dir: Path) -> dict:
+    """Return the per-draw ``z`` ranges of the mod's draws.
+
+    The snapshot (roadmap 2.4) stores this instead of geometry: it is what
+    invariant 1 needs, it is small, and it carries no authored vertex data.
+    When the buffers are absent the result says so and holds no numbers.
+    """
+    geometry, reason = load_draw_geometry(parsed, mod_dir)
+    if reason is not None:
+        return {
+            'status': 'unavailable',
+            'reason': reason,
+            'draw_count': sum(len(c.draws) for c in parsed.components.values()),
+        }
+    return {
+        'status': 'ok',
+        'draw_count': len(geometry),
+        'ranges': {
+            draw_label(key): [round(low, 4), round(high, 4)]
+            for key, draw in sorted(geometry.items())
+            for low, high in (draw['z'],)
+        },
+    }
+
+
+#: Why two draws draw one surface in the same state, in report order.
+OVERLAP_CAUSES = (
+    'same_range_guard_variant',
+    'disjoint_range_exclusive_branch',
+)
+
+
+def _guard_variant_pairs(groups: list[dict], keymap: dict[tuple[int, int], tuple]) -> set[frozenset]:
+    """Return the draw keys of every pair of members of one guard-variant group.
+
+    ``groups`` is ``guard_variants.find_guard_variants`` output and ``keymap``
+    maps ``(component id, draw index)`` to the key ``check_overlap`` reports.
+    """
+    return {
+        frozenset((keymap[(group['component'], a['index'])], keymap[(group['component'], b['index'])]))
+        for group in groups
+        for i, a in enumerate(group['members'])
+        for b in group['members'][i + 1:]
+    }
+
+
+def check_overlap(parsed, mod_dir: Path, targets: dict[int, str] | None = None, plan=None) -> dict:
+    """Invariant 1: no two simultaneously visible Parts of one Replace draw the same surface.
+
+    Every overlapping pair carries a ``cause``: ``same_range_guard_variant``
+    (both draws are members of one group of draws that differ only by a
+    runtime guard, see ``studio.pipeline.efmi.guard_variants``) or
+    ``disjoint_range_exclusive_branch`` (the draws cover different index
+    ranges: two mutually exclusive branches that each draw their own
+    geometry over the same surface).  The cause explains a failure; it
+    never decides it.
+
+    Three steps, each narrowing the last:
+
+    1. Same Replace target: only Parts replacing the same official mesh
+       compete for depth.
+    2. Same switch state, overlapping ``z`` range: the ``z`` band alone is
+       not proof.  Stockings over legs and a jacket over a shirt legitimately
+       overlap in ``z``, so an overlap here is only a candidate.
+    3. Shared vertices, then shared triangles: two draws are the same
+       surface when they share a substantial number of vertex positions
+       *and* a substantial number of triangles.  Sharing vertices alone is
+       not a copy: a flat patch laid over a mesh (a decal, an eye shadow)
+       is built from the mesh's own vertices but has no triangle in common
+       with it.  Such a pair is listed as a shared-vertex layer, not as an
+       overlap.
+
+    The source mod is the only place both the state and the geometry are
+    known, so the check runs on it rather than on the export.
+
+    ``targets`` maps a component id to the official mesh it replaces.  The
+    parse does not record that (a component names its target only by hash;
+    the exporter resolves the hash to a mesh in its slot map), so without
+    ``targets`` step 1 cannot group draws and *every* pair is considered.
+    That widens the candidates, never narrows them, and the result says the
+    grouping was not applied.
+    """
+    if parsed is None:
+        return {'status': 'skip', 'reason': 'no efmi source'}
+    geometry, reason = load_draw_geometry(parsed, mod_dir)
+    if reason is not None:
+        return {'status': 'skip', 'reason': f'vertex buffers unavailable: {reason}'}
+    if plan is None:
+        with contextlib.redirect_stdout(io.StringIO()):
+            plan = build_draw_plan(parsed, max_states=EXHAUSTIVE_STATE_LIMIT)
+    target_of = {cid: str(targets[cid]) for cid in parsed.components if cid in (targets or {})}
+    with_draws = sum(1 for c in parsed.components.values() if c.draws)
+    fully_grouped = len(target_of) == with_draws
+
+    def compete(left: int, right: int) -> bool:
+        """Whether draws of components ``left`` and ``right`` replace the same mesh."""
+        if left in target_of and right in target_of:
+            return target_of[left] == target_of[right]
+        # A component whose target is unknown is compared with everything.
+        return True
+
+    keymap = draw_key_map(parsed)
+    groups = find_guard_variants(
+        parsed.components, solved_visibility(plan, parsed.components)
+    )
+    guard_pairs = _guard_variant_pairs(groups, keymap)
+    # Geometry does not depend on the switch state, so solve it once per
+    # pair of draws and only test visibility per state afterwards.
+    draws = sorted(geometry)
+    coincident: dict[tuple[tuple, tuple], dict] = {}
+    for index, left in enumerate(draws):
+        for right in draws[index + 1:]:
+            if not compete(left[0], right[0]):
+                continue
+            low_left, high_left = geometry[left]['z']
+            low_right, high_right = geometry[right]['z']
+            # A band of zero height (a flat shell) still meets another that
+            # touches it; only bands that lie apart are ruled out here.
+            if min(high_left, high_right) < max(low_left, low_right):
+                continue
+            shared = len(geometry[left]['points'] & geometry[right]['points'])
+            smaller = min(len(geometry[left]['points']), len(geometry[right]['points']))
+            fraction = shared / smaller if smaller else 0.0
+            shared_triangles = len(geometry[left]['triangles'] & geometry[right]['triangles'])
+            if not shared_triangles and (
+                shared < _COINCIDENT_MIN_VERTICES or fraction < _COINCIDENT_MIN_FRACTION
+            ):
+                continue
+            smaller_triangles = min(len(geometry[left]['triangles']), len(geometry[right]['triangles']))
+            triangle_fraction = shared_triangles / smaller_triangles if smaller_triangles else 0.0
+            # Even one exactly shared triangle is strong evidence of a copied
+            # surface: neighbouring shells may share border vertices, but they
+            # do not normally reuse the same three corners in connectivity.
+            is_copy = shared_triangles > 0
+            coincident[(left, right)] = {
+                'pair': (left, right),
+                'draws': [draw_label(left), draw_label(right)],
+                'shared_vertices': shared,
+                'fraction_of_smaller': round(fraction, 4),
+                'shared_triangles': shared_triangles,
+                'triangle_fraction_of_smaller': round(triangle_fraction, 4),
+                'shares_triangles': is_copy,
+                'z_overlap': [round(max(low_left, low_right), 4), round(min(high_left, high_right), 4)],
+                'states': [],
+                'shown_together': False,
+                'cause': (
+                    'same_range_guard_variant' if frozenset((left, right)) in guard_pairs
+                    else 'disjoint_range_exclusive_branch'
+                ),
+            }
+
+    for state_key in plan.state_keys:
+        shown = {
+            planned_key(keymap, cid, draw) for cid, component in plan.components.items()
+            for draw in component.states.get(state_key, ())
+        }
+        for found in coincident.values():
+            if found['pair'][0] in shown and found['pair'][1] in shown:
+                found['shown_together'] = True
+                if found['shares_triangles']:
+                    found['states'].append(state_key)
+
+    def listed(found: dict) -> dict:
+        return {
+            'draws': found['draws'],
+            'shared_vertices': found['shared_vertices'],
+            'fraction_of_smaller': found['fraction_of_smaller'],
+            'shared_triangles': found['shared_triangles'],
+            'triangle_fraction_of_smaller': found['triangle_fraction_of_smaller'],
+            'z_overlap': found['z_overlap'],
+        }
+
+    overlaps = [
+        {**listed(found),
+         'cause': found['cause'],
+         'overlapping_states': len(found['states']),
+         'example_states': found['states'][:3]}
+        for found in coincident.values() if found['states']
+    ]
+    overlaps.sort(key=lambda o: (-o['overlapping_states'], o['draws']))
+    layers = [
+        {**listed(found), 'overlapping_states': None}
+        for found in coincident.values() if found['shown_together'] and not found['shares_triangles']
+    ]
+    layers.sort(key=lambda o: (-o['fraction_of_smaller'], o['draws']))
+    return {
+        'status': 'fail' if overlaps else 'ok',
+        'state_count': len(plan.state_keys),
+        'total_state_count': plan.total_state_count,
+        'sampled': plan.truncated,
+        'same_replace_grouping': fully_grouped,
+        'targets_known': len(target_of),
+        'components_with_draws': with_draws,
+        'coincident_pairs': len(coincident),
+        'overlapping_pairs': len(overlaps),
+        # How many overlapping pairs each cause explains; the counts sum to
+        # ``overlapping_pairs``.
+        'overlapping_by_cause': {
+            cause: sum(1 for overlap in overlaps if overlap['cause'] == cause)
+            for cause in OVERLAP_CAUSES
+        },
+        'overlaps': overlaps[:16],
+        # Shown together, vertices in common, no triangle in common: a patch
+        # laid over a mesh.  Reported, not a failure.
+        'shared_vertex_layers': layers[:16],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Report / baseline
+# ---------------------------------------------------------------------------
 def analyze_one(pkg_dir: Path, mod_dir: Path | None, eff_source: Path | None, eiem) -> dict:
     t0 = time.time()
     report = {'package': pkg_dir.name, 'checks': {}, 'errors': []}
@@ -744,13 +2130,24 @@ def analyze_one(pkg_dir: Path, mod_dir: Path | None, eff_source: Path | None, ei
         report['errors'].append('no efmi source resolved; source-dependent checks skipped')
 
     report['checks']['bone_roundtrip'] = check_bone_roundtrip(efmi, export) if efmi['pos_bone'] else {'status': 'skip', 'reason': 'no efmi source'}
-    report['checks']['coverage'] = check_coverage(efmi, export) if efmi['pos_bone'] else {'status': 'skip', 'reason': 'no efmi source'}
-    report['checks']['inflation'] = check_inflation(export)
+    report['checks']['coverage'] = (
+        check_coverage(efmi, export)
+        if efmi['pos_bone'] or efmi.get('draw_position_keys')
+        else {'status': 'skip', 'reason': 'no efmi source'}
+    )
+    report['checks']['inflation'] = check_inflation(export, efmi)
     report['checks']['textures'] = check_textures(pkg_dir, export, efmi)
     if mod_dir and mod_dir.is_dir():
         report['checks']['parser_consistency'] = check_parser_consistency(mod_dir, efmi)
     report['checks']['mirror_sanity'] = check_mirror_sanity(export)
     report['checks']['unresolved_bones'] = check_unresolved_bones(export, eff_source, eiem)
+    report['checks']['material_edits'] = check_material_edits(pkg_dir)
+    report['checks']['switch_alignment'] = check_switch_alignment(efmi['parsed'], pkg_dir, efmi=efmi, export=export)
+    report['checks']['overlap'] = (
+        check_overlap(efmi['parsed'], mod_dir, overlap_targets(pkg_dir, efmi))
+        if efmi['parsed'] is not None and mod_dir and mod_dir.is_dir()
+        else {'status': 'skip', 'reason': 'no efmi source'}
+    )
     if efmi['warnings']:
         report['errors'].extend(efmi['warnings'][:6])
     report['seconds'] = round(time.time() - t0, 1)
@@ -800,11 +2197,52 @@ def print_report(report: dict, verbose=False):
         if name == 'unresolved_bones' and c.get('missing_bones'):
             for b in c['missing_bones'][:4]:
                 details.append(f"  missing {b['bone']} in {b['parts']}")
+        if name == 'material_edits' and c.get('materials_scanned') is not None:
+            details.append(
+                f"materials={c['materials_scanned']} bad_keys={sum(len(b['keys']) for b in c.get('bad_keys') or [])}"
+            )
+            for b in (c.get('bad_keys') or [])[:3]:
+                details.append(f"  {b['file']}: {b['keys']}")
+        if name == 'switch_alignment' and c.get('status') != 'skip':
+            sample = ' (sampled)' if c.get('sampled') else ''
+            details.append(
+                f"export_states={c['export_state_count']}/{c['export_total_state_count']}"
+                f"{sample} plan_states={c['plan_state_count']}/{c['plan_total_state_count']}"
+                f" compared_draws={c['compared_draws']}"
+                f" excluded={len(c['excluded_undecided_draws'])}"
+            )
+            if any(item.get('kind') == 'stale_export' for item in c.get('known_limitations') or []):
+                details.append(f'  stale export: {STALE_EXPORT_REASON}')
+            for m in (c.get('mismatches') or [])[:3]:
+                details.append(
+                    f"  {m['side']} shows {m['shown_here_not_there']} but not {m['shown_there_not_here']}"
+                )
+        if name == 'overlap' and c.get('status') != 'skip':
+            sample = ' (sampled)' if c.get('sampled') else ''
+            details.append(
+                f"states={c['state_count']}/{c['total_state_count']}{sample}"
+                f" coincident_pairs={c['coincident_pairs']}"
+                f" overlapping_pairs={c['overlapping_pairs']}"
+                f" by_cause={c['overlapping_by_cause']}"
+                f" same_replace_grouping={c['same_replace_grouping']}"
+            )
+            for o in (c.get('overlaps') or [])[:3]:
+                details.append(
+                    f"  {' + '.join(o['draws'])}: {o['fraction_of_smaller']:.0%} shared,"
+                    f" visible together in {o['overlapping_states']} states"
+                )
         print(line + (('  ' + details[0]) if details else ''))
         for extra in details[1:]:
             print('     ' + extra)
     for err in report.get('errors', [])[:5]:
         print(f"   [err ] {err}")
+
+
+#: A check's own summary fields, reported by ``--diff`` when they change.
+_CHECK_SUMMARY_FIELDS = (
+    'overall_match_rate', 'missing_ratio', 'worst_ratio', 'consistency',
+    'coincident_pairs', 'overlapping_pairs', 'compared_draws',
+)
 
 
 def diff_reports(old: dict, new: dict) -> list[str]:
@@ -813,7 +2251,7 @@ def diff_reports(old: dict, new: dict) -> list[str]:
         oc, nc = old['checks'].get(name, {}), new['checks'].get(name, {})
         if oc.get('status') != nc.get('status'):
             lines.append(f'{name}: {oc.get("status")} -> {nc.get("status")}')
-        for key in ('overall_match_rate', 'missing_ratio', 'worst_ratio', 'consistency'):
+        for key in _CHECK_SUMMARY_FIELDS:
             ov, nv = oc.get(key), nc.get(key)
             if isinstance(ov, (int, float)) and isinstance(nv, (int, float)) and abs(ov - nv) > 0.02:
                 lines.append(f'{name}.{key}: {ov} -> {nv}')
@@ -867,6 +2305,401 @@ def resolve_eff_source(pkg_dir: Path) -> Path | None:
     return None
 
 
+# ---------------------------------------------------------------------------
+# Corpus snapshots (roadmap 2.4)
+# ---------------------------------------------------------------------------
+
+#: Sample library root.  Tests that need it skip when unset or absent.
+CORPUS_ROOT_ENV = 'EFMI_CORPUS_ROOT'
+SNAPSHOT_DIR = ROOT / 'tests' / 'fixtures' / 'corpus'
+# Format 2: draw-level cross-buffer z keys and shared time-variable folding.
+SNAPSHOT_FORMAT = 2
+
+#: Why a switch-alignment comparison can trust none of the export's Parts.
+#: Their ids are not the ones the current exporter gives, so the package was
+#: exported by an earlier version and says nothing about the current one.
+STALE_EXPORT_REASON = (
+    'export Part ids do not follow the current exporter naming; the package was '
+    'probably exported by an older version and must be exported again with the '
+    'current code before this comparison means anything'
+)
+#: Most states a snapshot lists per package.  The product of switch domains
+#: reaches 7.7e10 in the corpus, so a snapshot keeps a bounded sample and
+#: records whether it is the whole space.
+SNAPSHOT_MAX_STATES = 64
+
+#: Texture-semantics snapshots (roadmap batch M6): one per package, beside the
+#: DrawPlan snapshots, under the same file stem.  Kept in their own directory
+#: with their own format number, so a texture snapshot change is reported as
+#: such and never forces a DrawPlan snapshot regeneration.
+# Format 2: adds ``decisions`` (the adapters' material decisions per draw);
+# format 1 held parser output only.  A TTL draw also names its origin
+# (``ttl_source``: ``library``, ``borrowed`` or ``unknown``) and a decided draw its
+# opacity, which is why Ardelia's and Kay-Sugar Rush's borrowed TTL draws
+# show no decision.  A decision row names the adapter behind each kind it
+# settles (``kind_sources``), which is not always its ``source``.
+TEXTURE_SNAPSHOT_FORMAT = 2
+TEXTURE_SNAPSHOT_DIR = ROOT / 'tests' / 'fixtures' / 'corpus_textures'
+
+
+def corpus_root(cli_value: str | None = None) -> Path | None:
+    """Return the sample library root: the CLI value, else the environment.
+
+    ``None`` when neither names an existing directory.
+    """
+    for candidate in (cli_value, os.environ.get(CORPUS_ROOT_ENV)):
+        if candidate and Path(candidate).is_dir():
+            return Path(candidate)
+    return None
+
+
+def corpus_mod_root(package_dir: Path) -> dict[str, Any] | None:
+    """Return the one mod a sample package stands for, or ``None``.
+
+    The result is ``{'parsed': ParsedMod, 'root': Path}``.  A package may
+    nest its mod one level down or ship extra GUI stub INIs beside it.  The
+    root with the most draws is the mod; ties go to the shallowest path,
+    then the first in sorted order.
+    """
+    candidates = sorted(
+        {ini.parent for ini in package_dir.rglob('*.ini')
+         if not ini.stem.lower().startswith('disabled')},
+        key=lambda path: (len(path.parts), path),
+    )
+    if not candidates:
+        return None
+    best: tuple[int, Path] | None = None
+    for root in candidates:
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                parsed = parse_mod_quiet(root)
+        except Exception:  # noqa: BLE001 - Broad catch: a non-mod INI directory is simply not a candidate
+            continue
+        drawn = sum(len(c.draws) for c in parsed.components.values())
+        if best is None or drawn > best[0]:
+            best = (drawn, parsed, root)
+    return {'parsed': best[1], 'root': best[2]} if best else None
+
+
+def parse_mod_quiet(mod_dir: Path):
+    """Parse a mod without the parser's progress notes on stdout."""
+    import studio.pipeline.efmi.parser as emr
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        return emr.parse_mod(mod_dir)
+
+
+def _safe_stem(name: str) -> str:
+    """Return a directory-safe, stable file stem for a package name."""
+    stem = re.sub(r'[^\w.-]+', '_', name, flags=re.UNICODE).strip('._')
+    digest = hashlib.sha1(name.encode('utf-8'), usedforsecurity=False).hexdigest()[:8]
+    return f'{stem[:48]}-{digest}' if stem else digest
+
+
+def build_snapshot(parsed, mod_root: Path, package: str, max_states: int = SNAPSHOT_MAX_STATES) -> dict:
+    """Return the derived snapshot of one sample mod.
+
+    Holds only what the pipeline derives: the DrawPlan, a ``z`` range per
+    draw, and what the adapters establish from the source alone.  No mod
+    text, texture or buffer is copied.  A part that cannot be computed says
+    why instead of carrying made-up numbers.
+
+    ``parsed`` is the parse of ``mod_root`` (see ``corpus_mod_root``).
+    """
+    with contextlib.redirect_stdout(io.StringIO()):
+        plan = build_draw_plan(parsed, max_states=EXHAUSTIVE_STATE_LIMIT)
+        z_summary = draw_z_summary(parsed, mod_root)
+        adapters = apply_adapters(AdapterContext(
+            mod_root=mod_root, package=Path(os.devnull), official_package=Path(os.devnull),
+            parsed=parsed,
+        ))
+
+    keymap = draw_key_map(parsed)
+    names = {
+        keymap[(cid, index)]: (
+            f'C{cid}:{draw.mesh_name}'
+            + ('' if len(keymap[(cid, index)]) == 3 else f'#{index}')
+        )
+        for cid, component in parsed.components.items()
+        for index, draw in enumerate(component.draws)
+    }
+    state_rows = []
+    for key in plan.state_keys[:max_states]:
+        shown = sorted(
+            names[planned_key(keymap, cid, draw)]
+            for cid, component in plan.components.items()
+            for draw in component.states.get(key, ())
+        )
+        state_rows.append({'state': key, 'visible_draws': shown})
+    return {
+        'format': SNAPSHOT_FORMAT,
+        'package': package,
+        'ini': parsed.ini_path.name,
+        'component_count': len(parsed.components),
+        'draw_count': sum(len(c.draws) for c in parsed.components.values()),
+        'taken_over_components': sorted(
+            cid for cid, component in parsed.components.items() if component.taken_over
+        ),
+        'draw_plan': {
+            'switch_domains': plan.switch_domains,
+            'total_state_count': plan.total_state_count,
+            'state_count': len(plan.state_keys),
+            'sampled': plan.truncated,
+            'non_user': plan.non_user,
+            'unknown_variables': plan.unknown_variables,
+            'default_state_key': plan.default_state_key,
+            'always_covered_components': sorted(
+                cid for cid, component in plan.components.items() if component.always_covered
+            ),
+        },
+        'states': state_rows,
+        'states_truncated': len(plan.state_keys) > max_states,
+        'z_summary': z_summary,
+        'adapters': [
+            {
+                'name': report['name'],
+                'enabled': report['enabled'],
+                'reason': report['reason'],
+                'taken_over_components': report['evidence'].get('taken_over_components', []),
+                'unmet_preconditions': sorted(
+                    key for key, met in report['preconditions'].items() if not met
+                ),
+            }
+            for report in adapters
+        ],
+        'adapters_note': (
+            'source-only: no exported package or official mesh is in the sample '
+            'library, so coverage is not evaluated and nothing is applied'
+        ),
+    }
+
+
+def _sorted_bindings(bindings: dict) -> dict[str, str]:
+    """Return a binding table with its keys in a fixed order.
+
+    The parser's dicts follow the order the INI binds the slots in; the
+    snapshot must not.
+    """
+    return {str(kind): str(resource) for kind, resource in sorted(bindings.items())}
+
+
+def build_texture_snapshot(
+    parsed, package: str, mod_root: Path | None = None
+) -> dict:
+    """Return the texture semantics of every draw of one sample mod.
+
+    What the parser infers about textures, and nothing else: which semantic
+    kind (``Diffuse``, ``Mask``, ...) each draw binds to which resource, which
+    cutout masks it selects, and whether it is a TTL draw.  No state
+    enumeration, buffer decoding or adapter runs here, so the snapshot is
+    cheap to rebuild and stays byte-identical as long as the inference does.
+
+    ``decisions`` is the one thing beyond the parser: the material decisions
+    the effect-library adapters reach for this mod (``mod_root`` given), one
+    row per decided draw with the kinds where the decision differs from what
+    the parser bound.  It is what shows a decision-channel change, which
+    leaves every parser field untouched.
+
+    Draws are keyed the way the DrawPlan snapshot keys them (``C<cid>:<first>:
+    <count>``, ``#<ordinal>`` appended when the range is not unique), and
+    every draw is listed, with an empty ``texture_refs`` when it binds none.
+    """
+    keymap = draw_key_map(parsed)
+    rows = []
+    for cid, component in sorted(parsed.components.items()):
+        for index, draw in enumerate(component.draws):
+            rows.append({
+                'draw': draw_label(keymap[(cid, index)]),
+                'mesh': draw.mesh_name,
+                'texture_refs': _sorted_bindings(draw.texture_refs),
+                'cutout_refs': [
+                    {'conditions': list(conditions), 'resource': resource}
+                    for conditions, resource in draw.cutout_refs
+                ],
+                'ttl': draw.ttl,
+                **({'ttl_alpha': draw.ttl_alpha} if draw.ttl_alpha is not None else {}),
+                **({'ttl_alpha_expr': draw.ttl_alpha_expr} if draw.ttl_alpha_expr is not None else {}),
+                **({'ttl_mask_channel': draw.ttl_mask_channel}
+                   if draw.ttl_mask_channel is not None else {}),
+                **({'ttl_source': draw.ttl_source} if draw.ttl else {}),
+            })
+    return {
+        'format': TEXTURE_SNAPSHOT_FORMAT,
+        'package': package,
+        'ini': parsed.ini_path.name,
+        'component_count': len(parsed.components),
+        'draw_count': len(rows),
+        'texture_ref_count': sum(len(row['texture_refs']) for row in rows),
+        'cutout_ref_count': sum(len(row['cutout_refs']) for row in rows),
+        'ttl_draw_count': sum(1 for row in rows if row['ttl']),
+        'decisions': _decision_rows(parsed, mod_root),
+        'components': [
+            {
+                'component': cid,
+                'texture_refs': _sorted_bindings(component.texture_refs),
+                'color_bindings': [
+                    {
+                        'conditions': str(conditions),
+                        'texture_refs': _sorted_bindings(bindings),
+                    }
+                    for conditions, bindings in sorted(
+                        component.color_bindings.items(), key=lambda item: str(item[0])
+                    )
+                ],
+                'pass_through_conditions': [list(c) for c in component.pass_through_conditions],
+            }
+            for cid, component in sorted(parsed.components.items())
+        ],
+        'draws': rows,
+    }
+
+
+def _decision_rows(parsed, mod_root: Path | None) -> list[dict[str, Any]]:
+    """Return one row per draw an adapter decided, for the texture snapshot.
+
+    A row names the draw the way ``draws`` does, the adapter whose decision
+    came first (``source``), the adapter behind each kind the decision settles
+    (``kind_sources``, the ``opacity`` included; absent when it settles none),
+    and the kinds where the
+    decision differs from the parser's binding (``changed``: ``kind: [parser
+    resource, decided resource]``).  Empty without ``mod_root``: the adapters read the mod's
+    files, so nothing can be decided from a parse alone.
+    """
+    if mod_root is None:
+        return []
+    from studio.pipeline.adapters import AdapterContext, decide_materials
+    from studio.pipeline.efmi.material_decisions import DECISION_PROP
+
+    decisions = decide_materials(AdapterContext(
+        mod_root=mod_root, package=None, official_package=None, parsed=parsed,
+    ))
+    keymap = draw_key_map(parsed)
+    rows: list[dict[str, Any]] = []
+    for (cid, index), decision in sorted(decisions.items()):
+        draw = parsed.components[cid].draws[index]
+        parser_refs = dict(getattr(draw, 'texture_refs', {}) or {})
+        changed = {
+            kind: [parser_refs.get(kind), resource]
+            for kind, resource in sorted(decision.textures.items())
+            if parser_refs.get(kind) != resource
+        }
+        rows.append({
+            'draw': draw_label(keymap[(cid, index)]),
+            'property': DECISION_PROP,
+            'source': decision.source,
+            **({'kind_sources': dict(sorted(decision.kind_sources.items()))}
+               if decision.kind_sources else {}),
+            'textures': dict(sorted(decision.textures.items())),
+            'changed': changed,
+            **({'opacity': _opacity_row(decision.opacity)} if decision.opacity is not None else {}),
+            'downgrade': list(decision.downgrade),
+        })
+    return rows
+
+
+def _opacity_row(opacity: Any) -> dict[str, Any]:
+    """Return an opacity decision as the snapshot writes it."""
+    return {
+        'kind': opacity.kind,
+        **({'alpha': opacity.alpha} if opacity.alpha is not None else {}),
+        'mask': opacity.mask,
+        **({'variable': opacity.variable} if opacity.variable else {}),
+        'mask_channel': opacity.mask_channel,
+        'mask_invert': opacity.mask_invert,
+        'levels': [[level.value, level.alpha] for level in opacity.levels],
+    }
+
+
+def write_texture_snapshots(root: Path, out_dir: Path = TEXTURE_SNAPSHOT_DIR) -> list[Path]:
+    """Write one texture-semantics snapshot per sample package under ``root``."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for package_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+        found = corpus_mod_root(package_dir)
+        if found is None:
+            continue
+        snapshot = build_texture_snapshot(
+            found['parsed'], package_dir.name, found['root']
+        )
+        target = out_dir / f'{_safe_stem(package_dir.name)}.json'
+        target.write_text(
+            json.dumps(snapshot, ensure_ascii=False, indent=1, sort_keys=True) + '\n',
+            encoding='utf-8', newline='\n',
+        )
+        written.append(target)
+    return written
+
+
+def compare_texture_snapshots(
+    root: Path, snapshot_dir: Path = TEXTURE_SNAPSHOT_DIR,
+) -> list[str]:
+    """Return one line per difference between stored texture snapshots and the samples."""
+    lines: list[str] = []
+    stored = {path.stem: path for path in snapshot_dir.glob('*.json')}
+    seen: set[str] = set()
+    for package_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+        found = corpus_mod_root(package_dir)
+        if found is None:
+            continue
+        stem = _safe_stem(package_dir.name)
+        seen.add(stem)
+        path = stored.get(stem)
+        if path is None:
+            lines.append(f'{package_dir.name}: no stored texture snapshot')
+            continue
+        old = json.loads(path.read_text(encoding='utf-8'))
+        new = build_texture_snapshot(found['parsed'], package_dir.name, found['root'])
+        for section in sorted(set(old) | set(new)):
+            if old.get(section) != new.get(section):
+                lines.append(f'{package_dir.name}: texture {section} changed')
+    for stem in sorted(set(stored) - seen):
+        lines.append(f'{stem}: stored texture snapshot has no sample')
+    return lines
+
+
+def write_snapshots(root: Path, out_dir: Path = SNAPSHOT_DIR) -> list[Path]:
+    """Write one snapshot per sample package under ``root``; return the files."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for package_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+        found = corpus_mod_root(package_dir)
+        if found is None:
+            continue
+        snapshot = build_snapshot(found['parsed'], found['root'], package_dir.name)
+        target = out_dir / f'{_safe_stem(package_dir.name)}.json'
+        target.write_text(
+            json.dumps(snapshot, ensure_ascii=False, indent=1, sort_keys=True) + '\n',
+            encoding='utf-8', newline='\n',
+        )
+        written.append(target)
+    return written
+
+
+def compare_snapshots(root: Path, snapshot_dir: Path = SNAPSHOT_DIR) -> list[str]:
+    """Return one line per difference between stored snapshots and the samples."""
+    lines: list[str] = []
+    stored = {path.stem: path for path in snapshot_dir.glob('*.json')}
+    seen: set[str] = set()
+    for package_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+        found = corpus_mod_root(package_dir)
+        if found is None:
+            continue
+        stem = _safe_stem(package_dir.name)
+        seen.add(stem)
+        path = stored.get(stem)
+        if path is None:
+            lines.append(f'{package_dir.name}: no stored snapshot')
+            continue
+        old = json.loads(path.read_text(encoding='utf-8'))
+        new = build_snapshot(found['parsed'], found['root'], package_dir.name)
+        for section in sorted(set(old) | set(new)):
+            if old.get(section) != new.get(section):
+                lines.append(f'{package_dir.name}: {section} changed')
+    for stem in sorted(set(stored) - seen):
+        lines.append(f'{stem}: stored snapshot has no sample')
+    return lines
+
+
 def find_package(name_or_path: str) -> Path | None:
     p = Path(name_or_path)
     if p.is_dir():
@@ -881,6 +2714,12 @@ def find_package(name_or_path: str) -> Path | None:
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument('--corpus-root', help='sample library root (default: $EFMI_CORPUS_ROOT)')
+    ap.add_argument('--write-snapshots', action='store_true',
+                    help='write one DrawPlan snapshot and one texture-semantics snapshot '
+                         'per sample package (tests/fixtures/corpus, corpus_textures)')
+    ap.add_argument('--check-snapshots', action='store_true',
+                    help='compare the stored DrawPlan and texture snapshots against the sample library')
     ap.add_argument('--package', help='package dir or library name substring')
     ap.add_argument('--mod', help='EFMI source dir (auto-resolved when omitted)')
     ap.add_argument('--eff', help='official character .eff source dir')
@@ -891,6 +2730,26 @@ def main():
     ap.add_argument('--only', help='comma separated substrings for batch selection')
     ap.add_argument('--workers', type=int, default=3)
     args = ap.parse_args()
+
+    if args.write_snapshots or args.check_snapshots:
+        root = corpus_root(args.corpus_root)
+        if root is None:
+            print(f'sample library not found: set {CORPUS_ROOT_ENV} or pass --corpus-root')
+            sys.exit(2)
+        if args.write_snapshots:
+            written = write_snapshots(root)
+            print(f'[snapshots] wrote {len(written)} to {SNAPSHOT_DIR}')
+            written = write_texture_snapshots(root)
+            print(f'[texture snapshots] wrote {len(written)} to {TEXTURE_SNAPSHOT_DIR}')
+            return
+        differences = [
+            *(f'[snapshots] {line}' for line in compare_snapshots(root)),
+            *(f'[texture snapshots] {line}' for line in compare_texture_snapshots(root)),
+        ]
+        print('[snapshots] up to date' if not differences else '[snapshots] differences:')
+        for line in differences:
+            print('  ' + line)
+        sys.exit(1 if differences else 0)
 
     eiem = _load_eiem_format()
 

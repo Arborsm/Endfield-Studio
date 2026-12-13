@@ -1,9 +1,19 @@
 # 转换器架构演进计划
 
-状态：计划（2026-12-09）。覆盖两个方向：
+状态：计划（2026-12-09）；2026-12-12 按代码审查修订。实施进度（2026-12-13，均为未提交的工作区改动）：
+批次 A、B、C、E、F、G 已完成；D 部分完成；H 分类器与三个效果库适配器（RabbitFx、EFMITTL、Zenkashiki）都已落地，均为只识别与报告。 analyzer/快照单测在 `tests/test_analyze_invariants.py`，CI 已接入（见第 4 节）。
+各批次的内容与进度见第 4 节。
+
+覆盖两个方向：
 
 1. 从"叠补丁"转向"语义核心 + 证据驱动的适配器 + 不变量校验"。
 2. 针对 EFF 无法直接复现的 EFMI shader/HLSL 效果，建立系统化的降级策略。
+
+**本仓库做不完的部分**（不排进批次验收，只在报告里标注）：
+
+- **游戏内确认**：只能在 Windows + 游戏环境里做，本仓库无法自动化，也不能用离线查看器代替。
+- **自定义 shader 加载**：EFF runtime 侧需求（例如通过 AssetBundle 带入编译好的 shader），属上游，不在转换器范围内。
+- **Blender 内执行部分的端到端验证**：网格克隆、TTL/剪裁烘焙、材质拆分都要跑 Blender；本仓库只验证"纯 Python 决策与报告"这一半。
 
 ---
 
@@ -11,12 +21,62 @@
 
 案例（Liino Moonlit Violet，2026-12-09）：`studio/pipeline/efmi/vanilla_base.py::add_body_base_part`
 假设"mod 没画的地方，EFMI 会继续画官方身体"，于是挑出最大的作者皮肤 Part（`c7_xiabanshen`），
-新增一个 `PartBodyBase_0`，可见条件取该 Part 开关条件的补集。但这个 mod 用 EFMIv1 框架整体接管了身体组件，
-每个腿部开关态也都已经有完整覆盖。结果是：默认丝袜态下 `xiabanshen` 和 `siwa`/`tui` 同时渲染、表面重合抢深度，
-表现为皮肤和丝袜交错、裙摆闪烁。
+克隆整块来源几何新增一个 `PartBodyBase_0`，可见条件取该 Part 开关条件的补集。
+
+Moonlit 的实际语义（`mod.ini`，2026-12-12 核对）：
+
+- `$draw_c7_xiabanshen = ($swapvar_toggle_1 == 1)`（`mod.ini:264`）
+- `$draw_c3_siwa = ($swapvar_toggle_1 == -1)`（`mod.ini:262`）
+- `$draw_c7_jiao_001 = ($swapvar_toggle_1 == -1) || ($swapvar_toggle_1 == 0)`（`mod.ini:260`）
+- 默认 `global persist $swapvar_toggle_1 = -1`（`mod.ini:36`），即默认就是丝袜态。
+
+所以在当时那版代码下，默认（丝袜）状态里 `xiabanshen` 自己根本不画，同时渲染的却是补集门控的 `PartBodyBase_0`
+（`xiabanshen` 的整块几何拷贝，z 0.003–1.017）加上丝袜 `siwa`（z 0.549–0.861）、腿
+（`tui`、`tui_001`）和组件 7 下半身仅剩的 `jiao_001`（z 0.735–1.017）。几层几何在同一段 z 上重叠抢深度，
+表现为皮肤和丝袜交错、裙摆闪烁。（z 区间由包内 VB0/IB 直接算出，见 `Meshes/Component{3,7,15}_VB0.buf`。）
 
 问题不在"没识别出 mod 或作者"，**而在于这个启发式在猜结果，没有从 EFMI 语义算出结果。**
 把同一个启发式挪进插件也修不好它。
+
+旧表 M0 的行为修复曾经是 `237f561`（2026-12-09）和回归测试 `d187db3`（2026-12-10）：在 INI 文本层用
+Python `eval` 枚举导出后 `visible=` 的补集状态（`_eval_visible` / `_visible_fully_covered`）。**这一版判定已经被替换**，
+两个函数都已从 `vanilla_base.py` 删除，上面那个测试名也不再存在。
+
+现在的判定（批次 D，已落地的部分）直接从源 mod 算，不再读导出后的包：
+
+- 覆盖事实由 `studio/pipeline/adapters/body_base.py::lower_body_coverage`（`:118`）给出：对每个用户开关状态，
+  检查是否有某个作者绘制的最低顶点低于官方身体网格的最低点减 0.01（`_EDGE_TOLERANCE`，`:31`）。
+- 是否跳过由 `vanilla_base.py::add_body_base_part`（`:353–359`）决定：`coverage` 回调对某个官方身体资源返回理由时，
+  该资源不生成底板，并在报告里写 `skipped`。
+- 判定要求状态枚举是穷尽的：`DrawPlan.truncated` 为真（状态数超过 `lower_body_coverage` 的上限 4096，或调用方给的
+  更小上限）时，`fully_covered` 恒为假，适配器在 `downgrade` 里写明只检查了多少个状态。
+- 回归测试：`tests/test_efmi_vanilla_base.py::test_taken_over_and_covered_in_every_state_adds_no_base`、
+  `::test_taken_over_but_not_covered_in_every_state_adds_the_base`、
+  `::test_component_that_does_not_reach_the_lower_edge_never_covers`。
+
+Moonlit 按 `mod.ini` 实测（2026-12-12）：解析器给出 31 个组件，全部 `taken_over`；用户开关值域乘积 1152，
+低于 4096，所以判定对它是穷尽的；组件 7 在默认状态下画 3 条。
+
+这 31 个不等于 mod 自己声明的组件数，两者的关系（2026-12-12 用解析器实测）：
+
+| 数字 | 来源 | 含义 |
+|---|---|---|
+| 18 | `global $component_count = 18`（`mod.ini:25`）；`[TextureOverride_EntryPoint_Component0..17]`（`mod.ini:782–1002`） | 18 个组件及其 LOD0 入口 hash，`$\EFMIv1\component_id = 0..17` |
+| 15 | `[TextureOverride_EntryPoint_ComponentN_LOD1]`（`mod.ini:1018–1203`，N = 0–5、7、9、10、12–17） | 其中 15 个组件的 LOD1 入口：各带自己的 hash 和 `match_index_count`，设 `$lod_level = 1` 后运行同一条 `CommandList_Draw_ComponentN`，不引入新的几何 |
+| 13 | `apply_ib_skip_components`（`studio/pipeline/efmi/postprocess.py:462`）新增的 cid 18–30 | 上面 15 个 LOD1 入口里 `match_index_count` 与已有组件不同的 13 个，被登记成独立的 `ib_skip_only` 组件；C9、C10 的 LOD1 索引数与各自 LOD0 相同，在 `postprocess.py:527` 被去重 |
+| 31 | `parse_mod()` 的 `components` | 18 + 13 |
+
+`discover_component_entrypoints`（`component_scan.py:231`）本身只返回 18 个组件，LOD1 段被正确归到各自组件名下。
+多出的 13 个来自 `apply_ib_skip_components`：它只检查段内有没有 `drawindexed` 或 `run = CommandList_Draw_`
+（`postprocess.py:477–478`），而 LOD1 段是通过共享的 `CommandList_Component_DrawInstances` 间接绘制的，
+于是被当成"只跳过、不绘制"的覆盖项。**这是解析器的误分类，此处只记录，没有改代码**：cid 18–30 不是
+被隐藏的独立部件，而是组件 0–5、7、12–17 的 LOD1 入口。影响限于按组件计数的数据
+（如适配器报告的 `taken_over_components` 会多列 13 项）；绘制判定不受影响，因为这 13 项没有绘制，
+而 LOD1 与 LOD0 的 `drawindexed` 参数相同，只有 `vb1` 绑定不同（如 `mod.ini:299–311`）。
+
+**批次 D 还剩的部分**：底板的可见条件仍然在 INI 文本层生成——`vanilla_base.py:94`（`_switch_domains`，从
+`[KeySwitch*]` 读 `$switch_N` 的值域）和 `:110`（`_complement_visible`，对单个 Part 的 `visible=` 取值域补集）。
+这只在"需要生成底板"时才被调用，但补集的来源仍是导出后的文本而不是 IR。
 
 ## 2. 目标架构：三层
 
@@ -31,45 +91,236 @@ flowchart LR
 
 ### 2.1 语义核心（通用，尽量做完整）
 
-- 产物是一张中间表示（IR）：`开关组合 → 每个组件最终的绘制列表`。每条绘制记录索引范围、绑定的贴图、
-  剪裁遮罩，以及原版组件是否被接管（`handling=skip` / EFMIv1 `Component_DrawInstances`）。
+- 产物是一张只读的中间表示（IR）：`{component_id: {state_key: [PlannedDraw]}}`。每条绘制记录索引范围、
+  绑定的贴图、剪裁遮罩，以及原版组件是否被接管（`handling=skip` / EFMIv1 `Component_DrawInstances`）。
+- 新增**只读 DrawPlan 求值层** `studio/pipeline/efmi/draw_plan.py`：纯 Python、不依赖 Blender，
+  只从解析结果算"状态 → 每组件绘制列表 + 未覆盖的 z 区间"。导出后补丁改读它，**不重写
+  `command_parser.py`**（那是解析器，已经沉淀了大量真实 mod 结论）。
 - 把现有零件收拢成唯一真相源：`command_parser.py`、`conditions.py`、`visibility.py`、
-  `switch_collapse.py`、`switch_states.py`。
+  `switch_collapse.py`、`switch_states.py`、`toggles.py`、`derived_vars.py`、`panel_cycles.py`、`key_swaps.py`。
+  注意 `conditions.py` 的真实路径是 `studio/pipeline/blender/export/conditions.py`（布尔 AST 求值、
+  `switch_condition_alternatives`、`draw_switch_conditions`），`studio/pipeline/efmi/` 下**没有**同名模块；
+  DrawPlan 要用它的求值能力，就得把纯逻辑部分下沉到 `studio/pipeline/efmi/`（下沉时不改语义）。
 - 原则：凡是能从 EFMI 语义算出来的，就算出来，不靠猜。现在的大部分"补丁"在这一层应该自然消失。
+
+IR 目前缺的东西（2026-12-12 审查结论）：
+
+| 缺口 | 现状 | 处理 |
+|---|---|---|
+| ~~组件"被接管"没有持久字段~~ **已完成（批次 A）** | `ComponentDef.taken_over`（`studio/pipeline/efmi/model.py:122`）持久记录组件是否被接管；`component_scan.py:536–537` 在扫描结束时把 `taken_over_cids` 写回组件，入口带自定义绘制的组件同样覆盖。字段名是 `taken_over`（布尔），不是 `handling`。`taken_over` 只回答"原版绘制是否被跳过"，跳过发生在 run 链的哪一段没有单独记证据 | 已落地；`bone_slots.py:721`、`summary.py:33`、`draw_plan.py` 和 `body_base` 适配器的 `evidence.taken_over_components` 都读它 |
+| 存在第二套条件语义 | **部分完成（批次 D）**。`vanilla_base.py` 里的 Python `eval`（`_eval_visible` / `_visible_fully_covered`）已删除，"是否需要底板"改由 DrawPlan 给出。仍在 INI 文本层工作的还有：`vanilla_base.py:94`（`_switch_domains`）和 `:110`（`_complement_visible`），它们只在需要生成底板时用，用来写出补集 `visible=`；`switch_collapse.py` 用自己的布尔 AST 化简（`resource_dedupe.py` 本次未发现重算 `visible=`，待确认） | 补集条件改由 DrawPlan 给出，补丁只负责把结论写成 INI 文本（批次 D 剩余部分） |
+| ~~运行时门控变量混在用户状态里~~ **已完成（批次 A/B，2026-12-13 补齐时间变量）** | `$lod_level`、`FRAME_NUMBER`、`$jet_mode_active`、`$\EFMIv1\*` 等由框架/时间/引擎驱动 | `DrawPlan.non_user` 标记 `runtime gate`；`ParsedMod.time_variables`（`model.py:156`）记录墙钟时间别名/帧计数器，导出器与 DrawPlan 共用 `time_variables.py::scan_time_variables`，均不参与用户状态枚举 |
+| ~~状态枚举没有上限~~ **已完成（批次 A/B）** | 组合数按开关域求积 | `draw_plan.py:55` 的 `DEFAULT_MAX_STATES = 200`：超过上限就抽样，`DrawPlan.truncated` 记录是否截断，`to_json()` 输出实际抽到的状态键。Moonlit 按 `mod.ini` 解析实测有 9 个用户开关，值域乘积 **1152**（旧稿的 2592 是按 `if/elif` 粗算的估计，已作废），默认抽样 200 个状态。`body_base` 适配器另用 4096 的上限（`body_base.py:35`），1152 低于它，所以覆盖判定对 Moonlit 是穷尽的 |
 
 ### 2.2 适配器（插件式）
 
-只处理 EFF 表达不了的差异（一个 Part 只能挂一种材质、`visible=` 里不能用 `!`、RabbitFx 私有贴图槽、
-TTL 透明度等）。每个适配器必须声明：
+只处理 EFF 表达不了的差异（一个 Part 只能挂一种材质、RabbitFx 私有贴图槽、TTL 透明度等）。
+"`visible=` 里不能用 `!`"这条**不成立**，从约束里删掉：EFF 上游
+`reference/upstream/EFF/docs/format3-ini-assembly.md:72` 明确支持 `!`，`src/eiem_expression.h:15/64/143`
+实现了 `Not`。现有代码用值域补集（`vanilla_base.py:110–115`）只是保守选择，不是格式限制。
+
+每个适配器必须声明：
 
 | 字段 | 含义 | 示例（`body_base`） |
 |---|---|---|
 | `evidence` | 触发它的结构特征 | Replace 目标是 `*_body_01_lod0` |
-| `preconditions` | 必须成立的 IR 事实 | 原版组件未被接管，**并且**该开关态下没有作者 Part 覆盖身体下沿 |
-| `apply` | 改写包内容 | 新增一个按补集可见的 Part |
-| `report` | 应用了什么、依据什么，写入导出报告 | `PartBodyBase_0 ← c7_xiabanshen, states [1]` |
+| `preconditions` | 必须成立的 IR 事实 | 该组件被接管（IR 字段 `ComponentDef.taken_over`，来源是入口 run 链里的 `handling = skip`），**并且**某状态/某 z 区间没有任何作者 Part 覆盖 |
+| `apply` | 改写包内容 | 只给未覆盖的状态补一个门控可见的 Part |
+| `report` | 应用了什么、依据什么，写入导出报告 | `<官方身体资源>: skipped (author draws reach below the official body in every switch state)` |
 
+- `body_base` 的前置条件要拆成两半：**IR 事实**＝"组件被接管" + "每个状态下未覆盖的 z 区间"；
+  **适配器决策**＝"只对未覆盖的状态/区间补，或整块跳过"。现状（批次 D）：IR 事实这一半已落地
+  （`lower_body_coverage`，`body_base.py:118`）；决策只做到"整块跳过"——未覆盖的状态只写进
+  `evidence.lower_body_coverage` 和 `downgrade`，底板的可见条件仍是来源 Part 的整块补集，没有收窄到未覆盖的状态。
 - **按写法/框架特征触发，不按作者名触发**：EFMIv1 组件接管、RabbitFx 剪裁、QAQM 持久化桥、
   Zenkashiki 变量等。
-- 每个适配器可以单独开关（CLI `--adapter -x` / GUI 选项），方便做 A/B 对比。
+- 开关统一成 `--adapter NAME=on|off`，落到 `opts['adapters']`；`--no-body-base`、`--no-ttl` 等旧参数保留到迁移完成。
+  四处都要贯通：CLI `studio/cli/convert.py:335`、orchestrator 的
+  `resolve_adapter_settings`（`studio/ecosystems/eff/orchestrator.py:132`）与导出参数透传（`:633–635`）、
+  队列可编辑键 `studio/server/methods/queue.py:28–31`（`_EDITABLE_KEYS` 里的 `bodyBase`/`adapters`）、
+  GUI `apps/studio-desktop/src/rpc/schema.ts:269` 与
+  `apps/studio-desktop/src/pages/queue/QueueItemConfigPane.tsx:181`。
+- 纯 Python / Blender 分界：TTL donor 与固定参数（`entry.py` 的 `find_auto_ttl_donor` 及其后的 TTL 烘焙）、剪裁状态划分与建对象
+  （`cutouts.py:346/426`、`:506` 需要 `bpy`）、多材质拆分（`transfer.py:101`）都要 `bpy`。这些拆成
+  **纯 Python 决策与报告** ＋ **Blender 内执行** 两段；注册表先只接纳纯 Python 适配器，Blender 侧作为执行器由
+  `entry.py` 调用。
+- 报告 schema 固定下来，写进 `<stem>-conversion-report.json`（`orchestrator.py:165` 生成）：
+
+```json
+"adapters": [{
+  "name": "body_base", "enabled": true, "reason": "",
+  "evidence": {
+    "official_body_z": {"<官方身体资源>": [最低 z, 最高 z]},
+    "taken_over_components": [3, 7],
+    "lower_body_coverage": {"<官方身体资源>": {
+      "state_count": 1152, "total_state_count": 1152, "sampled": false,
+      "uncovered_state_count": 0, "uncovered_states": [], "uncovered_z": {},
+      "switch_domains": {"$swapvar_toggle_0": [-1, 0]}, "non_user": {}}}
+  },
+  "preconditions": {"body_target_present": true, "official_body_mesh_readable": true},
+  "applied": ["<官方身体资源>: skipped (author draws reach below the official body in every switch state)"],
+  "added_parts": [], "removed_parts": [], "downgrade": [], "warnings": []
+}]
+```
+
+键名与 `studio/pipeline/adapters/__init__.py::apply_adapters` 实际写出的一致（`enabled`、`reason`、
+`warnings` 也在其中；见 `tests/test_adapter_registry.py::test_report_has_every_key_of_the_schema`）。
+`lower_body_coverage` 里的 `state_count` / `total_state_count` / `sampled` 对 Moonlit 的取值是命令输出证实的
+（1152 / 1152 / false）。`uncovered_*` 和 `official_body_z` 在这里是占位：Moonlit 真实的覆盖结果要解码顶点缓冲
+才能算，`/tmp/corpus_scan` 下只有 `mod.ini`，本次没有算。
+
 - 建议位置：`studio/pipeline/adapters/<name>.py` + 注册表；现有补丁逐个迁移过去。
 
 ### 2.3 不变量校验（成本最低、收益最大）
 
-导出后自动检查；失败时告警，可选回退负责的适配器：
+落点是 `studio/cli/analyze.py`（已有 `checks` / `verdict` / `--diff` / `--batch`，且不 import bpy），
+不是 `studio/pipeline/blender/audits/`——那里每个脚本都得起 Blender，CI 跑不了。
 
-1. **重合可见**：任一开关态下，同一个 Replace 里不能有两个同时可见的 Part 包围盒高度重叠、顶点几乎一致
-   （这条能直接抓住 Moonlit）。
-2. **开关态对齐**：每个开关态下，可见 Part 要和源 IR 的绘制一一对应（适配器额外加的必须在 `report` 里声明）。
-3. **材质合法性**：EFFMAT 编辑只能用 runtime 接受的种类（见 AGENTS.md）。
-4. **骨骼/注册**：`[Skeleton*]` 的注册规则、mesh 与 Part 元数据一致。
+1. **重合可见**：任一开关态下，同一个 Replace 里不能有两个同时可见的 Part 在该状态画同一段几何。
+   数据源是源 mod 的 `buffers.load_mesh_buffers`（`buffers.py:366`）；slot map 的官方网格名**不需要**。
+   判定改为三步：同一 Replace、同一状态下 z 区间重叠 → 再抽查顶点近重合。只比 z 会误报：
+   Moonlit 默认态 `jiao_001`（0.735–1.017）与 `siwa`（0.549–0.861）、`tui` 本来就该同时可见。
+2. **开关态对齐**：每个开关态下，导出的 `visible=` 求值结果要和 DrawPlan 的绘制一一对应
+   （适配器额外加的必须在 `report` 里声明）。
+3. **材质合法性**：导出后扫描 `.mat` 的编辑键前缀，只允许 runtime 接受的种类（见 AGENTS.md）。
+   继承白名单是 `_INHERIT_KINDS`（`studio/pipeline/efmi/package_ini.py:137`），它只管继承，
+   不是导出校验；导出校验是下面的 `material_edits`。
+4. **骨骼/注册**：`[Skeleton*]` 的注册规则、mesh 与 Part 元数据一致（保持原样）。
+
+相关检查的实现（`studio/cli/analyze.py`，2026-12-13 工作区）：
+
+| 检查 | 落点 | 设计要点 |
+|---|---|---|
+| `switch_alignment`（不变量 2） | `check_switch_alignment`（`:1374`） | 两侧各自化成"每个状态一组可见绘制"的集合族再比较，不建立导出变量与源变量的名字映射（导出包不记录 `$switch_<id>` 对应哪个源变量）。源侧与导出侧都先还原 Part 身份：连续版导出器的过长 Part ID 是"可读前缀 + 原 Blender 对象名 SHA-256"，旧版则是长 sanitized 名；Blender 重名 `.001` 后缀参与哈希，材质/多 pass 后缀不参与身份。运行时/时间变量先按与导出器相同的稳态规则折叠；折叠后已经恒真/恒假或可由用户开关决定的绘制仍参与比较。只有仍不可判定的守卫绘制才排除并列在 `excluded_undecided_draws`/`known_limitations` 里——这是比较的局限，不是通过。任一侧抽样时 `sampled` 为真；两侧抽样都保留默认状态，抽样里出现的不一致仍算不一致。未修改且与官方 mesh 完全同面片的绘制：若导出省略替换 Part，则按官方直通处理；若导出了对应 Part，它仍是替换网格，必须参与对齐 |
+| `material_edits`（不变量 3） | `check_material_edits`（`:1754`） | 扫描导出包里的 `.mat` 和 `materials/*.effres`（纯文本 `format=EFFMAT` 与 Format-3 kind-2 封装两种写法都读）。键前缀不在 `EFFMAT_EDIT_KINDS` 里的逐文件列出；包里没有材质资源时返回 `skip` |
+| `overlap`（不变量 1） | `check_overlap`（`:1921`），几何由 `load_draw_geometry`（`:1843`）解码 | **在源 mod 上检查**，不在导出包上：只有源 mod 同时知道状态和几何。几何必须按每条 draw 当时的 `ib/vb0/vb1/vb2` 绑定解码，不能按组件默认绑定；同一 `(first,count)` 也可能因跨 buffer 重绑定而是不同绘制，内部键带源 draw 序号。三步：同一 Replace 目标 → z 区间重叠 → 三角形面片证据。共享顶点本身只说明叠加/贴花层复用顶点，报告为非失败的 `shared_vertex_layers`；真正重合要求共享三角形。缺 buffer 时返回 `skip` 并写明原因，不返回"通过" |
+
+`bone_roundtrip` / `coverage` 也按同一坐标系比较：source 与 export 都在同一 EFF 世界轴中，`position_keys`（`:193`）不再给 source 镜像 X；1 mm 量化只是 join key，`coverage` 再由它派生 2 cm 体素。合并骨架 mod 的 VB2 blend index 已经是全局 skeleton slot，不再加组件偏置；非合并骨架仍走 `resolve_draw_bone_offset`。未修改的官方直通几何不因导出包没有复制它而计为 coverage 缺失；但导出包一旦携带对应 Part，就必须计入 coverage 和骨骼检查。`inflation` 不再把源 draw 固有的法线/UV 拆分当成导出缺陷：报告同时给出源侧 `source_ratio` 与增量 `ratio_delta`，绝对值高但 delta 为 0 的 mesh 只是保留源拆分。
+
+**不变量 1 的"同一 Replace"需要目标映射**。解析结果里组件只用 hash 指代目标，不记它替换的是哪个官方
+网格，所以"同一 Replace"这一步要靠 `{组件 id: 官方网格名}` 的映射。映射优先由
+`exported_targets`（`:1584`）从**导出包的 `Replace` 段**读出：段的 `target.asset` 是官方网格，
+`parts` 里的紧凑或旧式 `C<组件 id>_` Part 名给出组件 id。导出省略的未修改组件没有 `Replace` 条目，
+`overlap_targets`（`:1594`）只为这些缺口回退到 slot map 的 `official_mesh`。没有导出包时第一步退化为
+"每个组件都和其余所有组件比较"，候选只会变多、不会变少，结果的 `same_replace_grouping` 为假并给出
+`targets_known` / `components_with_draws`。因此不变量 1 的完整判定目前只在"源 mod + 导出包"同时存在时成立；
+只有源 mod 时得到的是放宽后的候选。
+
+**Moonlit stock 导出的当前 analyze 结果：verdict=warn**。本轮已用 stock CLI 以空缓存重新导出 Liino Moonlit
+Violet Ver Zenkashiki（`outputs/linux-verify/stock-export-20261212-225638/out`），并在同一导出包上重跑
+`analyze.py`；报告已写入 `outputs/linux-verify/analyze-stock-rerun.json`，日志为
+`outputs/linux-verify/analyze-stock-rerun.log`。此前 5 项 fail 主要是 analyzer 口径错误：把连续版紧凑 Part ID
+当成未知部件、把 source 坐标镜像、把全局骨骼槽再加组件偏置、按组件默认 buffer 解码跨 buffer draw、以及把源固有
+顶点拆分当作导出膨胀。修正后结果为：
+
+- `[ok] switch_alignment  export_states=1152/1152 plan_states=1152/1152 compared_draws=35 excluded=0`；
+  无 mismatch/unknown Part。`$jet_mode_active` 在导出器稳态折叠后是常量，不再被误列为不可判定；
+  `C5:0:606`、`C9:0:1146` 是导出省略的未修改官方直通绘制。
+- `[ok] coverage  missing_ratio=0.0% (0/14282)`，`extra_voxels=2098`、`passthrough_voxels=66`、`hidden_parts=10`（来自 Format-3 `[Parameter_*]` 的默认隐藏状态；coverage 与可见状态无关，仍由 `switch_alignment` 判定）。
+- `[ok] bone_roundtrip  match=99.1% compared=80982 unmatched_pos=3794`。最差 mesh 约 92–97%，主要是 twist/
+  相邻骨或左右侧少量重分配；`mirror_compatible` 只是诊断，不改变通过条件。
+- `[ok] overlap  states=1152/1152 coincident_pairs=7 overlapping_pairs=0 same_replace_grouping=True`；
+  唯一顶点层是 `C6:0:10368` / `C6:10368:270` 共享 46 个顶点但共享三角形为 0，因而不是重合表面。
+- `[warn] inflation  worst_ratio=2.197 worst_ratio_delta=0.263`。`2.197` 的绝对峰值与源 draw 完全一致
+  （delta 0）；剩余警告是两个 C7 Part 的增量拆分：`PartC7_Component7_3d4c05da4b` ratio 1.309 vs source 1.046
+  （delta 0.263），`PartC7_Component7_116b42cf21` ratio 1.158 vs source 1.060（delta 0.097）。这是仍需排查的
+  真实质量信号，不能按误报关闭。
+- `[warn] textures  exp=11 src=31`；这是资源数量启发式，`sampled=0` 且没有缺失/变暗文件，尚未证明缺贴图。
+- `[ok]`：`parser_consistency`、`mirror_sanity`、`unresolved_bones`、`material_edits`。
+
+证据文件：`outputs/linux-verify/moonlit-analyze-stock.log`（修复前首次分析）、
+`outputs/linux-verify/analyze-stock-rerun.log` 与 `outputs/linux-verify/analyze-stock-rerun.json`（修复后重跑）。
+修复前的 fail 记录仍保留在首次日志中，不能当作当前结果。
 
 ### 2.4 回归样本库
 
-- 以 `E:\Downloads\Telegram Desktop\问题mod源包收集\` 为种子，每修一个问题就把对应 mod 加进来。
-- 快照 = 每个开关态的可见 Part 列表 + 适配器报告（JSON），存放在 `tests/fixtures/corpus/`
-  （只提交快照，不提交 mod 文件）。
-- 测试只跑"解析 → IR → 适配器决策"，不启动 Blender，保证速度。
+- 样本库路径由环境变量或配置提供（例如 `EFMI_CORPUS_ROOT`），CI 不依赖它。本机对应
+  `/run/media/arbor/286AB382D49CE887/Arbor/efmi-to-eff-analysis/work/sample-library-full/`
+  （已解包，19 个样本子目录，与 19 个快照一一对应）。
+- 快照 = 每个开关态的可见 Part 列表 + DrawPlan + z 区间摘要 + 适配器报告（JSON），存放在
+  `tests/fixtures/corpus/`（只提交快照，不提交 mod 文件、贴图、buffer）。
+- 不变量 1 需要几何：每个绘制的 z 区间摘要存进快照（纯 Python 即可算出）。
+  IR/DrawPlan 测试只需要 `*.ini`；批次 H 的 shader 盘点另需 `*.hlsl`。
+- **`EFMI_CORPUS_ROOT`（或 `--corpus-root`）必须指向解包后的目录，其下每个样本包一个子目录**，
+  不能指向压缩包所在的目录：`write_snapshots`（`:2403`）和 `compare_snapshots`（`:2421`）只遍历
+  根下的直接子目录（`root.iterdir()` 中 `is_dir()` 的那些），不解压，也不在更深处找包。
+- CI（`.github/workflows/check.yml`，Windows x64）不设置样本库，不启动 Blender；它有单独的步骤
+  `Analyze invariants & sample snapshots (no sample library)`（`check.yml:68`），运行
+  `python -m unittest tests.test_analyze_invariants -v`。没有样本库时比对用例跳过
+  （`SnapshotTests.test_every_stored_snapshot_matches_the_sample_library` 在
+  `EFMI_CORPUS_ROOT` 不是现存目录时 `skipTest`），快照自身结构的用例照常运行。
+
+实现状态（2026-12-13，`studio/cli/analyze.py`）：
+
+- 生成与比对：`build_snapshot`（`:2325`）、`write_snapshots`（`:2403`）、`compare_snapshots`（`:2421`）；
+  常量在 `:2259–2267`（`CORPUS_ROOT_ENV = 'EFMI_CORPUS_ROOT'`、`SNAPSHOT_DIR`、`SNAPSHOT_FORMAT = 2`、
+  `SNAPSHOT_MAX_STATES = 64`），样本根由 `corpus_root`（`:2271`）取 `--corpus-root` 或环境变量。
+  一个样本包里如果有多个 INI 目录，`corpus_mod_root`（`:2282`）取绘制数最多的那个作为该包的 mod。
+- 子命令：`analyze.py --write-snapshots`（覆盖写 `tests/fixtures/corpus/*.json`）和
+  `--check-snapshots`（逐节比较，有差异时列出并退出码 1）；样本根找不到时退出码 2（`main`，`:2429`）。
+  文件名是包名的安全化前缀加 8 位 sha1。
+- 快照内容：`draw_plan`（开关域、状态总数、实际状态数、是否抽样、非用户变量、未知变量、默认状态键、
+  始终被覆盖的组件）、`states`（最多 64 个状态的可见绘制）、`z_summary`、`adapters`、`taken_over_components`。
+  同一组件里跨 buffer 重绑定后重复的 `(first,count)` 以 `#<draw 序号>` 消歧；z 区间按每条 draw 自己的
+  `ib/vb0/vb1/vb2` 绑定解码。2026-12-13 因此重生成过快照：Moonlit 的 `C7:79830:6924` 实际绑定
+  Component3 的 buffer，z 从旧的错误范围 `[1.003,1.3056]` 修正为 `[0.9933,1.0805]`；若干含重复 range 的
+  样本从覆盖单条记录修正为逐 draw 记录。
+- 贴图语义快照（批次 M6）：`tests/fixtures/corpus_textures/<同名>.json`，每包一个，与上面的 DrawPlan 快照
+  同文件名、独立目录、独立版本号。批次 M6 引入时是 `TEXTURE_SNAPSHOT_FORMAT = 1`；M9 新增 `decisions` 段后升到 2（`analyze.py` 的 `TEXTURE_SNAPSHOT_FORMAT`，19 个贴图快照的 `format` 都是 2）。`SNAPSHOT_FORMAT`（DrawPlan 快照）仍为 2，两个版本号各自独立。
+  内容是每条 draw 的 `texture_refs`（语义键 → 资源名）、`cutout_refs`、`ttl` 及其 `ttl_alpha` /
+  `ttl_alpha_expr` / `ttl_mask_channel`（仅在设置时出现），外加组件级的 `texture_refs` 与
+  `color_bindings`；draw 用与 DrawPlan 快照相同的键（`C<cid>:<first>:<count>`，范围重复时加 `#<序号>`）。
+  只记录资源名，不记录文件路径，所以不含绝对路径。
+  `--write-snapshots` 现在同时写两个目录，`--check-snapshots` 同时比对两者；只操作贴图快照用
+  `--write-texture-snapshots` / `--check-texture-snapshots`。
+  `tests/test_analyze_invariants.py::TextureSnapshotTests` 的比对用例同样在没有样本库时跳过。
+- 当前快照（19 个，2026-12-13 重新生成并读取 `tests/fixtures/corpus/*.json` 的 `z_summary.status`）的已知状态：
+  - **`z_summary` 为 18 个 `ok`、1 个 `unavailable`**。其余 18 个包的
+    `draw_count` 在 8 到 125 之间，z 摘要可用于回归。
+  - **`Mod_xaihi-eff_2-e2eeebdd.json` 是空壳快照，对回归网没有贡献**（`draw_count` 为 0，
+    `z_summary.status` 为 `unavailable`，原因是 `the mod has no component with a draw`；贴图快照
+    同样是 0 条 draw、0 条贴图引用、0 条决策）。原因不在 buffer 缺失，也不在解析器：样本库里的
+    `work/sample-library-full/Mod_xaihi-eff_2/` 是一个 **EFF Format 3 成品包**，不是 EFMI 源 mod——
+    它的 `mod.ini` 以 `[Mod]`、`format=3` 开头，只有 `[Part…]` / `[Texture…]` / `[Replace…]` 段，同目录
+    还有一个 `state.ini`（文件头写明 `; EFF runtime preferences, not Mod actions`）。EFMI 解析器把它当成
+    一个没有任何组件入口的 INI，得到 0 个组件、0 条 draw，所以 `z_summary` 报 `unavailable`，
+    贴图快照也是空的。
+    - 之前这里写的“源 mod 本身没有带绘制的组件”是错误归因，已更正。
+    - 它仍然留在样本库和快照集里：`corpus_mod_root` 能解析这个 INI（只是解析不出 draw），既不会跳过它，也不会报错。
+      Xaihi 的真实 EFMI 源在 `inputs/efmi-mods/DISABLED Xaihi Snowflower Bikini EFMITTL`（13 个组件、23 条 draw、
+      其中 3 条 TTL 绘制），但 `inputs/` 被 `.gitignore` 排除，不是每台机器都有，所以没有拿它替换样本。
+    - **卫生检查**：`tests/test_analyze_invariants.py` 里的
+      `SnapshotTests.test_every_stored_snapshot_holds_a_mod_with_draws` 与
+      `TextureSnapshotTests.test_every_stored_texture_snapshot_holds_a_mod_with_draws`
+      分别列出 DrawPlan 快照里 `z_summary.draw_count` 为 0 的包和贴图快照里 `draw_count` 为 0 的包，
+      并断言两份名单都恰好是 `['Mod_xaihi-eff_2']`，豁免原因写在测试的 docstring 里。以后样本库里再出现空壳包，
+      这两条测试会失败，而不是静默多出一份对任何改动都无反应的空快照。换掉这个样本时，把两处断言一并改掉。
+  - 状态数超过 4096（`EXHAUSTIVE_STATE_LIMIT`，`body_base` 适配器的穷尽上限）的 11 个包，`draw_plan.state_count` 是抽样后的 4096，`sampled` 为真（同一次统计）。
+    `states` 段只列这 4096 个状态里的前 64 个（`SNAPSHOT_MAX_STATES`）；64 是列出上限，不是抽样上限。
+    2026-12-13 改用 `sample_product` 后重新生成：11 个抽样快照只有 `states` 段变化，重生成前列出的 64 个状态里每个包有 1–23 个开关恒定，重生成后恒定开关为 0，且都含全最小态和全最大态。格点步长 `g` 取 ⌊total·(√5−1)/2⌋ 起第一个与 total 互质的整数（纯整数计算），所以重新生成后的 `states` 段与用四舍五入起点生成的版本不同。
+  - **快照的 `adapters` 段列出注册表里的全部适配器**（2026-12-13：`body_base`、`efmittl_translucency`、`rabbitfx_textures`、
+    `zenkashiki_overlay`，按名字排序）。注册新适配器后快照各多出一条，除此之外没有变化（19 个快照逐键比对，见第 4 节批次 H 进度）。
+  - **适配器报告不评估覆盖**。样本库里只有源 mod，没有导出包和官方网格，所以 `body_base` 的
+    `body_target_present` 和 `official_body_mesh_readable` 两个前置条件对每个包都不成立，快照里只有
+    组件是否被接管的记录，没有覆盖判定，也没有任何适配器被实际应用（快照的 `adapters_note` 写明了这一点）。
+- 测试与 CI：`tests/test_analyze_invariants.py` 已有 `switch_alignment`（`SwitchAlignmentTests`）、
+  `material_edits`（`MaterialEditsTests`）、`overlap`（`OverlapTests`、`OverlapGroupingTests`）和
+  快照（`SnapshotTests`）的用例，`check.yml` 的接入见上。本机设置
+  `EFMI_CORPUS_ROOT=work/sample-library-full` 后实测（2026-12-13）：
+  `python -m unittest discover -s tests` 为 830 tests、OK（6 skipped）；
+  `python -m unittest tests.test_analyze_invariants` 为 56 tests、OK，其中样本库比对用例不再跳过；
+  `python -m studio.cli.analyze --corpus-root work/sample-library-full --check-snapshots` 输出
+  `[snapshots] up to date`，退出码 0。
+  这只说明快照与当前代码的输出一致，不说明样本的转换质量：快照是在源 mod 上算的，
+  `analyze.py` 对导出包的各检查结果不在此列（Moonlit 的导出见 2.3）。
+- "Lino" 指角色梨诺（`chr_0035_liino`），本路线图的案例包是 `Liino Moonlit Violet Ver Zenkashiki`
+  （与第 1 节的案例和 3.2 节的 Zenkashiki 案例是同一个包），这一项已解决，不再需要用户确认。
+  判断依据：BEM catalog `dependencies/bem-tools/catalog/chr_0035_liino.json:5` 把 `chr_0035_liino` 的名字记为
+  `"梨诺"`，而 Moonlit 的 18 个 LOD0 入口 hash 里有 16 个命中同一份 catalog 的 `entries`。
+  语料里共有三个梨诺包，另外两个作为补充样本：`梨诺-维尔莫拉`（包内名 `Liino - VELMORA`）、
+  `梨诺-爱恋花见_1.6`（包内名 `Liino Blossom Romance by LunarBun 1.6FIX`）。
+- 样本目录已用 `ls` 核对（2026-12-12）：`问题mod源包收集/` 下只有 20 个压缩包和 1 张 png，没有任何子目录，
+  审查里提到的 `done/` 不存在；解包后的文本副本 `/tmp/corpus_scan`（19 个源目录）里也没有 `done/`。
 
 ## 3. Shader/HLSL 效果降级策略
 
@@ -80,41 +331,261 @@ EFMI 替换的是 DX11 绘制调用里的像素/顶点着色器；EFF 替换的�
 
 ### 3.2 按效果类型分级降级
 
+样本（19 个包，82 个 `.hlsl` 中 26 个带 `numthreads`）里，**没有在模型空间改顶点位置的图形管线着色器**；
+顶点变形全部来自计算着色器直接写顶点缓冲：`shapekey_anim_*`、`breast_morph`、`chest_deform*`。
+所以这类效果的烘焙目标是"算出来的结果"，不是"移植 shader"。例外是轮廓/合成类顶点着色器
+（`SiOutline_*.hlsl`、`KaySmoothVS_*.asm`）会改写 `SV_Position` 做裁剪空间偏移，属轮廓几何，不算形变（推断）。
+
 | 类型 | 例子 | EFF 做法 |
 |---|---|---|
 | 静态贴图技巧 | 剪裁遮罩（`ps-t61`/`ps-t116`）、透明通道、颜色叠加 | 离线烘焙进贴图/网格（部分已实现） |
-| 顶点变形 | 形变、简易物理 | 烘焙成 shape key / 骨骼动画 |
-| 时间驱动的参数动画 | 呼吸灯、TTL 渐隐、颜色循环 | 映射到游戏 shader 参数（`_EmissionColor`、透明度）；runtime 不能逐帧改时，拆成几个离散档位 |
+| 顶点变形 | 计算着色器写顶点缓冲（形变、简易物理） | 用计算结果烘焙成 shape key / 骨骼动画 |
+| 时间驱动的参数动画 | 呼吸灯、TTL 渐隐、颜色循环、Zenkashiki 叠画 | 映射到游戏 shader 参数（`_EmissionColor`、透明度）；runtime 不能逐帧改时，拆成几个离散档位 |
 | UV 动画 | 流光、滚动纹理 | 游戏材质有 flow/scroll 参数就用，没有就退化为静态帧 |
 | 风格化着色 | 镭射、虹彩、matcap、丝袜透肤 | 借用游戏 shader 的近似功能（`_SilkStockings`、`_MatcapTex`、emission、ramp）；做不到就烘焙进 base color |
-| 全屏/后处理 | 景深、屏幕空间特效 | 放弃，在报告中标注 |
+| 全屏/后处理 | 景深、屏幕空间特效、GUI 叠画（`draw_2d.hlsl`） | 放弃，在报告中标注 |
 
 ### 3.3 实施方式
 
-1. **按效果库写适配器**：作者大多复用少数几套库（RabbitFx、EFMITTL 半透明库、Zenkashiki 等）。
+1. **按效果库写适配器**：作者大多复用少数几套库（RabbitFx、EFMITTL 半透明库、QAQM、Zenkashiki 等）。
    每套库做成一个适配器（见 2.2）：识别特征（shader hash / 命名空间 / 变量名）+ 参数映射表 + 降级档位。
-2. **轻量 HLSL 分类器**：静态扫描 mod 自带的 `.hlsl` 和引用的 shader：采样了哪些槽位、有没有读
-   `time`/帧变量、有没有改 `SV_Position`/顶点位置、是否多 pass。据此自动归入 3.2 的档位，
-   无法分类的单独报告。
+2. **轻量 HLSL 分类器**：静态扫描 mod 自带的 `.hlsl`（含预编译 `.asm`）和引用的 shader：是计算着色器还是图形管线、
+   采样了哪些槽位、有没有读时间（`IniParams`/`FRAME_NUMBER`）、有没有写顶点位置、是否多 pass。
+   据此自动归入 3.2 的档位，无法分类的单独报告。
 3. **降级报告**：导出报告列出"效果 → 怎么降级的"（例如"Zenkashiki 动态闪光 → 静态 emission"），
    避免把预期内的差异当成 bug 去查。
-4. **长期（上游）**：真正的自定义着色需要 EFF runtime 支持加载自定义 Unity shader（比如通过 AssetBundle
-   带入编译好的 shader）。作为需求提给上游，不在转换器这边能解决。
+4. **长期（上游）**：真正的自定义着色需要 EFF runtime 支持加载自定义 Unity shader。作为需求提给上游，
+   不在转换器这边能解决。
 
-## 4. 里程碑
+**Zenkashiki 案例**（Liino Moonlit Violet）：`[CustomShader_Zenkashiki_Tou]`（`mod.ini:706–713`）
+用 `blend = ADD SRC_ALPHA ONE` 重画同一段索引范围（`drawindexed = 2841, 13608`），像素着色器
+`zenkashiki_overlay.hlsl` 读 `IniParams` 的时间/速度/强度（`x100/x101/x102`）做滚动光圈。
+它是叠画而不是新几何：可整体烘焙成自发光贴图走 `_EmissionColor`。识别与决策已由 `studio/pipeline/adapters/zenkashiki_overlay.py`
+落地（只识别与报告，不新建 Part、不改写包，见第 4 节批次 H 进度）；把一帧叠画真正烘焙进 emission 贴图仍需要 Blender，尚未做。
 
-| 阶段 | 内容 | 验收 |
-|---|---|---|
-| M0 | 修 Moonlit 的 `body_base`：加上"组件接管 + 各开关态覆盖"前置条件 | 所有开关态无重合 Part；游戏内确认 |
-| M1 | 不变量校验 1–3 + 样本库快照测试框架 | Moonlit/Si-Dragon/Lino 入库；CI 运行 |
-| M2 | 适配器注册表；迁移 `body_base`、剪裁、多材质拆分、TTL | 每个适配器输出报告，可单独关闭 |
-| M3 | Shader 统计：盘点问题 mod 样本库用到的效果库和 shader | 按覆盖面排序的清单 → 适配器优先级 |
-| M4 | HLSL 分类器 + 首批效果库适配器（RabbitFx、EFMITTL、Zenkashiki） | 导出报告有降级条目 |
-| M5 | 收拢语义核心 IR，让适配器变薄 | 大部分启发式被 IR 计算取代 |
-| — | 上游：自定义 shader 加载需求 | 以 issue 跟踪 |
+**覆盖数据**（19 个包，按 `mod.ini`/`*.hlsl`/`*.txt` 整包文本命中计数）：`handling = skip` 19/19、
+`Component_DrawInstances` 15、RabbitFx（`CommandList\RabbitFX\(Run|SetTextures)`）5（含任意提及 11）、
+`ShaderOverride` 段 8、QAQM（`*.qaqm-persistbak`）2、EFMITTL（`CommandList\EFMITTL\Draw`）2、`ps-t61` 2、
+Zenkashiki 1、morph 计算着色器 4、`$ln_oil_skin` 1。
+（审查稿记的是 12/6/6，本次复测口径如上，差异待确认。）
 
-## 5. 原则
+适配器优先级按样本覆盖面排：
+
+组件接管 → 私有贴图槽（RabbitFx `ps-t14/ps-t15`）→ RabbitFx → 顶点变形计算 → ShaderOverride/ShaderRegex →
+TTL → 剪裁槽 → QAQM → Zenkashiki。
+
+另有一类**未点名的写法**：`$ln_oil_skin*` 变量 + `Shaders\ln_oil_skin.hlsl`（Kay-A Reverie in Rose，
+`kay.ini:152/1572`，配合 `ShaderOverrideLnOilSkinGBufferPS/VS` 一组 override）。审查稿称梨诺两包、
+Typhoeus Luxuria 也有，本次整包文本扫描只在 Kay-A 命中（待确认）。这类"作者自建小库"要能按
+"变量前缀 + shader 文件同伴"聚类，才不至于每个 mod 重新踩一遍（推断）。
+
+## 4. 里程碑（按依赖排序的批次）
+
+依赖关系：A → B → C → D；C → E（不变量 2/3）、C → F（样本库快照）；B → F、B → G（不变量 1）；
+H（shader 分类与降级报告）可与 D 并行。
+
+进度口径（2026-12-12，对应工作区里尚未提交的改动）：
+
+- **已完成**：内容全部落地，有不依赖 Blender 的测试。
+- **部分完成**：内容落地了一部分，表里写明缺什么。
+- **未开始**：没有对应代码。
+
+| 批次 | 内容 | 进度 | 涉及文件 | 测试 | 不启动 Blender 能验证？ |
+|---|---|---|---|---|---|
+| A | IR 补组件被接管的持久字段；非用户门控变量标记；状态枚举上限 + 抽样记录 | **已完成** | `pipeline/efmi/model.py:122`（`ComponentDef.taken_over`）、`component_scan.py:237/536–537`、`draw_plan.py:54`（`DEFAULT_MAX_STATES = 200`）与 `ComponentPlan.runtime_gated_states` | `tests/test_efmi_draw_plan.py`（状态上限、运行时门控） | 能 |
+| B | DrawPlan 求值层：`{component_id: {state_key: [PlannedDraw]}}` + 未覆盖 z 区间 | **已完成** | 新建 `pipeline/efmi/draw_plan.py`；覆盖判定在 `pipeline/adapters/body_base.py`（`lower_body_coverage`），z 区间按 draw 自己的绑定经 `buffers.py::load_draw_mesh_buffers`（`:347`）纯 Python 解码 | `tests/test_efmi_draw_plan.py`、`tests/test_efmi_vanilla_base.py` | 能 |
+| C | 适配器注册表、`--adapter NAME=on` / `off`、报告 `adapters` 键 | **已完成** | `pipeline/adapters/`、`cli/convert.py`、`orchestrator.py`、`server/methods/queue.py`、`schema.ts`、`QueueItemConfigPane.tsx` | `tests/test_adapter_registry.py`、`tests/test_rpc_contract.py` | 能（只是决策与报告） |
+| D | 迁移 `body_base`：前置条件改读 IR，去掉文本层 `eval` 求值 | **部分完成** | `pipeline/efmi/vanilla_base.py`（`_eval_visible` / `_visible_fully_covered` 已删除）、`pipeline/adapters/body_base.py` | `tests/test_efmi_vanilla_base.py` 里的 IR/覆盖用例（含跨 buffer 重绑定与重复 `(first,count)` 回归） | 决策能；网格克隆要 Blender |
+| E | 不变量 2/3 进 `analyze.py`：DrawPlan 对齐、`.mat` 编辑键前缀校验 | **已完成**：Moonlit stock 导出上 `switch_alignment` 与 `material_edits` 均为 ok；运行时/时间稳态折叠口径见 2.3 | `cli/analyze.py`：`check_switch_alignment`（`:1374`）、`check_material_edits`（`:1754`） | `tests/test_analyze_invariants.py`（`SwitchAlignmentTests`、`MaterialEditsTests`、`PartIdentityTests`，合成导出包） | 能（合成导出包或导出包目录） |
+| F | 样本库快照（z 区间摘要 + DrawPlan + 适配器报告） | **已完成**：19 个快照已按跨 buffer 解码与重复 range 消歧重生成，z 摘要 18 ok / 1 unavailable，本机比对通过；CI 上没有样本库，比对跳过 | `cli/analyze.py:2259–2456`、`tests/fixtures/corpus/`（19 个 JSON）、样本根由 `--corpus-root` 或 `$EFMI_CORPUS_ROOT` 提供 | `tests/test_analyze_invariants.py`（`SnapshotTests`；比对用例在没有样本库时跳过） | 能（纯 Python；比对需要本机样本库） |
+| G | 不变量 1（重合可见，三步判定） | **已完成**：Moonlit stock 导出上 overlapping_pairs=0；完整判定使用导出包 Replace 目标映射，只有源 mod 时仍明确降级为放宽候选 | `cli/analyze.py`：`check_overlap`（`:1921`）、`load_draw_geometry`（`:1843`）、`exported_targets`（`:1584`）、`overlap_targets`（`:1594`） | `tests/test_analyze_invariants.py`（`OverlapTests`、`OverlapGroupingTests`，合成源 mod） | 能（需要源 mod buffer；完整判定还需要导出包提供 Replace 目标映射） |
+| H | shader 分类器 + 首批效果库适配器（RabbitFx、EFMITTL、Zenkashiki） | **部分完成**：分类器已完成；三个适配器都已落地并注册，但都只识别与报告（不改写包）：RabbitFx 报告贴图去向，EFMITTL 报告每条 TTL 绘制保留的透明度与降级项，Zenkashiki 报告加法叠画降级为 emission 的决策。缺的是把决策落到导出材质上（见下） | 分类器：新建 `pipeline/efmi/shader_classify.py`；适配器：新建 `pipeline/adapters/rabbitfx_textures.py`、`efmittl_translucency.py`、`zenkashiki_overlay.py`，行号换算在 `ini_lines.py`（见下方「批次 H 进度」） | 分类器：`tests/test_efmi_shader_classify.py`（33 个用例）；适配器：`tests/test_adapter_rabbitfx_textures.py`（8 个合成用例 + 1 个语料用例）、`tests/test_adapter_efmittl_translucency.py`（12 个合成用例 + 2 个语料用例）、`tests/test_adapter_zenkashiki_overlay.py`（10 个合成用例 + 2 个语料用例）；语料用例在没有样本库时跳过 | 能（只做分类与报告） |
+
+各批次的缺口：
+
+- **D**（缺）：底板的可见条件仍在 INI 文本层由 `vanilla_base.py:94`（`_switch_domains`）和 `:110`
+  （`_complement_visible`）取补集生成，没有改由 IR 给出；底板也没有收窄到未覆盖的状态（见 2.2）。
+- **E**（限制）：`switch_alignment` 不能建立导出 `$switch_<id>` 与源变量的名字映射，因此比较的是可见集合族；
+  理论上状态排列不同的同名族无法区分。仍不可判定的运行时/时间守卫会被排除并写入 `known_limitations`；
+  能稳态折叠的（如 Moonlit 的 `$jet_mode_active`）正常参与比较。Moonlit 总体仍是 `warn`，剩余输入是两个 C7 Part
+  的增量顶点拆分和 textures 数量启发式（见 2.3），不是批次 E 的未落地项。
+- **F**（限制）：CI 和没有解包样本库的环境里没有样本库可用，快照比对在这些环境里跳过，只在本机运行。
+- **G**（限制）：完整判定需要导出包的 Replace 目标映射，或带导出包的更完整样本；只有源 mod 时得到的是放宽后的候选（见 2.3）。
+- **H**（缺）：RabbitFx 的**贴图去向**已落到导出材质上（MaterialDecision 通道，见下文“批次 M7”）；RabbitFx 的发光通道（`CommandList\RabbitFx\Run`）仍只报告降级，没有折算成 emission 材质。
+  EFMITTL 保留哪些透明度档位、Zenkashiki 叠画折算成哪一帧 emission 中，Zenkashiki 部分目前仍只写进报告；EFMITTL 的透明度档位自批次 M9 起以 `opacity` 决策（`MaterialDecision.opacity`）传到导出侧，`entry.py` 在 TTL 烘焙前读取该决策，有决策时按决策给出的计划调用同一个 `bake_ttl_diffuse`（烘焙代码本身未改），无决策时仍走原有路径，借来的 TTL 绘制不产生决策（见下）。
+
+**批次 H 进度（2026-12-13，`rabbitfx_textures` 适配器）**：纯 Python，只读源 mod，不改写包内容。
+
+- **语料核对**（19 个包，`work/sample-library-full`）：`run = CommandList\RabbitFX\(Run|SetTextures)` 命中 5 个包
+  （Arcane、Liino Moonlit、SERENAGILBERTA、Typhoeus Luxuria 1.3、ardeliansfw_e2c27），与上面的覆盖数据一致；
+  不区分大小写搜 `rabbitfx` 命中 8 个包，多出的 3 个（Typhoeus：Nya Tech、Zhuang Fangyi、梨诺-维尔莫拉）
+  只在注释或自建的 `CommandList_SafeRabbitFX_*` 段名里出现，没有把贴图交给 RabbitFX。真正有
+  `Resource\RabbitFx\*` 贴图绑定的只有 3 个包：Arcane 319 处（都在 `[TextureOverride_*]` 段）、
+  Liino Moonlit 19 处、Typhoeus Luxuria 7 处。另有 2 个包（Si Ink Mist、Zhuang Fangyi）不写命名空间，
+  直接在 mod 自己的 INI 里绑定 RabbitFX 的私有槽（`ps-t60/61/70..74`）。
+- **真实写法**：`Resource\RabbitFx\Diffuse = ref <Resource>`（命名空间大小写不定：`RabbitFx`/`RabbitFX`，
+  键名 `Diffuse`/`LightMap`/`Lightmap`/`NormalMap`/`Normalmap`/`GlowMap`/`Glowmap`/`FXMap`），出现在
+  `[CommandList_Draw_ComponentN]`（`SERENAGILBERTA/mod_rabbitfx.ini:151`）或 `[TextureOverride_LOD*.*]`
+  （`Arcane.ini:2076`），后面跟 `run = CommandList\RabbitFx\SetTextures` 或 `CommandList\RabbitFx\Run`；
+  直接写槽位的形式是 `ps-t70 = Resource_body_DiffuseMap`（`Zhuang Fangyi.ini:1592`）、
+  `ps-t60 = reference Resource345`（`Si.ini:2252`）。RabbitFX 2.8 自身的 INI（`work/shapekey-scan/…/RabbitFX.ini:40–44、64–65`）
+  确认槽位含义：Diffuse/Lightmap/Normalmap/DiscardMap/Rainmap → `ps-t70..74`，GlowMap/FXMap → `ps-t60/61`。
+  任务书里假设的 `ps-t14 = Resource\RabbitFx\…` 写法**在语料里不存在**：`ps-t14/15` 在语料里是按
+  `ps-t14->Format` 条件备份/换回游戏槽位（Ardelia、梨诺-爱恋花见），与 RabbitFX 无关；适配器不把它们当作 RabbitFX 证据。
+- **已支持的映射**（写进报告 `applied`，去向与导出器 `resolve_material_slot_for_kind` 的首选槽位一致）：`Diffuse → texture._BaseMap`、
+  `NormalMap → texture._BumpMap`、`LightMap → eiem_texture._MetallicGlossMap`（源材质声明了该槽位才写入，否则导出器跳过）、
+  `GlowMap → 自发光贴图 eiem_texture._EmissionMap`（源材质没有该槽位时导出器回退到 `_EmissiveTex`/`_EmissionTex`），
+  前提是该贴图在同一 section 里只绑定一次、且能解析到文件。
+- **仍是降级**（写进报告 `downgrade`）：`DiscardMap`（RabbitFX 着色器的像素裁剪遮罩，
+  需要走 Blender 的剪裁路径）、`FXMap`、`RainMap`（着色器私有数据）；同一 section 里按开关分支绑定多次的贴图
+  （一个 Part 只能挂一种材质，每个变体要拆成各自的 Part，这里不拆）；绑定为 `null` 的清空写法；
+  以及 `CommandList\RabbitFx\Run` 发光通道本身——EFF 没有对应着色器，只有 GlowMap 贴图有去向。
+- **仍是 warning**：绑定引用的资源没有 `[Resource]` 定义或没有 `filename`（例如 `ardeliansfw_e2c27/mod.ini:254` 的 `Resource_Texture3`）。
+- **未做**：按开关分支拆分 Part；发光通道折算成静态 emission。贴图去向已由下面的批次 M7 落到导出材质上。
+
+**批次 M7（2026-12-13，MaterialDecision 通道首批：RabbitFx 贴图去向）**
+
+- **架构**：`studio/pipeline/efmi/material_decisions.py` 定义 `MaterialDecision`（键 `(component_id, source_index)`，字段 `source` / `textures` / `downgrade`，为后续 TTL、emission 字段留位）。适配器增加可选的 `decide` 钩子，`decide_materials()` 按与 `apply_adapters()` 相同的开关和前置条件运行各适配器的决策钩子并合并。`rabbitfx_textures` 先产出结构化的 `HandoffDecision`，报告文字由同一份数据渲染（对 19 个样本包，`applied` / `downgrade` / `warnings` 逐字节不变）。
+- **传递**：重建阶段把每条 draw 的决策写到对象自定义属性 `efmi_material_decision_json`，与 `efmi_texture_overrides_json` 并列；`entry.py` 有决策时优先采用，无决策时完整保留原启发式。
+- **冲突规则**：同一 draw 多个来源时按注册表顺序（适配器名升序）合并，同一语义槽先到者保留，后来者的不同资源不采用并写入 `downgrade`。本批只有 RabbitFx（`rabbitfx_textures`）产决策；M9 起产出决策的是 `rabbitfx_textures` 与 `efmittl_translucency` 两个适配器，同名升序合并，合并后 `source` 保留第一个适配器（如 Arcane C3 显示 `efmittl_translucency`）；`source` 只用于快照与报告/警告文本，不驱动导出行为。
+- **F1 最小切片**：解析器不再对 RabbitFX 占用的槽位（`ps-t60/61/70..74`）按资源名猜语义，而是把绑定记为 draw 的交接（`DrawRange.handoffs`），交给适配器决定。只覆盖 RabbitFX 拥有槽，不是全槽位统一 resolver；高位非库槽位的六条路径保持原状。
+- **golden 证明**（`tests/fixtures/corpus_textures/`，快照格式升到 2，新增 `decisions` 段）：19 个包的解析器输出全部逐字节不变，DrawPlan 快照零改动。本批决策只出现在 RabbitFx 前置条件命中的包里；M9 起库调用的 EFMITTL TTL 绘制也会拿到透明度决策（如 Typhoeus Nya Tech 从 0 条到 2 条，均来自 `efmittl_translucency`），借来的 TTL 绘制（Ardelia、Kay-Sugar Rush）仍无决策；相对解析器结果真正改变的只有 Zhuang Fangyi 的 1 条 draw（见下）。
+- **未接入的两条路径（遗留）**：Raw CrossIB（`raw_crossib.py`，Arcane 的全部 draw）不记录交接，其贴图仍由该路径自己的 `Resource\RabbitFX\*` 识别给出；运行时布局探测分支（如 Zhuang 的 `$slot_pass`）下的游戏槽绑定仍只在默认分支求值，靠同一 helper 里的 RabbitFX 镜像绑定补回。
+
+**批次 M8（2026-12-13，决策通道收尾小项：raw_crossib 交接 + F5 污染名 + F6 表统一）**
+
+- **raw_crossib 交接**：Raw CrossIB 路径（Arcane 全部 draw）按主路径同一套规则记录交接，包括命名空间绑定（Arcane 全用 `Resource\RabbitFX\*`，无直接槽位写法）。28/30 条 draw 获得决策，26 条为开关分支多次绑定的保守降级，2 条裁决与解析器一致；全语料零语义槽变化。M7 的该条遗留已关闭。
+- **F5 污染名修复**：合并层误杀合法贴图的正则去掉 `ps-t1\d` 项（它会命中 `ResourceTexture_ps-t13_Body_D` 这类合法命名），与 `_is_backup_or_null_resource` 口径对齐并收敛为公开的 `postprocess.is_polluted_binding`（按名字与加载文件双重判定）；`reconstruct.py` 不再自持正则。合并层行为不进 golden 网，由变异测试验证（换回旧正则时 2 个测试必失败）。
+- **F6 语义表统一**：`studio/pipeline/efmi/rabbitfx_slots.py` 为唯一数据表，五处引用点全部改为 import。键集取 parser 旧键集与库键集的并集（`HighLightMap`/`Mask` 是 EFMITTL 面板键，无 RabbitFX 着色器读取但 parser 历来绑定），零行为变化（任务 3 单独验证 golden 19/19 一致）。注意一处既有不对称：命名空间 `GlowMap` 键记为 `Emissive` 而直接 `ps-t60` 绑定记为 `GlowMap`，与统一前行为一致，未顺手调和。
+- **仍遗留**：Zenkashiki emission 烘焙（需着色器采样能力）、F2（现行"高位槽不信任格式提示"经核对为正确设计，仅文档化）、`--no-ttl` 语义、发光通道折算、按开关分支拆 Part。TTL/EFMITTL 决策迁移由下面的批次 M9 完成。
+
+**批次 M9（2026-12-13，MaterialDecision 第二批：EFMITTL 透明度档位）**
+
+- **架构**：`MaterialDecision` 增加 `opacity`（`OpacityDecision`：`kind` 取 `static` / `cycle` / `runtime` / `unset`，`alpha` 是 mod 默认值下的烘焙透明度，`mask` / `mask_channel` / `mask_invert`，`variable` 与 `levels` 是档位所在的浮点按键变量和各档取值）。`DECISION_VERSION` 保持 1：没有 `opacity` 的载荷读写与之前逐字节相同，读取端对类型不符的 `opacity` 整条决策按"无决策"处理。合并规则：同一 draw 的 `opacity` 先到者保留，后来者写入 `downgrade`。
+- **产出**：`efmittl_translucency` 增加 `decide` 钩子（`decide_efmittl_opacity`），对每条库来源的 TTL draw 给出一个决策。报告文字仍由 `decide_efmittl_translucency` 渲染，对 19 个样本包 `applied` / `downgrade` / `warnings` / `evidence` 逐字节不变。
+- **library / borrowed 的区分**：`DrawRange` 增加 `ttl_source`（`library` / `borrowed`），`command_parser.py` 在把高位槽遮罩（`ps-t112`/`ps-t118`）借给 TTL 透明度路径时标记为 `borrowed`。适配器的 `draws` / `borrowed` 拆分从"按 mod"改为"按 draw"（原先的已知限制：同时调用库又有遮罩的 mod 会把遮罩的 draw 记到库名下），决策只对 `library` 来源产出。
+- **消费**：`entry.py` 在 TTL 烘焙前读 `efmi_material_decision_json`，有 `opacity` 时按 `decided_ttl_bake_plan`（`textures.py`，纯 Python）给出的计划调用同一个 `bake_ttl_diffuse`：`cycle` 且允许写状态变体时，每个可达档位一张 `efmi_baked_diffuse_variants_json` 变体，默认档位或首个可达档位作底图；其余情况一张。各档透明度由导出器自己的 `eval_scalar_expression` 求值，与原路径同一读法。无决策时走原来的 `elif` 分支，烘焙代码一行未改。
+- **golden 证明**：DrawPlan 快照 19/19 逐字节一致；贴图快照 15/19 一致，Ardelia（15 条）与 Kay-Sugar Rush（3 条）只多出 `ttl_source: borrowed`、`decisions` 仍为空，Arcane 与 Typhoeus: Nya Tech 的 TTL draw 多出 `opacity` 决策（C3 一条；C4、C13 两条），贴图语义槽与 `changed` 零变化。Arcane C3 那条决策的 `source` 由 `rabbitfx_textures` 变为 `efmittl_translucency`，是名字升序的合并顺序所致，`textures` / `downgrade` 不变。
+- **与原路径的差异**：零。对语料里仅有的两个调用库的包，决策路径与原路径给出的烘焙调用（档位、各档透明度、默认档位、mask 通道、是否反相）逐项相同，由 `tests/test_material_decisions.py` 的 `TtlOpacityTests` 在纯 Python 下比对。Blender 内的端到端导出未跑（本批禁止 Blender）。
+- **未做**：`mask_invert` 的解析（决策通道已能携带，但 parser 仍不读 `$\EFMITTL\mask_invert`，见 `conversion-pipeline.md` 6.3）、`--no-ttl` 与适配器开关的合并（F4）、Zenkashiki emission。
+
+**批次 H 进度（2026-12-13，`efmittl_translucency` 与 `zenkashiki_overlay` 适配器）**：同样是纯 Python，只读源 mod，
+不改写包内容、不新建或删除 Part，`added_parts` / `removed_parts` 恒为空。两个适配器把 INI 行号换算收拢到
+`studio/pipeline/adapters/ini_lines.py`（`section_line_offsets` / `section_source`）。
+
+- **EFMITTL 的真实调用写法**（核对 `work/sample-library-full` 与 `reference/upstream/EFMITTL/EFMITTL/translucency.ini:6–11`）：
+  调用前先设 `$\EFMITTL\alpha`（预饱和乘数，默认 1）、`Resource\EFMITTL\Mask`、`$\EFMITTL\mask_channel`
+  （0 R / 1 G / 2 B / 3 A）与必填的 `$\EFMITTL\count` / `first`，再 `run = CommandList\EFMITTL\Draw`。语料里**只有 2 个包真的调用它**：
+  Arcane（`Arcane.ini:2477–2486`、`:2873–2882`，两处都在 `[TextureOverride_LOD*]` 段里）和 Typhoeus：Nya Tech
+  （`Typhoeus.ini:3758–3770`，参数设在 `[CommandListStockingSilkDraw]`；另有两个 `[CustomShaderStockingAnisoTTL*]` 包装段，
+  `:3722–3728`，在库里套作者自己的像素着色器）。**梨诺-维尔莫拉不使用 EFMITTL**：唯一命中是 `mod.ini:7` 的一条
+  "No EFMITTL" 注释，简报把它列进命中名单是错的。Ardelia（15 条）和 Kay-Sugar Rush（3 条）的解析结果里有 `ttl` 绘制，
+  但两个包的 INI 完全没有提到 EFMITTL——那是解析器把 TTL 透明度路径借给了高位槽遮罩（`ps-t112/118`，见第 5 节
+  `mixed_transparency`），适配器把它们记为 `borrowed`，不当作库的调用。
+- **透明度参数的真实形态**：两个包写的都是**算式**而不是字面量——Arcane `$\EFMITTL\alpha = $gauze_op * 10.2`，
+  Typhoeus `$\EFMITTL\alpha = $stocking_opacity / 0.3`。两者都恰好只含一个带按键档位的变量
+  （`$gauze_op`：菜单滑条每 0.1 一档，`Arcane.ini:1771–1793`，共 11 档；`$stocking_opacity`：`[KeyTyStockingOpacity]`
+  的 5 档，`Typhoeus.ini:3747–3751`），所以 EFF 侧能保留成**每个开关态一张烘焙贴图的离散档位**。Arcane 的 `alpha` 最大到
+  10.2，因为遮罩 R 通道在薄纱处只有 25/255（`Arcane.ini:2462`），乘回去才是真实不透明度；适配器照实报告 `alpha 0–10.2`，不截到 1。
+- **EFMITTL 的降级项**（写进 `downgrade`）：Typhoeus 的滑条把 `$stocking_opacity` 写成连续算式
+  `0.3 + $watchSelectedValue * 0.7`（`Typhoeus.ini:3094`），两档之间的取值只能落到最近的一档；Arcane 在互斥分支里把
+  `mask_channel` 设成 1 和 0（`Arcane.ini:2479/2481`），一次烘焙只能保留一个通道；包装段里的作者着色器 EFF 没有；
+  库本身按深度排序合成最多四层（`translucency.ini:42–56`），EFF 只能靠 render queue 近似。**解析器的一处现状**：
+  经 `[CustomShader*]` 包装段发起的调用不会被规划成 TTL 绘制（Typhoeus 实际得到的两条 TTL 绘制 C4、C13 都来自 `:3770`
+  的直接调用），适配器如实报告"被 N 个段调用但未规划绘制"，不做推测。
+- **Zenkashiki 的真实写法**：`[CustomShader_Zenkashiki_Tou]`（Liino Moonlit `mod.ini:706–713`，与简报一致）用
+  `blend = ADD SRC_ALPHA ONE` 重画 `drawindexed = 2841, 13608, 0`（第一个数是 count，第二个是 first），
+  与组件 15 在 `mod.ini:687–688` 刚画过的索引范围相同。着色器在 `mod.ini:709` 绑定，读 `IniParams[100..102].x`
+  （`x100 = time`、`x101 = $zenkashiki_speed`、`x102 = $zenkashiki_intensity`，默认 0.8 / 1.6 在 `mod.ini:45–46`），
+  只在三个 UV 中心 0.075 以内出颜色。**语料里的 19 个包中只有 Moonlit 一个加法叠画**：语料里带 `blend = ADD` 的共 19 行、14 个 INI，
+  除 `mod.ini:707` 这一行以外，其余 18 行的目标因子都是 `INV_SRC_ALPHA`（普通 alpha 混合，不是叠画），适配器不触发。
+- **Zenkashiki 的降级决策**：叠画是已有几何的第二层着色，不是新几何，所以**不新建 Part**，决策为烘焙成静态 emission
+  并进绘制该范围的 Part 的 emission；逐帧滚动随 `x100 = time` 丢失，速度与强度冻结在默认值。还有一处要如实说明：
+  叠画受 `if $zenkashiki_enable` 控制（`mod.ini:689`），而基础绘制不受，烘焙进去之后它在每个开关态都会显示。
+- **样本库缺着色器**：`work/sample-library-full` 里的 Moonlit 副本只有 `mod.ini` 和 `Meshes/`，没有 `res/zenkashiki_overlay.hlsl`，
+  所以语料快照与语料用例里分类器给不出结论，报告写 `ungraded (shader not shipped)` 并给出 warning。完整输入包
+  `inputs/efmi-mods/DISABLED Liino Moonlit Violet Ver Zenkashiki/res/zenkashiki_overlay.hlsl` 在，对它分类器给出
+  `overlay_additive`，`ini_params_reads = [100, 101, 102]`，有一个单独的用例覆盖（输入包不在时跳过）。
+- **语料快照**：注册后在 `EFMI_CORPUS_ROOT=work/sample-library-full` 下重新生成 19 个快照，与生成前的副本逐键比对：
+  除 `adapters` 段每个快照多出 `efmittl_translucency`、`zenkashiki_overlay` 两条外**零变化**（`git diff --stat` 为
+  19 个文件、336 行新增、0 行删除）。快照里前置条件成立的只有 Arcane、Typhoeus：Nya Tech（TTL）和 Liino Moonlit（叠画）。
+- **未做**：把决策落到导出材质上。TTL 的透明度仍由 `entry.py` 原有的 `bake_ttl_diffuse` 路径烘焙（本适配器没有改它），
+  Zenkashiki 的一帧 emission 贴图还没有烘焙，Moonlit 导出包目前没有该叠画的 emission。
+
+D 里的网格克隆、TTL/剪裁执行需要 Blender；"游戏内确认"只能 Windows + 游戏环境（见文首说明）。
+
+**批次 M11（2026-12-13，MaterialDecision 第三批：`kind_sources`）**
+
+- **载荷版本**：`DECISION_VERSION` 从 1 升到 2（`studio/pipeline/efmi/material_decisions.py:59`）。批次 M9 写的"`DECISION_VERSION` 保持 1"自此成为历史：M9 当批确实保持 1，M11 才升版。
+- **新增字段**：`MaterialDecision.kind_sources`（`material_decisions.py:124`）记录 `textures` 里每个 kind 以及 `opacity` 各自由哪个适配器产出，`to_json` 把它写进载荷（`:148`）。合并多条决策时它逐 kind 跟随各自的来源（`:222–266`）。
+- **解码兼容**：`_READABLE_VERSIONS = {1, 2}`（`material_decisions.py:60`）。版本 1 的载荷没有 `kind_sources`，解码时由 `source` 推出（`:311–316`）；版本 2 的载荷缺少 `kind_sources` 字段时整条决策按"无决策"处理（`:317–320`）。更新的版本号仍按"无决策"处理（`:294`）。
+- **贴图快照格式不变**：`TEXTURE_SNAPSHOT_FORMAT` 仍为 2（`studio/cli/analyze.py:2266`），M9 新增的 `decisions` 段沿用，没有再升版。
+
+**批次 M12（2026-12-13，m11 遗留项收口）**
+
+- **P0-2 同范围守卫变体：只报告，不合并**。`studio/pipeline/efmi/guard_variants.py::find_guard_variants` 按组件、`(first, count)` 和解析载荷分组，只在成员之间相差的条件含运行时守卫（`$instance_owner`、`od === …`、`$draw_count`、`$v008`、`ps->cb_size`、`$pass_id` 等）时报告；只由用户开关分开的组不报告。任何 draw 的可见性求值都没有改。
+  - **取舍**：三包都无法证明“合并后与原 mod 在所有可达状态下渲染相同”。守卫区分的是渲染通道、实例或着色器布局，EFF 无法表达这种选择，合并等于替作者选分支，所以只报告。
+  - **报告**：`check_overlap` 的每个重叠对新增 `cause`（`same_range_guard_variant` / `disjoint_range_exclusive_branch`），结果新增 `overlapping_by_cause`。导出报告 `conversion-report.json` 新增 `guard_variants` 和 `shader_variants` 两个键，由 `guard_variants.export_report_section` 生成，阶段名 `guard_variants_report`（失败只记入 `post_export_failures`，退出码不变）。详见 `docs/conversion-pipeline.md` 的“同范围守卫变体”。
+  - **语料结论**：Sugar Rush 1 组（C8，三个成员：Lit、直绘回退、GBuffer；Lit 与回退在同一帧里各画一次，合并会丢一层）。Si-Dragon 6 组（每组三个成员，守卫是 `$draw_count` 调用点参数）。champagne 的 9 对是范围不同的互斥分支，不属于这一类。三包都只报告。
+  - **遗留**：Si-Dragon 的 `$draw_count == 816` 按默认值 0 折叠，六个 `CustomShaderPrivateC2` 成员被判为恒隐藏（`solved_visible: false`）。修复会改变导出结果，需要 Blender 验证，本批次未修。
+- **outguard 的 `--install` 路径**：`post_export.py::install_exported_package` 原先对已存在的目标目录直接 `rmtree`，装进游戏 `mods/`、`mod_library` 的包没有任何保护。现在 `check_install_target` 在导出开始前和安装前各检查一次，已安装根经 `--installed-root PATH` 传给导出器，`check_output_dir` 把已安装根之下的非空目录当作已安装包。
+  - **取舍**：安装目标已存在且非空时，一律要求 `--force-out`，不看包里有没有导出标记。这比任务书说的“非空且无标记需 force”更严。原因是 `mod_library` 里停用的包只有 `mod.ini.off`，而导出清单由本工具写出，旧版本留下的包未必带有。宁可多要求一次 `--force-out`，也不去删用户正在使用的包。`--force-out` 复用现有开关，没有新增参数。
+  - **未做**：方案 B（安装前先备份目标目录）没有做。替换前不备份，被拒绝时目标和导出产物都原样保留，但带 `--force-out` 替换后，目标目录里原有的用户改动无法恢复。
+- **B4 `ttl_source`**：默认值从 `library` 改为 `unknown`，取值为 `library` / `borrowed` / `unknown`。只有解析器看到 `CommandList\EFMITTL\Draw` 调用，或该 draw 由库调用展开而来，才标 `library`。旧注释形式 `;EFMI TTL:` 标 `unknown`。`efmittl_translucency` 只对 `library` 的 draw 给出透明度决策，`unknown` 列在证据的 `unknown` 列表里。
+  - **取舍**：宁可 `unknown`，也不错标 `library`。贴图快照格式没有升版。
+- **C8 prescan 的 `raw_crossib` 标签**：解析器在 `ParsedMod.parse_path` 里记录实际走的解析路径（`main` / `raw_crossib`）。prescan 的标签因此拆成三个互相独立的标签：`raw_crossib` 只在解析路径为 raw 时出现，`no_merged_skeleton` 只表示骨骼布局，`crossib_text` 只表示 INI 文本特征。此前两个独立的事实被合成一个标签，走主路径但没有合并骨架的 mod（Estella、SERENAGILBERTA）因此被错标。
+- **raw 路径两处未修**：`RestoreInitialTextures` 和 Clean 不清除已记录的裁切（`raw_crossib.py:923-930`），直接绑定 `cutoutselected` 不算裁切（`command_parser.py:721-727`）。语料里走 raw 路径又带裁切的实例为 0，本批次不修。
+- **D1 Ardelia / Si-Dragon 的 Part 标识不匹配：审计口径问题**。两个包导出包里的 Part 没有一个能对上当前导出器会给源 draw 的标识（Ardelia 8 个，Si-Dragon 223 个），成品很可能来自旧版本的导出器。没有改 `part_identity_pair`，也没有加别名。
+  - **改动**：`check_switch_alignment` 在已匹配的 Part 数为 0 时，向 `known_limitations` 追加一条 `{'kind': 'stale_export', 'parts': [...], 'reason': STALE_EXPORT_REASON}`。状态仍是 `warn`，判定规则不变。只要有一个 Part 能对上，就不加这条提示。
+  - **文案**：`STALE_EXPORT_REASON` 是英文：`export Part ids do not follow the current exporter naming; the package was probably exported by an older version and must be exported again with the current code before this comparison means anything`。日志行是 `  stale export: <文案>`。
+  - **遗留**：Ardelia 和 Si-Dragon 需要用当前代码重新导出后，这项比对才有意义。重新导出依赖 Blender，本批次没有做。
+- **CHANGELOG**：补了输出目录保护与 `--force-out` 的说明，以及 `--install` 重装、`mod_library` 已安装包两条修复。`--force-out` 的含义是：允许替换没有导出标记的非空输出目录、已安装包，以及已存在的非空安装目标；它不解除一律拒绝的那一类路径。
+
+### 4.1 导出器的别名展开（2026-12-12 修复，不属于任何批次）
+
+导出器读的不是解析结果，而是重建阶段写进场景的自定义属性。`efmi_conditions` 由
+`studio/pipeline/blender/reconstruct.py:607` 的 `combine_conditions(draw.conditions)` 生成，是**没有展开别名的原始文本**。
+解析器把 `[CommandListProcessToggles]` 里的复合别名（`$draw_x = ($a == -1) && ($b == 0)`）折叠成一个合成变量
+（`$swapvar_a_x_b`，`studio/pipeline/efmi/toggles.py:465`），这个变量在 `mod.ini` 里并不存在，也没有任何开关驱动它。
+批次 B 的 `draw_plan.py` 在求值前用 `expand_toggle_aliases` 把源表达式代回去，所以 DrawPlan 是对的；
+导出器和服务器端 `inspect` 原来直接拿原始文本去算，于是：
+
+- `entry.py` 的"没有 `[Key*]` 绑定的 persist 变量"值域合成只在原始文本里找 `$swapvar_toggle_*`，找不到，
+  一个也合成不出来；
+- 求解器把绘制条件挂到 `$swapvar_toggle_0_x_toggle_1` 这类合成变量上，而它们没有值域。
+
+修复后的数据流：
+
+1. `reconstruct.py::write_scene_efmi_metadata` 把别名的源表达式另存一份到场景属性 `efmi_toggle_alias_sources_json`。
+2. `entry.py` 用 `object_condition_text(obj, alias_sources)` 读条件，它通过
+   `draw_plan.expand_condition` 完成替换；值域合成抽成纯函数 `synthesize_persist_switch_domains`，
+   和求解器拿到的是同一份展开后的文本。官方几何的补集回退绘制（`vanilla_fallback_conditions`）同样先展开。
+3. `studio/server/methods/efmi.py::inspect_mod` 和 BEM 转换器（`studio/ecosystems/bem/converter.py`）在调用
+   `draw_switch_conditions` 之前也做同样的展开。
+4. `conditions.py::draw_switch_conditions` 在拆分 `&&` 之前先剥掉最外层括号。展开总会给表达式加一层括号，
+   而原来完全被括号包住的合取式（`(($a == 0) && ($b == -1))`）不会被拆开，整条绘制会被漏掉。
+
+向后兼容：旧的 `.blend` 没有 `efmi_toggle_alias_sources_json`，此时展开表为空，行为与修复前一致。
+回归测试在 `tests/test_efmi_draw_plan.py::ExporterAliasTests`（内联 `mod.ini`，不依赖语料库）。
+
+## 5. 启发式盘点与迁移去向
+
+| 位置 | 现在做什么 | 迁移到 | 备注 |
+|---|---|---|---|
+| `vanilla_base.py::add_body_base_part` | 用最大皮肤 Part 的补集门控新增 `PartBodyBase_0`，克隆整块几何 | `body_base`（已迁入注册表） | 是否需要底板已由 IR 给出；补集的 `visible=` 仍在文本层生成（D 剩余） |
+| `entry.py` 的 `find_auto_ttl_donor`（donor 选择）及其后的 TTL 烘焙 | 自动找 TTL donor 材质并套固定参数 | `efmittl_translucency`（透明度档位经 `MaterialDecision.opacity` 传到导出器，见批次 M9） | 透明度档位已由决策给出，烘焙与应用仍在 Blender 内；donor 选择、固定参数与 render queue 未迁移 |
+| `textures.py:437–459`、`cutouts.py:346/426` | 判断材质能否做像素级剪裁、按状态切剪裁 | `cutout` | 不支持时报降级模式 |
+| `transfer.py:101::expand_renderer_material_passes` | 一个 renderer 多材质拆成多个 Part | `material_pass_split` | 保留 `material_slot` |
+| `command_parser.py:640–666`、`texture_heuristics.py:404` | 用名称/格式猜 `ps-t*` 语义（含 RabbitFx `ps-t14/15`） | `rabbitfx_textures`（已迁入注册表，只做去向报告） | 规则化，别按 mod 名特判。语料里的 RabbitFX 槽是 `ps-t60/61/70..74`，`ps-t14/15` 不是 RabbitFX 证据（见批次 H 进度）；原启发式尚未改读适配器结论 |
+| `command_parser.py` 的 `_MIXED_MASK_RE`、`_SAVED_MASK_SLOT_RE` 与 `append_external_draws` 里标记 `ttl_source = 'borrowed'` 的地方 | 捕获高位槽遮罩并借 TTL alpha 路径 | 未立项（原计划的 `mixed_transparency` 适配器没有建，`studio/pipeline/adapters/` 下只有 `body_base`、`efmittl_translucency`、`rabbitfx_textures`、`zenkashiki_overlay`） | 字段名是 `DrawRange.ttl_source`（`library` / `borrowed`），不存在 `ttl_origin` / `mask_slot`。遮罩槽的正则已泛化到任意高位 `ps-t1xx`（`ps-t116` 除外）；但“这个槽之前是否被保存过”的识别仍按资源名前缀判断，并保留对 `ps-t112` 的硬编码，所以“规则只按槽位号”只对正则成立。M9 起这些 draw 标为 `ttl_source: borrowed`，不再被 `efmittl_translucency` 当成库的 draw；实际用到的遮罩槽号没有被记录 |
+| `toggles.py:211–240` | 从 `*.qaqm-persistbak` 回填 QAQM 默认值 | `qaqm_persist` | 保留"显式 INI 默认优先" |
+| `command_parser.py::drop_shader_variant_draws`（由 `parser.py::parse_mod` 调用） | 丢掉与普通回退同范围的 shader 变体绘制 | shader 降级报告 | 不再完全静默：丢弃数量超过 0 时 `parse_mod` 会打印一行 `SHADER_VARIANT_DRAWS_DROPPED <数量>`，但只进标准输出，不进 conversion report，结构化报告仍待做 |
+| `config/mod-profiles/body_writing.json:6` | `"body_base": false` 按 mod 名绕过 | IR 前置条件落地后删除 | 是"按名字配置"的典型坏味道。**暂时保留**：这个键有代码在读（`orchestrator.py` 的 `resolve_adapter_settings`、`studio/pipeline/blender/fast_pipeline.py:770`），而 IR 判定只有在状态枚举穷尽且每个状态都被覆盖时才跳过底板；本机语料库（19 个包）里没有 body_writing 这个 mod，无法实测它是否满足，所以没有删。删除前要先对它跑一次 `lower_body_coverage` 并确认 `fully_covered` 为真 |
+
+## 6. 原则
 
 - 不推倒重写：现有结论都经过真实 mod 验证，分批迁移。
 - 每个启发式都必须声明前置条件并输出报告，不允许静默补丁。
-- "查看器里看着对"不算验收（见 AGENTS.md）；验收标准是不变量校验 + 样本库快照 + 游戏内确认。
+- 推断必须能对着输入文件、上游源码或离线审计核对；计数和状态枚举要有明确口径、上限和抽样记录。
+- "查看器里看着对"不算验收（见 AGENTS.md）；验收标准是不变量校验 + 样本库快照 + 游戏内确认
+  （后者不在本仓库范围，见文首）。

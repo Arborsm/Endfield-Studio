@@ -147,7 +147,7 @@ pnpm --dir apps/studio-desktop tauri dev
 <details>
 <summary>Repository layout &amp; release build commands</summary>
 
-- `studio/` — Python backend, ecosystem adapters (`eff` / `efmi` / `bem`), dual converters, Auto-LOD & UV atlas optimizer, offline 3D viewer decoders, CLI, and 95-method JSON-RPC sidecar.
+- `studio/` — Python backend, ecosystem adapters (`eff` / `efmi` / `bem`), dual converters, Auto-LOD & UV atlas optimizer, offline 3D viewer decoders, CLI, and JSON-RPC sidecar (108 registered methods, 96 of them typed in `RpcMethodMap`).
 - `apps/studio-desktop/` — Tauri 2 + React 19 + Three.js desktop workbench.
 - `apps/studio-installer/` — Tauri 2 + React 19 custom Windows installer (transactional upgrades, live theme preview, startup pre-configuration, dependency setup).
 - `plugins/eff-mod-switcher/` — C++17 in-game overlay plugin (`eff_mod_switcher.dll`).

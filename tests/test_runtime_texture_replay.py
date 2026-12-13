@@ -22,7 +22,7 @@ class RuntimeTextureReplayTests(unittest.TestCase):
             [(section.name, 3, [], {}, {})], {section.name: section},
             re.compile(r'drawindexed = ([0-9]+), ([0-9]+), 0'),
             never, never, never, never, re.compile(r'^ps-t[0-9]+ = (Resource[A-Z])$'),
-            {}, {n: ResourceDef(n, type='Texture2D') for n in ('ResourceA', 'ResourceB')},
+            {n: ResourceDef(n, type='Texture2D') for n in ('ResourceA', 'ResourceB')},
             components, lambda *args, **kwargs: None, lambda value: None,
         )
         self.assertEqual([(d.first, d.runtime_texture_slots) for d in components[3].draws],

@@ -718,6 +718,7 @@ def build_bone_slot_map(
             'textures': textures,
             'is_static': len(paths) == 0,
             'ib_skip_only': bool(getattr(comp, 'ib_skip_only', False)),
+            'taken_over': bool(getattr(comp, 'taken_over', False)),
             'cpu_posed': bool(getattr(comp, 'cpu_posed', False)),
             'pass_through_conditions': pass_stacks,
             'color_bindings': color_bindings,

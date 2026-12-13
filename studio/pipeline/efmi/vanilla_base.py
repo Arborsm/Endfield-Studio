@@ -107,8 +107,16 @@ def _switch_domains(sections) -> dict[str, list[int]]:
     return domains
 
 
-def _complement_visible(expr: str, domains: dict[str, list[int]]) -> str | None:
+def _complement_visible(
+    expr: str,
+    domains: dict[str, list[int]],
+    exclude: frozenset[int] = frozenset(),
+) -> str | None:
     """Return the domain-based complement of a single-variable equality list.
+
+    ``exclude`` are values to leave out as well: the states a same-mesh
+    variant of the source Part draws in.  An empty ``exclude`` keeps the
+    plain complement.
 
     The runtime packages never exercise ``!`` in ``visible=`` (every exported
     condition is positive), so the complement is materialised as the remaining
@@ -131,88 +139,13 @@ def _complement_visible(expr: str, domains: dict[str, list[int]]) -> str | None:
     domain = domains.get(variable)
     if not domain:
         return None
-    remaining = [value for value in domain if value not in chosen]
+    remaining = [
+        value for value in domain
+        if value not in chosen and value not in exclude
+    ]
     if not remaining:
         return None
     return '(' + ' || '.join(f'{variable} == {value}' for value in remaining) + ')'
-
-
-_SWITCH_VAR_RE = re.compile(r'\$switch_\w+')
-
-
-def _eval_visible(expr: str, assignments: dict[str, int]) -> bool | None:
-    """Evaluate a converter-generated ``visible`` expression under switch values."""
-    text = expr.strip()
-    if not text or text == '1':
-        return True
-    if text in ('0', 'false', '(false)'):
-        return False
-
-    def repl(match: re.Match) -> str:
-        return str(assignments.get(match.group(0), -999999))
-
-    body = _SWITCH_VAR_RE.sub(repl, text)
-    body = body.replace('&&', ' and ').replace('||', ' or ')
-    body = re.sub(r'!(?!=)', ' not ', body)
-    if re.search(r'\$\w+', body):
-        return None
-    try:
-        return bool(eval(body, {'__builtins__': {}}, {}))  # noqa: S307 - controlled grammar
-    except Exception:  # noqa: BLE001 - any parse failure means "unknown"
-        return None
-
-
-def _visible_fully_covered(
-    base_visible: str,
-    sibling_visibles: list[str],
-    domains: dict[str, list[int]],
-) -> bool:
-    """Return True when *every* assignment satisfying ``base_visible`` also
-    shows at least one sibling Part.
-
-    The body base exists for states where the mod draws nothing over the
-    lower body.  When some complement states are already covered but others
-    are not, the base is still needed for the uncovered ones — the converter
-    accepts the author's layering for the covered states.  Only when every
-    complement state has its own coverage would the base always z-fight, so
-    it must be skipped.  Unknown domains or unparseable expressions are
-    treated as covered: the base is a fallback, and whenever overlap cannot
-    be ruled out the safe choice is to skip it rather than risk z-fighting
-    the author's own coverage.
-    """
-    variables = sorted(set(_SWITCH_VAR_RE.findall(
-        ' '.join([base_visible, *sibling_visibles])
-    )))
-    if len(variables) > 3:
-        return True
-    domain_lists: list[list[int]] = []
-    for var in variables:
-        domain = domains.get(var)
-        if not domain:
-            return True
-        domain_lists.append(domain)
-    import itertools
-
-    saw_base_state = False
-    for combo in itertools.product(*domain_lists):
-        assignments = dict(zip(variables, combo, strict=True))
-        verdict_base = _eval_visible(base_visible, assignments)
-        if verdict_base is None:
-            return True
-        if not verdict_base:
-            continue
-        saw_base_state = True
-        covered = False
-        for sibling in sibling_visibles:
-            verdict = _eval_visible(sibling, assignments)
-            if verdict is None:
-                return True
-            if verdict:
-                covered = True
-                break
-        if not covered:
-            return False
-    return saw_base_state
 
 
 class _MetaReader:
@@ -396,8 +329,16 @@ def add_body_base_part(
     asset_markers: tuple[str, ...] = _DEFAULT_ASSET_MARKERS,
     mesh_reader=None,
     part_name: str = 'PartBodyBase_0',
+    coverage=None,
 ) -> list[dict]:
-    """Add the mod's own skin Part where the official body mesh falls short."""
+    """Add the mod's own skin Part where the official body mesh falls short.
+
+    ``coverage`` decides, per official asset, whether the author already draws
+    over the body's lower edge in *every* switch state (see
+    ``studio.pipeline.adapters.body_base``); such an asset gets no base Part.
+    ``None`` keeps the geometric rule only.  The returned rows carry a ``skipped``
+    reason for every asset that was considered and left alone.
+    """
     package = Path(package)
     official_package = Path(official_package)
     mod_ini = package / 'mod.ini'
@@ -420,6 +361,16 @@ def add_body_base_part(
         if bounds is None:
             continue
         base_bottom = bounds[0]
+        if coverage is not None:
+            verdict = coverage(asset, base_bottom)
+            if verdict is not None:
+                reports.append({
+                    'target': asset,
+                    'part': None,
+                    'skipped': verdict,
+                    'official_body_bottom': round(base_bottom, 4),
+                })
+                continue
         best: tuple[tuple, str, str, str, tuple[float, float, int]] | None = None
         for name in (_kv(replace, 'parts') or '').split(','):
             name = name.strip()
@@ -446,42 +397,46 @@ def add_body_base_part(
             continue
         _score, source_part, mesh_name, material, source_info = best
         source_visible = _kv(by_name[source_part], 'visible')
-        visible = _complement_visible(source_visible, domains)
+        # A colour variant of the same mesh draws the same geometry in its
+        # own state: the base must not draw there too.
+        source_mesh_path = _kv(by_name[mesh_name], 'path')
+        source_variables = {f'${name}' for name, _value in _TERM_RE.findall(source_visible)}
+        exclude: set[int] = set()
+        unexcluded: list[str] = []
+        for name in (_kv(replace, 'parts') or '').split(','):
+            part = by_name.get(name.strip())
+            if part is None or name.strip() == source_part:
+                continue
+            variant_mesh = by_name.get(_kv(part, 'mesh'))
+            if variant_mesh is None or _kv(variant_mesh, 'path') != source_mesh_path:
+                continue
+            variant_visible = _kv(part, 'visible')
+            terms = _TERM_RE.findall(variant_visible)
+            residue = _TERM_RE.sub('', variant_visible)
+            plain_list = (
+                not re.search(r'[&!]', residue)
+                and not re.sub(r'[\s()|]', '', residue)
+            )
+            if terms and plain_list and {f'${n}' for n, _value in terms} == source_variables:
+                exclude.update(int(value) for _name, value in terms)
+            else:
+                # Not an equality list of the source's variable: it cannot
+                # narrow the complement, so the base stays whole.
+                unexcluded.append(part.name)
+        visible = _complement_visible(source_visible, domains, frozenset(exclude))
+        if visible is None and exclude:
+            reports.append({
+                'target': asset,
+                'part': None,
+                'skipped': 'same-mesh variant draws it in every remaining state',
+                'official_body_bottom': round(base_bottom, 4),
+            })
+            continue
         if visible is None:
             # A broad ``!(a && b)`` fallback also draws while *other* variants
             # of the same region are active.  For multi-variant mods that
             # duplicates the lower body (Liino), so skip the base rather than
             # inventing an unsafe complement.
-            continue
-        # Semantic safety: the domain complement is only correct when the
-        # complement states leave the lower body *undrawn*.  Mods like Liino
-        # Moonlit gate every lower-body variant on the same switch, so the
-        # complement states already draw their own coverage (stockings, leg
-        # shells, boots) — the base would z-fight them.  Skip the base when
-        # every complement state already shows sibling geometry over the
-        # same region.
-        sibling_visibles: list[str] = []
-        for name in (_kv(replace, 'parts') or '').split(','):
-            name = name.strip()
-            if not name or name == source_part or not name.startswith('Part'):
-                continue
-            part = by_name.get(name)
-            if part is None or not _kv(part, 'material'):
-                continue
-            sibling_mesh = by_name.get(_kv(part, 'mesh'))
-            if sibling_mesh is None:
-                continue
-            sibling_info = _authored_mesh_info(package / _kv(sibling_mesh, 'path'), mesh_reader)
-            if sibling_info is None:
-                continue
-            z_overlap = (
-                sibling_info[0] < source_info[1] - 0.01
-                and sibling_info[1] > source_info[0] + 0.01
-            )
-            if not z_overlap:
-                continue
-            sibling_visibles.append(_kv(part, 'visible') or '1')
-        if sibling_visibles and _visible_fully_covered(visible, sibling_visibles, domains):
             continue
         section_name = part_name
         serial = 1
@@ -518,8 +473,10 @@ def add_body_base_part(
             'source_part': source_part,
             'material': material,
             'official_body_bottom': round(base_bottom, 4),
+            'excluded_values': sorted(exclude),
+            'unexcluded_variants': unexcluded,
         })
 
-    if reports:
+    if any(row.get('part') for row in reports):
         _write_ini(mod_ini, header, sections, crlf)
     return reports

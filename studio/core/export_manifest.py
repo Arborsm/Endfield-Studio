@@ -28,6 +28,10 @@ from studio.version import APP_VERSION
 
 EXPORT_MANIFEST_NAME = '.eff-studio-export.json'
 EXPORT_FORMAT_VERSION = 1
+#: Written as soon as the exporter has emptied the output directory and
+#: removed once the export manifest below is in place.  A directory that holds
+#: it is an export that stopped part-way, so the next run may replace it.
+EXPORT_PARTIAL_NAME = '.eff-studio-export.partial'
 
 
 def write_export_manifest(out_dir: Path, *, character: str = '', source_eff: Path | None = None,
@@ -60,7 +64,28 @@ def write_export_manifest(out_dir: Path, *, character: str = '', source_eff: Pat
         payload.update(extra)
     marker = out_dir / EXPORT_MANIFEST_NAME
     marker.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+    clear_export_partial(out_dir)
     return marker
+
+
+def write_export_partial(out_dir: Path) -> Path:
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    marker = out_dir / EXPORT_PARTIAL_NAME
+    payload = {
+        'format': 'EFF_STUDIO_EXPORT_PARTIAL/1',
+        'started_at': time.strftime('%Y-%m-%d %H:%M:%S'),
+    }
+    marker.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+    return marker
+
+
+def clear_export_partial(out_dir: Path) -> None:
+    """Drop the partial marker; it may already be gone or be undeletable."""
+    try:
+        (Path(out_dir) / EXPORT_PARTIAL_NAME).unlink(missing_ok=True)
+    except OSError as exc:
+        print('[export] WARNING failed to remove the partial export marker:', exc, flush=True)
 
 
 def read_export_manifest(mod_dir: Path) -> dict | None:

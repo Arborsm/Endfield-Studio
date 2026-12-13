@@ -177,6 +177,7 @@ def _infer_flags(ini_texts: list[str], parsed: Any | None, ini_count: int) -> li
             flags.append('merged_skeleton')
         else:
             flags.append('no_merged_skeleton')
+        flags.append('raw_crossib' if parsed.parse_path == 'raw_crossib' else 'main_parse')
         if parsed.key_swaps:
             flags.append('key_swaps')
         if any(getattr(c, 'cpu_posed', False) for c in parsed.components.values()):
@@ -364,8 +365,12 @@ def _compute_cluster_key(record: dict[str, Any]) -> str:
         tags.append('shapekey')
     if 'pose_t112' in fset:
         tags.append('pose_t112')
-    if 'crossib' in fset or 'no_merged_skeleton' in fset:
+    if 'raw_crossib' in fset:
         tags.append('raw_crossib')
+    if 'no_merged_skeleton' in fset:
+        tags.append('no_merged_skeleton')
+    if 'crossib' in fset:
+        tags.append('crossib_text')
     if 'ttl' in fset:
         tags.append('ttl')
     if 'key_swaps' in fset:
@@ -439,8 +444,12 @@ def _scan_one_archive(
             return base_record
 
         all_inis = sorted(tmp_dir.rglob('*.ini'))
-        if not all_inis:
-            base_record['category'] = 'no_ini'
+        if len(all_inis) != ext_counts['.ini']:
+            # The listing already counted the INIs, so a shortfall here means
+            # 7z extracted nothing (it exits 0 when a non-recursive wildcard
+            # matches no file at the archive root) rather than an INI-free mod.
+            base_record['category'] = 'archive_error'
+            base_record['error'] = f'extract_shortfall:{len(all_inis)}/{ext_counts[".ini"]}'
             base_record['cluster_key'] = _compute_cluster_key(base_record)
             base_record['elapsed_s'] = round(time.perf_counter() - t0, 2)
             return base_record
