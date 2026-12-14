@@ -385,3 +385,37 @@ outputs/exports/gilberta-formal-fixed2
 - **与 M13 之前对比**：只有 Kay Sugar Rush 有 M13 的 `analyze`（`work/m13-run/sugar-analyze.json`）：`inflation` warn → ok，`overlap` fail（3 对 `same_range_guard_variant`）前后完全相同。其余 14 包在 M13 之前没有 `studio.cli.analyze` 报告可比（`work/fix20` 是另一套校验）。
 - **非 ok 项**：`analyze` 没有一项检查读法线或切线（只有 `inflation` 用顶点数），所以 M15 的迁移改动不会改变任何检查状态；这些 fail/warn 是各包已有的问题，本批未逐项根因。已看到的：Estella / Serena 的 `switch_alignment` 有分析器认不出的 Part（`*_mat1` 渲染器 pass、Serena C2 的 `e4919f42.*` 等）；Zhuang 的源骨骼是 `OOB*` 名、目标只有 `chr_0030_zhuangfy_ult`，骨骼回环 46%；Typhoeus Nya 和 Kay Champagne 的 `parser_consistency` 是部件匹配到 LOD1 官方网格。
 - **未重导出**：`m14-si-dragon` 没有按新迁移规则重导出（离线重放预测 1193 个顶点会变；该包导出时可用内存最低到过 672 MB）。`Mod_xaihi-eff_2` 没有可解码的 draw，不在受影响列表里。
+
+## 2026-12-14 批次 M16：`analyze` fail 项根因归类与 Si-Dragon 重导出（Linux + Wine，Blender 5.2.5）
+
+全部是离线验证，未进游戏。新导出一律 `m16-*`，未覆盖任何已有包；脚本与报告在 `work/m16/`（`analyze-e/` 是当前分析器对 m15/m16 各包的报告）。分析器判定规则见 `docs/converter-architecture-roadmap.md`“批次 M16 的判定规则”。
+
+- **`m15-kay-champagne-tide` 的包没有在 M15 之后被重导出**：目录时间 13:11 就是 M15 批量那次（`work/m15/batch.log` 同包记 `bone_roundtrip: ok`），早于工作区里所有改动（最早 14:19）。上一轮看到的 ok → fail（0.991 → 0.488）是分析器改为按 LOD0 解读源骨骼的结果，包本身没变；M15 的 ok 是分析器与导出器犯了同一个错（都用了 LOD1 入口）。
+- **champagne 真实缺陷：双 LOD 入口取了 LOD1**。`Kay.ini:1438` `[TextureOverride001]`（22911，`$v093 = 0`）与 `:1645` `[TextureOverride002]`（9603，`$v093 = 1`）都赋值 `component_id = 0`、调用同一个 `CommandList002`，两个 LOD 用同一个 IB 与同一个 VB2（`Resource005`），只换 `vb1`。HEAD 的组件扫描取后出现的段，13 个双入口组件全部按 LOD1 网格匹配。源 VB2 指向的是 LOD0 调色板：源顶点主导骨骼在 LOD0 调色板下左右镜像一致率 0.9977（91558 对，C0 身体 0.999），LOD1 下 0.1178（C0 0.093）（`work/m16/probe_champ_palette.py`）。LOD0 与 LOD1 骨骼集合不同的三族在 M15 导出里蒙皮错位：C0 身体（槽位 0–86，86/87 个槽位骨骼不同，LOD1 只有 86 根）、C3 `cloth_03`（槽位 253–314，60/62）、C6 脸（槽位 338–419，6/82）。出错映射全部是同一全局槽位的 LOD0/LOD1 调色板项，前 10 例如：槽位 69 `pelvis_sec_jnt` → `Bip001_R_Finger31`（4015 顶点）、3 `Bip001_Spine2` → `face_Head`（2257）、68 `Bip001_R_Thigh_SP_twist_0` → `Bip001_R_Finger32`（1950）、67 `Bip001_L_Thigh_SP_twist_0` → `Bip001_R_Finger2`、14 `Bip001_L_Forearm_SP_twist_2` → `Bip001_Spine1`、7 `Bip001_Neck` → `Bip001_R_Forearm_corrective_ty_minus`（1125）、55、38、C3 的 287 `Bip001_Head` → `Gadget_R_a_jnt`、70。修复（`component_scan._is_lower_detail_entry`）后重导出 `m16-kay-champagne-tide`（53 s，最低可用 6426 MB）：16 个组件全部匹配 LOD0，`bone_roundtrip` 0.9965、`mirror_sanity` 0.995（M15 为 0.48）、`parser_consistency` ok。
+- **Si-Dragon C5 的四个入口段是两个形态各两层 LOD**：`Si-NSFW.ini:1101` `EntryPoint_Component5`（88650，`$lod_level = 0`）、`:1337` `_LOD1`（46884）是玩家 `chr_0036_jsspsi` 的 `cloth_01_lod0/1`；`:4422` `SiBossVariant_Component5_LOD0`（88683）、`:4478` `_LOD1`（46842）是 boss `eny_0134_jsspsi` 的 `S_monster_boss_jsspsi_cloth_01_lod0/1`。导出替换的是玩家模型，选 88650 是对的，`correct_tier: false` 是分析器把两个形态混在一起比“最大索引数”的误报；修后只比较挂在导出所用官方源上的入口。同包 `inflation` 的 warn 不同源：两个 C5 Part（`…58deb96eb3`、`…4c0d30c2cf`）是颜色格副本，副本名 `C5_Component5__(Legbelt=0__Legbelt=1)&&Legbelt__cvar1` 同时是 `C5:39240:2277` 与 `C5:1791366:5880#21/#22` 三条 draw 的副本名，分析器取了第一条（源拆分 803/524 = 1.532）；Part 实际是 1671/1022 = 1.635，与 `#21/#22` 完全相同，增量为 0。
+- **`switch_alignment` 的收紧规则**：只有在 plan 里出现于完全相同状态集合的已导出双生才代表缺 Part 的 draw。三个包上不再被代表的双生都是在任何比较状态里都不显示的 draw：moonlit `C3:113448:26694`（`$draw_c3_tui_003`）在 1152 个状态（完整枚举）里一次也不显示；sugar-rush `C8:118218:106392#4/#5` 的条件同时要求 `$Socks == 0` 与 `$Socks == 1`，在任何状态下都不成立。所以这条规则没有改变任何包的比较结果；champagne `C0:196182:83172` 与 `C0:128994:83172` 同状态，仍被代表。
+
+**5 个 fail 包的根因归类**（类别：1 转换管线真实缺陷，2 分析器误报或盲区，3 源 mod 性质或有意保留的设计）：
+
+| 包 | 失败项 | 根因归类 | 证据 | 处理 |
+|---|---|---|---|---|
+| `m15-estella` | `switch_alignment` | 2 | 2 个不认识的 Part `PartC4_7c872134.Ta_*_mat1` 是 `C4:28095:2817`、`C4:0:10689` 的 `__mpass1` 渲染器 pass 副本，名字超长只剩摘要 id，分析器只认 draw 自己的名字 | 修分析器（认 `__altN`/`__mpassN`/`__cvarN` 副本）：m15 包重跑 fail → ok；把 Serena 一个 `__cvar1` 副本改成常显后 ok → fail（`doubled_parts`） |
+| `m15-serena-gilberta` | `switch_alignment` | 2 | 11 个不认识的 Part：3 个 `__mpass1`（C0）、8 个 `__cvar1`（C2 `e4919f42.*`），各自唯一对应一条 draw | 同上，fail → ok |
+| `m15-zhuang-fangyi-ink-cheongsam` | `bone_roundtrip` | 2 | HEAD 的 `resolve_eff_source` 只在 `inputs/eff-character-sources/` 找，那里只有 `chr_0030_zhuangfy_ult`；导出替换的是 `inputs/eff-source/…/chr_0030_zhuangfy`，源骨骼查不到，全是 `OOB*`，匹配率 0.464 | 修分析器（按导出 `target.asset` 选源）：0.9986 ok |
+| 同上 | `parser_consistency` | 2 | 两处：段名 `TextureOverride_Component7` 赋值 `component_id = 6`，旧检查按段名把它的 13452 算给 C7（C7 实际采用 67080）；C3 在错读的 `_ult` 源里匹配到 `face_02_lod1`（`reduced_lod_matches`） | 以段内赋值为准、按正确源匹配：ok |
+| 同上 | `unresolved_bones` | 2 | 同源错误：导出骨骼在 `_ult` 骨架里找不到 | ok |
+| 同上 | `overlap` | 2 | 同源错误：Replace 目标无法分组（`same_replace_grouping: False`），C4 与被丢弃的 LOD1 重复层 C10 被拿来比较 | ok（14 对 → 0） |
+| `m15-typhoeus-nya-tech` | `bone_roundtrip`、`coverage`、`parser_consistency` | 1 | 每个 LOD 一组组件（C0–8 LOD0、C9–17 LOD1）。C12 的 8961 个索引同时是 `cloth_04_lod1` 与 `vfxpart_01_lod1`，HEAD 按包内顺序配到 `vfxpart_01`，导出多出 `[ReplaceS_actor_Typhoea_vfxpart_01_lod0]`，用衣服 LOD1 几何、按 vfxpart_01 的 `tail_M_stone_a_*` 调色板蒙皮 | 修管线（`bone_slots.match_components` 取已被其他组件匹配的族）：`m16-typhoeus-nya-tech`（41 s，最低可用 6464 MB）C12 作为 `cloth_04` 的 LOD1 重复层丢掉，Part 42 → 41，`bone_roundtrip` 0.9997、`coverage` 1.7%、`parser_consistency` 均 ok；旧包在新分析器下仍是 `bone_roundtrip` warn 0.9606（tail 骨骼互换） |
+| `m15-kay-champagne-tide` | `parser_consistency`、`mirror_sanity` | 1 | 双 LOD 入口取了 LOD1（见上） | 修管线：`m16-kay-champagne-tide` 两项 ok |
+| 同上 | `switch_alignment` | 2 | 缺 Part 的 `C0_Component0_3e17f29ee3`（`C0:196182:83172`）与已导出的 `C0:128994:83172` 三角形相同、可见性相同，导出器去重合并 | 修分析器（同状态双生规则）：ok；造的反例（双生在别的状态、双生被排除）仍 fail |
+| 同上 | `overlap` | 未归因（介于 1 与 3） | 9 对全部跨同一个 `if $v008 == 3 / elif vs->cb_size(0) == 82 && vs->cb_size(3) == 16 / else`（`Kay.ini:130–141`、`:4385` `CommandList071`）：`CommandList071` 用自己的 IB `Resource143`（66888+62106+83172），`else` 用 `Resource001`（89478+106704+83172），运行时二选一；导出把两边都作为常显 Part 输出（`PartC0_CommandList_cce9dd5267` 与 `PartC0_Component0_f981b34694` 等），身体同一表面画两遍。这是现有规则“没有捕获到取值的 `ps/vs->cb_size` 守卫按不可判定、几何保持可见”（`docs/conversion-pipeline.md` 的运行时守卫一节）的结果，不是 M12 的同范围守卫变体 | 不修，保持 fail。需要知道 `vs->cb_size(0) == 82 && vs->cb_size(3) == 16` 对应游戏哪个渲染通道（帧捕获），才能决定导出哪一支；语料与上游里只有这个包用到它 |
+
+`m15-kay-sugar-rush` 的 `overlap`（M12 有意保留的 3 对 `same_range_guard_variant`）按任务书不处理，归第 3 类。
+
+**Si-Dragon 按 M15 迁移规则重导出**（`outputs/exports/m16-si-dragon`，用本批修好后的代码）：开工前可用内存 7626 MB，导出 428 s（`FAST-TOTAL 409.83s`），最低可用 632 MB（M14 为 672 MB），未触发看门狗。
+
+- 与 `m14-si-dragon` 相比：73 个 mesh、1797402 个顶点相同；位置、UV0、索引全部相同（`geom_diff 0`）；文件清单相同；`mod.ini` 归一化包 id 与开关 id 后只差 C5 两个析取副本的 Part id（`20cd2bd095` → `bf05a3a7c3`、`3da97b3cfc` → `da653ae864`，`__alt` 后缀不再被截掉）及其在 `parts=` 里的位置。
+- 法线变化：按离线扫描同样的 > 5° 口径 1149 个，> 1° 口径 1169 个；离线预测 1193 是按源 draw 计，`C6#0` 与 `C6#1` 两条 draw 几何相同（各 2607 顶点、各 44 个变化），导出合成一个 mesh（`MeshC6_Component6_4402044c80`），1193 − 44 = 1149；其余 10 条受影响 draw 与导出 mesh 逐条相等（C3 755、C13 141、C5 60/45/32/30/10、C2 16/14、C0 2）（`work/m16/corpus_transfer_scan_all.py`）。
+- 抽查三个最大的 mesh（`work/m16/probe_si_frames.py`）：变化的顶点 755/141/44 个全部等于官方网格同 (位置, UV0) 顶点的帧（最大偏差 0.00°）；与导出三角形绕序相反的从 480/77/6 降到 2/0/0，剩下 2 个（C3 官方顶点 1726、10287）在官方网格自身也与绕序相反（−0.986、−0.524）。
+- `analyze`：与当前分析器下的 `m14-si-dragon` 逐项相同（状态和数值都相同：`bone_roundtrip` 0.9982、`mirror_sanity` 0.9718、`inflation` delta 0.0，`textures` 与抽样的 `switch_alignment` warn），与 M14 当时的报告状态也相同；没有一项检查读法线或切线。上一轮中间版分析器在 `m14-si-dragon` 上报的 `parser_consistency` fail 与 `inflation` warn 是上面两处分析器误报，修后为 ok。
+- 庄方宜也用修好后的代码重导出了一次（`m16-zhuang-fangyi-ink-cheongsam`，35 s，最低可用 6624 MB）：19 个共有 mesh 的顶点、位置、UV0、索引、法线、切线逐项相同，差别只有 C4 两个析取副本的 id；`switch_alignment` 的不认识 Part 2 → 0，仍因 plan 抽样（4096/7680）为 warn。

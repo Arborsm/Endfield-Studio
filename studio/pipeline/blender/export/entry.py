@@ -1087,7 +1087,11 @@ def main(argv: list[str] | None = None) -> int:
             for index, alternative in enumerate(alternatives[1:], 1):
                 dup = obj.copy()
                 dup.data = obj.data.copy()
-                dup.name = (obj.name + '__alt' + str(index))[:60]
+                # Keep the suffix whole: cutting it off a long name would give
+                # every box the same name and leave the ids to Blender's
+                # `.001` renaming (Zhuang Fangyi C4's three-box negation).
+                suffix = f'__alt{index}'
+                dup.name = obj.name[:60 - len(suffix)] + suffix
                 collection = (
                     obj.users_collection[0]
                     if obj.users_collection

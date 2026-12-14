@@ -197,6 +197,13 @@ IR 目前缺的东西（2026-12-12 审查结论）：
 
 `bone_roundtrip` / `coverage` 也按同一坐标系比较：source 与 export 都在同一 EFF 世界轴中，`position_keys`（`:193`）不再给 source 镜像 X；1 mm 量化只是 join key，`coverage` 再由它派生 2 cm 体素。合并骨架 mod 的 VB2 blend index 已经是全局 skeleton slot，不再加组件偏置；非合并骨架仍走 `resolve_draw_bone_offset`。未修改的官方直通几何不因导出包没有复制它而计为 coverage 缺失；但导出包一旦携带对应 Part，就必须计入 coverage 和骨骼检查。`inflation` 不再把源 draw 固有的法线/UV 拆分当成导出缺陷：报告同时给出源侧 `source_ratio` 与增量 `ratio_delta`，绝对值高但 delta 为 0 的 mesh 只是保留源拆分。
 
+**批次 M16 的判定规则（2026-12-14）**。没有放宽任何阈值；改的是分析器认错源、认不出 Part 的地方，每条都有本该失败仍失败的样例（`tests/test_analyze_invariants.py` 的 `IdenticalTwinTests`、`PartCopyResolutionTests`、`ParserConsistencyTests`）：
+
+- **官方源按导出目标选**（`resolve_eff_source`）：候选是该角色所有已解包官方源（`inputs/eff-character-sources/` 与 `official_sources.iter_official_source_dirs`），取包含导出 `target.asset` 最多的一个。旧版只在 `eff-character-sources/` 里按角色名找第一个：庄方宜在那里只有 `chr_0030_zhuangfy_ult`，导出替换的却是 `inputs/eff-source/…/chr_0030_zhuangfy`，源骨骼全部查不到（`OOB*`），`bone_roundtrip` 46%、`unresolved_bones`、`overlap`（Replace 目标无法分组）跟着失败。
+- **`parser_consistency`**：入口段的组件号以段内 `$\EFMIv1\component_id` 赋值为准，段名里的数字其次（庄方宜 `TextureOverride_Component7` 赋值 6）。同一组件的多个入口段里，只有 `match_index_count` 是导出所用官方源某个网格/子网格索引数的段才是候选，其余列入 `other_source_entries`（Si-Dragon C5 的 `SiBossVariant_*` 段挂的是 boss 模型 `eny_0134_jsspsi` 的 88683/46842，导出替换的是玩家 `chr_0036_jsspsi` 的 88650/46884）；候选里命中官方 LOD 最低的是主入口，其次 INI 层级、索引数。组件匹配到降级 LOD 网格时，若同族另有组件匹配更低 LOD，导出器按 `lod_tier_duplicates` 丢掉它（列入 `lod_tier_components`，不判失败）；否则仍是 `reduced_lod_matches` 失败。
+- **Part 身份还原**（`resolve_part_candidates` / `resolve_part_keys`）：除 draw 自己的 Part 外，也认导出器为它做的副本：析取的每个额外盒（`__altN`，后缀完整保留在 60 字符内）、渲染器额外材质 pass（`__mpassN`）、颜色变体格（`name[:46] + '__cvarN'`）。名字过长时 Part id 只剩摘要，只能按同一规则重新生成名字来认。颜色格规则先截 46 字符，名字前 46 字符相同的几条 draw 会给出同名副本（Si-Dragon C5 的 `C5:39240:2277` 与 `C5:1791366:5880#21/#22`，3501 个副本名有歧义），此时不猜：先用共享同一 `mesh=` 的、能唯一认出的其他 Part 收窄，仍不唯一就保留原 id（`switch_alignment` 里成为不认识的 Part，`inflation` 只有在所有候选源拆分相同时才判）。
+- **`switch_alignment` 的同面双生**：导出器把三角形、材质、可见性都相同的两条 draw 合成一个 Part（champagne C0 `C0:196182:83172`）。没有自己 Part 的 draw，只有在一个已导出、三角形集合相同、且在 plan 里出现于完全相同状态集合的双生 draw 存在时，才按该双生计（`shown_by_identical_twin`）；双生出现在别的状态、或双生本身被排除在比较之外（运行时守卫、直通），缺的 draw 保留自己的名字并报不匹配。导出器丢掉的降级 LOD 组件的 draw 列入 `omitted_lod_tier_draws`。同一 draw 的副本轮流显示，任一状态下同一材质槽有两个副本同时可见则报 `doubled_parts`（把 Serena 的一个 `__cvar1` 副本改成常显，`switch_alignment` 即由 ok 变 fail）。
+
 **不变量 1 的"同一 Replace"需要目标映射**。解析结果里组件只用 hash 指代目标，不记它替换的是哪个官方
 网格，所以"同一 Replace"这一步要靠 `{组件 id: 官方网格名}` 的映射。映射优先由
 `exported_targets`（`:1584`）从**导出包的 `Replace` 段**读出：段的 `target.asset` 是官方网格，
