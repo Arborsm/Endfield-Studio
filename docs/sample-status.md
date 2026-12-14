@@ -419,3 +419,25 @@ outputs/exports/gilberta-formal-fixed2
 - 抽查三个最大的 mesh（`work/m16/probe_si_frames.py`）：变化的顶点 755/141/44 个全部等于官方网格同 (位置, UV0) 顶点的帧（最大偏差 0.00°）；与导出三角形绕序相反的从 480/77/6 降到 2/0/0，剩下 2 个（C3 官方顶点 1726、10287）在官方网格自身也与绕序相反（−0.986、−0.524）。
 - `analyze`：与当前分析器下的 `m14-si-dragon` 逐项相同（状态和数值都相同：`bone_roundtrip` 0.9982、`mirror_sanity` 0.9718、`inflation` delta 0.0，`textures` 与抽样的 `switch_alignment` warn），与 M14 当时的报告状态也相同；没有一项检查读法线或切线。上一轮中间版分析器在 `m14-si-dragon` 上报的 `parser_consistency` fail 与 `inflation` warn 是上面两处分析器误报，修后为 ok。
 - 庄方宜也用修好后的代码重导出了一次（`m16-zhuang-fangyi-ink-cheongsam`，35 s，最低可用 6624 MB）：19 个共有 mesh 的顶点、位置、UV0、索引、法线、切线逐项相同，差别只有 C4 两个析取副本的 id；`switch_alignment` 的不认识 Part 2 → 0，仍因 plan 抽样（4096/7680）为 warn。
+
+## 2026-12-14 批次 M17：VB1 UV 通道、无帧法线与 8 包重导出（Linux + Wine，Blender 5.2.5）
+
+全部是离线验证，未进游戏。新导出一律 `m17-*`，未覆盖任何已有包；脚本与报告在 `work/m17/`（`analyze-before/` 是改动后的分析器对 m15/m16 旧包的报告，`analyze-after/` 是对 m17 包的报告）。批次结论见 `docs/converter-architecture-roadmap.md`“批次 M17”。
+
+- **语料事实**：`work/sample-library-full` 里没有一个 `.dds`，所有导出的 Texture 段都是官方 donor 贴图；以这些包为对象的贴图结论都没有被实测。新的 `textures` 检查在 7/8 个包上因此报 warn（`source_missing_textures`：Nya Tech 65/65、Arcane 24/24、Si Ink 20/20、Sugar Rush 14/14、champagne 12/12、Moonlit 4/4；Camille 的 draw 不绑定贴图，ok）。
+- **旧包上的 `uv_channels`**（`analyze-before/`）：21 个 m15/m16 导出中 15 个 fail，缺通道的 mesh 数：champagne 67（m15/m16 同）、Arcane 38、Sugar Rush 36、Si-Dragon 23、Nya Tech 22（m15/m16 同）、Luxuria 18、庄方宜 14/16（m15/m16）、Kay Reverie 15、Si Ink 14、陈千语 2、梨诺 Moonlit/爱恋花见各 1；Ardelia 两包、Estella、Velmora、Serena、Camille 为 ok。
+
+| 包（对照） | 用时 | 最低可用 | Part | 变化 | `analyze` |
+|---|---|---|---|---|---|
+| `m17-typhoeus-nya-tech`（m16） | 44 s | 6277 MB | 41 | 22 个 Part 新增 UV2（2D，由 UV1 移到 UV2）；带 `--adapter zenkashiki_overlay=off`，报告中该适配器 `enabled: false` | fail → warn（`uv_channels` ok） |
+| `m17-arcane-libertas`（m15） | 50 s | 6210 MB | 51 | 43 个 Part 新增 UV1 + UV2（4D） | fail → warn |
+| `m17-moonlit`（m15） | 38 s | 6641 MB | 32 | C16（官方 `skill_01`）新增 UV1，12976/12976 与官方相同；`MISSING_NORMAL_FRAMES` C5（直通，未导出 Part） | fail → warn |
+| `m17-void-raider-camille`（m15） | 26 s | 7009 MB | 9 | 无；`MISSING_NORMAL_FRAMES` C2/C8 不在导出 Part 里 | warn → ok |
+| `m17-si-ink-mist`（m15） | 44 s | 6701 MB | 53 | 14 个 Part 新增 UV1 + UV2；`PartC2_Component2`（hairshadow）52/300 个顶点法线改变，与几何法线中位差 92° → 0.6°（其余 248 个由官方帧迁移覆盖，不变） | fail → warn |
+| `m17-kay-sugar-rush`（m15） | 76 s | 5851 MB | 58 | 36 个 Part 新增 UV1 + UV2 | fail → fail（只剩 M12 有意保留的 `overlap`） |
+| `m17-kay-champagne-tide`（m16） | 50 s | 6986 MB | 125 | 66 个 Part 新增 UV1 + UV2，C15（官方 `vfxpart_05`）新增 UV1，1407/1407 与官方相同 | fail → fail（只剩 M16 记录的 `overlap`） |
+| `m17-si-dragon`（m16） | 415 s | 725 MB | 211 | 22 个 Part 新增 UV1 + UV2，C1（官方 `vfxpart_07`）新增 UV1，544/550 与官方相同 | fail → warn |
+
+- 每个包与对照包相比：Part 集合相同；每个 Part 的顶点数、索引、位置、UV0 相同；归一化包 id 与开关 id 后 `mod.ini` 逐行相同；法线与切线除上表 Si Ink Mist 一处外全部相同（`work/m17/compare_exports.py`）。
+- 新增通道与被替换官方网格按 (位置, UV0) 共有的顶点比对（`work/m17/verify_uv_channels.py`）：UV1 Arcane 10822/10822、Moonlit 12976/12976、champagne 1407/1407、Sugar Rush 16/16、Si Ink 6578/7552、Si-Dragon 7122/12293——不相等的全部是作者 VB1 里写成 0 的 UV1（Si-Dragon C2 的 6 个 Part 与 C15、Si Ink C0），按源数据保留；UV2（4D 在 1/127 内）Arcane 14827/14909、Nya Tech 15545/15570、Sugar Rush 28470/28586、Si Ink 67783/70923、Si-Dragon 124578/129073。其余顶点是作者改过的几何，官方网格里没有对应值可比。
+- 未验证：游戏内外观；UV1/UV2 在游戏着色器里的用途（推测 UV2 为描边相关数据，未证实）；其余 11 个语料包没有用 M17 代码重导出（`uv_channels` 已按源预测它们缺哪些通道）。

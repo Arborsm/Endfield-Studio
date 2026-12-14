@@ -594,6 +594,39 @@ D 里的网格克隆、TTL/剪裁执行需要 Blender；"游戏内确认"只能 
 - **重导出**：M14 遗留 (2) 的 15 包全部用当前代码导出为 `m15-*`，`rc` 全 0、`inflation` 全 ok；明细见 `docs/sample-status.md`。
 - **遗留**：游戏内未验证；`m14-si-dragon` 未用新规则重导出（离线预测 1193 个顶点受影响）；整条 draw 帧字全 0 的部件不迁移时仍解成 `(0,0,1)`。
 
+**批次 M17（2026-12-14，开放式探索：顶点流通道、无帧法线、分析器盲区）**
+
+全部是离线验证，未进游戏。脚本与报告在 `work/m17/`；重导出一律 `m17-*`（Linux + Wine，Blender 5.2.5）。
+
+- **探索范围与方法**：按模块分 5 片读代码（解析器与可见性、缓冲解码与网格/骨骼、材质与贴图、导出与 INI、分析器），子任务只返回带证据的候选；它们没有 shell，计数一律由本批脚本重新实测：`scan_vertex_streams.py`（19 包逐 draw 的帧字、VB1 stride、同顶点重复骨骼）、`scan_official_channels.py`（对照被替换官方 EFFMESH 的 UV 通道与法线）、`compare_exports.py`（新旧导出逐 Part 比对位置/索引/UV0/法线/切线/UV 通道与归一化 `mod.ini`）、`verify_uv_channels.py`（导出 UV1/UV2 与官方网格逐顶点比对）。
+- **候选排序**（导出正确性 > 静默丢内容 > 报告清晰度）：
+
+| # | 候选 | 证据 | 影响面 | 处理 |
+|---|---|---|---|---|
+| 1 | stride 16/20 的 VB1 只解 UV0，UV1/UV2 在导出里丢失 | `buffers.decode_texcoords` 只认 stride 12；VB1 的 stride 与官方 UV 布局一一对应（stride 20 ↔ `UV0+UV1+UV2(4D)` 25 个组件，stride 16 ↔ UV1 或 2D UV2 7 个组件），源字节与官方值逐顶点相同（见 `docs/efmi-input-format.md` VB1 一节）；新加的 `uv_channels` 检查在当前 21 个 m15/m16 导出上 15 个 fail（`work/m17/analyze-before/`） | Arcane 38、champagne 67、Sugar Rush 36、Si-Dragon 23、Nya Tech 22、Luxuria 18、Kay Reverie 15、Si Ink 14、庄方宜 14–16、陈千语 2、梨诺两包各 1 个 mesh | **做了** |
+| 2 | 帧字整条为 0 的 draw 法线全是 `(0,0,1)` | 18 条 draw/10 包，全是 hairshadow/eyeshadow，官方法线与几何法线中位差 0.6–5.0°，与 `(0,0,1)` 差 92–106°；官方帧迁移对其中多数已覆盖 | 导出里真正受影响的只有官方网格认不出的顶点：Si Ink Mist C2 52/300 | **做了** |
+| 3 | `analyze` 的 `textures` 永远 warn | 22/22 份报告 warn，`sampled=0`、`missing_files=[]`、`dark_or_flat=[]`；warn 只来自“源 `.dds` 资源数 vs 导出 Texture 段数 < 0.4”，而导出 Texture 段几乎都是官方 donor 贴图 | 所有报告 | **做了**（改查绑定与文件） |
+| 4 | 默认单会话管线不把 `--adapters` 交给导出阶段（m10 A-4） | `fast_pipeline.py` 组 `export_args` 时没有 `--adapters`，旧分步管线有（`orchestrator.py`） | 所有关掉非 `body_base` 适配器的转换 | **做了** |
+| 5 | 颜色变体缺贴图告警把“文件不存在”报成“资源缺失” | `entry.py::efmi_resource_raw_path` 对两种情况都返回 `None` | m15 报告约 324 条 | **做了** |
+| 6 | `resource_dedupe` 的合并结果只进日志 | `entry.py` 打印 `RESOURCE_DEDUPE` 后丢弃 | champagne、Sugar Rush、Arcane 有合并 | **做了**（报告键 `resource_dedupe`） |
+| 7 | 官方帧迁移覆盖率 < 0.8 时整块不迁移 | `materials.py::transfer_author_channels` 的 0.8 门槛；陈千语 4 个对象（3671 顶点，0.59–0.78）、champagne C9/C15 | ≥ 5149 顶点不迁移 | 未做，见遗留 |
+| 8 | 作者 VB1 stride 8、官方有 UV1/UV2（champagne C0 身体、C1 `cloth_01`） | 布局统计 | 2 个组件 | 未做，见遗留 |
+
+- **改动**：
+  - `buffers.decode_texcoords`：stride 16 → `extra[1]` float2；stride 20 → `extra[1]` float2 + `extra[2]` snorm8x4。`buffers.texcoord_channel_moves`（纯函数）：解码出的 2D UV1 在官方布局“有 2D UV2、无 UV1”且目标通道空着时移到 UV2。`reconstruct.py` 为任意通道建 `UV<n>`/`UV<n>_ZW`；`export/transfer.py::align_texcoord_channels` 在导出阶段按 `off` 的 `author_uv_dimensions_json` 应用移动并写报告 `texcoord_channel_moves`；`export/cutouts.py` 复制所有 `UV<n>_ZW`。
+  - `buffers.frames_missing` + `reconstruct.py`：整条 draw 帧字为 0 时法线清零，走已有的几何法线修补，打印 `MISSING_NORMAL_FRAMES`。只在整条 draw 时触发，因为语料里 0 字只以整条 draw 出现（`partial_zero_verts` 19 包全为 0），而单个 0 字在合法数据里就是 `+Z`。
+  - `fast_pipeline.py` 透传 `--adapters`；`entry.py` 的颜色变体告警分三种原因；报告新增 `resource_dedupe`。
+  - `analyze`：新增 `uv_channels`（源 draw 的 VB1 通道按 `texcoord_channel_moves` 换算后，导出 mesh 缺一个即 fail；候选 draw 通道不一致时不判）；`textures` 删除比例启发式，改为悬空 `texture.*` 绑定/缺文件 fail，源 draw 绑定而源包无文件 warn（`source_missing_textures`）。
+- **验证**（重导出 8 包：Nya Tech、Arcane、Moonlit、Camille、Si Ink Mist、Sugar Rush、champagne、Si-Dragon；与 m15/m16 同包逐 Part 比对）：所有 Part 的拓扑、位置、UV0 相同；归一化包 id 与开关 id 后 `mod.ini` 逐行相同；法线/切线只有 Si Ink Mist `PartC2_Component2` 的 52 个顶点变化；其余差别只是新增 UV 通道（明细见 `docs/sample-status.md`）。新增通道与官方网格共有顶点比对：UV1 Arcane 10822/10822、Moonlit 12976/12976、champagne 1407/1407、Sugar Rush 16/16、Si Ink Mist 6578/7552（差的是作者写成全 0 的 UV1）；UV2（1/127 容差）Arcane 14827/14909、Nya Tech 15545/15570、Sugar Rush 28470/28586。`analyze`：`uv_channels` 在重导出的包上全部 fail → ok。
+- **语料事实（影响以前所有贴图结论）**：`work/sample-library-full` 里一个 `.dds` 也没有，m15/m16 的 21 个导出包里没有一张作者贴图，导出的 Texture 段全是官方 donor 贴图（`common_deco_white`、`T_fx_trail_*` 等）。所以以这些包为对象的“材质/贴图正确”结论都没有被测过；新的 `textures` 检查会把这一点写成 `source_missing_textures`。
+- **m10 P0 未复核项的现状**（对照代码）：P0-1 已修（`textures.py::ttl_variants_are_stepped`，测试在 `test_diffuse_bake.py`）；P0-2 M12 只报告不合并，完全相同的 Part 由 `resource_dedupe` 合并；P0-3 无语料复现（21 个导出没有一个 `PartBodyBase_*`，报告 `added_parts` 全空）；P0-4 直接绑定已修，`ResourceCutoutSelected` 在 raw 路径仍不支持，19 包 0 个走 raw 路径；P0-5、P0-10、P0-11 未动；P0-8 已在 `material_texture_overrides` 修，`apply_section_textures`、`load_cutout_plane_from_resource` 等三处仍按原拼写 `is_file()`，21 份报告 0 条大小写告警、语料 0 个 `_n.dds`/`_N.dds`；P0-9 21 份报告 0 条 donor 缺槽告警。
+- **遗留（需要证据或决定）**：
+  1. 官方帧迁移的 0.8 覆盖率门槛：逐顶点认定（M15）之后门槛的保护作用很小，放开能给 ≥ 5149 个顶点换上官方帧，但会改动陈千语、champagne 等的法线；要不要放开是外观取舍，建议先用 `analyze` 的法线检查（尚未实现，设计见下）量化再定。
+  2. 作者缓冲区没带、官方网格有的 UV1/UV2（champagne C0/C1）：可以像法线一样从官方网格按 (位置, UV0) 迁移，但作者改过的顶点没有值可填；需要知道游戏着色器用 UV2 做什么（推测是描边平滑法线，未证实）才能判断缺它的后果，需帧捕获。
+  3. `analyze` 的法线检查：设计已定（导出法线对官方帧迁移重放后的期望值比较，`materials.match_official_vertices` 是纯函数），未实现。直接与源法线比较全是预期内的迁移差（Ardelia 251、Si-Dragon 338、Moonlit 477 个，全部落在迁移顶点上），没有信息量。
+  4. champagne `overlap` 与 Sugar Rush `overlap`：仍是 M16 记录的守卫分支问题，需帧捕获。
+- **补进“不值得做”**（理由附后）：同顶点重复骨骼的 `REPLACE` 写法（`reconstruct.py` 的 `add_vertex_groups`）——19 包实测 `dup_bone_pairs` 全为 0；P0-8 其余三处大小写回退——语料 0 例；`switch_alignment` 抽样时改判 `skip` 或单向比较——15 份 warn 全部是抽样，前提与“抽样结果降级为 warn”的既有结论相同，单向比较只对“导出穷尽、plan 抽样”的庄方宜有用；`CustomShaderP<k>` 扇出折叠成直绘回退（Si Ink Mist `CommandList452`）——文档化设计，需要 HLSL 运行时；Si-Dragon `Si-BossCompatibility.ini` 不解析——boss 形态兼容层，是否支持是产品决定，不是解析缺陷。
+
 ### 4.1 导出器的别名展开（2026-12-12 修复，不属于任何批次）
 
 导出器读的不是解析结果，而是重建阶段写进场景的自定义属性。`efmi_conditions` 由

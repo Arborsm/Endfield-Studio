@@ -54,7 +54,7 @@ def decode_positions(path: Path, stride: int) -> tuple[np.ndarray, np.ndarray]:
 def decode_texcoords(
     path: Path, stride: int
 ) -> tuple[np.ndarray, dict[int, np.ndarray]]:
-    """Decode an EFMI texcoord buffer in native Unity/D3D11 UV space (plus optional UV2).
+    """Decode an EFMI texcoord buffer in native Unity/D3D11 UV space (plus optional UV1/UV2).
 
     Endfield EFMI ``VB1`` streams store native Unity/D3D11 ``TEXCOORD0`` directly
     (``v = 0`` samples DDS row ``0``, ``v = 1`` samples DDS row ``H - 1``), matching
@@ -68,9 +68,51 @@ def decode_texcoords(
         # Verified against official Endfield hair meshes: the four trailing
         # bytes are signed normalized UV2 XYZW. Most character shaders only
         # use XY; ZW are still preserved for the upstream 4-component writer.
-        uv2 = rows[:, 8:12].astype(np.int8).astype(np.float32) / 127.0
-        extra[2] = uv2
+        extra[2] = _snorm8x4(rows[:, 8:12])
+    elif stride == 16:
+        # A second float2 (EFMI ``TEXCOORD1 R32G32_FLOAT``).  It is the game
+        # mesh's next UV channel: UV1 on effect meshes (Liino skill_01,
+        # jsspsi vfxpart_07, sweetpie vfxpart_05) and UV2 on meshes that have
+        # a 2D UV2 and no UV1 (typhoea cloth_01, chen cloth_03); verified
+        # vertex for vertex against the official EFFMESH.  Decoded as UV1;
+        # ``texcoord_channel_moves`` moves it once the official layout is known.
+        extra[1] = _float2(rows[:, 8:16])
+    elif stride == 20:
+        # float2 UV1 + snorm8x4 UV2 (EFMI ``TEXCOORD1`` + ``COLOR``), verified
+        # against the official lizhiyan, jsspsi and sweetpie cloth meshes,
+        # whose layout is UV0 2D, UV1 2D, UV2 4D.
+        extra[1] = _float2(rows[:, 8:16])
+        extra[2] = _snorm8x4(rows[:, 16:20])
     return uv, extra
+
+
+def _float2(raw: np.ndarray) -> np.ndarray:
+    return raw.copy().view('<f4').reshape((-1, 2)).astype(np.float32)
+
+
+def _snorm8x4(raw: np.ndarray) -> np.ndarray:
+    return raw.astype(np.int8).astype(np.float32) / 127.0
+
+
+def texcoord_channel_moves(
+    dimensions: dict[int, int], official: dict[int, int]
+) -> dict[int, int]:
+    """Return ``{decoded channel: channel to export it as}``.
+
+    ``dimensions`` and ``official`` map UV channel -> component count for the
+    reconstructed mesh and the official mesh it replaces.  A stride-16 VB1's
+    second float2 is decoded as UV1, but on a mesh whose layout has a 2D UV2
+    and no UV1 the game reads it as UV2, so it moves there.  Nothing moves when
+    the target channel is already taken or the official layout says UV1.
+    """
+    if (
+        dimensions.get(1) == 2
+        and 2 not in dimensions
+        and 1 not in official
+        and official.get(2) == 2
+    ):
+        return {1: 2}
+    return {}
 
 
 def decode_indices(
@@ -112,6 +154,19 @@ def decode_normals_10_10_10_2(encoded: np.ndarray) -> np.ndarray:
     normals = np.stack([xx, yy, z], axis=1).astype(np.float32)
     normals /= np.linalg.norm(normals, axis=1, keepdims=True).clip(1e-8)
     return normals
+
+
+def frames_missing(words: np.ndarray | None) -> bool:
+    """Return whether a draw's packed frame words carry no normals at all.
+
+    ``words`` are the draw's own vertices' 10_10_10_2 words.  A zero word
+    decodes to ``(0, 0, 1)``; a draw whose every word is zero was written
+    without frames (the official hairshadow/eyeshadow overlays in 10 of the
+    19 corpus packages), and ``(0, 0, 1)`` is ~100 degrees off their real
+    normals.  Zero words occur only as whole draws in the corpus, so a single
+    zero word inside a draw with frames is still read as ``+Z``.
+    """
+    return words is not None and len(words) > 0 and not np.any(words)
 
 
 def decode_packed_tangents(
@@ -412,6 +467,7 @@ def load_mesh_buffers(
     ib_res = res('ib')
     ib = decode_indices(resource_path(root, ib_res), ib_res)
     vb0 = res('vb0')
+    frame_words = None
     fit_config = None
     if not vb0.normalized_filename:
         fit_config = _find_fit_position_config(
@@ -462,6 +518,7 @@ def load_mesh_buffers(
         pos, encoded = decode_positions(position_path, vb0.stride or 16)
         normals = decode_normals_10_10_10_2(encoded)
         tangents = decode_packed_tangents(encoded, normals)
+        frame_words = encoded
     vb1 = res('vb1')
     uv, extra_uvs = decode_texcoords(resource_path(root, vb1), vb1.stride or 8)
 
@@ -494,6 +551,7 @@ def load_mesh_buffers(
         'position_path': str(position_path.resolve()),
         'normals': normals,
         **({'tangents': tangents} if tangents is not None else {}),
+        **({'frame_words': frame_words} if frame_words is not None else {}),
         'uv': uv,
         'extra_uvs': extra_uvs,
         'weights': weights,

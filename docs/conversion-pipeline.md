@@ -57,6 +57,9 @@
 - `studio/pipeline/blender/reconstruct.py` 会在重建阶段自动清洗退化法线、剔除零面积 3D 退化三角形；UV0 按源缓冲区每顶点一个值写入，**不改写任何角的 UV**。`studio/pipeline/blender/export/transfer.py::repair_degenerate_triangles` 在导出前只修上游真正会拒绝的三角形：上游 `EFF_Blender` 给没有可用作者切线的角生成切线时，先用 MikkTSpace，再用该角所在三角形的 float64 UV0 导数（`_recover_zero_uv_tangents`），两者都失败才报错——即 Mikk 帧不可用，且该三角形的 UV0 行列式恰为 0/非有限、或位置叉积恰为 0/非有限（`tangent_stuck_triangles` + `triangles_needing_tangent_repair`，Mikk 帧由 `mesh.calc_tangents` 现算）。只有这些三角形才按 loop 做 1e-4 UV 偏移或 1e-5 顶点偏移（若未改动法线且存在 `SourceNormal`，同步刷新 `eiem_normal_baseline_crc`），日志行仍是 `DEGENERATE_TRIANGLES_REPAIRED <对象> uv=N position=N normals=N`。
 - **为什么不能更宽**：EFF exporter 按角属性（UV、法线、切线）拆顶点，按 loop 写入的 UV 偏移会把该顶点拆成多份。M14 之前重建阶段把 UV 面积 `< 1e-10` 的三角形的两个角替换为第一个角的 UV、导出前又对 `|det| < 1e-8` 的三角形整体偏移，Ardelia 一个包里 36 条 draw 有 17 条被修过（单个 mesh 最多 5008 个三角形），导出顶点比源 draw 最多多 48%（`analyze` 的 `inflation` fail，`ratio_delta` 0.59），同时把细长条带/渐变贴图三角形的真实 UV 替换成一个点。实测（`work/m14/tangent_need.py`，Blender 5.2.5 + 当前 EFF_Blender）两项修补都去掉后 Ardelia 36/36、Si-Dragon 109/109 条 draw 的 `mesh_export_tangents` 全部通过：145 条 draw 里 141 条带作者切线、根本不生成切线，生成切线的 4 条也没有一个角失败。
 
+- **VB1 的 UV0 之外的通道（M17）**：`buffers.py::decode_texcoords` 按 stride 解出 UV0 之后的通道——stride 12 为 snorm8x4 UV2（4 分量）；stride 16 为第二个 float2，解成 UV1；stride 20 为 float2 UV1 + snorm8x4 UV2。`reconstruct.py` 为每个通道建 `UV<n>` 层（4 分量的另建 `UV<n>_ZW` 点属性），写进 `author_uv_slots_json`/`author_uv_dimensions_json`，EFF_Blender 按这两项导出到 EFFMESH 的对应通道。stride 16 的第二个 float2 是游戏网格的下一个 UV 通道，取决于被替换的官方网格：特效网格（梨诺 `skill_01`、jsspsi `vfxpart_07`、sweetpie `vfxpart_05`）是 UV1，只有 2D UV2、没有 UV1 的网格（typhoea `cloth_01`、chen `cloth_03`）是 UV2。导出阶段 `transfer.py::align_texcoord_channels` 按官方网格的通道布局（`buffers.texcoord_channel_moves`）把它移到 UV2，转换报告 `texcoord_channel_moves` 逐对象列出。没有官方网格可比的对象保持 UV1。依据：与官方 EFFMESH 按 (位置, UV0) 逐顶点比对（`work/m17/scan_official_channels.py`），见 `docs/efmi-input-format.md` 的 VB1 一节。M17 之前只认 stride 12，stride 16/20 的通道全部丢弃：当前代码导出的 21 个 m15/m16 包里 15 个缺通道（`analyze` 的 `uv_channels`，`work/m17/analyze-before/`）。
+- **整条 draw 的帧字全为 0（M17）**：这样的 draw 没有写法线，八面体解码给出的 `(0,0,1)` 与真实法线差约 100°（语料 10 个包、18 条 draw，都是 hairshadow/eyeshadow 叠加层，`buffers.frames_missing`）。`reconstruct.py` 把这些顶点的法线清零，交给上面的退化法线修补，改用几何顶点法线（与官方法线中位差 0.6–5.0°），并打印 `MISSING_NORMAL_FRAMES <对象>: N vertices`、写对象属性 `missing_normal_frames`。官方帧迁移照常覆盖能认出的顶点，所以只有官方网格里认不出的顶点会变：Si Ink Mist 的 `PartC2_Component2` 有 52/300 个，与几何法线的中位差从 92° 变为 0.6°。帧字只有部分为 0 的 draw 仍按原规则解码（语料里没有这种 draw）。
+
 如果 custom normals 写入失败，Blender 会退化为面法线/自动法线，EFF exporter 会把三角形 corner 全部拆成独立顶点，游戏里表现为硬边、低模四边形。庄方宜脸部修复前导出约 11538 顶点，修复后约 2263 顶点。
 
 ## 4. merged skeleton 和 bone_sources
@@ -338,6 +341,8 @@ plugin\mods\zhuangfangyi-efmi-static-test
 
 开关是可重复的 `--adapter NAME=on|off`，旧参数保留为等价写法：`--no-body-base` 等同于 `--adapter body_base=off`。`body_base` 的取值按"越具体越优先"合并：显式 `--adapter` > `--no-body-base` > Mod profile（`body_base` 键或 `adapters` 表）> 默认开启。Mod profile 可以用 `"adapters": {"body_base": false}` 表达同样的设置。拼错的适配器名或 `on|off` 以外的值在参数解析阶段报错并列出合法名称。桌面端队列项的 `adapters` 字段按名字排序翻译成 `--adapter`，省略或为空时命令行与不支持该字段时逐字节一致。
 
+默认的单会话管线（`fast_pipeline.py`）与旧的分步管线一样把合并后的开关以 `--adapters JSON` 交给导出器。M17 之前单会话管线只把它交给重建阶段，导出阶段的适配器无论 `--adapter NAME=off` 都照常运行（`body_base` 例外，它另有 `--no-body-base`）；`m17-typhoeus-nya-tech` 带 `--adapter zenkashiki_overlay=off` 导出，报告里该适配器为 `enabled: false`。
+
 `conversion-report.json` 新增 `adapters` 键，每个适配器一条记录（被关闭的也会列出），字段为：
 
 ```text
@@ -468,6 +473,8 @@ studio/pipeline/blender/audits/import_geometry.py     # 要求坏顶点/坏权�
 ```
 
 同时检查导出的 `mod.ini` 不存在 `F9`/`F10`/`INSERT`/`HOME`/`END` 等全局热键冲突，并在源包有 `.dds` 但导出 0 贴图时发出告警。批量并行转换时应为每个 worker 隔离 `TEMP`/`TMP` 并确保同角色任务落在同一队列或先预热官方 `.blend` 缓存，避免并发读写共享缓存或解包锁。
+
+离线分析器 `python -m studio.cli.analyze` 不启动 Blender，比较源 mod 与导出包；各项判定规则见 `docs/converter-architecture-roadmap.md` 2.3 节。M17 新增 `uv_channels`：导出 mesh 缺少源 draw 的 VB1 带有的 UV 通道（按 `buffers.texcoord_channel_moves` 换算到导出通道号）即 fail；官方网格有而作者缓冲区没有的通道不要求。`textures` 改为检查 Material 的 `texture.<槽>=` 是否指向带文件的 Texture 段（悬空引用、缺文件 fail），并列出源 draw 绑定了但源包里没有文件的贴图（warn，`source_missing_textures`）；原先“源包 `.dds` 资源数 vs 导出 Texture 段数”的比例启发式已删除，它比较的是两个不可比的数（导出的 Texture 段多半是官方 donor 贴图）。
 
 ## 12. 当前限制
 

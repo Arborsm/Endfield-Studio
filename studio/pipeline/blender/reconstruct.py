@@ -32,6 +32,7 @@ from studio.pipeline.efmi.bone_offsets import resolve_draw_bone_offset  # noqa: 
 from studio.pipeline.efmi.buffers import decode_indices  # noqa: E402
 from studio.pipeline.efmi.buffers import decode_normals_10_10_10_2  # noqa: E402
 from studio.pipeline.efmi.buffers import decode_packed_tangents  # noqa: E402
+from studio.pipeline.efmi.buffers import frames_missing  # noqa: E402
 from studio.pipeline.efmi.buffers import decode_positions  # noqa: E402
 from studio.pipeline.efmi.buffers import decode_texcoords  # noqa: E402
 from studio.pipeline.efmi.buffers import read_structured  # noqa: E402
@@ -417,6 +418,7 @@ def load_draw_buffers_safe(
     ib_def = _res('ib')
     vb0_def = _res('vb0')
     vb1_def = _res('vb1')
+    frame_words = None
     ib = decode_indices(resource_path(mod_root, ib_def), ib_def)
     position_path = resource_path(mod_root, vb0_def)
     if vb0_def.stride == 40:
@@ -446,6 +448,7 @@ def load_draw_buffers_safe(
         pos, encoded = decode_positions(position_path, vb0_def.stride or 16)
         normals = decode_normals_10_10_10_2(encoded)
         tangents = decode_packed_tangents(encoded, normals)
+        frame_words = encoded
     uv, extra_uvs = decode_texcoords(
         resource_path(mod_root, vb1_def), vb1_def.stride or 8
     )
@@ -461,6 +464,7 @@ def load_draw_buffers_safe(
         'position_path': str(position_path.resolve()),
         'normals': normals,
         **({'tangents': tangents} if tangents is not None else {}),
+        **({'frame_words': frame_words} if frame_words is not None else {}),
         'uv': uv,
         'extra_uvs': extra_uvs,
         'weights': weights,
@@ -906,6 +910,16 @@ def build_mesh_object(
                     for channel, values in compact['extra_uvs'].items()
                 }
 
+    # A draw written without packed frames decodes every normal to (0, 0, 1).
+    # Zeroing them hands each vertex to the geometric-normal repair below;
+    # the official frame transfer at export still overrides matched vertices.
+    frame_words = buffers.get('frame_words')
+    missing_frames = frames_missing(
+        None if frame_words is None else np.asarray(frame_words)[src_ids]
+    )
+    if missing_frames:
+        normals[:] = 0.0
+
     condition_suffix = ''
     if draw.conditions:
         condition_suffix = '__' + '_'.join(
@@ -921,6 +935,12 @@ def build_mesh_object(
         obj['degenerate_3d_tris_dropped'] = dropped_tris
     if dropped_orphan_vertices:
         obj['degenerate_orphan_vertices_dropped'] = dropped_orphan_vertices
+    if missing_frames:
+        obj['missing_normal_frames'] = int(len(src_ids))
+        print(
+            f'MISSING_NORMAL_FRAMES {obj_name}: {len(src_ids)} vertices, '
+            'geometric normals used'
+        )
 
     verts = positions.astype(np.float64).tolist()
     faces = faces_np.astype(np.uint32).tolist()
@@ -956,24 +976,35 @@ def build_mesh_object(
         'zw': '',
     }]
     uv_dimensions = [2, 0, 0, 0, 0, 0, 0, 0]
-    uv2 = extra_uvs.get(2)
-    if uv2 is not None and len(uv2) == len(positions) and uv2.shape[1] >= 4:
-        uv2_layer = mesh.uv_layers.new(name='UV2')
-        loop_uv2 = uv2[:, :2][face_flat].reshape(-1).astype(np.float32)
-        uv2_layer.data.foreach_set('uv', loop_uv2)
-        zw_attr = mesh.attributes.new(
-            name='UV2_ZW', type='FLOAT2', domain='POINT'
+    for channel, values in sorted(extra_uvs.items()):
+        if (
+            not 0 < channel < len(uv_dimensions)
+            or values is None
+            or len(values) != len(positions)
+            or values.shape[1] not in (2, 4)
+        ):
+            continue
+        layer_name = f'UV{channel}'
+        extra_layer = mesh.uv_layers.new(name=layer_name)
+        extra_layer.data.foreach_set(
+            'uv', values[:, :2][face_flat].reshape(-1).astype(np.float32)
         )
-        zw_attr.data.foreach_set(
-            'vector', uv2[:, 2:4].reshape(-1).astype(np.float32)
-        )
+        zw_name = ''
+        if values.shape[1] == 4:
+            zw_name = f'{layer_name}_ZW'
+            zw_attr = mesh.attributes.new(
+                name=zw_name, type='FLOAT2', domain='POINT'
+            )
+            zw_attr.data.foreach_set(
+                'vector', values[:, 2:4].reshape(-1).astype(np.float32)
+            )
         uv_slots.append({
-            'channel': 2,
-            'layer': 'UV2',
-            'dimension': 4,
-            'zw': 'UV2_ZW',
+            'channel': channel,
+            'layer': layer_name,
+            'dimension': int(values.shape[1]),
+            'zw': zw_name,
         })
-        uv_dimensions[2] = 4
+        uv_dimensions[channel] = int(values.shape[1])
     mesh['author_uv_dimensions_json'] = json.dumps(
         uv_dimensions, separators=(',', ':')
     )

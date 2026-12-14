@@ -31,6 +31,7 @@ from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -573,8 +574,13 @@ def build_culled_blender_object(
         if src_uv.active_render:
             dst_uv.active_render = True
 
-    # Copy custom POINT attributes (`Tangent`, `TangentSign`, `SourceNormal`, `UV2_ZW`).
-    for attr_name in ('Tangent', 'TangentSign', 'SourceNormal', 'UV2_ZW'):
+    # Copy custom POINT attributes (`Tangent`, `TangentSign`, `SourceNormal`,
+    # and the `UV<n>_ZW` halves of 4D UV channels).
+    zw_names = sorted(
+        attr.name for attr in src_me.attributes
+        if re.fullmatch(r'UV\d_ZW', attr.name)
+    )
+    for attr_name in ('Tangent', 'TangentSign', 'SourceNormal', *zw_names):
         src_attr = src_me.attributes.get(attr_name)
         if src_attr is None or src_attr.domain != 'POINT':
             continue

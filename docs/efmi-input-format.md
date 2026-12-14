@@ -133,10 +133,29 @@ stride 声明有两种语义：`2`/`4` 为单索引字节宽（新版工具）�
     `(ε,0,-1)` 编成 `(511,0)`，解成 `(1,0,0)`（差 90°）。解码器没有错，字本身就是错的。
     Moonlit C16 的 298 个顶点、Arcane、Estella 等包里都有这种字（与官方网格逐顶点核对，
     `work/m15/c16_rawwords.py`、`work/m15/corpus_transfer_scan.py`）。
-  - **整条 draw 的帧字全为 0**：部分小部件（Ardelia C5/C9、Camille C2/C8、Si-Dragon C4/C10 等）
-    VB0 的 32 位帧字全是 0（bit 30 也没置），按上面的规则解成 `(0,0,1)`，与几何绕序无关。
-  - 这两类顶点只有在与官方顶点同位置同 UV 时才能由官方帧迁移修正（`docs/conversion-pipeline.md`
+  - **整条 draw 的帧字全为 0**：部分小部件 VB0 的 32 位帧字全是 0（bit 30 也没置），按上面的规则
+    解成 `(0,0,1)`，与几何绕序无关。语料 10 个包、18 条 draw 都是官方 hairshadow/eyeshadow 叠加层
+    （Ardelia C5/C9、Camille C2/C8、Si-Dragon C4/C10、Si Ink Mist C2/C8、Kay 两包 C5/C7、梨诺三包 C5
+    及爱恋花见/维尔莫拉的 C10、Typhoeus Luxuria C7），36–373 个顶点；它们的官方法线与几何顶点法线的
+    中位差 0.6–5.0°，与 `(0,0,1)` 差 92–106°（`work/m17/scan_official_channels.py`）。帧字为 0 只以整条 draw 出现，19 包里没有一条
+    draw 只有部分顶点为 0。M17 起这种 draw 按“没有法线”处理，改用几何顶点法线（`buffers.frames_missing`）。
+  - 折叠分量为 0 的坏字只有在与官方顶点同位置同 UV 时才能由官方帧迁移修正（`docs/conversion-pipeline.md`
     「官方帧迁移」）；不迁移的 draw 原样保留这些法线。
+- **VB1 texcoord，stride 8/12/16/20（M17 与官方 EFFMESH 逐顶点核对）**：byte 0-7 恒为 float2 UV0，
+  之后依次是游戏网格的其余 UV 通道，布局与被替换官方网格的通道一一对应（语料组件按 stride 与官方
+  布局计数，`work/m17/scan_official_channels.py`）：
+  - stride 8：只有 UV0。官方网格另有 UV1/UV2 时（Kay Champagne C0/C1）是作者的缓冲区没带，转换器无从恢复。
+  - stride 12：UV0 + snorm8x4 UV2（`÷127`；EFMI 元数据 `Components.buf` 把它记为 `COLOR R8G8B8A8_SNORM`），
+    94 个组件对应官方 `UV0 2D + UV2 4D`。
+  - stride 16：UV0 + 第二个 float2（元数据 `TEXCOORD1 R32G32_FLOAT`）。官方网格有 UV1 时它就是 UV1
+    （梨诺 `skill_01` 12965/12965、jsspsi `vfxpart_07` 544/550、sweetpie `vfxpart_05` 1407/1407 个共有顶点相同）；
+    官方只有 2D UV2、没有 UV1 时它是 UV2（typhoea `cloth_01` 299/299、chen `cloth_03` 2089/2479）。
+    Typhoeus Luxuria 的作者把 UV0 原样复制进这 8 字节。
+  - stride 20：UV0 + float2 UV1 + snorm8x4 UV2（元数据 `TEXCOORD1` + `COLOR`），25 个组件对应官方
+    `UV0 2D + UV1 2D + UV2 4D`（lizhiyan、jsspsi、sweetpie 的衣服网格；Arcane C1 UV1 2383/2383、
+    UV2 2360/2383 在 1/127 内相同）。部分组件作者写的 UV1 全为 0（Si Ink Mist C0、Si-Dragon C2/C15），
+    与官方值不同，转换器按源数据原样保留。
+  - M17 之前只解 stride 12，stride 16/20 的这些通道在导出里全部丢失。
 - **VB2 typed blend（t111），stride 16**：byte 0-7 为 4×u16 归一化权重
   （÷65535），byte 8-15 为 4×u16 骨骼索引。
 - **VB2 compact blend，stride 12**：byte 0-7 同上权重；byte 8-11 为一个 u32
