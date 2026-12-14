@@ -568,6 +568,17 @@ D 里的网格克隆、TTL/剪裁执行需要 Blender；"游戏内确认"只能 
 - **端到端（Blender 5.2.5 / Wine）**：Si-Dragon `rc=0`，503 s（glm 版本 27 分钟以上无输出被停；coordinator 记录的改动前基线是 444 s），报告 `shader_variants` 12/12、`guard_variants` 空、`post_export_failures` 空，D1 的 `stale_export` 消失。Ardelia `rc=0`，50 s；对照导出（只换回 HEAD 解析器）在归一化包 id 后 `mod.ini` 逐行相同、mesh 大小全同。Sugar Rush `rc=0`，86 s，真实报告 `guard_variants` 1 组、三成员 `solved_visible: true`。三包的 `analyze` verdict 都是 `fail`：Si-Dragon 与 Ardelia 是 `inflation`，Ardelia 已用对照证明是既有问题，Si-Dragon 是推断；Sugar Rush 是 `overlap`，即 M12 不合并的那一组。详见 `docs/sample-status.md`。
 - **遗留**：(1) Si-Dragon `inflation` 是否既有，未做 HEAD 对照导出（内存余量不足）。(2) `inflation` 在 Ardelia/Si-Dragon 上的根因未查：`ratio_delta` 0.47–0.76，混合透明的 `CommandListSubmit` 与丝袜 Forward Part 比源 draw 多出大量重复位置，形态像自定义法线写入失败后按角拆点。(3) 同范围着色器分支合并是否在游戏里少一层（`ps-t17`/`ps-t20` 格式守卫），需要游戏内确认。(4) 组件自身命令列表里的直接 draw 还没用路径证明折叠，目前语料里没有需要它的实例。
 
+**批次 M14（2026-12-14，`inflation` 根因）**
+
+- **结论推翻**：M13 记的“形态像自定义法线写入失败后按角拆点”不成立。失败 Part 的重复位置顶点组法线全同、UV0 全不同。根因是两处按角写 UV 的退化修补：`reconstruct.py::build_mesh_object` 把 UV 面积 `< 1e-10` 的三角形的两个角替换成第一个角的 UV + 1e-4，`transfer.py::repair_degenerate_triangles` 对 `|det| < 1e-8` 的三角形第二、三个角加 1e-4。EFF exporter 按角属性拆顶点，于是每个被修的角都多出一个顶点；重建那一处还把细长条带/渐变三角形的真实 UV 换成了一个点。证据：纯 numpy 重放两处修补预测的顶点数与 M13 导出包逐 Part 精确相等（Ardelia 8 个、Moonlit stock 2 个），无需 Blender。
+- **上游真正要求什么**：当前 EFF_Blender（`v0.50.43` continuous，`eiem_blender_addon.py::mesh_export_tangents`）只给没有可用作者切线的角生成切线，先 MikkTSpace，再用该角三角形的 float64 UV 导数（`_recover_zero_uv_tangents`），两者都失败才抛错。Blender 实验（`work/m14/tangent_need.py`，两处修补都去掉，逐 draw 调用 `mesh_export_tangents`）：Ardelia 36/36、Si-Dragon 109/109 通过，145 条 draw 里 141 条带作者切线、根本不生成切线，生成切线的 4 条 draw 也没有一个角失败。
+- **改动**：重建阶段不再改写 UV。导出前的修补改为只修上游会拒绝的三角形：`tangent_stuck_triangles`（UV 行列式或位置叉积恰为 0/非有限，与上游回退的放弃条件一致）且 `_mikk_unusable_corners`（`mesh.calc_tangents` 现算的 Mikk 帧不可用）。判定是纯函数（`unusable_tangent_frames`、`triangles_needing_tangent_repair`），`tests/test_tangent_repair.py` 6 条覆盖。三次端到端（Ardelia、Si-Dragon、Moonlit）走到修补的三角形数都是 0（日志没有 `DEGENERATE_TRIANGLES_REPAIRED`）。
+- **取舍**：判定把每个角都当成“可能要生成切线”，不读作者切线是否与法线匹配。这比上游宽（可能多修几个角），但不依赖导出前还会变化的法线状态；只在 Mikk 帧也不可用时才动，作者切线完整的网格不会被触碰。零法线修复挪到 UV/位置修补之后：Mikk 帧在零法线修复之前判定，零法线只会让更多帧被判不可用，不会更少。
+- **语料影响面**：`work/m14/corpus_inflation_scan.py`（只读源 draw）：19 包中 18 包、751 条 draw 中 255 条受旧修补影响，顶点总数 +10.6%，单 draw 最高 +188%。§2.3 记录的 Moonlit `inflation` warn（C7 delta 0.263/0.097）是同一根因，M14 重导出后为 ok。
+- **分析器两处修复**：(1) `check_mirror_sanity` 的侧别换名只认 `_L_`/`Left`，`L_breast_01_jnt` 这类前缀名和 `hair_L` 这类后缀名换出来还是原名，完美对称的网格也计为不一致；Si-Dragon 的失败示例全部是 `L_breast_01_jnt!~R_breast_01_jnt`。改为 `mirrored_side_name`（按 `L`/`R` 名字段换），`tests/test_analyze_mirror_names.py` 覆盖；Ardelia 76.9% → 96.9%、Si-Dragon 61.0% → 97.2%（都是 warn → ok），Moonlit 不变；Si-Dragon 剩下的 0% Part 是 `L_sleeveB_01_jnt` 对 `R_sleeveC_jnt`，这才是值得看的真实不对称。(2) `check_switch_alignment` 的最近状态遇到距离相同的候选时取集合迭代的第一个，报告随 `PYTHONHASHSEED` 变化（同包连跑两次 mismatch 示例不同，`PYTHONHASHSEED=0/1` 可复现）；改为按内容打破平局后，三个种子下整份 `checks` 哈希相同。
+- **golden 快照**：DrawPlan 与贴图快照只依赖解析器，本批未动，`--check-snapshots` 通过、零改动。
+- **遗留**：(1) 去掉修补后的游戏内外观未验证（离线证据：UV 与源缓冲区逐顶点一致）。(2) 其余 15 个受影响语料包没有逐个重导出，影响面只是源 draw 预测。(3) Moonlit `channel_transfers` 的官方帧迁移让少量顶点法线与源相差到 180°（C16 有 420 个 >5°），是既有设计，本批未审查其正确性。
+
 ### 4.1 导出器的别名展开（2026-12-12 修复，不属于任何批次）
 
 导出器读的不是解析结果，而是重建阶段写进场景的自定义属性。`efmi_conditions` 由

@@ -336,3 +336,19 @@ outputs/exports/gilberta-formal-fixed2
 - **Si-Dragon 的 `inflation`**：未做同样的 HEAD 对照（HEAD 解析多 12 条 draw，导出峰值内存更高；本次导出最低可用内存 688 MB）。[INFERENCE] 失败的 Part 对应的 Forward draw 在 HEAD 里同样存在且同样导出，本批只去掉了它们的重复兄弟，所以判断为既有问题。
 - **内存**：Si-Dragon 导出阶段 Blender 占用接近整机上限（可用内存最低 688–979 MB，zram 交换 12–14 GB），需要单独跑、跑前清掉其它大进程。第一次尝试用默认 `work/official-blend-cache` 时，导出器以“旧工程未保留完整原生来源”失败：该缓存里的 jsspsi `.blend` 是旧的，必须用带原生来源清单的缓存（`work/m13-coord/official-cache`）或新建空缓存目录。
 - **outguard 真实目录树**：假游戏目录 `work/m13-run/fakegame` 里预置同名包（`mod.ini`/`persist.json`/`preview.png`）。不带 `--force-out` 时 1 s 内以 `install target is not empty` 退出，没有启动 Blender，`plugin/` 树 sha256 不变；带 `--force-out` 时导出、安装成功，旧包整体移到 `plugin/_studio_backups/m13-ardelia.backup-20261213-233349`，三个文件与原件 sha256 相同，邻居包 `precious-pkg` 未动；日志打印两条推导出的已安装根。
+
+## 2026-12-14 批次 M14：`inflation` 根因与重导出（Linux + Wine，Blender 5.2.5）
+
+新包名，未覆盖任何历史包；离线验证，未进游戏。日志与探针脚本在 `work/m14/`。
+
+| 样例 | 包 | 结果 | `analyze`（与 M13 对比） |
+|---|---|---|---|
+| Ardelia Summer Flower FA018 v1.1 | `outputs/exports/m14-ardelia` | `rc=0`，48 s，29 Part；无 `DEGENERATE_TRIANGLES_REPAIRED` 行 | `fail` → `warn`：`inflation` fail（delta 0.594）→ ok（delta 0.0）；`mirror_sanity` warn 76.9% → ok 96.9%（分析器修复）；其余项状态不变 |
+| Si-Dragon in Jade Silk v1.41 | `outputs/exports/m14-si-dragon` | `rc=0`，451 s（`FAST-TOTAL 433.65s`），211 Part；可用内存最低 672 MB | `fail` → `warn`：`inflation` fail（delta 0.761）→ ok（delta 0.0）；`mirror_sanity` warn 61.0% → ok 97.2%（分析器修复；剩下的 0% Part 是 `L_sleeveB_01_jnt` 对 `R_sleeveC_jnt`，左右袖子骨骼本身不对称）；剩 `textures`、`switch_alignment`（抽样）两项 warn，与 M13 相同 |
+| Liino Moonlit Violet Ver Zenkashiki | `outputs/exports/m14-moonlit` | `rc=0`，38 s，32 Part | `warn`：`inflation` ok（2026-12-12 stock 导出为 warn，两个 C7 Part delta 0.263/0.097）；只剩 `textures` 资源数启发式 warn |
+
+- **根因**：顶点拆分来自 UV0，不是法线。M13 失败 Part 里重复位置的顶点组 100% 是 UV0 不同、法线相同（`work/m14/probe_inflation.py`）。用纯 numpy 重放两处修补（`work/m14/simulate_splits.py`）预测的导出顶点数与 M13 导出包逐 Part 完全相等（Ardelia 8 个 Part：12286、4666、1301、36528、35752、30492、14663、1027；Moonlit 两个 C7 Part：10606、27271），去掉修补的预测等于源 draw 的顶点数，M14 导出包实测也等于该值。
+- **UV 保真**：Ardelia `MeshC1_Component1_21e9b29843` 在 M13 导出里有 2008/4666 行 (位置, UV0) 在源缓冲区里不存在、504 行源 UV 完全丢失；M14 导出两项均为 0（`fe32f02ef0` 同样从 4491/566 变为 0/0）。全包 24 个可对照 Part 的 (位置, UV0) 全部能在源 draw 里找到（`work/m14/fidelity_scan.py`）。
+- **`mod.ini` 与文件清单**：归一化包 id 和开关 id 后，Ardelia、Si-Dragon 的 `mod.ini` 与 M13 逐行相同、文件清单相同；只有 mesh 内容变小（Ardelia 37.7 MB → 34.3 MB，Si-Dragon 361.9 MB → 317.3 MB）。
+- **语料影响面（只用源 draw 预测，不经 Blender）**：`work/m14/corpus_inflation_scan.py` 对 19 包 751 条 draw 重放旧修补，18 包 255 条 draw 受影响，导出顶点总数多 10.6%；单 draw 最多：陈千语 C5 +188%、Si Ink Mist C3 +168%、Kay Rose C8 +134%、梨诺-维尔莫拉 C1 +84%、Typhoeus Luxuria C8 +76%。只有 `Mod_xaihi-eff_2`（0 draw）不受影响。
+- **Moonlit 法线差异（非本批引入，已核对）**：`PartC6_Component6`、`PartC16_*` 有 0.3%/1.6% 的顶点法线与源不同，这两个对象在转换报告的 `channel_transfers` 里 `applied: true`（覆盖率 0.963/0.947），是官方切线帧迁移的设计行为。

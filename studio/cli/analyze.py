@@ -996,14 +996,29 @@ def check_parser_consistency(mod_dir: Path, efmi):
     return {'status': status, 'multi_entry_components': multi, 'reduced_lod_matches': lod_mismatches}
 
 
+#: A side token: ``L``/``R`` as a whole name part, at the start
+#: (``L_breast_01_jnt``), between underscores (``Bip001_L_Calf``) or at the
+#: end, optionally followed by digits (``arm_L``, ``hair_R2``).
+_SIDE_TOKEN = re.compile(r'(?:^|(?<=_))([LR])(?=_|\d|$)')
+
+
+def mirrored_side_name(leaf: str) -> str | None:
+    """Return ``leaf`` with its side swapped, or ``None`` when it names no side.
+
+    ``Left``/``Right`` swap as words; otherwise every ``L``/``R`` side token
+    swaps (``L_breast_01_jnt`` <-> ``R_breast_01_jnt``).
+    """
+    if 'Left' in leaf or 'Right' in leaf:
+        return leaf.replace('Left', '\0').replace('Right', 'Left').replace('\0', 'Right')
+    swapped, count = _SIDE_TOKEN.subn(lambda m: 'R' if m.group(1) == 'L' else 'L', leaf)
+    return swapped if count else None
+
+
 def check_mirror_sanity(export, max_pairs=4000):
     """X-mirrored vertex pairs should have mirrored L/R dominant bones."""
     def mirror_of(leaf):
-        if '_L_' in leaf or leaf.startswith('L_') or 'Left' in leaf or '_L' in leaf[-3:]:
-            return leaf.replace('_L_', '_R_').replace('Left', 'Right'), True
-        if '_R_' in leaf or leaf.startswith('R_') or 'Right' in leaf or '_R' in leaf[-3:]:
-            return leaf.replace('_R_', '_L_').replace('Right', 'Left'), True
-        return None, False
+        mirrored = mirrored_side_name(leaf)
+        return mirrored, mirrored is not None
 
     total_pairs = consistent = 0
     worst = []
@@ -1506,7 +1521,12 @@ def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_S
         (only_plan, export_family, 'plan'),
     ):
         for visible in sorted(only_export if side == 'export' else only_plan, key=lambda s: (len(s), sorted(s)))[:3]:
-            nearest = min(other, key=lambda s: len(s ^ visible)) if other else frozenset()
+            # Ties on the distance are broken by content, not by set order:
+            # set iteration follows string hashing, so the reported nearest
+            # state (and the report) would change with PYTHONHASHSEED.
+            nearest = min(
+                other, key=lambda s: (len(s ^ visible), len(s), sorted(s))
+            ) if other else frozenset()
             mismatches.append({
                 'side': side,
                 'shown_here_not_there': sorted(visible - nearest)[:8],

@@ -933,20 +933,13 @@ def build_mesh_object(
     # `decode_texcoords` already preserves native Unity/D3D11 UV0 (matching
     # `EFF_Blender` `eiem_coordinate_space = 'unity-y-up-left-handed'`), so
     # write directly into `UV0` without flipping V.
+    # UV0 stays one value per vertex, as the source buffer has it.  A
+    # triangle EFF_Blender cannot derive a tangent from is repaired just
+    # before export (``transfer.repair_degenerate_triangles``); rewriting
+    # corners here split their vertices on export and replaced the real UVs
+    # of thin strap/gradient triangles.
     tri_uv = uv[faces_np].astype(np.float32)
     tri_uv[~np.isfinite(tri_uv)] = 0.0
-    du1 = tri_uv[:, 1, 0] - tri_uv[:, 0, 0]
-    dv1 = tri_uv[:, 1, 1] - tri_uv[:, 0, 1]
-    du2 = tri_uv[:, 2, 0] - tri_uv[:, 0, 0]
-    dv2 = tri_uv[:, 2, 1] - tri_uv[:, 0, 1]
-    uv_area = np.abs(du1 * dv2 - dv1 * du2)
-    bad_uv = ~np.isfinite(uv_area) | (uv_area < 1e-10)
-    if np.any(bad_uv):
-        tri_uv[bad_uv, 1, 0] = tri_uv[bad_uv, 0, 0] + 1e-4
-        tri_uv[bad_uv, 1, 1] = tri_uv[bad_uv, 0, 1]
-        tri_uv[bad_uv, 2, 0] = tri_uv[bad_uv, 0, 0]
-        tri_uv[bad_uv, 2, 1] = tri_uv[bad_uv, 0, 1] + 1e-4
-        obj['degenerate_uv_tris_repaired'] = int(np.sum(bad_uv))
     if draw.inverse_atlas_uv is not None:
         affine = np.asarray(draw.inverse_atlas_uv, dtype=np.float32)
         tri_uv = tri_uv * affine[:2] + affine[2:]
