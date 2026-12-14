@@ -386,17 +386,43 @@ def decode_draw_buffers(mod_dir: Path, parsed, comp, draw, cache: dict) -> dict 
     return cache[binding]
 
 
-def matched_official(comp, official: list[dict]) -> tuple[dict | None, tuple | None]:
-    """Return the official mesh (and submesh, when one matched) of a component.
+def official_matches(parsed, official: list[dict]) -> dict[int, tuple[dict | None, tuple | None]]:
+    """Return ``{component id: (official mesh, matched submesh or None)}``.
 
-    Chosen as the exporter's slot map chooses (``bone_slots._match_mesh``): a
-    whole mesh by exact index count, then a submesh by exact count, lowest LOD
-    tier first.
+    Chosen as the exporter's slot map chooses (``bone_slots.match_components``):
+    a whole mesh by exact index count, then a submesh by exact count, lowest
+    LOD tier first, with an index count shared by several families settled by
+    the families the other components matched.
     """
-    from studio.pipeline.blender.bone_slots import _match_mesh
+    from studio.pipeline.blender.bone_slots import match_components
 
-    mesh, sub, _slot = _match_mesh(comp, official)
-    return mesh, sub
+    return {
+        cid: (mesh, sub)
+        for cid, (mesh, sub, _slot) in match_components(parsed.components, official).items()
+    }
+
+
+def lod_tier_duplicate_components(parsed, matches) -> dict[int, int]:
+    """Return ``{component id: kept LOD}`` for the components the export drops as reduced-LOD tiers.
+
+    The exporter's slot map rule (``bone_slots.lod_tier_duplicates``): a
+    component whose family another component matches at a lower LOD is
+    dropped, and the lower tier is expanded over every LOD.  The game shows
+    the dropped component's draws only while the reduced LOD is active, so
+    they are no part of what the export must reproduce.  A CPU-posed
+    component outside the merged ranges has no slot map entry and takes no
+    part, as in the exporter.
+    """
+    from studio.pipeline.blender.bone_slots import lod_tier_duplicates
+    from studio.pipeline.blender.bone_slots import mesh_family
+
+    ranges = parse_merged_skeleton_ranges(parsed)
+    return lod_tier_duplicates({
+        cid: (mesh_family(mesh), int(mesh['lod']))
+        for cid, (mesh, _sub) in matches.items()
+        if mesh is not None
+        and not (ranges and cid not in ranges and getattr(parsed.components[cid], 'cpu_posed', False))
+    })
 
 
 def official_surface(mesh: dict, sub: tuple | None) -> frozenset | None:
@@ -448,11 +474,11 @@ def merged_slot_table(parsed, eff_source: Path | None, eiem) -> tuple[dict[int, 
     warnings: list[str] = []
     owner: dict[int, int] = {}
     conflicts: set[int] = set()
+    matches = official_matches(parsed, official)
     for cid, (offset, count) in sorted(ranges.items()):
-        comp = parsed.components.get(cid)
-        if comp is None:
+        if cid not in parsed.components:
             continue
-        mesh, _sub = matched_official(comp, official)
+        mesh, _sub = matches[cid]
         if mesh is None:
             warnings.append(f'merged skeleton: C{cid} matches no official mesh, its slots are unresolved')
             continue
@@ -499,12 +525,12 @@ def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
     warnings: list[str] = []
 
     official = read_official_meshes(eff_source, eiem)
-    matched: dict[int, tuple[dict | None, tuple | None]] = {}
+    matched = official_matches(parsed, official)
+    lod_tiers = lod_tier_duplicate_components(parsed, matched)
     palettes: dict[int, list[str]] = {}       # component id -> palette
     for cid, comp in sorted(parsed.components.items()):
         if not comp.draws:
             continue
-        matched[cid] = matched_official(comp, official)
         mesh, _sub = matched[cid]
         if mesh is not None:
             palettes[cid] = lod0_palette(mesh, official)
@@ -522,6 +548,8 @@ def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
                 table[offset + local] = leaf
 
     draw_splits: dict[tuple, tuple[int, int]] = {}
+    # One digest of each draw's triangle set (``surface_digest`` order-free).
+    draw_surface_hashes: dict[tuple, str] = {}
     passthrough_draws: set[tuple] = set()
     draw_position_keys: dict[tuple, set[tuple[int, int, int]]] = {}
     keymap = draw_key_map(parsed)
@@ -537,7 +565,12 @@ def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
             'official_lod': mesh['lod'] if mesh else None,
             'palette_size': len(palettes.get(cid, [])),
             'draws': len(comp.draws),
+            'lod_tier_of_lod': lod_tiers.get(cid),
         }
+        if cid in lod_tiers:
+            # The export drops a reduced-LOD tier and shows the family's lower
+            # tier at every LOD; this component's draws are not its source.
+            continue
         for draw_index, draw in enumerate(comp.draws):
             draw_key = keymap[(cid, draw_index)]
             buffers = decode_draw_buffers(mod_dir, parsed, comp, draw, cache)
@@ -566,6 +599,9 @@ def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
             draw_splits[draw_key] = (
                 len(uniq), len(np.unique(np.round(pos[uniq].astype(np.float64), 5), axis=0)),
             )
+            records = _ordered_triangle_records(pos, tri_idx)
+            if records is not None and len(records):
+                draw_surface_hashes[draw_key] = hashlib.sha256(np.unique(records).tobytes()).hexdigest()
             # A draw whose triangles are the official mesh's own is geometrically
             # unmodified.  Whether the official mesh covers it depends on
             # whether the export carries a replacement Part; the checks decide.
@@ -598,6 +634,8 @@ def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
         'draw_splits': draw_splits,
         'passthrough_draws': passthrough_draws,
         'draw_position_keys': draw_position_keys,
+        'draw_surface_hashes': draw_surface_hashes,
+        'lod_tier_duplicates': lod_tiers,
     }
 
 # ---------------------------------------------------------------------------
@@ -826,7 +864,10 @@ def check_coverage(efmi, export, voxel=0.02):
     parsed = efmi.get('parsed')
     if parsed is not None:
         identities = source_draw_identities(parsed)
-        exported_keys = canonical_part_keys((part['part'] for part in export['parts']), parsed)
+        exported_keys = canonical_part_keys(
+            (part['part'] for part in export['parts']), parsed,
+            {part['part']: part.get('mesh_ref', '') for part in export['parts']},
+        )
         # Only an unmodified draw the export does not carry is covered by the
         # official mesh left in place.  When the export does carry a Part for
         # the draw, that Part replaces the official mesh and must be checked.
@@ -938,62 +979,136 @@ def check_textures(pkg_dir: Path, export, efmi):
     }
 
 
+#: An entry section's own component and LOD assignments.  The component id an
+#: entry assigns outranks the number in its name (Zhuang Fangyi: section
+#: ``TextureOverride_Component7`` assigns component 6), and a literal LOD
+#: level outranks a ``_LODn`` suffix (its ``_LOD0`` sections set level 1).
+_ENTRY_CID_RE = re.compile(r'^\$\\EFMIv1\\component_id\s*=\s*(\d+)\s*$', re.IGNORECASE)
+_ENTRY_LOD_RE = re.compile(r'^\$(?:\\EFMIv1\\)?lod_level\s*=\s*(\d+)\s*$', re.IGNORECASE)
+_ENTRY_NAME_RE = re.compile(r'TextureOverride_(?:EntryPoint_)?Component(\d+)(?:_LOD(\d+))?', re.IGNORECASE)
+
+
 def check_parser_consistency(mod_dir: Path, efmi):
-    """Re-scan INI for multiple entry sections per component (tier overwrite class)
-    and report matched official LOD tiers."""
-    rows = []
+    """Re-scan the INIs for the entry sections of each component (tier overwrite
+    class) and report matched official LOD tiers.
+
+    Every ``TextureOverride*`` section with a hash and an index count that
+    names a component (its own ``$\\EFMIv1\\component_id`` assignment, else the
+    number of a ``..._Component<N>`` name) is an entry of that component.  Only
+    entries whose index count names an official mesh of the source the export
+    replaces are candidates (``other_source_entries`` lists the rest: hooks of
+    another form, e.g. Si-Dragon's boss model); when none does, all are.  Of
+    the candidates the primary one names the lowest official LOD, then has the
+    lowest INI tier (a literal LOD level, else ``_LOD<n>`` as tier n+1), then
+    the most indices; the parser must adopt its index count.
+
+    A component matched to a reduced-LOD official mesh fails unless another
+    component matches the same family at a lower LOD: the export then drops
+    it as that family's reduced tier (``lod_tier_duplicates``, reported, not
+    a defect).  Otherwise the export would carry reduced-LOD geometry and
+    palette for the family.
+    """
+    text_sections: dict[str, list[str]] = {}
     try:
-        text_sections = {}
         for ini in sorted(mod_dir.glob('*.ini')):
             if 'backup' in ini.name.lower() or ini.name.lower().startswith('disabled'):
                 continue
             cur = None
             for raw in ini.read_text(encoding='utf-8', errors='replace').splitlines():
-                s = raw.strip()
+                s = raw.partition(';')[0].strip()
                 m = re.fullmatch(r'\[(.+)\]', s)
                 if m:
                     cur = m.group(1)
-                    text_sections.setdefault(cur, {})
-                    continue
-                if cur and '=' in s:
-                    k, v = s.split('=', 1)
-                    text_sections[cur].setdefault(k.strip(), v.strip())
+                    text_sections.setdefault(cur, [])
+                elif cur and s:
+                    text_sections[cur].append(s)
     except OSError:
         pass
     per_comp: dict[int, list] = {}
-    for name, kv in text_sections.items():
-        m = re.fullmatch(r'TextureOverride_(?:EntryPoint_)?Component(\d+)(_LOD0)?', name)
-        if not m:
+    for name, lines in text_sections.items():
+        if not name.lower().startswith('textureoverride'):
             continue
-        cid = int(m.group(1))
+        kv: dict[str, str] = {}
+        for line in lines:
+            if '=' in line:
+                key, value = line.split('=', 1)
+                kv.setdefault(key.strip().lower(), value.strip())
+        if 'hash' not in kv:
+            continue
         try:
-            mic = int(kv.get('match_index_count', '0'))
+            mic = int(kv.get('match_index_count', ''))
         except ValueError:
-            mic = 0
-        per_comp.setdefault(cid, []).append({'section': name, 'suffix': bool(m.group(2)), 'match_index_count': mic})
+            continue
+        named = _ENTRY_NAME_RE.fullmatch(name)
+        assigned = next((int(m.group(1)) for m in map(_ENTRY_CID_RE.match, lines) if m), None)
+        cid = assigned if assigned is not None else (int(named.group(1)) if named else None)
+        if cid is None:
+            continue
+        level = next((int(m.group(1)) for m in map(_ENTRY_LOD_RE.match, lines) if m), None)
+        if level is None:
+            level = int(named.group(2)) + 1 if named and named.group(2) is not None else 0
+        per_comp.setdefault(cid, []).append({'section': name, 'tier': level, 'match_index_count': mic})
+    # The LOD of the official mesh (or submesh) each index count names, in the
+    # source the export replaces meshes of.  An entry whose count names none
+    # hooks another form or character (Si-Dragon's `SiBossVariant_*` sections
+    # hook the boss model `eny_0134_jsspsi`, 88683/46842 indices, while the
+    # export replaces the player `chr_0036_jsspsi`, 88650/46884).
+    official_lod: dict[int, int] = {}
+    for mesh in efmi.get('official') or ():
+        lod = int(mesh['lod'])
+        for count in (mesh['index_count'], *(sub[2] for sub in mesh.get('submeshes') or ())):
+            official_lod[count] = min(lod, official_lod.get(count, lod))
     multi = []
     for cid, lst in sorted(per_comp.items()):
-        if len(lst) > 1:
-            counts = sorted({x['match_index_count'] for x in lst if x['match_index_count']})
-            plain = next((x for x in lst if not x['suffix']), None)
+        # A component that draws nothing (or is CPU-posed) adopts no geometry,
+        # so its tier cannot be wrong: only components with draws are judged.
+        if len(lst) > 1 and cid in efmi['comp_info']:
+            in_source = [x for x in lst if x['match_index_count'] in official_lod]
+            judged = in_source or lst
+            # The entry naming the lowest official LOD is the one the mod was
+            # authored against; INI tier, then size, break ties (and decide
+            # alone when no count names an official mesh).
+            primary = min(judged, key=lambda x: (
+                official_lod.get(x['match_index_count'], 0), x['tier'], -x['match_index_count'],
+            ))
             adopted = efmi['comp_info'].get(cid, {}).get('match_index_count')
-            ok = plain is not None and adopted == plain['match_index_count']
             multi.append({
                 'component': cid,
-                'sections': len(lst),
-                'counts': counts,
-                'primary_count': plain['match_index_count'] if plain else None,
+                'sections': len(judged),
+                'counts': sorted({x['match_index_count'] for x in judged}),
+                'primary_count': primary['match_index_count'],
+                'primary_official_lod': official_lod.get(primary['match_index_count']),
                 'adopted_count': adopted,
-                'correct_tier': ok,
+                'correct_tier': adopted == primary['match_index_count'],
+                # Hooks of meshes the export's source does not hold: no
+                # candidates for this component's geometry.
+                'other_source_entries': [
+                    {'section': x['section'], 'match_index_count': x['match_index_count']}
+                    for x in lst if in_source and x not in in_source
+                ],
             })
     lod_mismatches = []
-    for cid, info in efmi['comp_info'].items():
-        if info.get('official_lod') and info['official_lod'] > 0:
-            lod_mismatches.append({'component': cid, 'official_mesh': info['official_mesh'], 'lod': info['official_lod']})
+    lod_tiers = []
+    for cid, info in sorted(efmi['comp_info'].items()):
+        if not (info.get('official_lod') and info['official_lod'] > 0):
+            continue
+        row = {'component': cid, 'official_mesh': info['official_mesh'], 'lod': info['official_lod']}
+        if info.get('lod_tier_of_lod') is not None:
+            lod_tiers.append({**row, 'kept_lod': info['lod_tier_of_lod']})
+        else:
+            lod_mismatches.append(row)
     status = 'ok'
     if any(not x['correct_tier'] for x in multi) or lod_mismatches:
         status = 'fail'
-    return {'status': status, 'multi_entry_components': multi, 'reduced_lod_matches': lod_mismatches}
+    return {
+        'status': status,
+        'multi_entry_components': multi,
+        'reduced_lod_matches': lod_mismatches,
+        # Reduced-LOD tiers of a family another component replaces at a lower
+        # LOD: the source declares one component per LOD and the export keeps
+        # the lowest tier for every LOD.  A property of the mod, not a defect.
+        'lod_tier_components': lod_tiers,
+    }
 
 
 #: A side token: ``L``/``R`` as a whole name part, at the start
@@ -1099,7 +1214,7 @@ MAX_EXPORT_STATES = 20000
 #: pass (``__mpassN``), per disjoint disjunction box (``__altN``), and the
 #: upstream exporter's per-slot form (``_matN``).  They all show the same
 #: source geometry.
-_VARIANT_SUFFIX_RE = re.compile(r'__(?:mpass|alt)\d+$')
+_VARIANT_SUFFIX_RE = re.compile(r'(?:__(?:mpass|alt|cvar)\d+)+$')
 _MAT_SUFFIX_RE = re.compile(r'_mat\d+$')
 _BAD_NAME_RE = re.compile(r'[<>:"/\\|?*]')
 
@@ -1179,8 +1294,8 @@ def part_identity_key(part_name: str) -> str:
     ``_matN``) are dropped; what is left identifies the draw.
     """
     name = part_name[4:] if part_name.startswith('Part') else part_name
-    name = _VARIANT_SUFFIX_RE.sub('', name)
-    return _MAT_SUFFIX_RE.sub('', name)
+    name = _MAT_SUFFIX_RE.sub('', name)
+    return _VARIANT_SUFFIX_RE.sub('', name)
 
 
 def blender_unique_names(names: list[str]) -> list[str]:
@@ -1239,19 +1354,118 @@ def source_draw_identities(parsed) -> dict[tuple[int, int, int], str]:
     return source_draw_identity_maps(parsed)[0]
 
 
-def canonical_part_keys(part_names, parsed) -> set[str]:
-    """Return the canonical source-draw identities of exported Part section names.
+#: How the exporter names the copies it makes of a draw's Blender object, in
+#: the order it makes them, with the most copies of each kind looked for: one
+#: per further disjoint box of a disjunction (``entry.py``, ``__altN`` kept
+#: within 60 characters), per extra renderer material pass
+#: (``transfer.expand_renderer_material_passes``, ``__mpassN`` kept within 60
+#: characters) and per colour-variant cell (``entry.py``,
+#: ``name[:46] + '__cvarN'``).  Every copy shows the draw's own geometry.  A
+#: short name keeps its suffix readable in the Part id (``part_identity_key``
+#: strips it); a long one is compacted with a digest of the whole name, so
+#: the copy can only be recognised by naming it again.
+_DRAW_COPY_RULES = (
+    (16, lambda name, i: name[:60 - len(f'__alt{i}')] + f'__alt{i}'),
+    (8, lambda name, i: (name[:60 - len(f'__mpass{i}')] + f'__mpass{i}')[:60]),
+    (64, lambda name, i: f'{name[:46]}__cvar{i}'),
+)
 
-    Names that belong to no source draw are still returned, as their own key:
-    the caller can test membership in ``source_draw_identities`` to tell the
-    two apart.  Legacy full-length, raw object-name, and continuous compact
-    ids all resolve through the same alias map.
+
+def draw_copy_names(name: str) -> list[str]:
+    """Return every Blender object name the exporter may give a copy of draw object ``name``."""
+    names = [name]
+    for limit, rule in _DRAW_COPY_RULES:
+        names += [rule(base, i) for base in names for i in range(1, limit + 1)]
+    return names[1:]
+
+
+_COMPACT_ID_RE = re.compile(r'(?P<stem>.+)_[0-9a-f]{10}')
+
+
+def resolve_part_candidates(
+    part_names, parsed, part_meshes: dict[str, str] | None = None,
+) -> dict[str, frozenset[str]]:
+    """Return ``{exported Part section name: identities of the source draws it may show}``.
+
+    A Part shows the draw whose own Part, repeat (``part_identity_key``) or
+    exporter copy (``draw_copy_names``) it is named after.  A copy name is not
+    always one draw's: the colour-cell rule cuts the name to 46 characters
+    before its suffix, so draws whose names share that prefix give their
+    copies the same name, and Blender renames the later ones in creation
+    order (Si-Dragon: ``C5:39240:2277`` and ``C5:1791366:5880#21``/``#22``
+    all name a copy ``C5_Component5__(Legbelt=0__Legbelt=1)&&Legbelt__cvar1``).
+    Such a name is narrowed by ``part_meshes`` (``{Part: mesh section}``): the
+    exporter shares one mesh resource between Parts of identical geometry, so
+    the draws other Parts of the same mesh name unambiguously are the only
+    ones it can show.  An empty set means the Part answers to no source draw.
     """
-    _identities, aliases = source_draw_identity_maps(parsed)
+    identities, aliases = source_draw_identity_maps(parsed)
+    keymap = draw_key_map(parsed)
+    draws = [
+        (keymap[(cid, index)], draw_object_name(cid, draw.mesh_name, draw.conditions))
+        for cid, component in sorted(parsed.components.items())
+        for index, draw in enumerate(component.draws)
+    ]
+    by_stem: dict[str, list[tuple[tuple, str]]] = {}
+    for (key, _raw), name in zip(draws, blender_unique_names([n for _, n in draws])):
+        by_stem.setdefault(compact_part_stem(name), []).append((key, name))
+    copies: dict[str, dict[str, set[str]]] = {}
+
+    def copy_identities(stem: str) -> dict[str, set[str]]:
+        """``{copy identity: draw identities}`` for the draws whose compact stem is ``stem``."""
+        if stem not in copies:
+            found: dict[str, set[str]] = {}
+            for key, name in by_stem.get(stem, ()):
+                for copy in draw_copy_names(name):
+                    for identity in part_identities(copy):
+                        found.setdefault(identity, set()).add(identities[key])
+            copies[stem] = found
+        return copies[stem]
+
+    candidates: dict[str, frozenset[str]] = {}
+    for name in part_names:
+        raw = part_identity_key(name)
+        key = aliases.get(raw)
+        if key is not None:
+            candidates[name] = frozenset((key,))
+            continue
+        compact = _COMPACT_ID_RE.fullmatch(raw)
+        candidates[name] = frozenset(copy_identities(compact['stem']).get(raw, ())) if compact else frozenset()
+    if part_meshes:
+        named: dict[str, set[str]] = {}
+        for name, found in candidates.items():
+            if len(found) == 1 and part_meshes.get(name):
+                named.setdefault(part_meshes[name], set()).update(found)
+        for name, found in candidates.items():
+            narrowed = found & named.get(part_meshes.get(name, ''), set())
+            if len(found) > 1 and narrowed:
+                candidates[name] = frozenset(narrowed)
+    return candidates
+
+
+def resolve_part_keys(
+    part_names, parsed, part_meshes: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Return ``{exported Part section name: comparison key}``.
+
+    The key is the canonical identity of the one source draw the Part shows
+    (``resolve_part_candidates``).  A Part that answers to no source draw, or
+    to several that nothing tells apart, keeps its own key, so the caller can
+    test membership in ``source_draw_identities`` to tell the cases apart.
+    Legacy full-length, raw object-name, and continuous compact ids all
+    resolve through the same alias map.
+    """
+    names = list(part_names)
+    found = resolve_part_candidates(names, parsed, part_meshes)
     return {
-        aliases.get(part_identity_key(name), part_identity_key(name))
-        for name in part_names
+        name: next(iter(found[name])) if len(found[name]) == 1 else part_identity_key(name)
+        for name in names
     }
+
+
+def canonical_part_keys(part_names, parsed, part_meshes: dict[str, str] | None = None) -> set[str]:
+    """Return the comparison keys of exported Part section names (``resolve_part_keys``)."""
+    return set(resolve_part_keys(part_names, parsed, part_meshes).values())
 
 
 def _parse_key_switches(sections: dict[str, dict[str, str]]) -> dict[str, list[int]]:
@@ -1374,9 +1588,11 @@ def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_S
     which exported ``$switch_<id>`` stands for which source variable, so
     comparing families needs no name mapping.  It does record which Part is
     which draw: a Part id is built from the draw's Blender object name
-    (``part_identities``), so both sides are keyed by that id.
+    (``part_identities``), or from the name of a copy the exporter made of
+    that object (``resolve_part_keys``), so both sides are keyed by the
+    draw's id.
 
-    Three kinds of draw are left out of both families and listed; each is a
+    Four kinds of draw are left out of both families and listed; each is a
     limit of the comparison, not a pass:
 
     - a draw gated by a runtime condition (``_draw_is_comparable``,
@@ -1387,7 +1603,14 @@ def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_S
       the official mesh left in place already shows that geometry;
     - an exported Part whose geometry is the official mesh it replaces and
       which answers to no source draw (``excluded_official_passthrough_parts``):
-      the official mesh redrawn as is.
+      the official mesh redrawn as is;
+    - a draw of a reduced-LOD tier the export drops
+      (``lod_tier_duplicate_components``, ``omitted_lod_tier_draws``): the
+      game shows it only at that LOD, the export shows the lower tier there.
+
+    Copies of one draw take turns, so two Parts that show the same draw
+    through the same material slot in one state are a mismatch too
+    (``doubled_parts``): that state draws the geometry twice.
 
     A Part the source cannot account for is reported: an unknown id is kept
     as itself and shows as a mismatch.  When either side is sampled the
@@ -1413,7 +1636,7 @@ def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_S
 
     sources = expand_toggle_aliases(parsed)
     solver = _plan_solver(parsed, plan)
-    identities, identity_aliases = source_draw_identity_maps(parsed)
+    identities = source_draw_identities(parsed)
     keymap = draw_key_map(parsed)
     comparable: dict[tuple, bool] = {}
     limitations: list[dict] = []
@@ -1432,19 +1655,26 @@ def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_S
                     'reason': 'shown only while a runtime state the switch keys cannot hold is active',
                 })
     passthrough = efmi.get('passthrough_draws', set()) if efmi else set()
+    lod_tiers = (efmi or {}).get('lod_tier_duplicates') or {}
     source_ids = set(identities.values())
-    pre_export_keys = {
-        name: identity_aliases.get(part_identity_key(name), part_identity_key(name))
-        for name in parts
-    }
+    pre_export_keys = resolve_part_keys(
+        parts, parsed, {name: sections[name].get('mesh', '') for name in parts},
+    )
     export_source_ids = {key for key in pre_export_keys.values() if key in source_ids}
     # An exact-official source draw is visually covered by the official mesh
     # only when the export does not carry a Part for it.  If such a Part
     # exists it replaces the official mesh, so its visibility is checked like
-    # any other draw.
+    # any other draw.  A draw of a reduced-LOD tier the export drops
+    # (``lod_tier_duplicate_components``) is shown by the game only at that
+    # LOD; the export shows the family's lower tier instead, at every LOD.
     omitted_passthrough = {
         key for key in passthrough if identities.get(key) not in export_source_ids
     }
+    omitted_lod_tiers = {
+        key for key in identities
+        if key[0] in lod_tiers and identities[key] not in export_source_ids
+    }
+    omitted_passthrough |= omitted_lod_tiers
     excluded = {
         draw_label(key) for key, ok in comparable.items() if not ok
     }
@@ -1460,16 +1690,49 @@ def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_S
         identities[key] for key, ok in comparable.items() if ok and key not in omitted_passthrough
     }
 
-    plan_family: set[frozenset[str]] = set()
+    # The exporter keeps one Part where two come out identical in every key
+    # (``resource_dedupe.dedupe_part_sections``): two draws of one surface,
+    # one material and one visibility (champagne C0 draws the same 83172
+    # indices from two runtime branches).  A draw with no Part of its own is
+    # then shown by the Part of a draw with the same triangles that the plan
+    # shows in exactly the same states, and the plan names that twin for it.
+    # A draw the export carries is never renamed, and neither is one whose
+    # twin is shown in other states: a lost or misplaced variant is still a
+    # mismatch.
+    plan_states: list[set[str]] = []
     for state_key in plan.state_keys:
         visible = set()
         for cid, component in plan.components.items():
             for draw in component.states.get(state_key, ()):
-                key = planned_key(keymap, cid, draw)
-                name = plan_key(key)
+                name = plan_key(planned_key(keymap, cid, draw))
                 if name is not None:
                     visible.add(name)
-        plan_family.add(frozenset(visible))
+        plan_states.append(visible)
+    shown_in: dict[str, set[int]] = {}
+    for index, visible in enumerate(plan_states):
+        for name in visible:
+            shown_in.setdefault(name, set()).add(index)
+    surface_of = (efmi or {}).get('draw_surface_hashes') or {}
+    exported_twins: dict[str, list[str]] = {}
+    for key in sorted(surface_of, key=lambda k: identities.get(k, '')):
+        if identities.get(key) in export_source_ids:
+            exported_twins.setdefault(surface_of[key], []).append(identities[key])
+    same_surface_as: dict[str, str] = {}
+    for key, surface in surface_of.items():
+        name = identities.get(key)
+        if name is None or name in export_source_ids or name not in shown_in:
+            continue
+        twin = next(
+            (other for other in exported_twins.get(surface, ())
+             if shown_in.get(other) == shown_in[name]),
+            None,
+        )
+        if twin is not None:
+            same_surface_as[name] = twin
+    plan_family = {
+        frozenset(same_surface_as.get(name, name) for name in visible)
+        for visible in plan_states
+    }
 
     expressions = {name: sections[name].get('visible', '') for name in parts}
     # Only switches an expression mentions carry state.
@@ -1506,12 +1769,27 @@ def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_S
         if export_keys[name] not in source_ids:
             export_keys[name] = None
     export_family: set[frozenset[str]] = set()
+    # A draw and the copies the exporter made of it (disjunction boxes,
+    # colour cells) take turns: in no state may two Parts that show one draw
+    # through the same material slot be visible together, or the geometry is
+    # drawn twice.  Material passes and per-slot Parts carry their own slot.
+    slot_of = {name: sections[name].get('material_slot', '0') for name in parts}
+    doubled: dict[tuple[str, ...], dict] = {}
     for state in states:
-        visible = {
-            export_keys[name] for name in parts
+        shown = [
+            name for name in parts
             if export_keys[name] is not None and eval_visible_expr(expressions[name], state) is not False
-        }
-        export_family.add(frozenset(visible))
+        ]
+        export_family.add(frozenset(export_keys[name] for name in shown))
+        by_slot: dict[tuple[str, str], list[str]] = {}
+        for name in shown:
+            by_slot.setdefault((export_keys[name], slot_of[name]), []).append(name)
+        for together in by_slot.values():
+            if len(together) > 1 and tuple(together) not in doubled:
+                doubled[tuple(together)] = {
+                    'parts': together,
+                    'example_state': ','.join(f'{k}={v}' for k, v in sorted(state.items())),
+                }
 
     only_export = export_family - plan_family
     only_plan = plan_family - export_family
@@ -1533,7 +1811,7 @@ def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_S
                 'shown_there_not_here': sorted(nearest - visible)[:8],
             })
     sampled = truncated or plan.truncated
-    mismatches_found = bool(only_export or only_plan)
+    mismatches_found = bool(only_export or only_plan or doubled)
     # A Part answers to a source draw when its id is one the current exporter
     # would give a draw.  When none does, the export did not come from the
     # current exporter's naming (a package exported before it changed), so
@@ -1564,7 +1842,13 @@ def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_S
         ),
         'excluded_undecided_draws': sorted(excluded),
         'official_passthrough_draws': sorted(draw_label(key) for key in passthrough),
-        'omitted_unmodified_draws': sorted(draw_label(key) for key in omitted_passthrough),
+        'omitted_unmodified_draws': sorted(
+            draw_label(key) for key in omitted_passthrough - omitted_lod_tiers
+        ),
+        'omitted_lod_tier_draws': sorted(draw_label(key) for key in omitted_lod_tiers),
+        'shown_by_identical_twin': sorted(
+            draw_label(key) for key in identities if identities[key] in same_surface_as
+        ),
         'official_passthrough_parts': sorted(passthrough_parts),
         'excluded_official_passthrough_parts': sorted(
             name for name in passthrough_parts if export_keys.get(name) is None
@@ -1573,6 +1857,7 @@ def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_S
         'known_limitations': limitations,
         'unparsed_expressions': unparsed,
         'mismatches': mismatches,
+        'doubled_parts': [doubled[key] for key in sorted(doubled)][:8],
     }
     return result
 
@@ -1678,11 +1963,24 @@ def check_inflation(export, efmi=None) -> dict:
     listed with ``source_ratio=None`` and not judged.
     """
     per_mesh = []
-    identities, identity_aliases = (
-        source_draw_identity_maps(efmi['parsed']) if efmi and efmi.get('parsed') else ({}, {})
+    parsed = (efmi or {}).get('parsed')
+    identities = source_draw_identities(parsed) if parsed is not None else {}
+    # A Part whose name several draws could give is still judged when every
+    # one of them has the same split: then the comparison does not depend on
+    # which it is.
+    part_candidates = (
+        resolve_part_candidates(
+            [mesh['part'] for mesh in export['meshes']], parsed,
+            {part['part']: part.get('mesh_ref', '') for part in export.get('parts') or ()},
+        )
+        if parsed is not None else {}
     )
     by_identity = {identity: key for key, identity in identities.items()}
     splits = (efmi or {}).get('draw_splits') or {}
+
+    def source_split(part: str):
+        found = {splits.get(by_identity.get(identity)) for identity in part_candidates.get(part, ())}
+        return next(iter(found)) if len(found) == 1 else None
     worst_delta = 0.0
     worst_ratio = 1.0
     for mesh in export['meshes']:
@@ -1693,8 +1991,7 @@ def check_inflation(export, efmi=None) -> dict:
         distinct = len(np.unique(np.round(pos, 5), axis=0))
         ratio = n / max(1, distinct)
         worst_ratio = max(worst_ratio, ratio)
-        raw_key = part_identity_key(mesh['part'])
-        split = splits.get(by_identity.get(identity_aliases.get(raw_key, raw_key)))
+        split = source_split(mesh['part'])
         source_ratio = (split[0] / max(1, split[1])) if split else None
         delta = ratio - source_ratio if source_ratio is not None else None
         if delta is not None:
@@ -2301,28 +2598,47 @@ def resolve_mod_source(pkg_name: str) -> tuple[Path | None, str]:
 
 
 def resolve_eff_source(pkg_dir: Path) -> Path | None:
-    """Character source package from the export's target.path entries."""
+    """Return the official character source the export replaces meshes of.
+
+    The actor token comes from the export's ``target.path`` entries.  Every
+    unpacked official source of that actor (``official_sources``: the
+    canonical directory and the legacy caches the converter also reads) is a
+    candidate; the one holding the most of the export's ``target.asset``
+    meshes wins, ties going to the canonical ``chr_*postmodel.eff`` order.
+    One actor can have several sources (Zhuang Fangyi: ``chr_0030_zhuangfy``
+    and ``chr_0030_zhuangfy_ult``); only the one the export targets resolves
+    the source's bone slots.
+    """
+    from studio.core.official_sources import iter_official_source_dirs
+
     ini_path = pkg_dir / 'mod.ini'
     if not ini_path.is_file():
         ini_path = pkg_dir / 'mod.ini.off'
     if not ini_path.is_file():
         return None
-    m = None
+    char = None
+    assets: set[str] = set()
     for line in ini_path.read_text(encoding='utf-8', errors='replace').splitlines():
-        mm = re.match(r'target\.path=.*?/actor/([^/]+/[^/]+)/', line.strip())
-        if mm:
-            m = mm.group(1)
-            break
-    if not m:
+        line = line.strip()
+        mm = re.match(r'target\.path=.*?/actor/[^/]+/([^/]+)/', line)
+        if mm and char is None:
+            char = mm.group(1)
+        if line.startswith('target.asset='):
+            assets.add(line.split('=', 1)[1].strip())
+    if not char:
         return None
-    char = m.split('/')[-1]
     src_root = DATA / 'inputs' / 'eff-character-sources'
-    for cand in sorted(src_root.glob(f'chr_*{char}*postmodel.eff')):
-        return cand
-    for cand in sorted(src_root.glob(f'*{char}*')):
-        if (cand / 'meshes').is_dir():
-            return cand
-    return None
+    candidates = [
+        *sorted(src_root.glob(f'chr_*{char}*postmodel.eff')),
+        *(cand for cand in sorted(src_root.glob(f'*{char}*')) if (cand / 'meshes').is_dir()),
+        *(cand for cand in iter_official_source_dirs(DATA) if char.lower() in cand.name.lower()),
+    ]
+    best: tuple[int, int, Path] | None = None
+    for order, cand in enumerate(dict.fromkeys(candidates)):
+        held = sum((cand / 'meshes' / f'{asset}.mesh').is_file() for asset in assets)
+        if best is None or held > best[0]:
+            best = (held, order, cand)
+    return best[2] if best else None
 
 
 # ---------------------------------------------------------------------------

@@ -228,6 +228,21 @@ def _direct_rabbitfx_texture_only(section, section_map) -> bool:
     return False
 
 
+def _is_lower_detail_entry(section: IniSection, component: ComponentDef) -> bool:
+    """Return whether ``section`` matches fewer indices than ``component`` already does.
+
+    Both index counts must be known; an entry without one never displaces or
+    is displaced by another.
+    """
+    if component.match_index_count is None:
+        return False
+    try:
+        incoming = int(section.kv['match_index_count'])
+    except (KeyError, ValueError):
+        return False
+    return incoming < component.match_index_count
+
+
 def discover_component_entrypoints(
     sections: list[IniSection],
 ) -> tuple[dict[int, ComponentDef], dict[str, list[int]]]:
@@ -482,6 +497,15 @@ def discover_component_entrypoints(
             continue
         previous_tier = cid_tier.get(cid)
         if previous_tier is not None and tier > previous_tier:
+            continue
+        if previous_tier == tier and _is_lower_detail_entry(section, components[cid]):
+            # Two entry points of one tier for one component: a compiled INI
+            # (`[TextureOverride001]`/`[TextureOverride002]`, each assigning
+            # `$\EFMIv1\component_id = 0` and its own LOD level through an
+            # opaque variable) declares the LOD0 and LOD1 hashes of the same
+            # component.  The one with fewer indices is the reduced LOD; the
+            # component keeps the LOD0 hash it was authored against, the same
+            # rule the `post run` path above applies.
             continue
         cid_tier[cid] = tier
         comp = components.setdefault(cid, ComponentDef(cid))

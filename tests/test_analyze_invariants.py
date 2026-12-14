@@ -868,6 +868,175 @@ class MergedSkeletonTests(unittest.TestCase):
         self.assertTrue(any('slot 47' in warning for warning in warnings))
 
 
+class IdenticalTwinTests(_ModDir):
+    """A draw the export carries no Part for is shown by a same-surface twin only in the same states."""
+
+    def _align(self, conditions: tuple[str, str], visible: str, runtime: str | None = None) -> tuple[dict, dict]:
+        """Two draws of one surface; the export carries only the first draw's Part."""
+        _write_mod(self.root, _plane(20, 1.0), list(range(18)) * 2, [
+            (18, 0, conditions[0]), (18, 18, conditions[1]),
+        ])
+        parsed = _parse(self.root)
+        if runtime:
+            parsed.dynamic_variables.add(runtime)
+        efmi = analyze.load_efmi_side(self.root, None, analyze._load_eiem_format())
+        efmi['parsed'] = parsed
+        identities = analyze.source_draw_identities(parsed)
+        package = self.root / 'package'
+        package.mkdir()
+        (package / 'mod.ini').write_text(
+            '[KeySwitch1]\nkey=1\ntype=cycle\n$switch_1=0,1\nlabel=s\n\n'
+            f'[Part{identities[(0, 0, 18)]}]\nmesh=Mesh1\nvisible={visible}\nmaterial=Material1\n\n',
+            encoding='utf-8', newline='\n',
+        )
+        return analyze.check_switch_alignment(parsed, package, efmi=efmi), identities
+
+    def test_twin_collapsed_into_one_part_still_matches(self):
+        # champagne C0:196182:83172: two draws of one surface and one
+        # visibility come out as one Part after deduplication.
+        result, _ = self._align(('$coat == 1', '$coat == 1'), '($switch_1 == 1)')
+        self.assertEqual((result['status'], result['mismatches']), ('ok', []))
+        self.assertEqual(result['shown_by_identical_twin'], ['C0:18:18'])
+
+    def test_twin_shown_in_other_states_is_not_a_stand_in(self):
+        # One Part on in every state cannot stand for two draws the source
+        # shows in different states: the lost variant is a mismatch.
+        result, identities = self._align(('$coat == 0', '$coat == 1'), '1')
+        self.assertEqual(result['status'], 'fail')
+        self.assertEqual(result['shown_by_identical_twin'], [])
+        lost = identities[(0, 18, 18)]
+        self.assertIn([lost], [m['shown_here_not_there'] for m in result['mismatches'] if m['side'] == 'plan'])
+
+    def test_twin_left_out_of_the_comparison_leaves_the_draw_its_own_name(self):
+        # The exported twin is runtime-gated, so it is no evidence for the
+        # other draw: that draw keeps its own id and is missing.
+        result, identities = self._align(('$rt == 1', '$coat == 1'), '1', runtime='$rt')
+        self.assertEqual(result['excluded_undecided_draws'], ['C0:0:18'])
+        self.assertEqual(result['shown_by_identical_twin'], [])
+        self.assertEqual(result['status'], 'fail')
+        self.assertEqual(
+            [m['shown_here_not_there'] for m in result['mismatches'] if m['side'] == 'plan'],
+            [[identities[(0, 18, 18)]]],
+        )
+
+
+class PartCopyResolutionTests(_ModDir):
+    """Parts named after exporter copies of a draw, including copy names several draws share."""
+
+    #: Two conditions whose 49-character draw object names first differ at
+    #: character 48: their colour-cell copies (``name[:46] + '__cvar1'``)
+    #: are named alike, their material-pass copies are not.
+    LONG = '$shared_switch_prefix_abc'
+
+    def _parsed(self):
+        return self.two_draws(
+            _plane(8, 1.0), _plane(8, 1.0) + [5, 0, 0],
+            (f'{self.LONG} == 0 && $coat == 0', f'{self.LONG} == 0 && $coat == 1'),
+        )
+
+    def _names(self, parsed) -> list[str]:
+        draws = parsed.components[0].draws
+        return analyze.blender_unique_names([
+            analyze.draw_object_name(0, d.mesh_name, d.conditions) for d in draws
+        ])
+
+    def _copy_part(self, name: str) -> str:
+        return 'Part' + analyze.part_identity_pair(name)[0]
+
+    def test_material_pass_copy_of_a_long_name_resolves_to_its_draw(self):
+        # estella C4: the `__mpass1` copy of a draw is compacted to a digest id.
+        parsed = self._parsed()
+        name = self._names(parsed)[1]
+        part = self._copy_part((name[:60 - len('__mpass1')] + '__mpass1')[:60])
+        keys = analyze.resolve_part_keys([part], parsed)
+        self.assertEqual(keys[part], analyze.source_draw_identities(parsed)[(0, 8, 8)])
+
+    def test_copy_name_two_draws_give_is_not_guessed(self):
+        parsed = self._parsed()
+        first, second = self._names(parsed)
+        self.assertEqual(first[:46], second[:46])
+        part = self._copy_part(first[:46] + '__cvar1')
+        identities = analyze.source_draw_identities(parsed)
+        found = analyze.resolve_part_candidates([part], parsed)
+        self.assertEqual(found[part], frozenset({identities[(0, 0, 8)], identities[(0, 8, 8)]}))
+        # Unresolved, it keeps its own id and is no source draw's.
+        self.assertNotIn(analyze.resolve_part_keys([part], parsed)[part], set(identities.values()))
+
+    def test_shared_mesh_tells_the_copy_apart(self):
+        # Si-Dragon C5: the copy shares its mesh with the second draw's own Part.
+        parsed = self._parsed()
+        first, second = self._names(parsed)
+        copy, own = self._copy_part(first[:46] + '__cvar1'), self._copy_part(second)
+        keys = analyze.resolve_part_keys([copy, own], parsed, {copy: 'MeshB', own: 'MeshB'})
+        self.assertEqual(keys[copy], analyze.source_draw_identities(parsed)[(0, 8, 8)])
+
+    def _source_ratios(self, splits: dict) -> list:
+        parsed = self._parsed()
+        part = self._copy_part(self._names(parsed)[0][:46] + '__cvar1')
+        positions = np.array([[index % 4, 0, 0] for index in range(8)], dtype=float)
+        export = {
+            'meshes': [{'part': part, 'positions': positions}],
+            'parts': [{'part': part, 'mesh_ref': 'MeshA'}],
+        }
+        result = analyze.check_inflation(export, {'parsed': parsed, 'draw_splits': splits})
+        return [row['source_ratio'] for row in result['split_meshes'] + result['inflated_meshes']]
+
+    def test_ambiguous_copy_is_judged_when_every_candidate_has_one_split(self):
+        self.assertEqual(self._source_ratios({(0, 0, 8): (8, 4), (0, 8, 8): (8, 4)}), [2.0])
+
+    def test_ambiguous_copy_is_not_judged_against_a_guess(self):
+        # Si-Dragon C5: one candidate splits 1.532, the shown one 1.635.
+        self.assertEqual(self._source_ratios({(0, 0, 8): (8, 4), (0, 8, 8): (8, 8)}), [None])
+
+
+class ParserConsistencyTests(unittest.TestCase):
+    """The entry a component must adopt names the lowest official LOD of the export's source."""
+
+    SI_DRAGON = (
+        '[TextureOverride_EntryPoint_Component5]\nhash = 6dc25c11\nmatch_index_count = 88650\n'
+        '$\\EFMIv1\\component_id = 5\n$lod_level = 0\n\n'
+        '[TextureOverride_EntryPoint_Component5_LOD1]\nhash = a1f99b7e\nmatch_index_count = 46884\n'
+        '$\\EFMIv1\\component_id = 5\n$lod_level = 1\n\n'
+        '[TextureOverride_SiBossVariant_Component5_LOD0]\nhash = d5f4a533\nmatch_index_count = 88683\n'
+        '$\\EFMIv1\\component_id = 5\n$lod_level = 0\n\n'
+    )
+    CHAMPAGNE = (
+        # Compiled INI: both entries assign the component and their LOD
+        # through an opaque variable, so the INI alone ranks them equal.
+        '[TextureOverride001]\nhash = 4d2f186e\nmatch_index_count = 22911\n'
+        'if $v098 && DRAW_TYPE == 4\n    $\\EFMIv1\\component_id = 0\n    $v093 = 0\nendif\n\n'
+        '[TextureOverride002]\nhash = 67e2932c\nmatch_index_count = 9603\n'
+        'if $v098 && DRAW_TYPE == 4\n    $\\EFMIv1\\component_id = 0\n    $v093 = 1\nendif\n\n'
+    )
+
+    def _check(self, ini: str, cid: int, adopted: int, official: list[tuple[int, int]]) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'mod.ini').write_text(ini, encoding='utf-8')
+            efmi = {
+                'comp_info': {cid: {'match_index_count': adopted}},
+                'official': [{'lod': lod, 'index_count': count, 'submeshes': []} for lod, count in official],
+            }
+            return analyze.check_parser_consistency(Path(tmp), efmi)
+
+    def test_other_form_entry_is_no_candidate(self):
+        result = self._check(self.SI_DRAGON, 5, 88650, [(0, 88650), (1, 46884)])
+        self.assertEqual(result['status'], 'ok')
+        row = result['multi_entry_components'][0]
+        self.assertEqual((row['primary_count'], row['primary_official_lod']), (88650, 0))
+        self.assertEqual(
+            row['other_source_entries'],
+            [{'section': 'TextureOverride_SiBossVariant_Component5_LOD0', 'match_index_count': 88683}],
+        )
+
+    def test_adopting_the_other_form_still_fails(self):
+        self.assertEqual(self._check(self.SI_DRAGON, 5, 88683, [(0, 88650), (1, 46884)])['status'], 'fail')
+
+    def test_adopting_the_reduced_lod_entry_fails(self):
+        # What HEAD's parser adopted for champagne C0 (the LOD1 hash).
+        self.assertEqual(self._check(self.CHAMPAGNE, 0, 9603, [(0, 22911), (1, 9603)])['status'], 'fail')
+        self.assertEqual(self._check(self.CHAMPAGNE, 0, 22911, [(0, 22911), (1, 9603)])['status'], 'ok')
+
+
 class PositionKeyTests(unittest.TestCase):
     """Source and export positions share axes; no side is mirrored independently."""
 

@@ -186,21 +186,27 @@ def _discover_package_meshes(pkg_dir: Path) -> list[Path]:
     return sorted(meshes_dir.glob('*.effres'))
 
 
-def _match_mesh(
-    comp: Any,
+def mesh_family(mesh: dict[str, Any]) -> str:
+    """Return the LOD-independent family name of an official mesh record."""
+    return _FAMILY_RE.sub('', str(mesh['name']))
+
+
+def _exact_candidates(
+    want: int,
     meshes: list[dict[str, Any]],
-) -> tuple[dict[str, Any] | None, tuple[int, ...] | None, int | None]:
-    """Match an EFMI component to an official mesh or submesh by index count."""
-    want = comp.match_index_count
-    if want is None:
-        return None, None, None
+) -> list[tuple[dict[str, Any], tuple[int, ...] | None, int | None]]:
+    """Return the exact index-count matches of the lowest LOD tier that has any.
+
+    Whole meshes are tried before submeshes, as ``_match_mesh`` does.
+    """
     for lod in range(5):
         exact = [
             m for m in meshes if m['lod'] == lod and m['index_count'] == want
         ]
         if exact:
-            slot = 0 if len(exact[0]['submeshes']) == 1 else None
-            return exact[0], None, slot
+            return [
+                (m, None, 0 if len(m['submeshes']) == 1 else None) for m in exact
+            ]
     for lod in range(5):
         subs: list[tuple[dict[str, Any], tuple[int, ...], int]] = []
         for mesh in meshes:
@@ -211,7 +217,33 @@ def _match_mesh(
                 if count == want:
                     subs.append((mesh, sub, index))
         if subs:
-            return subs[0]
+            return subs
+    return []
+
+
+def _match_mesh(
+    comp: Any,
+    meshes: list[dict[str, Any]],
+    settled_families: frozenset[str] | set[str] = frozenset(),
+) -> tuple[dict[str, Any] | None, tuple[int, ...] | None, int | None]:
+    """Match an EFMI component to an official mesh or submesh by index count.
+
+    Different mesh families can share an index count at a reduced LOD
+    (Typhoeus: ``cloth_04_lod1`` and ``vfxpart_01_lod1`` both 8961).  On such
+    a tie the candidate whose family another component already matched
+    unambiguously wins (``settled_families``, see ``match_components``): a mod
+    that hooks a reduced LOD hooks a family it replaces.  Otherwise the first
+    candidate in package order is kept.
+    """
+    want = comp.match_index_count
+    if want is None:
+        return None, None, None
+    candidates = _exact_candidates(want, meshes)
+    if candidates:
+        settled = [c for c in candidates if mesh_family(c[0]) in settled_families]
+        if len({mesh_family(c[0]) for c in candidates}) > 1 and len(settled) == 1:
+            return settled[0]
+        return candidates[0]
     # EFMI index buffers may carry a few extra/degenerate indices (for example
     # Laevatain maid: 102927 vs cloth_01 102882, 17337 vs body_01 17037).
     # Exact count matching then drops otherwise valid components entirely.
@@ -235,6 +267,53 @@ def _match_mesh(
             slot = 0 if len(mesh['submeshes']) == 1 else None
             return mesh, None, slot
     return None, None, None
+
+
+def _family_tie(comp: Any, meshes: list[dict[str, Any]]) -> bool:
+    """Return whether ``comp``'s exact index count matches several mesh families."""
+    want = comp.match_index_count
+    if want is None:
+        return False
+    return len({mesh_family(c[0]) for c in _exact_candidates(want, meshes)}) > 1
+
+
+def match_components(
+    components: dict[int, Any],
+    meshes: list[dict[str, Any]],
+) -> dict[int, tuple[dict[str, Any] | None, tuple[int, ...] | None, int | None]]:
+    """Return ``{component id: _match_mesh result}`` for every component.
+
+    Components whose index count names one family are matched first; their
+    families then settle the components whose count ties several families.
+    """
+    matches = {cid: _match_mesh(comp, meshes) for cid, comp in components.items()}
+    tied = {cid for cid, comp in components.items() if _family_tie(comp, meshes)}
+    settled = {
+        mesh_family(match[0])
+        for cid, match in matches.items()
+        if match[0] is not None and cid not in tied
+    }
+    for cid in tied:
+        matches[cid] = _match_mesh(components[cid], meshes, settled)
+    return matches
+
+
+def lod_tier_duplicates(tiers: dict[int, tuple[str, int]]) -> dict[int, int]:
+    """Return ``{component id: kept LOD}`` for the reduced-LOD duplicates in ``tiers``.
+
+    ``tiers`` maps a component to ``(mesh family, matched LOD)``.  A component
+    whose family another component matches at a lower LOD is that family's
+    reduced-LOD tier: the export expands the lowest tier over every LOD, so
+    the duplicate is dropped.
+    """
+    lowest: dict[str, int] = {}
+    for family, lod in tiers.values():
+        lowest[family] = min(lod, lowest.get(family, lod))
+    return {
+        cid: lowest[family]
+        for cid, (family, lod) in tiers.items()
+        if lod > lowest[family]
+    }
 
 
 def _resolve_conditional_texture_sections(
@@ -631,6 +710,7 @@ def build_bone_slot_map(
         getattr(parsed, 'float_key_swaps', {}) or {}
     )
 
+    matches = match_components(parsed.components, meshes)
     for cid, off, count in range_items:
         comp = parsed.components.get(cid)
         if comp is None:
@@ -640,7 +720,7 @@ def build_bone_slot_map(
         mesh, sub, material_slot = (
             (boss_maps[cid][0], None, 0)
             if boss_maps
-            else _match_mesh(comp, meshes)
+            else matches[cid]
         )
         if mesh is None:
             result['warnings'].append(
@@ -909,22 +989,17 @@ def build_bone_slot_map(
 
     # Drop higher-LOD duplicates of the same mesh family since LOD0 is expanded
     # across all requested LOD tiers on export.
-    families: dict[str, list[tuple[int, dict[str, Any]]]] = {}
-    for cid_str, entry in result['components'].items():
-        fam = _FAMILY_RE.sub('', Path(entry['mesh']).stem)
-        families.setdefault(fam, []).append((int(cid_str), entry))
-    for fam, members in families.items():
-        distinct_lods = {e['matched_lod'] for _cid, e in members}
-        if len(members) < 2 or len(distinct_lods) < 2:
-            continue
-        best = min(distinct_lods)
-        for cid, entry in members:
-            if entry['matched_lod'] > best:
-                result['warnings'].append(
-                    f"component {cid}: dropped duplicate LOD{entry['matched_lod']} "
-                    f'replacement for mesh family {fam} (lod{best} tier kept)'
-                )
-                del result['components'][str(cid)]
+    tiers = {
+        int(cid_str): (_FAMILY_RE.sub('', Path(entry['mesh']).stem), entry['matched_lod'])
+        for cid_str, entry in result['components'].items()
+    }
+    for cid, best in sorted(lod_tier_duplicates(tiers).items()):
+        fam, lod = tiers[cid]
+        result['warnings'].append(
+            f'component {cid}: dropped duplicate LOD{lod} '
+            f'replacement for mesh family {fam} (lod{best} tier kept)'
+        )
+        del result['components'][str(cid)]
 
     local_bone_reports = _apply_part_local_bone_palettes(
         result, mod_root, parsed

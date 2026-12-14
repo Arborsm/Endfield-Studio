@@ -390,7 +390,7 @@ The SiBoss compute pass reads each mapping row as one global author joint follow
 
 直接采样材质命令（如 `CommandListSetTexturesComponent*`、`CommandListSkinSlots` / `CommandListClothSlots`）可先采样 `Resource*Diffuse/NormalMap/LightMap` 或短角色名 `ResourceCurrentD/N/M` 并在同一命令末尾将其清零；解析器在调用点先采样再清零，忽略仅含渲染 Pass/着色器状态变量（如 `$pass`、`$lod_level`、`vs`）的外层守卫，并在赋予非文件备份资源时清空该槽位防止跨绘制泄漏。对于在同段内先按命名空间/叶名开关变量赋值 `ResourceCurrentD/L/N`（含跨命名空间别名 `Resource\<ns>\CurrentD/L/N` 与一级选择辅助命令 `run = CommandList\<ns>\Choose*`）再绑定 `ps-t*` 的自包含材质命令（如 `CommandListBind_*`），解析器直接内联提取其多色材质选择并在非纹理辅助命令（如姿态/交互绑定）间保持生效，直至遇到恢复/清零命令；内部渲染变量 `$pass` 不导出为用户开关。
 
-对于按 `$\EFMIv1\component_id == N` 或绘制段内唯一组件作用域变量（如 `$texture_scope = 1/2`）分发 `this = Resource*` / `run = CommandListMaterial_*` 的 `[TextureOverride*]`，解析器直接按目标组件号回收静态贴图及开关多色变体（不将非开关作用域变量误导为用户开关）。对于动态分发的编号 `[TextureOverride<N>]`（`post run = CommandListD<N>`），同一 `component_id` 出现多个 LOD 入口时保留 `match_index_count` 更高的高模入口，避免 LOD1 覆盖 LOD0 哈希与索引计数指纹。
+对于按 `$\EFMIv1\component_id == N` 或绘制段内唯一组件作用域变量（如 `$texture_scope = 1/2`）分发 `this = Resource*` / `run = CommandListMaterial_*` 的 `[TextureOverride*]`，解析器直接按目标组件号回收静态贴图及开关多色变体（不将非开关作用域变量误导为用户开关）。对于动态分发的编号 `[TextureOverride<N>]`（`post run = CommandListD<N>`），同一 `component_id` 出现多个 LOD 入口时保留 `match_index_count` 更高的高模入口，避免 LOD1 覆盖 LOD0 哈希与索引计数指纹。段内直接赋值 `$\EFMIv1\component_id` 的编号段（编译器生成的 `[TextureOverride001]`/`[TextureOverride002]`，LOD 只经不透明变量传入，如 Kay Champagne Tide 的 `$v093 = 0/1` → `$\EFMIv1\lod_level = $v093`）同属一个层级，同样规则：索引数更少的是降级 LOD，组件保留 LOD0 的 hash 与索引数，与段在文件里的先后无关。此前后出现的 LOD1 段覆盖 LOD0：champagne 全部 13 个双入口组件采用了 LOD1 hash，C0/C3/C6 的 LOD0 与 LOD1 骨骼集合不同，蒙皮按 LOD1 调色板解读；源顶点主导骨骼在 LOD0 调色板下左右镜像一致率 99.8%（91558 对），LOD1 下 11.8%（`work/m16/probe_champ_palette.py`）。
 
 ### 通用 3DMigoto / EFMI 语义与扩展能力（2026-12 验证）
 
