@@ -126,6 +126,17 @@ stride 声明有两种语义：`2`/`4` 为单索引字节宽（新版工具）�
 - **VB0 基础顶点（t110），stride 16**：byte 0-11 为 float3 位置；byte 12-15
   为 uint32 打包法线——**10-bit 八面体编码**：x = bits[0:10]、y = bits[10:20]
   （各按 10 位有符号展开后除以 511），z = `1-|x|-|y|` 并做八面体折叠，最后归一化。
+  - **作者工具写坏的法线（M15 实测）**：EFMI-Tools 的编码器
+    （`migoto_io/data_model/data_model.py::converter_oct_encode_vector`）折叠下半球时用
+    `numpy.sign`，`sign(0) = 0`；所以 z < 0、且 x 或 y 恰为 0 的法线被编成折叠分量为 0 的字，
+    解出来是一个坐标轴方向：`(0,0,-1)` 编成 `(0,0)`，解成 `(0,0,1)`（反了 180°）；
+    `(ε,0,-1)` 编成 `(511,0)`，解成 `(1,0,0)`（差 90°）。解码器没有错，字本身就是错的。
+    Moonlit C16 的 298 个顶点、Arcane、Estella 等包里都有这种字（与官方网格逐顶点核对，
+    `work/m15/c16_rawwords.py`、`work/m15/corpus_transfer_scan.py`）。
+  - **整条 draw 的帧字全为 0**：部分小部件（Ardelia C5/C9、Camille C2/C8、Si-Dragon C4/C10 等）
+    VB0 的 32 位帧字全是 0（bit 30 也没置），按上面的规则解成 `(0,0,1)`，与几何绕序无关。
+  - 这两类顶点只有在与官方顶点同位置同 UV 时才能由官方帧迁移修正（`docs/conversion-pipeline.md`
+    「官方帧迁移」）；不迁移的 draw 原样保留这些法线。
 - **VB2 typed blend（t111），stride 16**：byte 0-7 为 4×u16 归一化权重
   （÷65535），byte 8-15 为 4×u16 骨骼索引。
 - **VB2 compact blend，stride 12**：byte 0-7 同上权重；byte 8-11 为一个 u32
