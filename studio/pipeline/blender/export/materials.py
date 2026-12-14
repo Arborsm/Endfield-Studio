@@ -80,8 +80,127 @@ def should_neutralize_inherited_hair_brow_mask(
     )
 
 
+def match_official_vertices(
+    ef_co_q: Any,
+    ef_uv_q: Any,
+    ef_tris: Any,
+    off_co_q: Any,
+    off_uv_q: Any,
+    off_tris: Any,
+    off_frames: Any = None,
+) -> tuple[Any, dict[str, int]]:
+    """Return the official vertex whose frame each reconstructed vertex inherits (or -1).
+
+    Inputs are quantized positions ``(n, 3)`` / UV0 ``(n, 2)`` integer arrays
+    and triangle vertex triples (winding as authored) of the reconstructed
+    draw (``ef_*``) and of the official mesh (``off_*``), both in the same
+    object space.  ``off_frames`` is an optional ``(n_off, k)`` array of the
+    official per-vertex frame values (tangent, sign, normal) used only to
+    decide whether several candidates are interchangeable.
+
+    A vertex inherits an official frame only when that frame is provably its
+    own:
+
+    * ``exact`` - its (position, UV0) key occurs exactly once in the official
+      mesh;
+    * ``corner`` - the key occurs several times (hard edges, double-sided
+      shells: one position and UV carrying different normals), and the
+      triangle corners it belongs to - its key followed by the keys of the
+      next two corners in winding order - single out one official vertex,
+      or only candidates with identical frames;
+    * ``position`` - no (position, UV0) match, but every official vertex at
+      that position carries the same frame, so the UV edit cannot change
+      which frame applies.
+
+    Everything else stays unmatched (``-1``): the caller keeps the vertex's
+    own normal and leaves its tangent for regeneration.  Taking the first
+    official vertex at the position instead hands the vertex a sibling's
+    normal - up to 180 degrees off on double-sided geometry.
+    """
+    import numpy as np
+
+    n_ef = len(ef_co_q)
+    n_off = len(off_co_q)
+    off_keys = [
+        tuple(row)
+        for row in np.concatenate([off_co_q, off_uv_q], axis=1).tolist()
+    ]
+    ef_keys = [
+        tuple(row)
+        for row in np.concatenate([ef_co_q, ef_uv_q], axis=1).tolist()
+    ]
+    by_key: dict[tuple[int, ...], list[int]] = {}
+    by_position: dict[tuple[int, ...], list[int]] = {}
+    for index, key in enumerate(off_keys):
+        by_key.setdefault(key, []).append(index)
+        by_position.setdefault(key[:3], []).append(index)
+
+    if off_frames is not None:
+        frames = np.asarray(off_frames, dtype=np.float64).reshape(n_off, -1)
+
+        def interchangeable(candidates: list[int]) -> bool:
+            values = frames[candidates]
+            return bool(np.abs(values - values[0]).max() <= 1e-5)
+    else:
+        def interchangeable(candidates: list[int]) -> bool:
+            return len(candidates) == 1
+
+    def corner_keys(keys: list[tuple[int, ...]], tris: Any, wanted: Any):
+        for a, b, c in np.asarray(tris, dtype=np.int64).reshape(-1, 3).tolist():
+            for v, n1, n2 in ((a, b, c), (b, c, a), (c, a, b)):
+                if wanted is None or v in wanted:
+                    yield v, (keys[v], keys[n1], keys[n2])
+
+    ambiguous = {
+        index for index, key in enumerate(ef_keys)
+        if len(by_key.get(key, ())) > 1
+    }
+    candidates: dict[int, set[int]] = {}
+    if ambiguous:
+        official_corners: dict[tuple[Any, ...], set[int]] = {}
+        for v, corner in corner_keys(off_keys, off_tris, None):
+            if len(by_key[off_keys[v]]) > 1:
+                official_corners.setdefault(corner, set()).add(v)
+        # A corner absent from the official mesh (an edited neighbour) is no
+        # evidence either way; corners that are present must all agree.
+        for v, corner in corner_keys(ef_keys, ef_tris, ambiguous):
+            found = official_corners.get(corner)
+            if found:
+                candidates[v] = (
+                    set(found) if v not in candidates else candidates[v] & found
+                )
+
+    matches = np.full(n_ef, -1, dtype=np.int32)
+    counts = {'exact': 0, 'corner': 0, 'position': 0, 'unmatched': 0}
+    for index, key in enumerate(ef_keys):
+        same_key = by_key.get(key, ())
+        if len(same_key) == 1:
+            matches[index] = same_key[0]
+            counts['exact'] += 1
+            continue
+        if same_key:
+            chosen = sorted(candidates.get(index, ()))
+            if chosen and interchangeable(chosen):
+                matches[index] = chosen[0]
+                counts['corner'] += 1
+                continue
+        else:
+            same_position = by_position.get(key[:3], [])
+            if same_position and interchangeable(same_position):
+                matches[index] = same_position[0]
+                counts['position'] += 1
+                continue
+        counts['unmatched'] += 1
+    return matches, counts
+
+
 def transfer_author_channels(ef: Any, off: Any) -> dict[str, Any] | None:
-    """Transfer lossless official Tangent/TangentSign/SourceNormal on exact UV+pos matches."""
+    """Transfer lossless official Tangent/TangentSign/SourceNormal to vertices that are official.
+
+    ``match_official_vertices`` decides which official vertex (if any) each
+    reconstructed vertex is; the transfer runs only when at least 80% of the
+    vertices have a unique exact (position, UV0) match.
+    """
     import numpy as np
 
     n_ef = len(ef.data.vertices)
@@ -124,45 +243,6 @@ def transfer_author_channels(ef: Any, off: Any) -> dict[str, Any] | None:
         first_uvs_np(ef.data, ef_uv, n_ef).astype(np.float64) * 100000.0
     ).astype(np.int64)
 
-    exact: dict[tuple[int, int, int, int, int], int] = {}
-    exact_dup: set[tuple[int, int, int, int, int]] = set()
-    positional: dict[tuple[int, int, int], int] = {}
-    off_co_list = off_co_q.tolist()
-    off_uv_list = off_uv_q.tolist()
-    for index in range(n_off):
-        px, py, pz = off_co_list[index]
-        ux, uy = off_uv_list[index]
-        pos_key = (px, py, pz)
-        if pos_key not in positional:
-            positional[pos_key] = index
-        key = (px, py, pz, ux, uy)
-        if key in exact:
-            exact_dup.add(key)
-        else:
-            exact[key] = index
-    for key in exact_dup:
-        del exact[key]
-
-    matches = np.full(n_ef, -1, dtype=np.int32)
-    exact_count = 0
-    ef_co_list = ef_co_q.tolist()
-    ef_uv_list = ef_uv_q.tolist()
-    for index in range(n_ef):
-        px, py, pz = ef_co_list[index]
-        ux, uy = ef_uv_list[index]
-        chosen = exact.get((px, py, pz, ux, uy))
-        if chosen is not None:
-            exact_count += 1
-            matches[index] = chosen
-        else:
-            chosen = positional.get((px, py, pz))
-            if chosen is not None:
-                matches[index] = chosen
-
-    coverage = exact_count / n_ef
-    if coverage < 0.8:
-        return {'coverage': coverage, 'applied': False}
-
     def point_values_np(
         mesh: Any, name: str, data_type: str, count: int
     ) -> Any:
@@ -180,6 +260,34 @@ def transfer_author_channels(ef: Any, off: Any) -> dict[str, Any] | None:
         buf = np.empty(count, dtype=np.float32)
         attribute.data.foreach_get('value', buf)
         return buf
+
+    def triangles_np(mesh: Any) -> Any:
+        if not mesh.loop_triangles:
+            mesh.calc_loop_triangles()
+        tris = np.empty(len(mesh.loop_triangles) * 3, dtype=np.int64)
+        mesh.loop_triangles.foreach_get('vertices', tris)
+        return tris.reshape(-1, 3)
+
+    off_frame_columns = [
+        values.reshape(n_off, -1)
+        for values in (
+            point_values_np(off.data, name, data_type, n_off)
+            for name, data_type in (
+                ('Tangent', 'FLOAT_VECTOR'),
+                ('TangentSign', 'FLOAT'),
+                ('SourceNormal', 'FLOAT_VECTOR'),
+            )
+        )
+        if values is not None
+    ]
+    matches, match_counts = match_official_vertices(
+        ef_co_q, ef_uv_q, triangles_np(ef.data),
+        off_co_q, off_uv_q, triangles_np(off.data),
+        np.concatenate(off_frame_columns, axis=1) if off_frame_columns else None,
+    )
+    coverage = match_counts['exact'] / n_ef
+    if coverage < 0.8:
+        return {'coverage': coverage, 'applied': False}
 
     def write_points_np(mesh: Any, name: str, data_type: str, arr: Any) -> None:
         attribute = mesh.attributes.get(name)
@@ -283,4 +391,5 @@ def transfer_author_channels(ef: Any, off: Any) -> dict[str, Any] | None:
         'coverage': coverage,
         'applied': bool(transferred),
         'attributes': transferred,
+        'matches': match_counts,
     }

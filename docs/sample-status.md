@@ -352,3 +352,36 @@ outputs/exports/gilberta-formal-fixed2
 - **`mod.ini` 与文件清单**：归一化包 id 和开关 id 后，Ardelia、Si-Dragon 的 `mod.ini` 与 M13 逐行相同、文件清单相同；只有 mesh 内容变小（Ardelia 37.7 MB → 34.3 MB，Si-Dragon 361.9 MB → 317.3 MB）。
 - **语料影响面（只用源 draw 预测，不经 Blender）**：`work/m14/corpus_inflation_scan.py` 对 19 包 751 条 draw 重放旧修补，18 包 255 条 draw 受影响，导出顶点总数多 10.6%；单 draw 最多：陈千语 C5 +188%、Si Ink Mist C3 +168%、Kay Rose C8 +134%、梨诺-维尔莫拉 C1 +84%、Typhoeus Luxuria C8 +76%。只有 `Mod_xaihi-eff_2`（0 draw）不受影响。
 - **Moonlit 法线差异（非本批引入，已核对）**：`PartC6_Component6`、`PartC16_*` 有 0.3%/1.6% 的顶点法线与源不同，这两个对象在转换报告的 `channel_transfers` 里 `applied: true`（覆盖率 0.963/0.947），是官方切线帧迁移的设计行为。
+
+## 2026-12-14 批次 M15：官方帧迁移审查与 15 包重导出（Linux + Wine，Blender 5.2.5）
+
+新包名一律 `m15-*`，未覆盖任何历史包；全部是离线验证，未进游戏。脚本、日志、每包 `analyze.json` 在 `work/m15/`。
+
+- **Moonlit C16 的 180° 法线（M14 遗留）**：C16 与官方 `S_actor_liino_skill_01_lod0` 位置、UV0、IB 逐顶点相同（`work/m15/moonlit_c16_index.py`）。(a) 298 个源法线是坏字：全部是 z < 0、x 或 y 为 0 的官方法线，源字折叠分量为 0，即 EFMI-Tools 编码器 `sign(0) = 0` 的结果（`(0,0,-1)` 解成 `(0,0,1)`，99 个正好反向，其余 199 个差 5°–120°）；源法线只有 105/298 与三角形绕序同向，官方 298/298（`work/m15/c16_rawwords.py`）。迁移改回官方值是对的。(b) M14 导出另有 300 个顶点拿到的是同位置兄弟顶点的帧：官方网格里 (位置, UV0) 重复的 682 个顶点被旧迁移取“该位置第一个官方顶点”。M15 改按三角形角键认定后，`m15-moonlit` C16 与官方 0 个 >1°，与源不同的正好是那 298 个坏字。
+- **端到端对照**：`m14-moonlit` → `m15-moonlit` 只有 C1/C6/C11/C16 的法线变了（383 个顶点），顶点数、位置、UV、`mod.ini` 相同；C16/C1 变了的顶点里与绕序相反的 22+39 → 0、与几何法线差 >60° 的 90+62 → 0（C6/C11 变了的 7 个顶点里有 5 个前后都与绕序相反，未逐个核对）。`m15-ardelia-nsfw` 对照只回退迁移函数的同代码导出（`work/m15/oldrule-ardelia-nsfw/`）：662 个顶点变化，旧规则 161 个与绕序相反、585 个 >60°，新规则 0/0；`mod.ini` 除包 id 外相同。`m15-ardelia` 与 `m14-ardelia` 相比 C1 有 32 个法线变化，`analyze` 各项状态不变。
+- **整条 draw 帧字全为 0**：Ardelia C5/C9、Camille C2/C8、Si-Dragon C4/C10 等部件 VB0 帧字全 0，解成 `(0,0,1)`；与官方顶点重合时由迁移修正，不迁移的 draw 原样保留。
+
+| 包 | 来源 | rc | 耗时 s | 最低可用内存 MB | `analyze` | `inflation` | 非 ok 项 | 源 draw 顶点（旧修补预测 → 实际） | 导出/源顶点（可对照 Part） |
+|---|---|---|---|---|---|---|---|---|---|
+| `m15-estella` | Estella_Default_Cos_MOD_v1.0.4 | 0 | 26.7 | 6502 | fail | ok | textures warn, switch_alignment fail | 50974 → 50936 | 48597/48597（8） |
+| `m15-ardelia-nsfw` | ardeliansfw_e2c27 | 0 | 21.0 | 6527 | warn | ok | textures warn | 62542 → 62068 | 61345/61345（7） |
+| `m15-void-raider-camille` | void-raider-camille | 0 | 35.2 | 6692 | warn | ok | textures warn | 103599 → 103220 | 99602/99602（8） |
+| `m15-liino-blossom-romance` | 梨诺-爱恋花见_1.6 | 0 | 29.5 | 6667 | warn | ok | textures, switch_alignment warn | 124563 → 124532 | 108653/108653（26） |
+| `m15-kay-champagne-tide` | kay_champagne_tide_base_ver_31 | 0 | 55.4 | 6884 | fail | ok | parser_consistency, mirror_sanity, switch_alignment, overlap fail | 147355 → 140591 | 125288/125289（118） |
+| `m15-chen-qianyu` | 陈千语1.4_MergedSkeleton_A14 | 0 | 41.1 | 6994 | warn | ok | textures, switch_alignment warn | 248413 → 187616 | 153180/153181（29） |
+| `m15-zhuang-fangyi-ink-cheongsam` | Zhuang Fangyi Ink Cheongsam full ver 5.3_llx4 | 0 | 44.8 | 7102 | fail | ok | bone_roundtrip, parser_consistency, unresolved_bones, overlap fail | 194187 → 190944 | 103931/104323（20） |
+| `m15-serena-gilberta` | SERENAGILBERTA | 0 | 52.1 | 6186 | fail | ok | switch_alignment fail | 199576 → 197748 | 136410/136411（12） |
+| `m15-si-ink-mist` | Si Ink Mist full ver 4.2 | 0 | 43.7 | 6442 | warn | ok | textures, switch_alignment warn | 223822 → 203494 | 203154/203160（45） |
+| `m15-liino-velmora` | 梨诺-维尔莫拉 | 0 | 42.3 | 6365 | warn | ok | textures, switch_alignment warn | 251573 → 203879 | 188000/188000（27） |
+| `m15-kay-reverie-in-rose` | Kay-A Reverie in Rose | 0 | 38.8 | 6104 | warn | ok | textures, switch_alignment warn | 292031 → 235592 | 233086/233086（22） |
+| `m15-arcane-libertas` | DISABLED_Arcane：Libertas & Gui_Animation_llx4 | 0 | 55.1 | 6105 | warn | ok | textures, switch_alignment warn | 287579 → 281797 | 202657/213705（19） |
+| `m15-typhoeus-luxuria` | Typhoeus Luxuria 1.3 alpha | 0 | 46.7 | 6432 | warn | ok | textures, switch_alignment warn | 364912 → 282410 | 264793/265059（23） |
+| `m15-typhoeus-nya-tech` | Typhoeus：Nya Tech & GUI_Animation_llx4 | 0 | 39.7 | 6205 | fail | ok | bone_roundtrip, coverage, parser_consistency fail | 441630 → 436870 | 180487/180487（35） |
+| `m15-kay-sugar-rush` | Kay-Sugar Rush-NSFW | 0 | 72.7 | 5028 | fail | ok | overlap fail；switch_alignment warn | 817208 → 786311 | 688407/688407（46） |
+| `m15-moonlit`（迁移验证） | Liino Moonlit Violet Ver Zenkashiki | 0 | 38.4 | 5999 | warn | ok | textures warn | 238583 → 232178 | 211774/211776（32） |
+| `m15-ardelia`（迁移验证） | Ardelia-Summer Flower FA018-v1.1-NSFW | 0 | 35.8 | 6098 | warn | ok | textures, switch_alignment warn | 289462 → 257561 | — |
+
+- “源 draw 顶点”两列来自 `work/m14/corpus-inflation.json`（旧修补预测值 → 去掉修补后的源 draw 顶点数，覆盖全部可解码 draw）；“导出/源顶点”是能按 identity 对回源 draw 的 Part（`work/m15/vertex_table.py`），所有对上的 Part (位置, UV0) 都能在源 draw 里找到。导出少于源的差额（如 Arcane、Zhuang）是对不上 identity 的 Part 与被剔除的零面积三角形，不是膨胀。
+- **与 M13 之前对比**：只有 Kay Sugar Rush 有 M13 的 `analyze`（`work/m13-run/sugar-analyze.json`）：`inflation` warn → ok，`overlap` fail（3 对 `same_range_guard_variant`）前后完全相同。其余 14 包在 M13 之前没有 `studio.cli.analyze` 报告可比（`work/fix20` 是另一套校验）。
+- **非 ok 项**：`analyze` 没有一项检查读法线或切线（只有 `inflation` 用顶点数），所以 M15 的迁移改动不会改变任何检查状态；这些 fail/warn 是各包已有的问题，本批未逐项根因。已看到的：Estella / Serena 的 `switch_alignment` 有分析器认不出的 Part（`*_mat1` 渲染器 pass、Serena C2 的 `e4919f42.*` 等）；Zhuang 的源骨骼是 `OOB*` 名、目标只有 `chr_0030_zhuangfy_ult`，骨骼回环 46%；Typhoeus Nya 和 Kay Champagne 的 `parser_consistency` 是部件匹配到 LOD1 官方网格。
+- **未重导出**：`m14-si-dragon` 没有按新迁移规则重导出（离线重放预测 1193 个顶点会变；该包导出时可用内存最低到过 672 MB）。`Mod_xaihi-eff_2` 没有可解码的 draw，不在受影响列表里。
