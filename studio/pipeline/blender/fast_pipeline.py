@@ -776,6 +776,10 @@ def main() -> int:
         export_args.append('--bake-shapes')
     if cfg.get('body_base', True) is False:
         export_args.append('--no-body-base')
+    if cfg.get('adapters'):
+        # The same switches reconstruct got; without them every post-export
+        # adapter ran even when ``--adapter NAME=off`` turned it off.
+        export_args.extend(['--adapters', json.dumps(cfg['adapters'])])
     if cfg.get('force_out'):
         export_args.append('--force-out')
     for installed_root in cfg.get('installed_roots') or []:

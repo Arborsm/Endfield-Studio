@@ -78,6 +78,7 @@ from studio.pipeline.blender.export.textures import material_supports_pixel_cuto
 from studio.pipeline.blender.export.textures import material_texture_overrides  # noqa: E402
 from studio.pipeline.blender.export.textures import resolve_material_base_texture_path  # noqa: E402
 from studio.pipeline.blender.export.textures import resolve_material_slot_for_kind  # noqa: E402
+from studio.pipeline.blender.export.transfer import align_texcoord_channels  # noqa: E402
 from studio.pipeline.blender.export.transfer import collect_hidden_targets  # noqa: E402
 from studio.pipeline.blender.export.transfer import expand_renderer_material_passes  # noqa: E402
 from studio.pipeline.blender.export.transfer import filter_unmodified_targets  # noqa: E402
@@ -1411,6 +1412,7 @@ def main(argv: list[str] | None = None) -> int:
                 warnings.append(note)
 
     channel_transfer_reports: list[dict[str, Any]] = []
+    texcoord_move_reports: list[dict[str, Any]] = []
     for ef in reconstructed:
         token = target_token(ef)
         off = find_official(token)
@@ -1442,6 +1444,9 @@ def main(argv: list[str] | None = None) -> int:
                 ef.data[key] = off.data[key]
         if ef.data.uv_layers:
             ef.data.uv_layers[0].name = 'UV0'
+        texcoord_move = align_texcoord_channels(ef, off)
+        if texcoord_move:
+            texcoord_move_reports.append(texcoord_move)
 
         group_path_map = ef.get('eiem_vertex_group_bone_paths_json')
         for key in list(ef.keys()):
@@ -1862,13 +1867,13 @@ def main(argv: list[str] | None = None) -> int:
         overrides: dict[str, str] = {}
         warnings: list[str] = []
         for kind, res_name in kind_map.items():
-            raw_path = (
+            raw_path, missing = (
                 efmi_resource_raw_path(res_name)
                 if res_name
-                else Path('__reset__.dds')
+                else (Path('__reset__.dds'), '')
             )
             if raw_path is None:
-                warnings.append(f'missing colour texture resource {res_name}')
+                warnings.append(f'colour texture resource {res_name}: {missing}')
                 continue
             prop, warn = resolve_material_slot_for_kind(kind, material, raw_path)
             if warn:
@@ -1895,7 +1900,8 @@ def main(argv: list[str] | None = None) -> int:
             overrides[prop] = final_p
         return overrides, warnings
 
-    def efmi_resource_raw_path(resource_name: str) -> Path | None:
+    def efmi_resource_raw_path(resource_name: str) -> tuple[Path | None, str]:
+        """Return ``(file, '')``, or ``(None, why it has none)``."""
         info = efmi_resources.get(resource_name)
         if info is None:
             for k, v in efmi_resources.items():
@@ -1903,14 +1909,16 @@ def main(argv: list[str] | None = None) -> int:
                     info = v
                     break
         if not isinstance(info, dict):
-            return None
+            return None, 'no [Resource] section defines it'
         rel = str(
             info.get('normalized_filename') or info.get('filename') or ''
         )
         if not rel:
-            return None
+            return None, 'its [Resource] section has no filename'
         path = (mod_root / rel).resolve()
-        return path if path.is_file() else None
+        if not path.is_file():
+            return None, f'file not found: {path}'
+        return path, ''
 
     colour_variant_reports: list[dict[str, Any]] = []
     if use_efmi_color_switches:
@@ -3412,6 +3420,8 @@ def main(argv: list[str] | None = None) -> int:
         'material_assignments': material_reports,
         'transcoded_dds': _TRANSCODED_REPORT,
         'channel_transfers': channel_transfer_reports,
+        'texcoord_channel_moves': texcoord_move_reports,
+        'resource_dedupe': dedupe_reports,
         'renderer_material_passes': renderer_material_pass_reports,
         'cutout_variants': cutout_reports,
         'driven_shape_bindings': driven_shape_reports,

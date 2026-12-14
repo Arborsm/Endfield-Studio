@@ -28,6 +28,63 @@ def record_normal_baseline(mesh: Any) -> str:
     return crc
 
 
+def _uv_dimensions(mesh: Any) -> dict[int, int]:
+    """Return ``{UV channel: component count}`` from a mesh's author UV record."""
+    import json
+
+    try:
+        values = json.loads(mesh.get('author_uv_dimensions_json') or '[]')
+    except (TypeError, ValueError):
+        return {}
+    return {
+        channel: int(dim)
+        for channel, dim in enumerate(values)
+        if isinstance(dim, (int, float)) and int(dim) > 0
+    }
+
+
+def align_texcoord_channels(ef: Any, off: Any) -> dict[str, Any] | None:
+    """Move decoded UV channels to the channel the replaced official mesh uses.
+
+    The decision is ``buffers.texcoord_channel_moves``; this applies it to the
+    Blender layer names and the author UV slot/dimension records the EFF
+    exporter reads.  Returns a report row, or ``None`` when nothing moved.
+    """
+    import json
+
+    from studio.pipeline.efmi.buffers import texcoord_channel_moves
+
+    moves = texcoord_channel_moves(_uv_dimensions(ef.data), _uv_dimensions(off.data))
+    if not moves:
+        return None
+    try:
+        slots = json.loads(ef.data.get('author_uv_slots_json') or '[]')
+        dims = json.loads(ef.data.get('author_uv_dimensions_json') or '[]')
+    except (TypeError, ValueError):
+        return None
+    dims = list(dims) + [0] * max(0, 8 - len(dims))
+    moved: dict[str, str] = {}
+    for src, dst in moves.items():
+        layer = ef.data.uv_layers.get(f'UV{src}')
+        if layer is None:
+            continue
+        layer.name = f'UV{dst}'
+        for record in slots:
+            if int(record.get('channel', -1)) == src:
+                record['channel'] = dst
+                record['layer'] = layer.name
+        dims[dst], dims[src] = dims[src], 0
+        moved[f'UV{src}'] = f'UV{dst}'
+    if not moved:
+        return None
+    slots.sort(key=lambda record: int(record.get('channel', 0)))
+    encoded_dims = json.dumps(dims, separators=(',', ':'))
+    ef.data['author_uv_slots_json'] = json.dumps(slots, separators=(',', ':'))
+    ef.data['author_uv_dimensions_json'] = encoded_dims
+    ef.data['eiem_uv_dimensions_json'] = encoded_dims
+    return {'object': ef.name, 'official_object': off.name, 'moved': moved}
+
+
 def filter_unmodified_targets(
     bound: list[Any],
     target_token: Any,

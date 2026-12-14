@@ -5,10 +5,16 @@
 ## [Unreleased]
 
 ### 新增与优化
+- **转换报告记录资源去重结果**：`conversion-report.json` 新增 `resource_dedupe`，列出导出收尾时合并掉的重复 mesh、材质和 Part；原先只打印在日志里。
 - **Nightly rolling 自动构建**：`main` 每次推送后自动构建最新提交，rolling prerelease 使用固定文件名覆盖更新并清理旧版 nightly 资产/日期标签，发布页始终只保留当前 nightly 与正式 `v*` 版本。
 - **输出目录保护与 `--force-out`**：导出器在写出前检查输出目录（`studio/pipeline/blender/export/outguard.py`）。文件系统根、用户主目录、源 mod 根目录、仓库根目录或其上级，以及已存在但不是目录的路径一律拒绝，`--force-out` 也不解除；已存在的空目录或不存在的目录直接放行。已存在的非空目录只有带导出标记（包内的导出清单，或上次导出中断时留下的部分导出标记）时才会被替换，否则需要 `--force-out`。位于游戏 `plugin/mods`、`plugin/mod_library` 之下的已安装包即使带导出清单也需要 `--force-out`，因为包里的开关设置和预览图是用户数据；`--install` 的安装目标已存在且非空时同样需要。桌面端队列项对应 `forceOut` 开关。
 
 ### 修复
+- **导出保留 VB1 里 UV0 之外的 UV 通道**：转换器原先只认 stride 12 的 VB1（UV0 + 4 分量 UV2），stride 16、stride 20 的 VB1 只读出 UV0，其余通道在导出里整条丢失。现在 stride 16 的第二个 float2 写成被替换官方网格对应的通道（有 UV1 的特效网格写 UV1，只有 2D UV2 的衣服网格写 UV2，报告 `texcoord_channel_moves`），stride 20 写 UV1 + 4 分量 UV2，与官方网格逐顶点核对一致。用当前代码导出的 21 个样例包里 15 个受影响（Arcane 38 个 mesh、Kay Champagne Tide 67 个、Kay Sugar Rush 36 个、Si-Dragon 23 个等）；重新导出后这些 mesh 只多出 UV 通道，位置、索引、UV0、法线、切线与 `mod.ini` 都不变。
+- **没有写法线的 draw 改用几何法线**：VB0 帧字整条为 0 的 draw（官方 hairshadow/eyeshadow 叠加层，10 个样例包、18 条 draw）原先每个顶点都解成 `(0,0,1)`，与真实法线差约 100°；官方帧迁移认不出的顶点会把这个值带进游戏。现在这种 draw 用几何顶点法线，日志打印 `MISSING_NORMAL_FRAMES`。Si Ink Mist 的 hairshadow 有 52 个顶点因此改变，与几何法线的偏差从 92° 降到 0.6°。
+- **`--adapter NAME=off` 在默认管线里对导出阶段生效**：默认的单会话管线原先只把适配器开关交给重建阶段，导出阶段的 `efmittl_translucency`、`rabbitfx_textures`、`zenkashiki_overlay` 无论开关都会运行并写进报告。
+- **颜色变体的缺贴图告警写明原因**：原先资源未定义和文件不存在都报成 `missing colour texture resource X`，现在分别写明“没有 [Resource] 段”“段里没有 filename”或“文件不存在: 路径”。
+- **`analyze` 新增 `uv_channels`，`textures` 不再永远告警**：`uv_channels` 在导出 mesh 缺少源 draw 带有的 UV 通道时判 fail，上面那个通道丢失就是它查出来的。`textures` 原先比较“源包 `.dds` 资源数”和“导出 Texture 段数”，导出的 Texture 段多半是官方 donor 贴图，两者不可比，所有样例包都报 warn；现在检查材质的 `texture.*` 是否指向存在的贴图文件（悬空引用判 fail），并列出源 draw 绑定了、源包里却没有文件的贴图（判 warn）。
 - **正式版更新通道隔离**：Studio 自更新检查只接受非 prerelease 的严格 `vX.Y.Z` 正式标签，rolling nightly 或语义化预发布再也不会被正式版误判为可更新版本。
 - **`--install` 重装不再无保护地删除目标目录**：安装目标已存在且非空时必须给 `--force-out`，否则以 `OutputDirError` 退出，安装目标和导出产物都保持原样；检查在导出开始前执行一次，不会先跑完整条导出再报错。安装目标是文件、等于导出目录或其上级、等于安装目录本身时，`--force-out` 也不替换。
 - **`mod_library` 已安装包不再被无 `--force-out` 删除**：导出或安装目标覆盖一个带 `mod.ini.off` 的已安装包时，包内的导出清单不再算作“上一次导出”的标记，只有 `--force-out` 才会替换。

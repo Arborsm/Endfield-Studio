@@ -304,8 +304,18 @@ def read_official_meshes(eff_source: Path | None, eiem) -> list[dict]:
             'bone_paths': [b.rsplit('/', 1)[-1] for b in (m.get('bone_paths') or [])],
             'vertices': np.asarray(m.get('vertices') or [], dtype=np.float64).reshape(-1, 3),
             'indices': np.asarray(m.get('indices') or [], dtype=np.int64),
+            'uv_dimensions': uv_dimensions(m.get('uvs'), len(m.get('vertices') or []) // 3),
         })
     return meshes
+
+
+def uv_dimensions(uvs, vertex_count: int) -> dict[int, int]:
+    """Return ``{UV channel: component count}`` of an EFFMESH ``uvs`` list."""
+    out: dict[int, int] = {}
+    for channel, values in enumerate(uvs or ()):
+        if values and vertex_count and len(values) % vertex_count == 0:
+            out[channel] = len(values) // vertex_count
+    return out
 
 
 def merged_skeleton(parsed) -> bool:
@@ -548,6 +558,8 @@ def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
                 table[offset + local] = leaf
 
     draw_splits: dict[tuple, tuple[int, int]] = {}
+    # UV channels each draw's VB1 carries, numbered as the export must write them.
+    draw_uv_channels: dict[tuple, dict[int, int]] = {}
     # One digest of each draw's triangle set (``surface_digest`` order-free).
     draw_surface_hashes: dict[tuple, str] = {}
     passthrough_draws: set[tuple] = set()
@@ -558,6 +570,7 @@ def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
         if not comp.draws or getattr(comp, 'cpu_posed', False):
             continue
         mesh = matched.get(cid, (None, None))[0]
+        official_uvs = mesh.get('uv_dimensions', {}) if mesh else {}
         comp_info[cid] = {
             'match_index_count': comp.match_index_count,
             'hash': comp.hash,
@@ -599,6 +612,7 @@ def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
             draw_splits[draw_key] = (
                 len(uniq), len(np.unique(np.round(pos[uniq].astype(np.float64), 5), axis=0)),
             )
+            draw_uv_channels[draw_key] = source_uv_channels(buffers, official_uvs)
             records = _ordered_triangle_records(pos, tri_idx)
             if records is not None and len(records):
                 draw_surface_hashes[draw_key] = hashlib.sha256(np.unique(records).tobytes()).hexdigest()
@@ -632,6 +646,7 @@ def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
         'merged_skeleton': merged,
         'official': official,
         'draw_splits': draw_splits,
+        'draw_uv_channels': draw_uv_channels,
         'passthrough_draws': passthrough_draws,
         'draw_position_keys': draw_position_keys,
         'draw_surface_hashes': draw_surface_hashes,
@@ -726,6 +741,7 @@ def load_export_side(pkg_dir: Path, eiem):
             'index_count': int(m['index_count']),
             'indices': np.asarray(m.get('indices') or [], dtype=np.int64),
             'surface': surface_digest(vtx, m.get('indices') or []),
+            'uv_dimensions': uv_dimensions(m.get('uvs'), int(m['vertex_count'])),
             'file': part['mesh_path'],
         })
 
@@ -953,29 +969,58 @@ def check_textures(pkg_dir: Path, export, efmi):
             dark.append({'texture': name, 'nonzero_ratio': round(nonzero_ratio, 4), 'asset': tex['source_asset']})
         elif rgb_mean_max < 0.08 and alpha_mean > 0.9:
             dark.append({'texture': name, 'rgb_mean_max': round(rgb_mean_max, 4), 'asset': tex['source_asset']})
-    # binding coverage: count of source-side declared textures vs exported
-    src_count = 0
+    # Every ``texture.<slot>=`` a Material binds must name a Texture section
+    # with a file.  (The old count of "source .dds resources vs exported
+    # Texture sections" compared a resource pool with official donor textures
+    # and warned on every package; it is gone.)
+    sections = (export.get('ini') or {}).get('sections') or {}
+    dangling = []
+    bindings = 0
+    for name, kv in sections.items():
+        if not name.startswith('Material'):
+            continue
+        for key, value in kv.items():
+            if not key.startswith('texture.'):
+                continue
+            bindings += 1
+            tex = sections.get(value)
+            if tex is None or not tex.get('dds'):
+                dangling.append({'material': name, 'slot': key, 'texture': value})
+    # The draws' own textures that the source package does not ship: the
+    # export cannot carry them, so the Parts fall back to the donor material.
+    source_bound = set()
+    source_missing = set()
     parsed = efmi.get('parsed')
-    if parsed is not None:
-        seen = set()
-        for res in parsed.resources.values():
-            fn = getattr(res, 'normalized_filename', None) or getattr(res, 'filename', None)
-            if fn and fn.lower().endswith('.dds'):
-                seen.add(fn.lower())
-        src_count = len(seen)
-    exp_count = len(export['textures'])
+    mod_dir = efmi.get('mod_dir')
+    if parsed is not None and mod_dir is not None:
+        for comp in parsed.components.values():
+            names = list((comp.texture_refs or {}).values())
+            for draw in comp.draws:
+                names.extend((draw.texture_refs or {}).values())
+            for res_name in names:
+                res = parsed.resources.get(res_name)
+                filename = getattr(res, 'normalized_filename', None)
+                if not filename:
+                    continue
+                source_bound.add(filename)
+                if not (Path(mod_dir) / filename).is_file():
+                    source_missing.add(filename)
     status = 'ok'
-    if missing_files:
+    if missing_files or dangling:
         status = 'fail'
-    elif len(dark) >= 2 or (src_count and exp_count < src_count * 0.4):
+    elif len(dark) >= 2 or source_missing:
         status = 'warn'
     return {
         'status': status,
-        'exported_textures': exp_count,
-        'source_dds_resources': src_count,
+        'exported_textures': len(export['textures']),
+        'material_texture_bindings': bindings,
+        'dangling_bindings': dangling[:8],
+        'missing_files': missing_files[:8],
+        'source_bound_textures': len(source_bound),
+        'source_missing_textures': len(source_missing),
+        'source_missing_examples': sorted(source_missing)[:8],
         'sampled': sampled,
         'dark_or_flat': dark[:8],
-        'missing_files': missing_files[:8],
     }
 
 
@@ -1952,6 +1997,75 @@ def official_passthrough_parts(export, official: list[dict], part_targets: dict[
     return passed
 
 
+def source_uv_channels(buffers: dict, official_uvs: dict[int, int]) -> dict[int, int]:
+    """Return the UV channels a draw's VB1 carries, as ``{channel: components}``.
+
+    Channel numbers follow the exporter: the decoded channels, moved to the
+    channel the official mesh uses (``buffers.texcoord_channel_moves``).
+    """
+    from studio.pipeline.efmi.buffers import texcoord_channel_moves
+
+    dims = {0: 2}
+    for channel, values in (buffers.get('extra_uvs') or {}).items():
+        shape = getattr(values, 'shape', ())
+        if len(shape) == 2 and shape[1] in (2, 4):
+            dims[int(channel)] = int(shape[1])
+    for src, dst in texcoord_channel_moves(dims, official_uvs).items():
+        dims[dst] = dims.pop(src)
+    return dims
+
+
+def check_uv_channels(export, efmi=None) -> dict:
+    """Fail when an exported mesh lacks a UV channel its source draw carries.
+
+    The source side is what the draw's VB1 decodes to (``source_uv_channels``);
+    a channel the official mesh has but the author's buffer does not is not
+    the export's to supply and is only counted.  A Part several draws could
+    give is judged only when they all carry the same channels.
+    """
+    parsed = (efmi or {}).get('parsed')
+    channels = (efmi or {}).get('draw_uv_channels') or {}
+    if parsed is None or not channels:
+        return {'status': 'skip', 'reason': 'no efmi source'}
+    identities = source_draw_identities(parsed)
+    by_identity = {identity: key for key, identity in identities.items()}
+    part_candidates = resolve_part_candidates(
+        [mesh['part'] for mesh in export['meshes']], parsed,
+        {part['part']: part.get('mesh_ref', '') for part in export.get('parts') or ()},
+    )
+    checked = 0
+    undecided = 0
+    missing = []
+    for mesh in export['meshes']:
+        if 'uv_dimensions' not in mesh:
+            continue
+        found = {
+            tuple(sorted(channels[by_identity[identity]].items()))
+            for identity in part_candidates.get(mesh['part'], ())
+            if by_identity.get(identity) in channels
+        }
+        if len(found) != 1:
+            undecided += bool(found)
+            continue
+        checked += 1
+        expected = dict(next(iter(found)))
+        exported = mesh['uv_dimensions']
+        lost = sorted(ch for ch, dim in expected.items() if exported.get(ch) != dim)
+        if lost:
+            missing.append({
+                'part': mesh['part'],
+                'source': {f'UV{ch}': dim for ch, dim in sorted(expected.items())},
+                'exported': {f'UV{ch}': dim for ch, dim in sorted(exported.items())},
+            })
+    return {
+        'status': 'fail' if missing else 'ok',
+        'checked_meshes': checked,
+        'undecided_meshes': undecided,
+        'missing_channel_meshes': len(missing),
+        'missing': missing[:8],
+    }
+
+
 def check_inflation(export, efmi=None) -> dict:
     """Report how far each exported mesh duplicates vertex positions, against its source draw.
 
@@ -2453,6 +2567,7 @@ def analyze_one(pkg_dir: Path, mod_dir: Path | None, eff_source: Path | None, ei
         else {'status': 'skip', 'reason': 'no efmi source'}
     )
     report['checks']['inflation'] = check_inflation(export, efmi)
+    report['checks']['uv_channels'] = check_uv_channels(export, efmi)
     report['checks']['textures'] = check_textures(pkg_dir, export, efmi)
     if mod_dir and mod_dir.is_dir():
         report['checks']['parser_consistency'] = check_parser_consistency(mod_dir, efmi)
@@ -2498,8 +2613,20 @@ def print_report(report: dict, verbose=False):
             details.append(f"worst_ratio={c.get('worst_ratio')}")
             for im in (c.get('inflated_meshes') or [])[:3]:
                 details.append(f"  {im['part']}: {im['vertices']}v/{im['distinct_positions']}p = {im['ratio']}")
+        if name == 'uv_channels' and c.get('status') != 'skip':
+            details.append(
+                f"checked={c['checked_meshes']} undecided={c['undecided_meshes']}"
+                f" missing_channel_meshes={c['missing_channel_meshes']}"
+            )
+            for m in (c.get('missing') or [])[:3]:
+                details.append(f"  {m['part']}: source {m['source']} exported {m['exported']}")
         if name == 'textures':
-            details.append(f"exp={c.get('exported_textures')} src={c.get('source_dds_resources')} dark={len(c.get('dark_or_flat') or [])} missing={len(c.get('missing_files') or [])}")
+            details.append(
+                f"exp={c.get('exported_textures')} bindings={c.get('material_texture_bindings')}"
+                f" dangling={len(c.get('dangling_bindings') or [])} missing={len(c.get('missing_files') or [])}"
+                f" source_missing={c.get('source_missing_textures')}/{c.get('source_bound_textures')}"
+                f" sampled={c.get('sampled')} dark={len(c.get('dark_or_flat') or [])}"
+            )
             for d in (c.get('dark_or_flat') or [])[:3]:
                 details.append(f"  dark {d}")
         if name == 'parser_consistency':

@@ -815,6 +815,88 @@ class InflationTests(_ModDir):
         self.assertEqual(result['inflated_meshes'][0]['ratio_delta'], 2.0)
 
 
+class UvChannelTests(_ModDir):
+    """An exported mesh must keep every UV channel its source draw's VB1 carries."""
+
+    def _result(self, exported: dict[int, int], source: dict[int, int]) -> dict:
+        parsed = self.two_draws(_plane(8, 1.0), _plane(8, 1.0) + [5, 0, 0])
+        key = (0, 0, 8)
+        part = 'Part' + analyze.source_draw_identities(parsed)[key]
+        efmi = {'parsed': parsed, 'draw_uv_channels': {key: source}}
+        export = {'meshes': [{'part': part, 'uv_dimensions': exported}]}
+        return analyze.check_uv_channels(export, efmi)
+
+    def test_dropped_channel_fails(self):
+        # Arcane: a stride-20 VB1 carries UV1 and a 4D UV2; the export had UV0 only.
+        result = self._result({0: 2}, {0: 2, 1: 2, 2: 4})
+        self.assertEqual(result['status'], 'fail')
+        self.assertEqual(result['missing'][0]['source'], {'UV0': 2, 'UV1': 2, 'UV2': 4})
+
+    def test_kept_channels_pass(self):
+        self.assertEqual(self._result({0: 2, 1: 2, 2: 4}, {0: 2, 1: 2, 2: 4})['status'], 'ok')
+
+    def test_official_channel_the_source_lacks_is_not_required(self):
+        # champagne C0: the author's stride-8 VB1 has no UV2, so the export need not.
+        self.assertEqual(self._result({0: 2}, {0: 2})['status'], 'ok')
+
+    def test_source_float2_is_expected_where_the_official_mesh_reads_it(self):
+        # typhoea cloth_01 has a 2D UV2 and no UV1: the second float2 is UV2.
+        buffers = {'extra_uvs': {1: np.zeros((3, 2), np.float32)}}
+        self.assertEqual(analyze.source_uv_channels(buffers, {0: 2, 2: 2}), {0: 2, 2: 2})
+        self.assertEqual(analyze.source_uv_channels(buffers, {0: 2, 1: 2}), {0: 2, 1: 2})
+
+
+class TextureBindingTests(unittest.TestCase):
+    """The textures check reads material bindings and the source's own files, not resource counts."""
+
+    def _check(self, sections: dict, source_file_exists: bool | None = None) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp) / 'pkg'
+            (pkg / 'textures').mkdir(parents=True)
+            (pkg / 'textures' / 'a.dds').write_bytes(b'')
+            mod = Path(tmp) / 'mod'
+            mod.mkdir()
+            efmi = {'parsed': None, 'mod_dir': None}
+            if source_file_exists is not None:
+                if source_file_exists:
+                    (mod / 'body_d.dds').write_bytes(b'')
+                draw = SimpleNamespace(texture_refs={'Diffuse': 'ResourceBodyD'})
+                efmi = {'mod_dir': mod, 'parsed': SimpleNamespace(
+                    components={0: SimpleNamespace(texture_refs={}, draws=[draw])},
+                    resources={'ResourceBodyD': SimpleNamespace(normalized_filename='body_d.dds')},
+                )}
+            textures = [
+                {'section': name, 'dds': kv['dds'], 'source_asset': ''}
+                for name, kv in sections.items() if name.startswith('Texture') and 'dds' in kv
+            ]
+            export = {'textures': textures, 'ini': {'sections': sections}}
+            with mock.patch(
+                'studio.pipeline.efmi.texture_heuristics.TextureKindInference.sample_dds_rgb_stats',
+                return_value=None,
+            ):
+                return analyze.check_textures(pkg, export, efmi)
+
+    def test_bound_texture_with_a_file_is_ok_however_many_source_resources(self):
+        sections = {
+            'TextureA': {'dds': 'textures/a.dds'},
+            'MaterialM': {'path': 'materials/m.effres', 'texture._BaseMap': 'TextureA'},
+        }
+        result = self._check(sections, source_file_exists=True)
+        self.assertEqual(result['status'], 'ok')
+        self.assertEqual((result['material_texture_bindings'], result['source_missing_textures']), (1, 0))
+
+    def test_binding_to_an_undeclared_texture_fails(self):
+        result = self._check({'MaterialM': {'texture._BaseMap': 'TextureGone'}})
+        self.assertEqual(result['status'], 'fail')
+        self.assertEqual(result['dangling_bindings'][0]['texture'], 'TextureGone')
+
+    def test_source_package_without_its_texture_files_warns(self):
+        # The sample library ships INIs and buffers but no .dds.
+        result = self._check({}, source_file_exists=False)
+        self.assertEqual(result['status'], 'warn')
+        self.assertEqual(result['source_missing_examples'], ['body_d.dds'])
+
+
 class MergedSkeletonTests(unittest.TestCase):
     """Merged-skeleton VB2 slots are global table indices, not component-local indices."""
 
