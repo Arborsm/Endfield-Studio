@@ -3386,6 +3386,16 @@ def main(argv: list[str] | None = None) -> int:
         _stage('material_params_inherit', _material_params, None),
     )
 
+    def _texture_colorspace() -> Any:
+        from studio.pipeline.efmi.package_ini import align_texture_colorspace
+
+        return align_texture_colorspace(Path(out))
+
+    texture_colorspace_report = _stage(
+        'texture_colorspace', _texture_colorspace, {'changed': []}
+    )
+    print('TEXTURE_COLORSPACE', len(texture_colorspace_report.get('changed', [])))
+
     def _normalize_ini() -> Any:
         from studio.pipeline.efmi.package_ini import normalize_package_ini
 
@@ -3419,6 +3429,7 @@ def main(argv: list[str] | None = None) -> int:
         'bindings': bindings,
         'material_assignments': material_reports,
         'transcoded_dds': _TRANSCODED_REPORT,
+        'texture_colorspace': texture_colorspace_report,
         'channel_transfers': channel_transfer_reports,
         'texcoord_channel_moves': texcoord_move_reports,
         'resource_dedupe': dedupe_reports,

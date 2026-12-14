@@ -8,7 +8,10 @@ import tempfile
 
 import numpy as np
 
+from studio import platform_compat as pc
 from studio.paths import data_root
+from studio.pipeline.efmi.dds_files import dds_dxgi_format
+from studio.pipeline.efmi.dds_files import resolve_case_folded
 from studio.pipeline.efmi.model import ResourceDef
 from studio.pipeline.efmi.texture_pixels import DIFF_RAMP_MAX_DARK_ALPHA
 from studio.pipeline.efmi.texture_pixels import DIFF_RAMP_MAX_HEIGHT
@@ -18,6 +21,20 @@ from studio.pipeline.efmi.texture_pixels import GRAY_CHANNEL_SPREAD
 from studio.pipeline.efmi.texture_pixels import GRAY_FRACTION
 from studio.pipeline.efmi.texture_pixels import NORMAL_DISK_FRACTION
 from studio.pipeline.efmi.texture_pixels import NORMAL_MAX_RADIUS
+
+
+def _run_probe(texconv: Path, path: Path, out_dir: str, size: int = 32) -> None:
+    """Decode ``path`` to a ``size``-square RGBA8 DDS in ``out_dir``.
+
+    ``texconv.exe`` is a Windows tool: on Linux it runs through Wine, which
+    ``platform_compat`` owns (prefix, path translation).  Called directly, it
+    fails there and every probe came back empty.
+    """
+    pc.run_tool(texconv, [
+        '-ft', 'dds', '-f', 'R8G8B8A8_UNORM', '-dx10', '-m', '1',
+        '-w', str(size), '-h', str(size), '-y', '-nologo', '-o', out_dir, str(path),
+    ], timeout=15)
+
 
 # Official Endfield texture suffix taxonomy, mined from inputs/eff-character-sources .mat files.
 _OFFICIAL_SUFFIX_RE = re.compile(r'_(RD|RS|HN|MRO|SDF|ST|D|N|P|E|M)(?:_\d+)?$')
@@ -113,6 +130,13 @@ class TextureKindInference:
         # after construction; used as a fallback when a binding site carries
         # no explicit ``->Format`` guard of its own.
         self.slot_format_hints: dict[str, str] = {}
+        # Variables that hold one slot's format (``$X = ps-tN->Format``), so a
+        # guard testing the variable counts as a guard on that slot; filled
+        # by the parser like ``slot_format_hints``.
+        self.format_variables: dict[str, str] = {}
+        # ``ps-tN`` slots the mod's ShaderRegex declarations add; a binding
+        # there is never a material map.  Filled by the parser.
+        self.injected_slots: frozenset[str] = frozenset()
 
     def dds_dims(self, path: Path) -> tuple[int, int]:
         """Read ``(width, height)`` from DDS, PNG, or JPEG headers without PIL."""
@@ -174,25 +198,7 @@ class TextureKindInference:
         if tc is not None and path.is_file():
             try:
                 with tempfile.TemporaryDirectory() as td:
-                    subprocess.run(
-                        [
-                            str(tc),
-                            '-ft', 'dds',
-                            '-f', 'R8G8B8A8_UNORM',
-                            '-dx10',
-                            '-m', '1',
-                            '-w', '32',
-                            '-h', '32',
-                            '-y',
-                            '-nologo',
-                            '-o', td,
-                            str(path),
-                        ],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        timeout=15,
-                        check=False,
-                    )
+                    _run_probe(tc, path, td)
                     out_dds = Path(td) / (path.stem + '.dds')
                     if out_dds.is_file():
                         raw = out_dds.read_bytes()
@@ -236,7 +242,7 @@ class TextureKindInference:
                                 alpha_mean,
                                 trans_alpha_ratio,
                             )
-            except (OSError, subprocess.SubprocessError, ValueError):
+            except (OSError, subprocess.SubprocessError, ValueError, pc.WineUnavailableError):
                 res_stats = None
         self._srgb_stats_cache[key] = res_stats
         return res_stats
@@ -261,25 +267,7 @@ class TextureKindInference:
                 orig_h = int.from_bytes(hdr[12:16], 'little')
                 try:
                     with tempfile.TemporaryDirectory() as td:
-                        subprocess.run(
-                            [
-                                str(tc),
-                                '-ft', 'dds',
-                                '-f', 'R8G8B8A8_UNORM',
-                                '-dx10',
-                                '-m', '1',
-                                '-w', '32',
-                                '-h', '32',
-                                '-y',
-                                '-nologo',
-                                '-o', td,
-                                str(path),
-                            ],
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                            timeout=15,
-                            check=False,
-                        )
+                        _run_probe(tc, path, td)
                         out_dds = Path(td) / (path.stem + '.dds')
                         if out_dds.is_file():
                             raw = out_dds.read_bytes()
@@ -297,10 +285,26 @@ class TextureKindInference:
                                     .copy()
                                 )
                                 result = (orig_w, orig_h, px)
-                except (OSError, subprocess.SubprocessError, ValueError):
+                except (OSError, subprocess.SubprocessError, ValueError, pc.WineUnavailableError):
                     result = None
         self._pixels_cache[key] = result
         return result
+
+    @staticmethod
+    def _is_strip(probe) -> bool:
+        """Whether the sampled DDS is a lookup strip (wide, at most a few rows)."""
+        orig_w, orig_h, _px = probe
+        return orig_w >= DIFF_RAMP_MIN_WIDTH and orig_h <= DIFF_RAMP_MAX_HEIGHT
+
+    @staticmethod
+    def _strip_is_diff_ramp(probe) -> bool:
+        """A strip whose alpha runs from dark at the left to lit at the right."""
+        _w, _h, px = probe
+        row = px[px.shape[0] // 2]
+        return (
+            int(row[0, 3]) <= DIFF_RAMP_MAX_DARK_ALPHA
+            and int(row[-1, 3]) >= DIFF_RAMP_MIN_LIT_ALPHA
+        )
 
     def _classify_linear_dds(self, fpath: Path | None) -> str:
         """Arbitrate roles inside non-sRGB (linear) containers."""
@@ -309,14 +313,9 @@ class TextureKindInference:
         probe = self.sample_dds_pixels(fpath)
         if probe is None:
             return 'LightMap'
-        orig_w, orig_h, px = probe
-        if orig_w >= DIFF_RAMP_MIN_WIDTH and orig_h <= DIFF_RAMP_MAX_HEIGHT:
-            row = px[px.shape[0] // 2]
-            if (
-                int(row[0, 3]) <= DIFF_RAMP_MAX_DARK_ALPHA
-                and int(row[-1, 3]) >= DIFF_RAMP_MIN_LIT_ALPHA
-            ):
-                return 'DiffRamp'
+        if self._is_strip(probe) and self._strip_is_diff_ramp(probe):
+            return 'DiffRamp'
+        px = probe[2]
         red = px[:, :, 0].astype(np.int32).ravel()
         green = px[:, :, 1].astype(np.int32).ravel()
         blue = px[:, :, 2].astype(np.int32).ravel()
@@ -361,6 +360,14 @@ class TextureKindInference:
         if '9750205d' in low_fn:
             return None
         if fpath.is_file() and fpath.suffix.lower() == '.dds':
+            probe = self.sample_dds_pixels(fpath)
+            if probe is not None and self._is_strip(probe):
+                # A 512x1 lookup strip is never a base or emission map (Kay
+                # Champagne Tide binds RGBA8 ramps on ps-t14/ps-t15 in its
+                # slot-shifted pass, and they became ``_BaseMap``).  Without
+                # the diffuse-ramp alpha signature its ramp role is unknown,
+                # so it takes no material slot and the donor's ramp stays.
+                return 'DiffRamp' if self._strip_is_diff_ramp(probe) else None
             stats = self.sample_dds_rgb_stats(fpath)
             if stats is not None:
                 rgb_mean_max, nonzero_ratio, alpha_mean, trans_ratio = stats
@@ -379,6 +386,15 @@ class TextureKindInference:
                     comp_m = re.search(r'components-([\d-]+)', low_fn)
                     if comp_m and len(comp_m.group(1).split('-')) >= 2:
                         return 'DecalOverlay'
+                if (
+                    trans_ratio > 0.5
+                    and rgb_mean_max < 0.03
+                    and nonzero_ratio < 0.12
+                ):
+                    # Near-black and mostly transparent: nothing a base map
+                    # could show (Kay Champagne Tide ``t027`` on ps-t22 of its
+                    # slot-shifted pass, 93% transparent, RGB mean 0.0035).
+                    return None
         return 'Diffuse'
 
     def _matches_emotion_atlas(self, fpath: Path) -> bool:
@@ -400,6 +416,15 @@ class TextureKindInference:
             if alp_score >= 0.45 or (alp_score >= 0.25 and lum_score >= 0.45):
                 return True
         return False
+
+    def declared_dxgi_format(self, resource_name: str) -> int | None:
+        """The DXGI format the DDS bound as ``resource_name`` declares."""
+        res_obj = self.resources.get(resource_name)
+        filename = res_obj.normalized_filename if res_obj else None
+        if not filename or not filename.lower().endswith('.dds'):
+            return None
+        path = resolve_case_folded(self.root / filename)
+        return dds_dxgi_format(path) if path is not None else None
 
     def infer_texture_kind(
         self, resource_name: str, format_hint: str | None = None
@@ -643,25 +668,7 @@ def _png_probe_arrays(
         return None
     try:
         with tempfile.TemporaryDirectory() as td:
-            subprocess.run(
-                [
-                    str(texconv),
-                    '-ft', 'dds',
-                    '-f', 'R8G8B8A8_UNORM',
-                    '-dx10',
-                    '-m', '1',
-                    '-w', str(size),
-                    '-h', str(size),
-                    '-y',
-                    '-nologo',
-                    '-o', td,
-                    str(path),
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=15,
-                check=False,
-            )
+            _run_probe(texconv, path, td, size)
             out_dds = Path(td) / (path.stem + '.dds')
             if out_dds.is_file():
                 raw = out_dds.read_bytes()
@@ -678,7 +685,7 @@ def _png_probe_arrays(
                             / 255.0
                         )
                         return _probe_arrays(arr)
-    except (OSError, subprocess.SubprocessError, ValueError):
+    except (OSError, subprocess.SubprocessError, ValueError, pc.WineUnavailableError):
         return None
     return None
 

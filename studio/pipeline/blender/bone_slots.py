@@ -27,6 +27,7 @@ from studio.core.effmesh_io import MAGIC_EFFMESH  # noqa: E402
 from studio.paths import data_root as _data_root  # noqa: E402
 from studio.pipeline.efmi.boss_palettes import boss_palette_plan  # noqa: E402
 from studio.pipeline.efmi.boss_palettes import index_hash  # noqa: E402
+from studio.pipeline.efmi.dds_files import resolve_case_folded  # noqa: E402
 import studio.pipeline.efmi.parser as emr  # noqa: E402
 from studio.pipeline.efmi.switch_states import condition_variables  # noqa: E402
 from studio.pipeline.efmi.switch_states import pass_through_visible  # noqa: E402
@@ -391,10 +392,18 @@ def _check_missing_texture_refs(
                 continue
             full_path = (mod_root / resource.normalized_filename).resolve()
             if not full_path.is_file():
-                warnings.append(
-                    f'{scope}: {kind} resource {res_name} missing file '
-                    f'{resource.normalized_filename}'
-                )
+                folded = resolve_case_folded(full_path)
+                if folded is None:
+                    warnings.append(
+                        f'{scope}: {kind} resource {res_name} missing file '
+                        f'{resource.normalized_filename}'
+                    )
+                else:
+                    warnings.append(
+                        f'{scope}: {kind} resource {res_name} file '
+                        f'{resource.normalized_filename} differs only in letter case '
+                        f'from {folded.name}'
+                    )
 
 
 

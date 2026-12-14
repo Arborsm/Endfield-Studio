@@ -441,3 +441,73 @@ outputs/exports/gilberta-formal-fixed2
 - 每个包与对照包相比：Part 集合相同；每个 Part 的顶点数、索引、位置、UV0 相同；归一化包 id 与开关 id 后 `mod.ini` 逐行相同；法线与切线除上表 Si Ink Mist 一处外全部相同（`work/m17/compare_exports.py`）。
 - 新增通道与被替换官方网格按 (位置, UV0) 共有的顶点比对（`work/m17/verify_uv_channels.py`）：UV1 Arcane 10822/10822、Moonlit 12976/12976、champagne 1407/1407、Sugar Rush 16/16、Si Ink 6578/7552、Si-Dragon 7122/12293——不相等的全部是作者 VB1 里写成 0 的 UV1（Si-Dragon C2 的 6 个 Part 与 C15、Si Ink C0），按源数据保留；UV2（4D 在 1/127 内）Arcane 14827/14909、Nya Tech 15545/15570、Sugar Rush 28470/28586、Si Ink 67783/70923、Si-Dragon 124578/129073。其余顶点是作者改过的几何，官方网格里没有对应值可比。
 - 未验证：游戏内外观；UV1/UV2 在游戏着色器里的用途（推测 UV2 为描边相关数据，未证实）；其余 11 个语料包没有用 M17 代码重导出（`uv_channels` 已按源预测它们缺哪些通道）。
+
+## 2026-12-14 批次 M18：带作者贴图的新语料（Telegram 包）与贴图/材质路径（Linux + Wine，Blender 5.2.5）
+
+全部是离线验证，未进游戏。语料解压在 `work/corpus-telegram/`（一个压缩包一个目录），脚本、报告与表格在 `work/m18/`（`survey.md` 摸底全表、`summary_table.md` 导出结果、`compare-old/`/`compare_old_analyze.md` 旧语料回归、`analyze-final/`/`analyze-old/` 最终分析报告）；新导出一律 `m18-*`，未覆盖任何已有导出。批次结论见 `docs/converter-architecture-roadmap.md`“批次 M18”。
+
+- **来源与解压**：`Telegram Desktop/` 根目录 27 个、`done/` 36 个、`问题mod源包收集/` 20 个压缩包，共 83 个；按内容 sha1 去重后 59 份，其余 24 个是逐字节相同的副本（目录名里记下全部来源），解压失败 0。`问题mod源包收集/` 的 20 个全部与根目录或 `done/` 的某个包逐字节相同：19 个正是旧语料 `work/sample-library-full` 19 个包的原始压缩包（带贴图），1 个（`Mod_xaihi-eff_2`）是 EFF 包。也就是说旧语料是从这批源包里去掉 `.dds` 得到的。
+- **类型**：59 份里 EFMI 46 份（47 个 mod 根，庄方宜墨韵包内另有 `Zhuang Fangyi Ultimate1.4`）、纯 EFF 4 份（`EFF-Functions` 三版、`Mod_xaihi-eff_2`，跳过）、框架/其他 2 份（`EFF-T1`、`RabbitFXv28EFFnoDecensor`）、无 INI 7 份（诊断 zip 两份、截图/动作/技能说明包等）。47 个 EFMI 根中角色自动检测失败 1 个：`EF-Sign-10Chars` 是 5 个角色各一个 INI 的签名包，主 INI 无法自动选择（需要 `--ini`，属源包性质）。
+- **代表性语料集（19 包）与入选理由**（特征列来自 `survey.md`）：
+
+| 导出名 | 入选理由 |
+|---|---|
+| `void-raider-camille` | 53 个 `.dds`；作者 `_P` 图存成 `BC7_UNORM_SRGB` 但文件名写 `BC7-Linear`（颜色空间）；旧语料同源 |
+| `moonlit` | cutout 27 条 draw、颜色变体、RabbitFX 交接；旧语料同源 |
+| `typhoeus-nya-tech` | 149 个 `.dds`、TTL、`$swapkey`、颜色变体、RabbitFX，特征最全；旧语料同源 |
+| `perlica-velvet-nocturne` | ShaderRegex 注入寄存器 `t108..t111`、命名空间别名换装、29 个 `.dds`；新角色 |
+| `yvonne-dreamweaver` | cutout 16 条、注入寄存器 `t117/t120`、CPU 蒙皮 |
+| `yvonne-bikini` | 106 个 `.dds`、33 条 RabbitFX 交接、`BC7_UNORM` 漫反射 |
+| `liino-velmora` | TTL、RabbitFX；旧语料同源 |
+| `kay-sugar-rush` | 存进变量的格式守卫、TTL、44 条颜色绑定、M12 守卫变体；旧语料同源 |
+| `ardelia-nsfw`（Summer Flower） | TTL 10 条、注入寄存器 `t117/t118/t120`；问题包/旧语料同源 |
+| `arcane-libertas` | 84 个 `.dds`、TTL、cutout、raw cross-IB、shapekey、`$swapkey`、28 条交接；旧语料同源 |
+| `endmin-chromium` | raw cross-IB、shapekey、`$swapkey`、白/黑底色贴图变体；新角色 |
+| `velvet-reverie` | RabbitFX 9 条交接、15 条颜色绑定 |
+| `last-rite-gratia` | INI 与文件名只差大小写（`_n.dds`/`_N.dds`）、raw cross-IB、无合并骨架；新角色 |
+| `laevatain-red-rosa` | cross-IB、RabbitFX；新角色 |
+| `si-ink-mist` | 91 个 `.dds`、mask、用全黑图关掉发光；旧语料同源 |
+| `kay-champagne-tide` | 槽位整体后移的渲染通道、512×1 查找条、M16 记录的 `overlap`；旧语料同源 |
+| `tangtang-lil-undead` | CPU 蒙皮、shapekey、45 个 `.dds`；新角色 |
+| `zhuang-fangyi-ink-cheongsam` | cutout 16 条、RabbitFX、多 LOD、作者缓冲区缺 UV1/UV2；旧语料同源 |
+| `zhuang-fangyi-shu` | TTL 5 条、注入寄存器 `t112/t113/t120`、无合并骨架、108 条 draw |
+
+  19 包里 10 包也在 `问题mod源包收集/` 里。多 LOD 在 13 包里出现，没有单列。
+- **候选池（未入选）与原因**：Si-Dragon 两版（已在旧语料，M16/M17 已导出；单包 433 s、最低可用约 650 MB，用作回归即可）；`NoM_Si_InkProxy`、`Si_OL_Merged`（与 Si Ink/Si-Dragon 同角色，无新特征）；`Arcane-Ink Snow Regalia`（与 Arcane 同角色，源包缺 1 个被绑定的贴图文件，可作下一批 `source_missing` 正例）；`perlica Crimson Rumor`（第二个 Perlica 包，RabbitFX + `$swapkey`，下一批候选）；`梨诺-深渊后裔` 两版（312 条 draw、292 条颜色绑定，颜色变体最多，下一批候选）；Kay Reverie、Estella、Serena、Typhoeus Luxuria、`ardeliansfw`、梨诺 爱恋花见、陈千语（旧语料同源，由旧语料回归覆盖）；`DISABLED Arcane Competitive Swimwear`、`NEUROLINKFANGYI`、`管理员 基石`、Gilberta 两包、`[Levi] Liino_MagicalBunny`、`提弗洛斯-可可小恶魔`、`티폰_스쿨미즈`（与已选包同角色、特征更少）；`伊冯-银莲织梦` 的 `done/` 版（与根目录版内容不同但特征相同，保留为版本对照）；`楔子替换艺术暴君`（武器 `wpn_pistol_0008`，转换停在 `ERROR game directory not found`：本机没有该武器的官方源缓存，生成需要游戏目录）；`efmi-boss-shared-skin`（0 张贴图的 boss 共享蒙皮辅助包）；`EF-Sign-10Chars`（见上）。
+
+**新语料端到端导出**（每包最后一轮；`analyze` 为最终分析器）。`r2` 导出于 20:38–21:14；之后的每一处解析改动都有前后 `texture_refs` 快照对比（`work/m18/refs_*.json`）：文件格式头优先只改 champagne，查找条只改 champagne，近黑透明图改 champagne、Si Ink Mist、Tangtang，命名空间别名只改 Perlica——这 4 包用最终代码重导出为 `r3`；Last Rite Gratia 因大小写查找（影响文件解析与日志，不影响 `texture_refs`）也重导出为 `r3`。其余 14 包的 `r2` 与最终代码的解析结果相同。
+
+| 包 | 轮次 | rc | 秒 | 最低可用 MB | `post_export_failures` | verdict | 非 ok 检查 | `textures` | `material_edits` | 作者贴图 进包/被引用 |
+|---|---|---|---:|---:|---|---|---|---|---|---|
+| void-raider-camille | r2 | 0 | 52 | 6406 | [] | ok | - | ok | ok | 24/24 |
+| moonlit | r2 | 0 | 50 | 6094 | [] | ok | - | ok | ok | 11/11 |
+| typhoeus-nya-tech | r2 | 0 | 69 | 4998 | [] | warn | switch_alignment（抽样） | ok | ok | 47/47 |
+| perlica-velvet-nocturne | r3 | 0 | 36 | 7096 | [] | ok | - | ok | ok | 21/21 |
+| yvonne-dreamweaver | r2 | 0 | 66 | 5250 | [] | warn | switch_alignment（抽样） | ok | ok | 15/15 |
+| yvonne-bikini | r2 | 0 | 56 | 5763 | [] | ok | - | ok | ok | 22/22 |
+| liino-velmora | r2 | 0 | 80 | 5123 | [] | warn | switch_alignment（抽样） | ok | ok | 11/11 |
+| kay-sugar-rush | r2 | 0 | 225 | 4309 | [] | fail | switch_alignment（抽样）、overlap（M12 的 3 对守卫变体） | ok | ok | 17/17 |
+| ardelia-nsfw | r2 | 0 | 631 | 4253 | [] | warn | switch_alignment（抽样） | ok | ok | 21/21 |
+| arcane-libertas | r2 | 0 | 131 | 5095 | [] | warn | switch_alignment（抽样） | ok | ok | 35/35 |
+| endmin-chromium | r2 | 0 | 38 | 6258 | [] | warn | coverage | ok | ok | 30/30 |
+| velvet-reverie | r2 | 0 | 51 | 5868 | [] | ok | - | ok | ok | 25/25 |
+| last-rite-gratia | r3 | 0 | 32 | 6461 | [] | ok | - | ok | ok | 20/20 |
+| laevatain-red-rosa | r2 | 0 | 34 | 6332 | [] | warn | coverage | ok | ok | 12/12 |
+| si-ink-mist | r3 | 0 | 157 | 5813 | [] | warn | switch_alignment（抽样） | ok | ok | 40/40 |
+| kay-champagne-tide | r3 | 0 | 142 | 5763 | [] | fail | overlap（M16 记录的 9 对互斥分支） | ok | ok | 18/18 |
+| tangtang-lil-undead | r3 | 0 | 72 | 6278 | [] | warn | switch_alignment（抽样） | ok | ok | 25/25 |
+| zhuang-fangyi-ink-cheongsam | r2 | 0 | 90 | 3288 | [] | warn | switch_alignment（抽样） | ok | ok | 10/10 |
+| zhuang-fangyi-shu | r2 | 0 | 150 | 4529 | [] | fail | switch_alignment（抽样）、overlap（8 对 `shared_index_range` + 2 对 `vs ==` 运行时守卫） | ok | ok | 18/18 |
+
+- “作者贴图进包/被引用”按导出 `mod.ini` 统计：DDS 文件名与其 `source.asset` 不同的 `[Texture*]` 段（即作者自己的文件替换官方贴图槽），文件在包内且被某个材质的 `texture.*` 引用。19 包共 422 张，全部满足。
+- 改动前后的关键对照：Perlica `r1`（本批 ShaderRegex 规则之前）只导出 2 张丝袜织纹，分别占了 `_BaseMap`/`_BumpMap`；`r2` 导出 0 张作者贴图（26/27 条 draw 解不出绑定）；`r3` 8 个材质、21 张作者贴图（`_BaseMap`/`_BumpMap`/`_MetallicGlossMap`，`linear=` 与文件格式一致）。Kay Champagne Tide `cloth_02` 两个材质：`r2` 是 `_BaseMap=t024/t033`（512×1 查找条）、`_BumpMap=t041/t027`（sRGB 发光/颜色图，`t041` 同时又是 `_EmissionMap`），`r3` 是 `_EmissionMap=t041/t027`、`_DiffRampMap=t032`，底色保留 donor；`textures` 的 `cross_kind` 1 → 0。Last Rite Gratia：`source_missing` 1/21 → 0/21，日志 `differs only in letter case from T_GratiaDefault_Hair01_A_N.dds`。Endministrator Chromium：`switch_alignment` fail → ok（`PartC0_73007e5fcf` 是 `…_sw__cvar1.001`，见路线图）。
+- `coverage` warn（Endmin 13.7%、Laevatain 7.1%）与 `switch_alignment` 抽样 warn 都是既有口径，本批未改。
+
+**旧语料 19 包回归**（`m18-old-*`，最终代码；`work/m18/compare-old/`）：
+
+- 有 M17 导出的 8 包（Arcane、champagne、Sugar Rush、Moonlit、Si Ink、Nya Tech、Camille、Si-Dragon）与 `m17-*` 逐 Part 比较：Part 集合、拓扑、顶点、法线、切线、UV0 与 UV 通道全部相同，`mod.ini` 归一化后只差包 id 一行。庄方宜墨韵与 `m16-*` 比较，只差 M17 新增的 UV 通道。
+- 只有 M15 导出的 9 包：差别全部是 M17 的改动（新增 UV 通道；梨诺 维尔莫拉/爱恋花见 `C10_b2447a99` 两个 Part 各 84 个顶点的法线是 M17 的无帧法线规则，日志 `MISSING_NORMAL_FRAMES C10_b2447a99: 84 vertices`）。唯一的 `mod.ini` 差别是 Typhoeus Luxuria 多出 3 个带 `_VertexAnimationNoise` 的官方材质：用 HEAD（`7a3410c`，本批改动全部 stash）重新导出得到完全相同的结果，说明来自 M16/M17，与本批无关。
+- `Zhuang Fangyi Ultimate1.4`（墨韵包内第二个 mod 根）以前没有导出过，本批 `rc=0`、28 s，`analyze` 只有 `textures` warn（`source_missing` 3/3）。
+- `analyze`：19 包 verdict 与 M17 报告相同；逐项对比唯一的变化是新增的 `normals` 检查（全部 ok）。`textures` 在旧语料上一律 warn（`source_missing`），原因是旧语料本来就去掉了 `.dds`（第 3 类）。
+- 解析层：`texture_refs` 快照里旧语料只有 Kay Sugar Rush 变化（格式变量守卫），因为没有 `.dds`，导出产物不受影响；golden 贴图快照按此更新（见路线图）。
+- 未验证：游戏内外观；作者贴图在 EFF 运行时的实际显示；RabbitFX/TTL 效果本身。

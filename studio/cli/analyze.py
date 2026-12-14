@@ -7,7 +7,11 @@ Independent-truth numeric checks that the self-consistent audit trio cannot cove
 - coverage: voxel occupancy diff between source visible geometry and exported
   default-visible parts (missing arms/legs/hair class).
 - inflation: vertex duplication ratio per exported mesh (lost custom normals class).
-- textures: flat/dark diffuse pixel stats + source-vs-export binding drop counts.
+- textures: material bindings point at existing files; ``linear=`` agrees with
+  the colour space the DDS declares; no texture sits in a colour slot and a
+  data slot of one material; no two-channel map in a colour slot; source draw
+  textures the source package does not ship (dark base maps are listed only).
+- normals: exported normals against a replay of the official-frame transfer.
 - parser consistency: multiple entry sections per component (tier overwrite class),
   primary match_index_count vs official LOD tiers.
 - mirror sanity: X-mirrored vertex pairs dominant bone L/R consistency; exported
@@ -305,8 +309,18 @@ def read_official_meshes(eff_source: Path | None, eiem) -> list[dict]:
             'vertices': np.asarray(m.get('vertices') or [], dtype=np.float64).reshape(-1, 3),
             'indices': np.asarray(m.get('indices') or [], dtype=np.int64),
             'uv_dimensions': uv_dimensions(m.get('uvs'), len(m.get('vertices') or []) // 3),
+            'normals': _vertex_array(m.get('normals'), len(m.get('vertices') or []) // 3, 3),
+            'tangents': _vertex_array(m.get('tangents'), len(m.get('vertices') or []) // 3, 4),
+            'uv0': _vertex_array((m.get('uvs') or [None])[0], len(m.get('vertices') or []) // 3, 2),
         })
     return meshes
+
+
+def _vertex_array(values, vertex_count: int, width: int):
+    """``values`` as a ``(vertex_count, width)`` float array, or ``None``."""
+    if not values or not vertex_count or len(values) != vertex_count * width:
+        return None
+    return np.asarray(values, dtype=np.float64).reshape(vertex_count, width)
 
 
 def uv_dimensions(uvs, vertex_count: int) -> dict[int, int]:
@@ -742,6 +756,8 @@ def load_export_side(pkg_dir: Path, eiem):
             'indices': np.asarray(m.get('indices') or [], dtype=np.int64),
             'surface': surface_digest(vtx, m.get('indices') or []),
             'uv_dimensions': uv_dimensions(m.get('uvs'), int(m['vertex_count'])),
+            'normals': _vertex_array(m.get('normals'), int(m['vertex_count']), 3),
+            'uv0': _vertex_array((m.get('uvs') or [None])[0], int(m['vertex_count']), 2),
             'file': part['mesh_path'],
         })
 
@@ -947,17 +963,35 @@ def check_coverage(efmi, export, voxel=0.02):
     }
 
 
+_COLOUR_SLOTS = frozenset({'_BaseMap', '_MainTex', '_EmissionMap', '_EmissiveTex', '_EmissionTex'})
+_DATA_SLOTS = frozenset({'_BumpMap', '_NormalMap', '_SplitNormalMap', '_MetallicGlossMap'})
+#: DXGI BC4/BC5/R8G8 formats: at most two channels.
+_TWO_CHANNEL_DXGI = frozenset({49, 50, 51, 52, 80, 81, 83, 84})
+
+
 def check_textures(pkg_dir: Path, export, efmi):
+    from studio.pipeline.efmi.dds_files import dds_dxgi_format
+    from studio.pipeline.efmi.dds_files import resolve_case_folded
     from studio.pipeline.efmi.texture_heuristics import TextureKindInference
     helper = TextureKindInference(pkg_dir, {})
-    flat = []
     dark = []
     missing_files = []
     sampled = 0
+    # Only a base map is expected to carry visible colour: emission maps,
+    # masks and light maps are black or near-black by design.
+    base_sections = {
+        value
+        for name, kv in ((export.get('ini') or {}).get('sections') or {}).items()
+        if name.startswith('Material')
+        for key, value in kv.items()
+        if key in ('texture._BaseMap', 'texture._MainTex')
+    }
     for tex in export['textures']:
         p = pkg_dir / tex['dds']
         if not p.is_file():
             missing_files.append(tex['dds'])
+            continue
+        if tex['section'] not in base_sections:
             continue
         stats = helper.sample_dds_rgb_stats(p)
         if stats is None:
@@ -976,9 +1010,26 @@ def check_textures(pkg_dir: Path, export, efmi):
     sections = (export.get('ini') or {}).get('sections') or {}
     dangling = []
     bindings = 0
+    # The runtime decodes a DDS by ``linear=`` (the Texture2D colour space);
+    # the EFMI source decoded it by the format the file declares.
+    from studio.pipeline.efmi.package_ini import dds_declared_linear
+    colorspace = []
+    for name, kv in sections.items():
+        if not name.startswith('Texture') or not kv.get('dds') or 'linear' not in kv:
+            continue
+        declared = dds_declared_linear(pkg_dir / kv['dds'])
+        if declared is not None and declared != (kv['linear'] == 'true'):
+            colorspace.append({'texture': name, 'dds': kv['dds'], 'linear': kv['linear']})
+    # One texture in a colour slot and a data slot of the same material is
+    # one binding classified twice (Kay Sugar Rush hair: the diffuse as
+    # ``_MetallicGlossMap``); a two-channel BC4/BC5 map in a colour slot is a
+    # normal or mask map in the wrong place.
+    cross_kind = []
+    two_channel = []
     for name, kv in sections.items():
         if not name.startswith('Material'):
             continue
+        slots_by_texture: dict[str, set[str]] = {}
         for key, value in kv.items():
             if not key.startswith('texture.'):
                 continue
@@ -986,6 +1037,14 @@ def check_textures(pkg_dir: Path, export, efmi):
             tex = sections.get(value)
             if tex is None or not tex.get('dds'):
                 dangling.append({'material': name, 'slot': key, 'texture': value})
+                continue
+            slot = key[len('texture.'):]
+            slots_by_texture.setdefault(value, set()).add(slot)
+            if slot in _COLOUR_SLOTS and dds_dxgi_format(pkg_dir / tex['dds']) in _TWO_CHANNEL_DXGI:
+                two_channel.append({'material': name, 'slot': slot, 'texture': value})
+        for value, slots in slots_by_texture.items():
+            if slots & _COLOUR_SLOTS and slots & _DATA_SLOTS:
+                cross_kind.append({'material': name, 'texture': value, 'slots': sorted(slots)})
     # The draws' own textures that the source package does not ship: the
     # export cannot carry them, so the Parts fall back to the donor material.
     source_bound = set()
@@ -1003,12 +1062,14 @@ def check_textures(pkg_dir: Path, export, efmi):
                 if not filename:
                     continue
                 source_bound.add(filename)
-                if not (Path(mod_dir) / filename).is_file():
+                # The exporter, like 3DMigoto on Windows, accepts a file that
+                # differs from the INI spelling only in letter case.
+                if resolve_case_folded(Path(mod_dir) / filename) is None:
                     source_missing.add(filename)
     status = 'ok'
-    if missing_files or dangling:
+    if missing_files or dangling or colorspace or cross_kind or two_channel:
         status = 'fail'
-    elif len(dark) >= 2 or source_missing:
+    elif source_missing:
         status = 'warn'
     return {
         'status': status,
@@ -1016,6 +1077,10 @@ def check_textures(pkg_dir: Path, export, efmi):
         'material_texture_bindings': bindings,
         'dangling_bindings': dangling[:8],
         'missing_files': missing_files[:8],
+        'colorspace_mismatch': len(colorspace),
+        'colorspace_examples': colorspace[:8],
+        'cross_kind_bindings': cross_kind[:8],
+        'two_channel_colour_bindings': two_channel[:8],
         'source_bound_textures': len(source_bound),
         'source_missing_textures': len(source_missing),
         'source_missing_examples': sorted(source_missing)[:8],
@@ -1438,7 +1503,9 @@ def resolve_part_candidates(
     before its suffix, so draws whose names share that prefix give their
     copies the same name, and Blender renames the later ones in creation
     order (Si-Dragon: ``C5:39240:2277`` and ``C5:1791366:5880#21``/``#22``
-    all name a copy ``C5_Component5__(Legbelt=0__Legbelt=1)&&Legbelt__cvar1``).
+    all name a copy ``C5_Component5__(Legbelt=0__Legbelt=1)&&Legbelt__cvar1``;
+    Endministrator Chromium's ``…_swapkey7=0``/``=1`` draws both name one
+    ``…_sw__cvar1`` and the second becomes ``…_sw__cvar1.001``).
     Such a name is narrowed by ``part_meshes`` (``{Part: mesh section}``): the
     exporter shares one mesh resource between Parts of identical geometry, so
     the draws other Parts of the same mesh name unambiguously are the only
@@ -1459,11 +1526,20 @@ def resolve_part_candidates(
     def copy_identities(stem: str) -> dict[str, set[str]]:
         """``{copy identity: draw identities}`` for the draws whose compact stem is ``stem``."""
         if stem not in copies:
-            found: dict[str, set[str]] = {}
+            givers: dict[str, set[str]] = {}
             for key, name in by_stem.get(stem, ()):
                 for copy in draw_copy_names(name):
-                    for identity in part_identities(copy):
-                        found.setdefault(identity, set()).add(identities[key])
+                    givers.setdefault(copy, set()).add(identities[key])
+            # A name k draws give is held by k objects: Blender renames all
+            # but the first ``.001`` ... ``.(k-1)``, in an order the names do
+            # not tell, so each renamed one may show any of the k draws.
+            for copy, drawn in list(givers.items()):
+                for repeat in range(1, len(drawn)):
+                    givers.setdefault(f'{copy}.{repeat:03d}', set()).update(drawn)
+            found: dict[str, set[str]] = {}
+            for copy, drawn in givers.items():
+                for identity in part_identities(copy):
+                    found.setdefault(identity, set()).update(drawn)
             copies[stem] = found
         return copies[stem]
 
@@ -2066,6 +2142,97 @@ def check_uv_channels(export, efmi=None) -> dict:
     }
 
 
+#: Official-frame transfer threshold of ``materials.transfer_author_channels``.
+FRAME_TRANSFER_MIN_COVERAGE = 0.8
+#: Largest angle an inherited official normal may move through export.
+NORMAL_TOLERANCE_DEG = 2.0
+
+
+def _angles_deg(a, b):
+    an = np.linalg.norm(a, axis=1)
+    bn = np.linalg.norm(b, axis=1)
+    dot = np.einsum('ij,ij->i', a, b) / np.maximum(an * bn, 1e-12)
+    return np.degrees(np.arccos(np.clip(dot, -1.0, 1.0)))
+
+
+def check_normals(export, efmi, pkg_dir: Path) -> dict:
+    """Compare exported normals with a replay of the official-frame transfer.
+
+    For each author Part the official mesh it replaces is matched vertex by
+    vertex with ``materials.match_official_vertices`` (the exporter's own
+    rule, on the exported positions and UV0).  Where the replayed exact
+    coverage reaches the transfer threshold, every vertex the replay gives
+    an official vertex must carry that vertex's official normal: one that
+    moved by more than ``NORMAL_TOLERANCE_DEG`` fails.  Below the threshold
+    the transfer does not run; those Parts are only counted, with how far the
+    matched vertices' normals are from the official ones (what opening the
+    threshold would change).  Unmatched vertices keep the author's normal,
+    which has no reference to compare with.
+    """
+    from studio.pipeline.blender.export.materials import match_official_vertices
+
+    official = {m['name'].casefold(): m for m in (efmi or {}).get('official') or ()}
+    if not official:
+        return {'status': 'skip', 'reason': 'no official meshes'}
+    part_targets = replace_targets(pkg_dir)[1]
+    checked = gated = 0
+    failing = []
+    gated_parts = []
+    moved_total = matched_total = 0
+
+    def quantize(values):
+        return np.rint(values.astype(np.float64) * 100000.0).astype(np.int64)
+
+    for mesh in export['meshes']:
+        target = official.get(part_targets.get(mesh.get('part', ''), '').casefold())
+        if (
+            target is None or not mesh.get('part', '').startswith('PartC')
+            or mesh.get('normals') is None or mesh.get('uv0') is None
+            or target.get('normals') is None or target.get('uv0') is None
+        ):
+            continue
+        frames = target['normals'] if target.get('tangents') is None else np.concatenate(
+            [target['tangents'], target['normals']], axis=1)
+        matches, counts = match_official_vertices(
+            quantize(mesh['positions']), quantize(mesh['uv0']), mesh['indices'].reshape(-1, 3),
+            quantize(target['vertices']), quantize(target['uv0']), target['indices'].reshape(-1, 3),
+            frames,
+        )
+        n = len(matches)
+        hit = matches >= 0
+        if not n or not hit.any():
+            continue
+        angles = _angles_deg(mesh['normals'][hit], target['normals'][matches[hit]])
+        coverage = counts['exact'] / n
+        row = {
+            'part': mesh['part'], 'coverage': round(coverage, 3), 'matched': int(hit.sum()),
+            'moved': int((angles > NORMAL_TOLERANCE_DEG).sum()),
+            'median_deg': round(float(np.median(angles)), 2),
+            'max_deg': round(float(angles.max()), 1),
+        }
+        if coverage < FRAME_TRANSFER_MIN_COVERAGE:
+            gated += 1
+            gated_parts.append(row)
+            continue
+        checked += 1
+        matched_total += row['matched']
+        moved_total += row['moved']
+        if row['moved']:
+            failing.append(row)
+    gated_parts.sort(key=lambda r: -r['matched'])
+    return {
+        'status': 'fail' if failing else 'ok',
+        'checked_parts': checked,
+        'matched_vertices': matched_total,
+        'moved_vertices': moved_total,
+        'failing': failing[:8],
+        'gated_parts': gated,
+        'gated_matched_vertices': sum(r['matched'] for r in gated_parts),
+        'gated_differing_vertices': sum(r['moved'] for r in gated_parts),
+        'gated': gated_parts[:8],
+    }
+
+
 def check_inflation(export, efmi=None) -> dict:
     """Report how far each exported mesh duplicates vertex positions, against its source draw.
 
@@ -2358,8 +2525,31 @@ def draw_z_summary(parsed, mod_dir: Path) -> dict:
 #: Why two draws draw one surface in the same state, in report order.
 OVERLAP_CAUSES = (
     'same_range_guard_variant',
+    'shared_index_range',
     'disjoint_range_exclusive_branch',
 )
+
+
+def _index_spans(parsed, keymap: dict[tuple[int, int], tuple]) -> dict[tuple, tuple[str, int, int]]:
+    """Return ``{draw key: (index buffer resource, first, end)}`` for every draw."""
+    from studio.pipeline.efmi.buffers import draw_resource_names
+
+    return {
+        keymap[(cid, index)]: (
+            draw_resource_names(component, draw).get('ib', ''),
+            draw.first,
+            draw.first + draw.count,
+        )
+        for cid, component in parsed.components.items()
+        for index, draw in enumerate(component.draws)
+    }
+
+
+def _shares_index_range(left: tuple[str, int, int] | None, right: tuple[str, int, int] | None) -> bool:
+    """Whether two draws read intersecting index ranges of one index buffer."""
+    if left is None or right is None or not left[0] or left[0] != right[0]:
+        return False
+    return max(left[1], right[1]) < min(left[2], right[2])
 
 
 def _guard_variant_pairs(groups: list[dict], keymap: dict[tuple[int, int], tuple]) -> set[frozenset]:
@@ -2382,10 +2572,13 @@ def check_overlap(parsed, mod_dir: Path, targets: dict[int, str] | None = None, 
     Every overlapping pair carries a ``cause``: ``same_range_guard_variant``
     (both draws are members of one group of draws that differ only by a
     runtime guard, see ``studio.pipeline.efmi.guard_variants``) or
-    ``disjoint_range_exclusive_branch`` (the draws cover different index
-    ranges: two mutually exclusive branches that each draw their own
-    geometry over the same surface).  The cause explains a failure; it
-    never decides it.
+    ``shared_index_range`` (both read intersecting ranges of one index
+    buffer, so the source draws those triangles twice as well: Zhuang Fangyi
+    Shu's ``$cloth`` range contains its ``$choker`` and ``$earrings``
+    ranges, each in its own ``if``) or ``disjoint_range_exclusive_branch``
+    (the draws cover different index ranges: two mutually exclusive branches
+    that each draw their own geometry over the same surface).  The cause
+    explains a failure; it never decides it.
 
     Three steps, each narrowing the last:
 
@@ -2436,6 +2629,7 @@ def check_overlap(parsed, mod_dir: Path, targets: dict[int, str] | None = None, 
         parsed.components, solved_visibility(plan, parsed.components)
     )
     guard_pairs = _guard_variant_pairs(groups, keymap)
+    spans = _index_spans(parsed, keymap)
     # Geometry does not depend on the switch state, so solve it once per
     # pair of draws and only test visibility per state afterwards.
     draws = sorted(geometry)
@@ -2477,6 +2671,8 @@ def check_overlap(parsed, mod_dir: Path, targets: dict[int, str] | None = None, 
                 'shown_together': False,
                 'cause': (
                     'same_range_guard_variant' if frozenset((left, right)) in guard_pairs
+                    else 'shared_index_range'
+                    if _shares_index_range(spans.get(left), spans.get(right))
                     else 'disjoint_range_exclusive_branch'
                 ),
             }
@@ -2568,6 +2764,7 @@ def analyze_one(pkg_dir: Path, mod_dir: Path | None, eff_source: Path | None, ei
     )
     report['checks']['inflation'] = check_inflation(export, efmi)
     report['checks']['uv_channels'] = check_uv_channels(export, efmi)
+    report['checks']['normals'] = check_normals(export, efmi, pkg_dir)
     report['checks']['textures'] = check_textures(pkg_dir, export, efmi)
     if mod_dir and mod_dir.is_dir():
         report['checks']['parser_consistency'] = check_parser_consistency(mod_dir, efmi)
@@ -2620,13 +2817,33 @@ def print_report(report: dict, verbose=False):
             )
             for m in (c.get('missing') or [])[:3]:
                 details.append(f"  {m['part']}: source {m['source']} exported {m['exported']}")
+        if name == 'normals' and c.get('status') != 'skip':
+            details.append(
+                f"checked={c.get('checked_parts')} matched={c.get('matched_vertices')}"
+                f" moved={c.get('moved_vertices')} gated_parts={c.get('gated_parts')}"
+                f" gated_matched={c.get('gated_matched_vertices')}"
+                f" gated_differing={c.get('gated_differing_vertices')}"
+            )
+            for row in (c.get('failing') or [])[:3]:
+                details.append(f"  moved {row}")
+            for row in (c.get('gated') or [])[:3]:
+                details.append(f"  gated {row}")
         if name == 'textures':
             details.append(
                 f"exp={c.get('exported_textures')} bindings={c.get('material_texture_bindings')}"
                 f" dangling={len(c.get('dangling_bindings') or [])} missing={len(c.get('missing_files') or [])}"
                 f" source_missing={c.get('source_missing_textures')}/{c.get('source_bound_textures')}"
                 f" sampled={c.get('sampled')} dark={len(c.get('dark_or_flat') or [])}"
+                f" colorspace={c.get('colorspace_mismatch')}"
+                f" cross_kind={len(c.get('cross_kind_bindings') or [])}"
+                f" two_channel={len(c.get('two_channel_colour_bindings') or [])}"
             )
+            for d in (c.get('colorspace_examples') or [])[:3]:
+                details.append(f"  colorspace {d['dds']} linear={d['linear']}")
+            for d in (c.get('cross_kind_bindings') or [])[:3]:
+                details.append(f"  cross-kind {d['material']} {d['texture']} {d['slots']}")
+            for d in (c.get('two_channel_colour_bindings') or [])[:3]:
+                details.append(f"  two-channel {d['material']}.{d['slot']} {d['texture']}")
             for d in (c.get('dark_or_flat') or [])[:3]:
                 details.append(f"  dark {d}")
         if name == 'parser_consistency':

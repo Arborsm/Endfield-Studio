@@ -360,7 +360,19 @@ mod 贴图常沿用官方命名，该表是分类器的第一优先级依据；`
 - `Emissive → _EmissionMap`（次选 `_EmissiveTex`，仅当源官方材质存在对应槽时写入）
 - `NormalMap → _BumpMap`；donor material 没有 `_BumpMap` 但有 `_SplitNormalMap` 时使用 `_SplitNormalMap`；两者都不存在时跳过并记录 warning，不能强行创建一个上游 exporter 无法证明的 normal slot
 - `LightMap → _MetallicGlossMap`（语义近似，过滤 `<512×512` 与全黑掩码图，需要实机验证）
+- 导出的 `[Texture*] linear=` 跟随 DDS 自己声明的颜色空间（DX10 文件头；旧式 FourCC 文件头不声明，保持原值），见 `docs/conversion-pipeline.md` §5
 - `FXMap` / `Cutout`（绑定至 `ps-t61` / `ps-t116`）由 `studio/pipeline/blender/export/cutouts.py` 在 DirectX UV 空间采样并按开关状态裁剪紧缩三角面；其余未证明对应槽位的 `Mask`（以及 `DecalOverlay`）直接跳过，不产生 warning（`studio/pipeline/blender/export/textures.py::material_texture_overrides` 只在有警告文本时才记录，这两种语义的映射函数返回空）；`CommandList\RabbitFX\SetTextures`/`Run` 属于外部 XXMI 运行时辅助插件（不在 mod INI 内定义），mod 中的 `Resource\RabbitFX\Diffuse/NormalMap/LightMap` 已由直接正则解析。
+
+### 格式守卫、格式变量与 ShaderRegex 注入槽位（批次 M18）
+
+- **格式守卫也写在变量上**：`$PoolSlotBackupC1[19] = ps-t19->Format` 把槽位格式存进变量，之后的 `if $PoolSlotBackupC1[19] == DXGI_FORMAT_BC7_UNORM_SRGB` 与 `if ps-t19->Format == ...` 是同一个守卫（新语料 Kay Sugar Rush、Si-Dragon 两包，68 处）。解析器（`command_parser.format_variable_slots`）收集只从一个槽位赋值的这类变量，`extract_slot_format_hints` 把对它们的比较算作对该槽位的格式提示；从两个槽位赋值的变量不算。没有这一条时，局部守卫被忽略，退回到全包投票出的该槽位格式（Kay 的 `ps-t19` 在别的组件里是线性光照图），Kay 头发的漫反射被同时当成 `LightMap`，Kay C8 的 `ps-t19` 全黑 sRGB 自发光转储被当成 `Mask`、真正的光照图被挤掉。
+- **ShaderRegex 自己声明的寄存器不是材质槽**：`[ShaderRegex*.InsertDeclarations]` 里的 `dcl_resource_* tN` 给游戏着色器新增寄存器，只有 mod 替换进去的着色器代码读取。新语料里 RabbitFX 库（`t60/t61/t70..t74/t120`）、Perlica Velvet Nocturne（`t108..t111`，丝袜织纹细节）、Ardelia Summer Flower（`t117/t118/t120`）、伊冯 银莲织梦（`t117/t120`）、庄方宜 Shu（`t112/t113/t120`）这样做。绑定到这类寄存器的贴图不会再被归为 `Diffuse/NormalMap/LightMap/HighLightMap/Emissive`（Perlica 的 `WeaveAlpha`/`WeaveNormal` 此前分别成了 `_BaseMap`/`_BumpMap`，把丝袜底色换成了织纹透明度图）；`Mask`/`FXMap` 等透明与裁剪用的语义不受影响。
+- **DDS 的颜色空间就是 3DMigoto 解码它的方式**：`[Resource]` 的 `filename=` 指向的 DDS 按文件自己的 DXGI 格式创建（新语料没有一个 `.dds` 资源带 `format=` 覆盖），`BC7_UNORM_SRGB` 采样时做 sRGB 解码，`BC7_UNORM` 不做——与文件名里的 `-Linear`/`-sRGB` 标记无关（Void Raider Camille 的 `..._BC7-Linear.dds` 实际是 `BC7_UNORM_SRGB`）。3DMigoto 的这条行为来自其 DDS 加载方式，本仓库没有它的源码可核对，记为推断。
+- **全包投票出的槽位格式只是旁证，绑定文件自己的格式头优先**：`slot_format_hints` 是全包里该槽位在各处格式守卫下出现过的格式，不一定是这条绑定所在渲染通道的格式。标准槽位上没有局部守卫、只有全包投票时，以绑定的 DDS 文件头声明的 DXGI 格式代替投票（`command_parser._infer_ps_slot_kind`）。Kay Champagne Tide 在 `$v008 == 7/8` 通道里把所有槽位后移一位，`ps-t22` 上绑的是 `BC7_UNORM_SRGB` 的发光图，其他通道把 `ps-t22` 守卫成 `BC5_UNORM`，投票把它判成法线图（同一张 `t041` 同时进了 `_BumpMap` 与 `_EmissionMap`）。写在绑定周围的局部守卫仍然优先于文件头：帧转储常以与游戏槽位不同的格式保存（Kay Sugar Rush 的 `…BC7-sRGB.dds` 文件头是 `BC7_UNORM`，局部 `ps-t19` 守卫是 SRGB）。语料命中：只有 Kay Champagne Tide（5 条 draw 改判）。
+- **查找条（宽 ≥ 64、高 ≤ 8）不是底色或发光图**：sRGB/RGBA8 容器里的 512×1 渐变条原先一律判成 `Diffuse`（线性容器那一路已有条带判定）。现在两路共用：带 diff-ramp 透明度特征（左暗右亮）的判 `DiffRamp`，否则不给材质槽、donor 的官方 ramp 保留——不猜它是 `_SpecRampMap` 还是别的。Kay Champagne Tide 的 `t024`/`t033`（512×1 RGBA8）此前成了 `cloth_02` 的 `_BaseMap`。
+- **几乎全黑且大半透明的 sRGB 图不是底色**：透明像素 > 50%、RGB 均值 < 0.03、非零像素 < 12% 时分类器不给 `Diffuse`，交回槽位表决定。Kay Champagne Tide 的 `t027`（93% 透明、RGB 均值 0.0035）在 `ps-t22` 上因此成为 `_EmissionMap`；Si Ink Mist `Resource293`、Tangtang `Resource070` 是 4×4 全透明全黑的 `BC7_UNORM_SRGB`，作者绑在发光槽 `ps-t20` 上关掉发光，此前被判成 `Diffuse` 又因槽位已占被丢掉，官方发光在 EFF 里仍亮着。
+- **命名空间里的资源别名也是别名**：`Resource\Ns\CurrentD = ref Resource\Ns\Outfit_0_D` 这类左边带命名空间的赋值，原先在纹理助手跟踪里不被当作别名（正则只认 `Resource\w+`），之后共用的 `ps-tN = ref Resource\Ns\CurrentD` 解不出任何贴图。Perlica Velvet Nocturne 的换装就是这个结构：每个部件的 `CommandListBind_<部件>` 先把 `CurrentD/L/N/E` 指向本部件贴图，再统一 `run = CommandListBindDirectTextures`；修复前 27 条 draw 里 26 条没有贴图绑定，导出 0 张作者贴图。`Resource\RabbitFx\*`、`Resource\EFMITTL\*` 这两个交接命名空间仍走交接路径，不当作别名。语料命中：只有 Perlica（17 条 draw），两套语料其余 37 个包的 `texture_refs` 不变。
+- **文件名大小写**：INI 写 `_n.dds`、磁盘上是 `_N.dds` 时（Last Rite Gratia 头发法线），3DMigoto 在大小写不敏感的文件系统上照样加载。解析、重建告警与导出共用 `dds_files.resolve_case_folded`：同目录里唯一一个折叠后同名的文件即视为该文件，日志写明“只差大小写”；两个以上或没有则仍是缺文件。
 
 ## 空绘制/隐藏替换
 

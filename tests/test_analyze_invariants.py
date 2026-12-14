@@ -302,7 +302,7 @@ class OverlapTests(_ModDir):
         self.assertEqual(result['overlaps'][0]['draws'], ['C0:0:20#0', 'C0:0:20#1'])
         self.assertEqual(
             result['overlapping_by_cause'],
-            {'same_range_guard_variant': 1, 'disjoint_range_exclusive_branch': 0},
+            {'same_range_guard_variant': 1, 'shared_index_range': 0, 'disjoint_range_exclusive_branch': 0},
         )
 
     def test_an_overlap_of_different_ranges_is_an_exclusive_branch_overlap(self):
@@ -313,7 +313,20 @@ class OverlapTests(_ModDir):
         self.assertEqual(result['overlaps'][0]['cause'], 'disjoint_range_exclusive_branch')
         self.assertEqual(
             result['overlapping_by_cause'],
-            {'same_range_guard_variant': 0, 'disjoint_range_exclusive_branch': 1},
+            {'same_range_guard_variant': 0, 'shared_index_range': 0, 'disjoint_range_exclusive_branch': 1},
+        )
+
+    def test_an_overlap_inside_one_index_range_is_a_shared_range_overlap(self):
+        # Zhuang Fangyi Shu: the `$cloth` draw's range contains the `$choker`
+        # and `$earrings` ranges, each drawn by its own `if`, so the source
+        # draws those triangles twice too.
+        _write_mod(self.root, _plane(20, 1.0), list(range(20)) * 2, [(40, 0, ''), (20, 20, '')])
+        result = analyze.check_overlap(_parse(self.root), self.root)
+        self.assertEqual(result['status'], 'fail')
+        self.assertEqual(result['overlaps'][0]['cause'], 'shared_index_range')
+        self.assertEqual(
+            result['overlapping_by_cause'],
+            {'same_range_guard_variant': 0, 'shared_index_range': 1, 'disjoint_range_exclusive_branch': 0},
         )
 
     def test_cause_counts_cover_every_overlapping_pair(self):
@@ -326,7 +339,7 @@ class OverlapTests(_ModDir):
         self.assertEqual(result['overlapping_pairs'], 3)
         self.assertEqual(
             result['overlapping_by_cause'],
-            {'same_range_guard_variant': 1, 'disjoint_range_exclusive_branch': 2},
+            {'same_range_guard_variant': 1, 'shared_index_range': 0, 'disjoint_range_exclusive_branch': 2},
         )
         self.assertEqual(sum(result['overlapping_by_cause'].values()), result['overlapping_pairs'])
         self.assertEqual(
@@ -342,7 +355,7 @@ class OverlapTests(_ModDir):
         result = analyze.check_overlap(parsed, self.root)
         self.assertEqual(
             result['overlapping_by_cause'],
-            {'same_range_guard_variant': 0, 'disjoint_range_exclusive_branch': 0},
+            {'same_range_guard_variant': 0, 'shared_index_range': 0, 'disjoint_range_exclusive_branch': 0},
         )
 
     def test_unreadable_buffers_skip_with_the_reason(self):
@@ -897,6 +910,117 @@ class TextureBindingTests(unittest.TestCase):
         self.assertEqual(result['source_missing_examples'], ['body_d.dds'])
 
 
+def _dds(dxgi: int) -> bytes:
+    header = bytearray(148)
+    header[:4] = b'DDS '
+    header[84:88] = b'DX10'
+    header[128:132] = dxgi.to_bytes(4, 'little')
+    return bytes(header)
+
+
+class TextureDeclarationTests(unittest.TestCase):
+    """Texture sections must decode the way the source did and sit in slots of their kind."""
+
+    def _check(self, files: dict[str, int], sections: dict) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp)
+            (pkg / 'textures').mkdir()
+            for name, dxgi in files.items():
+                (pkg / 'textures' / name).write_bytes(_dds(dxgi))
+            textures = [
+                {'section': name, 'dds': kv['dds'], 'source_asset': ''}
+                for name, kv in sections.items() if name.startswith('Texture')
+            ]
+            export = {'textures': textures, 'ini': {'sections': sections}}
+            with mock.patch(
+                'studio.pipeline.efmi.texture_heuristics.TextureKindInference.sample_dds_rgb_stats',
+                return_value=None,
+            ):
+                return analyze.check_textures(pkg, export, {'parsed': None, 'mod_dir': None})
+
+    def test_srgb_file_declared_linear_fails(self):
+        result = self._check({'p.dds': 99}, {
+            'TextureP': {'dds': 'textures/p.dds', 'linear': 'true'},
+            'MaterialM': {'texture._MetallicGlossMap': 'TextureP'},
+        })
+        self.assertEqual((result['status'], result['colorspace_mismatch']), ('fail', 1))
+
+    def test_one_texture_as_base_map_and_light_map_of_one_material_fails(self):
+        # Kay Sugar Rush hair_02: the diffuse was also bound as _MetallicGlossMap.
+        result = self._check({'d.dds': 99}, {
+            'TextureD': {'dds': 'textures/d.dds', 'linear': 'false'},
+            'MaterialM': {'texture._BaseMap': 'TextureD', 'texture._MetallicGlossMap': 'TextureD'},
+        })
+        self.assertEqual(result['status'], 'fail')
+        self.assertEqual(result['cross_kind_bindings'][0]['slots'], ['_BaseMap', '_MetallicGlossMap'])
+
+    def test_two_channel_map_in_a_colour_slot_fails(self):
+        result = self._check({'n.dds': 83}, {
+            'TextureN': {'dds': 'textures/n.dds', 'linear': 'true'},
+            'MaterialM': {'texture._BaseMap': 'TextureN'},
+        })
+        self.assertEqual(result['status'], 'fail')
+        self.assertEqual(result['two_channel_colour_bindings'][0]['slot'], '_BaseMap')
+
+    def test_consistent_material_passes(self):
+        result = self._check({'d.dds': 99, 'n.dds': 83, 'p.dds': 98}, {
+            'TextureD': {'dds': 'textures/d.dds', 'linear': 'false'},
+            'TextureN': {'dds': 'textures/n.dds', 'linear': 'true'},
+            'TextureP': {'dds': 'textures/p.dds', 'linear': 'true'},
+            'MaterialM': {'texture._BaseMap': 'TextureD', 'texture._BumpMap': 'TextureN',
+                          'texture._MetallicGlossMap': 'TextureP'},
+        })
+        self.assertEqual(result['status'], 'ok')
+
+
+class NormalReplayTests(unittest.TestCase):
+    """Exported normals against a replay of the official-frame transfer."""
+
+    # Two triangles of a quad; every vertex has a unique (position, UV0) key.
+    POSITIONS = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], dtype=np.float64)
+    UV0 = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=np.float64)
+    INDICES = np.array([0, 1, 2, 0, 2, 3])
+    UP = np.tile([0.0, 0.0, 1.0], (4, 1))
+
+    def _check(self, export_normals, export_uv0=None) -> dict:
+        official = [{
+            'name': 'S_actor_test_body_01_lod0', 'vertices': self.POSITIONS, 'uv0': self.UV0,
+            'indices': self.INDICES, 'normals': self.UP, 'tangents': None,
+        }]
+        export = {'meshes': [{
+            'part': 'PartC0_body', 'positions': self.POSITIONS.astype(np.float32),
+            'uv0': self.UV0 if export_uv0 is None else export_uv0,
+            'indices': self.INDICES, 'normals': np.asarray(export_normals, dtype=np.float64),
+        }]}
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp)
+            (pkg / 'mod.ini').write_text(
+                '[ReplaceBody]\ntarget.asset=S_actor_test_body_01_lod0\nparts=PartC0_body\n',
+                encoding='utf-8',
+            )
+            return analyze.check_normals(export, {'official': official}, pkg)
+
+    def test_inherited_official_normals_pass(self):
+        result = self._check(self.UP)
+        self.assertEqual((result['status'], result['matched_vertices']), ('ok', 4))
+
+    def test_an_inherited_normal_that_moved_fails(self):
+        normals = self.UP.copy()
+        normals[2] = (0.0, 1.0, 0.0)
+        result = self._check(normals)
+        self.assertEqual((result['status'], result['moved_vertices']), ('fail', 1))
+
+    def test_below_the_transfer_threshold_differences_are_only_counted(self):
+        # Three of four UVs edited: 25% exact coverage, the transfer never ran.
+        uv0 = self.UV0.copy()
+        uv0[1:] += 0.5
+        normals = self.UP.copy()
+        normals[0] = (0.0, 1.0, 0.0)
+        result = self._check(normals, uv0)
+        self.assertEqual(result['status'], 'ok')
+        self.assertEqual((result['gated_parts'], result['gated_differing_vertices']), (1, 1))
+
+
 class MergedSkeletonTests(unittest.TestCase):
     """Merged-skeleton VB2 slots are global table indices, not component-local indices."""
 
@@ -1051,6 +1175,27 @@ class PartCopyResolutionTests(_ModDir):
         copy, own = self._copy_part(first[:46] + '__cvar1'), self._copy_part(second)
         keys = analyze.resolve_part_keys([copy, own], parsed, {copy: 'MeshB', own: 'MeshB'})
         self.assertEqual(keys[copy], analyze.source_draw_identities(parsed)[(0, 8, 8)])
+
+    def test_renamed_repeat_of_a_shared_copy_name_resolves_by_its_mesh(self):
+        # Endministrator Chromium C0: both draws name a copy `name[:46] +
+        # '__cvar1'`, so Blender stores the second as `....001`; it shares
+        # its mesh with the first draw's own Part.
+        parsed = self._parsed()
+        first, _second = self._names(parsed)
+        copy, own = self._copy_part(first[:46] + '__cvar1.001'), self._copy_part(first)
+        identities = analyze.source_draw_identities(parsed)
+        self.assertEqual(
+            analyze.resolve_part_candidates([copy], parsed)[copy],
+            frozenset({identities[(0, 0, 8)], identities[(0, 8, 8)]}),
+        )
+        keys = analyze.resolve_part_keys([copy, own], parsed, {copy: 'MeshA', own: 'MeshA'})
+        self.assertEqual(keys[copy], identities[(0, 0, 8)])
+
+    def test_a_copy_name_one_draw_gives_has_no_renamed_repeat(self):
+        parsed = self._parsed()
+        name = self._names(parsed)[1]
+        part = self._copy_part((name[:60 - len('__mpass1')] + '__mpass1')[:60] + '.001')
+        self.assertEqual(analyze.resolve_part_candidates([part], parsed)[part], frozenset())
 
     def _source_ratios(self, splits: dict) -> list:
         parsed = self._parsed()

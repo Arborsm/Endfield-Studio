@@ -264,6 +264,73 @@ class FromCallerComponentTests(unittest.TestCase):
         )
 
 
+class NamespacedAliasHelperTests(unittest.TestCase):
+    """Perlica Velvet Nocturne: per-part helpers point namespaced aliases at a
+    part's maps, then one shared helper binds the aliases to sampler slots."""
+
+    def _parse(self, part_lines: str):
+        import tempfile
+        from pathlib import Path
+        from studio.pipeline.efmi.parser import parse_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'Materials.ini').write_text(
+                'namespace = Mats\n'
+                '[ResourceCurrentD]\n'
+                '[ResourceCurrentN]\n'
+                '[ResourceOutfit_D]\n'
+                'filename = Textures/Outfit_D.dds\n'
+                '[ResourceOutfit_N]\n'
+                'filename = Textures/Outfit_N.dds\n',
+                encoding='utf-8',
+            )
+            (root / 'mod.ini').write_text(
+                '[Constants]\n'
+                'global $mod_enabled = 1\n'
+                '\n'
+                '[TextureOverride_Component0]\n'
+                'hash = aaaaaaa0\n'
+                'match_index_count = 300\n'
+                'if $mod_enabled && DRAW_TYPE == 4\n'
+                '    handling = skip\n'
+                '    run = CommandList_Draw_Component0\n'
+                'endif\n'
+                '\n'
+                '[CommandList_Draw_Component0]\n'
+                'run = CommandListBind_Outfit\n'
+                'ib = ref Resource_IB0\n'
+                'drawindexed = 30, 0, 0\n'
+                '\n'
+                '[CommandListBind_Outfit]\n'
+                + part_lines +
+                'run = CommandListBindDirectTextures\n'
+                '\n'
+                '[CommandListBindDirectTextures]\n'
+                'ps-t0 = ref Resource\\Mats\\CurrentD\n'
+                'ps-t1 = ref Resource\\Mats\\CurrentN\n'
+                '\n'
+                '[Resource_IB0]\n'
+                'filename = ib.buf\n',
+                encoding='utf-8',
+            )
+            return parse_mod(root)
+
+    def test_namespaced_alias_reaches_the_shared_slot_helper(self):
+        parsed = self._parse(
+            'Resource\\Mats\\CurrentD = ref Resource\\Mats\\Outfit_D\n'
+            'Resource\\Mats\\CurrentN = ref Resource\\Mats\\Outfit_N\n'
+        )
+        self.assertEqual(
+            parsed.components[0].draws[0].texture_refs,
+            {'Diffuse': 'Resource\\Mats\\Outfit_D', 'NormalMap': 'Resource\\Mats\\Outfit_N'},
+        )
+
+    def test_unassigned_alias_binds_nothing(self):
+        parsed = self._parse('')
+        self.assertEqual(parsed.components[0].draws[0].texture_refs or {}, {})
+
+
 class DrawCommandProbeTests(unittest.TestCase):
     """Only true draw commands make a section a draw section in its own right."""
 
