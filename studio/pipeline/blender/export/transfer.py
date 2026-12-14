@@ -309,8 +309,99 @@ def collect_hidden_targets(
     return hidden_targets
 
 
+def tangent_stuck_triangles(
+    positions: Any, uvs: Any, tri_verts: Any, tri_loops: Any
+) -> tuple[Any, Any]:
+    """Return ``(uv_stuck, position_stuck)`` masks of triangles no tangent derives from.
+
+    Mirrors EFF_Blender's fallback for a corner MikkTSpace left without a
+    frame (``_recover_zero_uv_tangents``): it rebuilds the frame from that
+    corner's own triangle in float64 and gives up only when the UV0
+    determinant is exactly zero or not finite, or the positions are not finite
+    or have an exactly zero cross product.  A thin but nonzero triangle is
+    recoverable there, so it is not reported here.
+    """
+    import numpy as np
+
+    pos = np.asarray(positions, dtype=np.float64)
+    corners = pos[tri_verts]
+    cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    position_stuck = (
+        ~np.isfinite(corners).all(axis=(1, 2))
+        | ~np.isfinite(cross).all(axis=1)
+        | ~cross.any(axis=1)
+    )
+    if uvs is None:
+        return np.zeros(len(tri_loops), dtype=bool), position_stuck
+    uv = np.asarray(uvs, dtype=np.float64)
+    d1 = uv[tri_loops[:, 1]] - uv[tri_loops[:, 0]]
+    d2 = uv[tri_loops[:, 2]] - uv[tri_loops[:, 0]]
+    det = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]
+    return ~np.isfinite(det) | (det == 0), position_stuck
+
+
+def unusable_tangent_frames(tangents: Any, signs: Any) -> Any:
+    """Return the corners whose tangent frame EFF_Blender's export rejects.
+
+    Same test as the add-on's ``usable``: finite, a nonzero direction and a
+    sign of exactly -1 or 1.
+    """
+    import numpy as np
+
+    tangents = np.asarray(tangents, dtype=np.float64).reshape(-1, 3)
+    signs = np.asarray(signs, dtype=np.float64).reshape(-1)
+    usable = (
+        np.isfinite(tangents).all(axis=1)
+        & np.isfinite(signs)
+        & tangents.any(axis=1)
+        & ((signs == 1) | (signs == -1))
+    )
+    return ~usable
+
+
+def triangles_needing_tangent_repair(
+    uv_stuck: Any, position_stuck: Any, tri_loops: Any, bad_frames: Any
+) -> tuple[Any, Any]:
+    """Return the ``(uv, position)`` triangles to nudge so every corner gets a tangent.
+
+    A triangle needs it only when it is stuck (``tangent_stuck_triangles``)
+    and one of its corners also has no usable MikkTSpace frame: that is the
+    one case where the add-on rejects the mesh.  Anything wider costs vertices,
+    because a UV0 value written per corner splits the vertex on export.
+    """
+    import numpy as np
+
+    needed = np.asarray(bad_frames, dtype=bool)[tri_loops].any(axis=1)
+    return uv_stuck & needed, position_stuck & needed
+
+
+def _mikk_unusable_corners(mesh: Any, uv_name: str) -> Any:
+    """Return the corners Blender's MikkTSpace leaves without a usable frame."""
+    import numpy as np
+
+    nloops = len(mesh.loops)
+    try:
+        mesh.calc_tangents(uvmap=uv_name)
+    except RuntimeError:
+        # Blender refuses n-gons; the add-on then tangents a triangulated
+        # copy.  Without that frame, treat every corner as unresolved.
+        return np.ones(nloops, dtype=bool)
+    tangents = np.empty(nloops * 3, dtype=np.float32)
+    signs = np.empty(nloops, dtype=np.float32)
+    mesh.loops.foreach_get('tangent', tangents)
+    mesh.loops.foreach_get('bitangent_sign', signs)
+    mesh.free_tangents()
+    return unusable_tangent_frames(tangents, signs)
+
+
 def repair_degenerate_triangles(objects: list[Any]) -> list[dict[str, Any]]:
-    """Nudge zero-UV/zero-area triangles and repair zero custom normals."""
+    """Repair zero custom normals and the triangles EFF_Blender cannot tangent.
+
+    Only triangles the add-on would reject are touched
+    (``triangles_needing_tangent_repair``).  A blanket nudge of every thin UV0
+    triangle split each touched vertex on export (M14: Ardelia's legbelt grew
+    from 3162 to 4666 vertices), so it is not done.
+    """
     import numpy as np
 
     reports: list[dict[str, Any]] = []
@@ -335,50 +426,42 @@ def repair_degenerate_triangles(objects: list[Any]) -> list[dict[str, Any]]:
         )
         if uv_layer is None and len(mesh.uv_layers):
             uv_layer = mesh.uv_layers[0]
-        uv = None
-        uv_det = None
+        uv_fixed = pos_fixed = 0
         if uv_layer is not None:
+            # Without UV0 the add-on writes no generated tangent at all.  The
+            # frames are judged before zero custom normals are repaired below;
+            # a zero normal only marks more frames unusable, never fewer.
             uv = np.empty(len(mesh.loops) * 2, dtype=np.float32)
             uv_layer.data.foreach_get('uv', uv)
             uv = uv.reshape(-1, 2)
-            ua = uv[tri_loops[:, 0]]
-            ub = uv[tri_loops[:, 1]]
-            uc = uv[tri_loops[:, 2]]
-            uv_det = (ub[:, 0] - ua[:, 0]) * (uc[:, 1] - ua[:, 1]) - (
-                ub[:, 1] - ua[:, 1]
-            ) * (uc[:, 0] - ua[:, 0])
-        e1 = pos[tri_verts[:, 1]] - pos[tri_verts[:, 0]]
-        e2 = pos[tri_verts[:, 2]] - pos[tri_verts[:, 0]]
-        cross = np.cross(e1, e2)
-        pos_area = np.einsum('ij,ij->i', cross, cross)
-        uv_bad = (
-            np.zeros(ntris, dtype=bool)
-            if uv_det is None
-            else ((~np.isfinite(uv_det)) | (np.abs(uv_det) < 1e-8))
-        )
-        pos_bad = (~np.isfinite(pos_area)) | (pos_area < 1e-14)
-        uv_fixed = int(uv_bad.sum()) if uv is not None else 0
-        pos_fixed = int(pos_bad.sum())
+            uv_stuck, pos_stuck = tangent_stuck_triangles(pos, uv, tri_verts, tri_loops)
+            if (uv_stuck | pos_stuck).any():
+                uv_bad, pos_bad = triangles_needing_tangent_repair(
+                    uv_stuck, pos_stuck, tri_loops,
+                    _mikk_unusable_corners(mesh, uv_layer.name),
+                )
+                uv_fixed = int(uv_bad.sum())
+                pos_fixed = int(pos_bad.sum())
+                if uv_fixed:
+                    bad_uv_loops = tri_loops[uv_bad]
+                    bad_uv_flat = bad_uv_loops.reshape(-1)
+                    nonfinite_uv = ~np.isfinite(uv[bad_uv_flat]).all(axis=1)
+                    if nonfinite_uv.any():
+                        uv[bad_uv_flat[nonfinite_uv]] = 0.0
+                    np.add.at(uv, (bad_uv_loops[:, 1], 0), np.float32(1e-4))
+                    np.add.at(uv, (bad_uv_loops[:, 2], 1), np.float32(1e-4))
+                    uv_layer.data.foreach_set('uv', uv.reshape(-1))
+                if pos_fixed:
+                    bad_pos_verts = tri_verts[pos_bad]
+                    bad_pos_flat = bad_pos_verts.reshape(-1)
+                    nonfinite_pos = ~np.isfinite(pos[bad_pos_flat]).all(axis=1)
+                    if nonfinite_pos.any():
+                        pos[bad_pos_flat[nonfinite_pos]] = 0.0
+                    np.add.at(pos, (bad_pos_verts[:, 1], 0), np.float32(1e-5))
+                    np.add.at(pos, (bad_pos_verts[:, 2], 1), np.float32(1e-5))
+                    mesh.vertices.foreach_set('co', pos.reshape(-1))
+                    mesh.update()
         normal_fixed = 0
-        if uv is not None and uv_fixed:
-            bad_uv_loops = tri_loops[uv_bad]
-            bad_uv_flat = bad_uv_loops.reshape(-1)
-            nonfinite_uv = ~np.isfinite(uv[bad_uv_flat]).all(axis=1)
-            if nonfinite_uv.any():
-                uv[bad_uv_flat[nonfinite_uv]] = 0.0
-            np.add.at(uv, (bad_uv_loops[:, 1], 0), np.float32(1e-4))
-            np.add.at(uv, (bad_uv_loops[:, 2], 1), np.float32(1e-4))
-            uv_layer.data.foreach_set('uv', uv.reshape(-1))
-        if pos_fixed:
-            bad_pos_verts = tri_verts[pos_bad]
-            bad_pos_flat = bad_pos_verts.reshape(-1)
-            nonfinite_pos = ~np.isfinite(pos[bad_pos_flat]).all(axis=1)
-            if nonfinite_pos.any():
-                pos[bad_pos_flat[nonfinite_pos]] = 0.0
-            np.add.at(pos, (bad_pos_verts[:, 1], 0), np.float32(1e-5))
-            np.add.at(pos, (bad_pos_verts[:, 2], 1), np.float32(1e-5))
-            mesh.vertices.foreach_set('co', pos.reshape(-1))
-            mesh.update()
         if getattr(mesh, 'has_custom_normals', False):
             nloops = len(mesh.loops)
             cn = np.empty(nloops * 3, dtype=np.float32)
