@@ -21,7 +21,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
           submodules: recursive
@@ -61,7 +61,7 @@ jobs:
 
       - name: Setup Python 3.13
         if: steps.check_diff.outputs.should_build == 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.13'
           cache: 'pip'
@@ -75,13 +75,13 @@ jobs:
 
       - name: Setup pnpm
         if: steps.check_diff.outputs.should_build == 'true'
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: 10
 
       - name: Setup Node.js
         if: steps.check_diff.outputs.should_build == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: 'pnpm'
@@ -160,7 +160,7 @@ jobs:
 
       - name: Publish rolling Nightly pre-release
         if: steps.check_diff.outputs.should_build == 'true' && steps.current_head.outputs.is_current == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: nightly
           name: ${{ env.NIGHTLY_NAME }}
