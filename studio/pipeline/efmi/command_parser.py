@@ -518,8 +518,70 @@ def normalize_dxgi_format_token(token: str) -> str:
     return tok.upper()
 
 
-def extract_slot_format_hints(cond_stack: list[str]) -> dict[str, str]:
-    """Extract ``ps-tN->Format == DXGI_FORMAT_*`` hints from active guards."""
+_FORMAT_VARIABLE_ASSIGN_RE = re.compile(
+    r'^\s*(\$[\\\w]+(?:\[\s*\d+\s*\])?)\s*=\s*(ps-t\d+)->Format\s*$', re.IGNORECASE
+)
+_FORMAT_VARIABLE_TEST_RE = re.compile(
+    r'(\$[\\\w]+(?:\[\s*\d+\s*\])?)\s*==\s*(DXGI_FORMAT_[A-Z0-9_]+|\d+)', re.IGNORECASE
+)
+
+
+def _format_variable_key(token: str) -> str:
+    return re.sub(r'\s+', '', token).casefold()
+
+
+def format_variable_slots(sections: Any) -> dict[str, str]:
+    """Map variables that hold a slot's format to that slot.
+
+    ``$PoolSlotBackupC1[19] = ps-t19->Format`` (Kay Sugar Rush, Si-Dragon)
+    copies the format of ``ps-t19``; a later ``$PoolSlotBackupC1[19] ==
+    DXGI_FORMAT_*`` guard is the same test as ``ps-t19->Format == ...``.  A
+    variable assigned from more than one slot names none of them.
+    """
+    found: dict[str, set[str]] = {}
+    for section in sections:
+        for line in getattr(section, 'lines', ()):
+            m = _FORMAT_VARIABLE_ASSIGN_RE.match(line.partition(';')[0])
+            if m:
+                found.setdefault(_format_variable_key(m.group(1)), set()).add(m.group(2).lower())
+    return {var: next(iter(slots)) for var, slots in found.items() if len(slots) == 1}
+
+
+_INJECTED_SLOT_RE = re.compile(r'^\s*dcl_resource\w*\b.*\bt(\d+)\s*$', re.IGNORECASE)
+
+#: Kinds that become EFF material texture slots.
+MATERIAL_MAP_KINDS = frozenset({'Diffuse', 'NormalMap', 'LightMap', 'HighLightMap', 'Emissive'})
+
+
+def shader_injected_slots(sections: Any) -> frozenset[str]:
+    """Pixel-shader slots a mod adds to game shaders itself.
+
+    ``[ShaderRegex*.InsertDeclarations]`` declares new ``tN`` registers that
+    only the mod's patched shader code samples (Perlica Velvet Nocturne's
+    stocking weave on t108..t111, RabbitFX's t60/t61/t70..t74).  A texture
+    bound there is input to that code, not a material map of the game
+    material, and no EFF material slot reads it.
+    """
+    slots: set[str] = set()
+    for section in sections:
+        name = str(getattr(section, 'name', '')).casefold()
+        if not (name.startswith('shaderregex') and name.endswith('.insertdeclarations')):
+            continue
+        for line in getattr(section, 'lines', ()):
+            m = _INJECTED_SLOT_RE.match(line.partition(';')[0])
+            if m:
+                slots.add(f'ps-t{int(m.group(1))}')
+    return frozenset(slots)
+
+
+def extract_slot_format_hints(
+    cond_stack: list[str], format_variables: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Extract ``ps-tN->Format == DXGI_FORMAT_*`` hints from active guards.
+
+    ``format_variables`` (see ``format_variable_slots``) lets a test on a
+    variable holding a slot's format count as a test on that slot.
+    """
     hints: dict[str, str] = {}
     for cond in cond_stack:
         for fm in re.finditer(
@@ -528,6 +590,11 @@ def extract_slot_format_hints(cond_stack: list[str]) -> dict[str, str]:
             re.IGNORECASE,
         ):
             hints[fm.group(1).lower()] = normalize_dxgi_format_token(fm.group(2))
+        if format_variables:
+            for fm in _FORMAT_VARIABLE_TEST_RE.finditer(cond):
+                slot = format_variables.get(_format_variable_key(fm.group(1)))
+                if slot is not None:
+                    hints[slot] = normalize_dxgi_format_token(fm.group(2))
     return hints
 
 
@@ -668,13 +735,17 @@ def _infer_ps_slot_kind(
     infer_texture_kind: Any,
 ) -> str | None:
     """Infer texture role for ``ps-t*`` via ``infer_texture_kind`` before ``PS_SLOT_TO_KIND``."""
-    hints = extract_slot_format_hints(condition_stack)
+    owner = getattr(infer_texture_kind, '__self__', None)
+    hints = extract_slot_format_hints(
+        condition_stack, getattr(owner, 'format_variables', None)
+    )
     hint = hints.get(slot_tok)
+    mod_wide_hint = False
     if hint is None:
-        owner = getattr(infer_texture_kind, '__self__', None)
         slot_hints = getattr(owner, 'slot_format_hints', None)
         if isinstance(slot_hints, dict):
             hint = slot_hints.get(slot_tok)
+            mod_wide_hint = hint is not None
     # Slots outside PS_SLOT_TO_KIND (ps-t14/ps-t15 and friends) have no fixed
     # semantic: in the corpus they are bound to name-inferable material maps
     # (mostly Diffuse, some Normal/LightMap), to backups of game slots
@@ -691,11 +762,27 @@ def _infer_ps_slot_kind(
     # PS_SLOT_TO_KIND only a name-driven classification is trusted; the bare
     # format hint is not.
     standard_slot = slot_tok in PS_SLOT_TO_KIND
+    if standard_slot and mod_wide_hint:
+        # The mod-wide vote is what the slot holds under guards elsewhere in
+        # the mod, not necessarily in this binding's pass.  When the bound
+        # DDS declares its own format, that is the better witness: Kay
+        # Champagne Tide binds a BC7_UNORM_SRGB emission map on ps-t22 in a
+        # pass whose slots are shifted by one, other passes guard ps-t22 as
+        # BC5_UNORM, and the vote turned the emission map into a normal map.
+        # A guard written around the binding itself stays authoritative:
+        # frame dumps are often saved in another format than the game slot
+        # (Kay Sugar Rush ``... BC7-sRGB.dds`` with a BC7_UNORM header under a
+        # ``ps-t19`` SRGB guard).
+        declared = owner.declared_dxgi_format(resource_name)
+        if declared is not None:
+            hint = normalize_dxgi_format_token(str(declared))
     kind = infer_texture_kind(resource_name, format_hint=hint if standard_slot else None)
     if kind is None and '[' in slot_tok:
         kind = infer_texture_kind(slot_tok)
     if kind is None:
         kind = PS_SLOT_TO_KIND.get(slot_tok)
+    if kind in MATERIAL_MAP_KINDS and slot_tok in getattr(owner, 'injected_slots', ()):
+        return None
     return kind
 
 
@@ -1125,8 +1212,11 @@ class TextureHelperTracer:
             for name, res_name in arms.items():
                 if res_name:
                     alias_colors.setdefault(name.casefold(), {})[cond] = res_name
+        # Namespaced aliases (``Resource\Ns\CurrentD = ref Resource\Ns\Outfit_D``,
+        # Perlica Velvet Nocturne) are aliases too; the RabbitFX/EFMITTL handoff
+        # namespaces keep their own path below.
         alias_re = re.compile(
-            rf'^(Resource\w+)\s*=\s*{_REF_KW}(Resource[^\s;]+)', re.IGNORECASE
+            rf'^(Resource[^\s=;]+)\s*=\s*{_REF_KW}(Resource[^\s;]+)', re.IGNORECASE
         )
         ps_assign_re = re.compile(
             rf'^(ps-t(?:\d+|\[[^\]]+\]))\s*=\s*{_REF_KW}(Resource[^\s;]+)',
@@ -1213,7 +1303,7 @@ class TextureHelperTracer:
                     pass
                 continue
             h_conds = branches.conditions
-            am = alias_re.match(st)
+            am = None if self.texture_bind_re.search(st) else alias_re.match(st)
             if am:
                 alias_name, target_res = am.group(1).casefold(), am.group(2)
                 if (

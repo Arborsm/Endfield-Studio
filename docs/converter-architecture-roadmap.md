@@ -627,6 +627,42 @@ D 里的网格克隆、TTL/剪裁执行需要 Blender；"游戏内确认"只能 
   4. champagne `overlap` 与 Sugar Rush `overlap`：仍是 M16 记录的守卫分支问题，需帧捕获。
 - **补进“不值得做”**（理由附后）：同顶点重复骨骼的 `REPLACE` 写法（`reconstruct.py` 的 `add_vertex_groups`）——19 包实测 `dup_bone_pairs` 全为 0；P0-8 其余三处大小写回退——语料 0 例；`switch_alignment` 抽样时改判 `skip` 或单向比较——15 份 warn 全部是抽样，前提与“抽样结果降级为 warn”的既有结论相同，单向比较只对“导出穷尽、plan 抽样”的庄方宜有用；`CustomShaderP<k>` 扇出折叠成直绘回退（Si Ink Mist `CommandList452`）——文档化设计，需要 HLSL 运行时；Si-Dragon `Si-BossCompatibility.ini` 不解析——boss 形态兼容层，是否支持是产品决定，不是解析缺陷。
 
+**批次 M18（2026-12-14，带作者贴图的新语料：贴图与材质路径第一次被真实数据跑到）**
+
+全部是离线验证，未进游戏。语料在 `work/corpus-telegram/`，脚本与报告在 `work/m18/`；重导出一律 `m18-*`（Linux + Wine，Blender 5.2.5）。摸底表、代表性语料集、候选池与导出结果表见 `docs/sample-status.md`“批次 M18”。
+
+- **语料事实**：M17 发现旧语料 19 包没有一张 `.dds`。新来源（Telegram 下载目录，83 个压缩包，去重后 59 份，解压失败 0）里 EFMI 46 份；`问题mod源包收集/` 的 20 个压缩包全部是根目录/`done/` 里某个包的逐字节副本，其中 19 个就是旧语料的原包（带贴图）。代表性语料集 19 包、作者贴图共 422 张进包。
+- **缺陷清单与归类**（1 管线缺陷，2 分析器误报，3 源包性质）：
+
+| # | 问题 | 归类 | 证据 | 语料命中 | 处理 |
+|---|---|---|---|---|---|
+| 1 | Linux 上像素探针全部失败 | 1 | `texture_heuristics`/`textures.py` 直接 `subprocess.run` PE 文件，`OSError` 被吞，所有依赖像素的分类退回名字/槽号 | 解析时会探测像素的 22 包里 6 包分类变化 | 修：`texture_heuristics.py:26` `_run_probe` 与 `textures.py:305/408/596/693` 经 `platform_compat.run_tool` |
+| 2 | 导出的 `linear=` 抄被替换官方贴图，不跟随作者 DDS 的格式 | 1 | 运行时按 `linear=` 设 `m_ColorSpace` 并解码（`reference/upstream/EFF/src/eiem_demand_texture_build.h`），3DMigoto 按文件格式解码 | 5 包 6 个 Texture 段（Camille `_P` 两张 `BC7_UNORM_SRGB`、伊冯 比基尼白丝袜 `BC7_UNORM` 等） | 修：`package_ini.py:47` `align_texture_colorspace`，`entry.py:3389` 导出收尾阶段，报告 `texture_colorspace` |
+| 3 | 存进变量的格式守卫被忽略 | 1 | `$PoolSlotBackupC1[19] = ps-t19->Format` 之后对变量的比较就是对槽位的守卫 | Kay Sugar Rush、Si-Dragon 68 处 | 修：`command_parser.py:533` `format_variable_slots`，`parser.py:660` |
+| 4 | ShaderRegex 自己声明的寄存器上的贴图被当成材质贴图 | 1 | `[ShaderRegex*.InsertDeclarations]` 的 `dcl_resource_* tN` 只被 mod 的着色器读取 | Perlica 织纹占了 `_BaseMap`/`_BumpMap`；RabbitFX 库、Ardelia、伊冯 银莲、庄方宜 Shu 同类寄存器 | 修：`command_parser.py:556` `shader_injected_slots`、`:784` |
+| 5 | 全包投票的槽位格式压过绑定文件自己的格式头 | 1 | champagne `$v008 == 7/8` 通道槽位后移一位，`ps-t22` 的 `BC7_UNORM_SRGB` 发光图被其他通道的 `BC5_UNORM` 投票判成法线；局部守卫仍优先（Sugar Rush 转储文件头与游戏槽位格式不同） | champagne 5 条 draw；Sugar Rush 与旧语料 0 变化 | 修：`command_parser.py:765`、`texture_heuristics.py:420` `declared_dxgi_format` |
+| 6 | sRGB/RGBA8 容器里的 512×1 查找条判成 `Diffuse` | 1 | 线性路径有条带判定，sRGB 路径没有；`t024`/`t033` 成了 `cloth_02` 的 `_BaseMap` | champagne（65 条 draw 的 `texture_refs` 变化，多为 `Resource178` 进 `DiffRamp`） | 修：`texture_heuristics.py:294/300/364`；没有 diff-ramp 特征的条带不给材质槽（不猜 `_SpecRampMap`） |
+| 7 | 几乎全黑、大半透明的 sRGB 图判成 `Diffuse` | 1 | champagne `t027`（93% 透明、RGB 均值 0.0035）；Si Ink `Resource293`、Tangtang `Resource070` 是 4×4 全黑全透明、绑在发光槽上用来关发光，判 `Diffuse` 后又因槽位被占丢掉 | 3 包 | 修：`texture_heuristics.py:390`，交回槽位表（`ps-t20/t22 → Emissive`） |
+| 8 | 命名空间别名不被纹理助手跟踪 | 1 | 别名正则只认 `Resource\w+`，`Resource\Ns\CurrentD = ref …` 不算别名；Perlica 27 条 draw 里 26 条没有贴图绑定，导出 0 张作者贴图 | 只有 Perlica（17 条 draw）；两套语料其余 37 个根不变 | 修：`command_parser.py:1218/1306`，交接命名空间仍走交接路径 |
+| 9 | INI 与文件名只差大小写时报缺文件 | 1（M17 记的 P0-8 其余三处） | Last Rite `_n.dds`/`_N.dds`，`source_missing` 1/21 | 1 包 | 修：`dds_files.py:38` `resolve_case_folded`，`bone_slots.py:395`、`textures.py:1153` 共用 |
+| 10 | `switch_alignment` 认不出 Blender 改名为 `….001` 的颜色变体副本 | 2 | Endmin C0 两条 draw 前 46 个字符相同，`[:46]+'__cvar1'` 同名，第二个成 `…_sw__cvar1.001`（`PartC0_73007e5fcf`），与已识别 Part 共用 mesh | 1 包（fail → ok） | 修分析器：`analyze.py:1537`（同名 k 份时生成 `.001…`，按共用 mesh 收窄） |
+| 11 | `overlap` 把“同一索引区间读两遍”也标成 `disjoint_range_exclusive_branch` | 2（报告口径） | 庄方宜 Shu `$cloth` 的区间 825792–876108 包含 `$choker`、`$earrings` 的区间，三个独立 `if`，3DMigoto 也画两遍 | Shu 8 对 | 修分析器：`analyze.py:2533/2548` 新原因 `shared_index_range`；判定不变（仍 fail） |
+| 12 | Shu C4 两条 draw 共享 67 个三角形 | 未归因（同 M16 champagne） | 一条在 `if vs == 200 \|\| vs == 201 \|\| …` 下，没有捕获取值的着色器守卫按可见处理 | Shu 2 对 | 不修，需帧捕获 |
+| 13 | `analyze` 的 `textures` 原先只查悬空与缺文件 | 2（盲区） | 新语料上颜色空间、颜色槽/数据槽混用、双通道图进颜色槽都可能发生 | 实测 0 例（修复后） | 补检查：`analyze.py:1022/1044/1047` |
+| 14 | 旧语料 `textures` 一律 `source_missing` warn | 3 | 旧语料是去掉 `.dds` 的源包 | 19/19 | 不改，说明 |
+| 15 | `EF-Sign-10Chars` 主 INI 无法自动选择；Wedge 武器缺官方源缓存 | 3 / 环境 | 5 个角色各一个 INI；`ERROR game directory not found` | 各 1 | 不改，记入候选池 |
+
+- **排序与取舍**：先修让真实贴图根本进不来的（1 像素探针、8 别名），再修进来但放错槽的（3、4、5、6、7）和颜色空间（2），最后补分析器（10、11、13）。每条规则都先对两套语料做 `texture_refs` 前后快照（`work/m18/snapshot_refs.py`），命中面写在上表；规则 5 第一版（文件格式头一律替换投票）还会把 Sugar Rush C8 的 sRGB 转储改判，收窄为只替换全包投票；规则 6 第一版没有预料到 `Resource178` 进 `DiffRamp`，逐条核对后保留。没做的：12（需帧捕获）；没有 diff-ramp 特征的条带该进哪个 ramp 槽（不猜）；`EF-Sign-10Chars` 的多 INI 自动选择（源包性质）。
+- **测试**：`tests/test_texture_colorspace.py`、`tests/test_texture_file_evidence.py`、`tests/test_texture_slot_kinds.py`（新增），`tests/test_efmi_texture_passthrough.py::NamespacedAliasHelperTests`、`tests/test_analyze_invariants.py`（`normals`、`textures` 子项、`.001` 副本、`shared_index_range`）。只测消费者可见的错误；命名空间别名与 `.001` 副本两条测试在只回退对应改动时失败（`{}` 与 `frozenset()`），恢复后通过。
+- **golden 快照**：旧语料贴图快照只有 Kay Sugar Rush 变化（格式变量守卫，规则 3）：它的头发漫反射不再被同时当成 `LightMap`、C8 的 `ps-t19` 全黑 sRGB 转储不再被当成 `Mask`。其余 18 包与 DrawPlan 快照不变。
+- **M17 遗留项**：
+  1. **官方帧迁移的 0.8 覆盖率门槛**：新 `normals` 检查在 19 包上：达到门槛的 138 个 Part、565096 个对上的顶点 0 个偏离；低于门槛的 102 个 Part 共 128617 个对上的顶点，其中 3621 个（2.8%）作者法线与官方不同，即放开门槛会改动的量。逐 Part 核对绕序（`work/m18/probe_gated_winding.py`）：这些 Part 的作者法线与导出三角形自身绕序一致 ≥ 99.9%；差最大的 Si Ink Mist C9/C11（1188/1194、219/219 个顶点差约 180°）是官方法线与绕序相反。放开门槛会把它们翻到背面，所以**不放开**，补进“不值得做”。
+  2. **作者缓冲区没带、官方网格有的 UV1/UV2**（`work/m18/scan_missing_uv.py`）：19 包里 2 包、3 个组件——champagne C0 身体（UV2）、C1 `cloth_01`（UV1+UV2），以及新的庄方宜墨韵 C6 `cloth_02`（UV1+UV2）。官方有 UV1/UV2 的 683 条 draw 里 34 条（5.0%）缺通道，按官方顶点计 41313/1092834（3.8%）。后果仍取决于游戏着色器怎么用 UV2，需帧捕获。
+  3. **`analyze` 的法线检查**：已实现（`analyze.py:2158` `check_normals`），19 包全部 ok，数据见第 1 条。
+  4. **champagne / Sugar Rush 的 `overlap`**：新语料没有离线可判定的同类案例。Shu 的 `overlap` 是另一种机制（同一索引区间读两遍，源包性质，见上表 11）；Shu C4 那 2 对才是同类（运行时着色器守卫），同样需要帧捕获。
+- **补进“不值得做”**：放开官方帧迁移 0.8 门槛（见遗留 1，会把 Si Ink C9/C11 的法线翻到背面）；`entry.py:3035` 官方对象颜色格副本名（`name[:44]+'__cvarN'`）的分析器识别——语料里没有作者 Part 用这个名字，这一条最初作为 Endmin 的解释加上，核对后撤回。另：M17 把“P0-8 其余三处大小写回退”列为不值得做（当时语料 0 例），新语料有 1 例（Last Rite），本批已修。
+- **新语料作长期基线的建议**：`work/` 不入库，语料不提交。建议把 `work/corpus-telegram/` 定为带贴图的回归语料根（与 `work/sample-library-full` 并列，可用 `EFMI_CORPUS_ROOT` 指过去），把 19 包代表集的清单（目录名、来源压缩包、sha1）写进 `docs/`，大文件留在本地。这需要用户决定：是否接受这个目录约定，以及是否要为它生成第二套 golden 快照（现在的 golden 快照只覆盖旧语料）。
+
 ### 4.1 导出器的别名展开（2026-12-12 修复，不属于任何批次）
 
 导出器读的不是解析结果，而是重建阶段写进场景的自定义属性。`efmi_conditions` 由

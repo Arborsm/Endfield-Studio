@@ -653,7 +653,12 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
     # carry no ``ps-tN->Format`` guard of their own.  Learn the dominant
     # format per pixel-shader slot across every section so those helpers
     # still classify Diffuse/LightMap/NormalMap correctly.
+    from studio.pipeline.efmi.command_parser import format_variable_slots
     from studio.pipeline.efmi.command_parser import normalize_dxgi_format_token
+    from studio.pipeline.efmi.command_parser import shader_injected_slots
+
+    texture_inference.format_variables = format_variable_slots(all_sections)
+    texture_inference.injected_slots = shader_injected_slots(all_sections)
 
     _slot_format_votes: dict[str, dict[str, int]] = {}
     for _sec in all_sections:

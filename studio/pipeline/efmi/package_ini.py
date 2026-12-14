@@ -13,9 +13,102 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from studio.pipeline.efmi.dds_files import dds_dxgi_format
+
 _PACKAGE_INIS = ('mod.ini', 'mod.ini.off', 'state.ini')
 
-__all__ = ['normalize_package_ini', 'promote_shape_control_sections']
+__all__ = [
+    'align_texture_colorspace',
+    'dds_declared_linear',
+    'normalize_package_ini',
+    'promote_shape_control_sections',
+]
+
+#: DX10-header DXGI formats whose colour space the DDS itself declares.
+_SRGB_DXGI = frozenset({29, 72, 75, 78, 91, 93, 99})
+_LINEAR_DXGI = frozenset({28, 71, 74, 77, 80, 81, 83, 84, 87, 88, 98})
+
+
+def dds_declared_linear(path: Path) -> bool | None:
+    """Whether the DDS at ``path`` declares linear (non-sRGB) pixels.
+
+    A DX10 header names the colour space (``BC7_UNORM`` vs
+    ``BC7_UNORM_SRGB``); of the legacy FourCC headers only BC4/BC5 imply one
+    (always linear).  ``DXT1`` and unknown formats give ``None``.
+    """
+    dxgi = dds_dxgi_format(path)
+    if dxgi in _SRGB_DXGI:
+        return False
+    if dxgi in _LINEAR_DXGI:
+        return True
+    return None
+
+
+def align_texture_colorspace(package: Path) -> dict:
+    """Make each ``[Texture*]`` ``linear=`` agree with its DDS format.
+
+    The exporter copies ``linear=`` from the official texture the slot held
+    (Blender add-on template rule), but the runtime turns it into the
+    Texture2D colour space and decodes the DDS by it.  The EFMI source loads
+    the same DDS through 3DMigoto with the format the file declares, so a
+    ``BC7_UNORM_SRGB`` author map in a slot whose official map was linear
+    (Void Raider Camille ``_P``) was decoded as sRGB there and must stay so.
+    Files whose header names no colour space are left alone.
+
+    Returns ``{'changed': [{section, dds, linear: [old, new]}]}``.
+    """
+    package = Path(package)
+    path = package / 'mod.ini'
+    if not path.is_file():
+        return {'changed': []}
+    lines = path.read_text(encoding='utf-8').split('\n')
+    changed: list[dict] = []
+    out: list[str] = []
+    section: str | None = None
+    block: list[str] = []
+
+    def flush() -> None:
+        if section is None or not section.startswith('Texture'):
+            out.extend(block)
+            return
+        dds = next(
+            (ln.split('=', 1)[1].strip() for ln in block if ln.strip().startswith('dds=')),
+            '',
+        )
+        wanted = dds_declared_linear(package / dds) if dds else None
+        if wanted is None:
+            out.extend(block)
+            return
+        value = 'true' if wanted else 'false'
+        old = None
+        rebuilt = []
+        for ln in block:
+            if ln.strip().startswith('linear='):
+                old = ln.split('=', 1)[1].strip()
+                rebuilt.append(f'linear={value}')
+            else:
+                rebuilt.append(ln)
+        if old is None:
+            # Keep trailing blank lines after the new key.
+            end = len(rebuilt)
+            while end > 1 and not rebuilt[end - 1].strip():
+                end -= 1
+            rebuilt.insert(end, f'linear={value}')
+        if old != value:
+            changed.append({'section': section, 'dds': dds, 'linear': [old, value]})
+        out.extend(rebuilt)
+
+    for line in lines:
+        m = re.fullmatch(r'\[(.+)\]', line.strip())
+        if m:
+            flush()
+            section, block = m.group(1), [line]
+            continue
+        block.append(line)
+    flush()
+    if changed:
+        path.write_text('\n'.join(out), encoding='utf-8')
+    return {'changed': changed}
 
 
 def _promote_control_text(text: str) -> tuple[str, list[str]]:

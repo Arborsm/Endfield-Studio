@@ -5,7 +5,6 @@ import hashlib
 from pathlib import Path
 import shutil
 import struct
-import subprocess
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -18,8 +17,10 @@ ROOT = Path(__file__).resolve().parents[4]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from studio import platform_compat as pc  # noqa: E402
 from studio.deps.resolver import DependencyResolver  # noqa: E402
 from studio.paths import data_root as _data_root  # noqa: E402
+from studio.pipeline.efmi.dds_files import resolve_case_folded  # noqa: E402
 from studio.pipeline.efmi.linear_dds import rgba8_unorm_dds  # noqa: E402
 from studio.pipeline.efmi.texture_pixels import compose_untinted_rgba  # noqa: E402
 from studio.pipeline.efmi.texture_pixels import load_rgba  # noqa: E402
@@ -290,7 +291,6 @@ def _decode_rgba(path: Path) -> np.ndarray | None:
     with tempfile.TemporaryDirectory(prefix='eff_ttl_dec_') as tmp:
         tmp_dir = Path(tmp)
         cmd = [
-            str(texconv),
             '-f',
             target_fmt,
             '-dx10',
@@ -302,9 +302,7 @@ def _decode_rgba(path: Path) -> np.ndarray | None:
             str(tmp_dir),
             str(path),
         ]
-        cp = subprocess.run(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
-        )
+        cp = pc.run_tool(texconv, cmd)
         produced = tmp_dir / (path.stem + '.dds')
         if cp.returncode != 0 or not produced.is_file():
             return None
@@ -394,7 +392,6 @@ def bake_ttl_diffuse(
             out_sub.mkdir()
             src_raw.write_bytes(payload)
             cmd = [
-                str(texconv),
                 '-f',
                 target_fmt,
                 '-bc',
@@ -408,9 +405,7 @@ def bake_ttl_diffuse(
                 str(out_sub),
                 str(src_raw),
             ]
-            cp = subprocess.run(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
-            )
+            cp = pc.run_tool(texconv, cmd)
             produced = out_sub / 'src.dds'
             if cp.returncode == 0 and produced.is_file():
                 payload = produced.read_bytes()
@@ -585,7 +580,6 @@ def bake_cutout_diffuse(
             out_sub.mkdir()
             src_raw.write_bytes(raw_payload)
             cmd = [
-                str(texconv),
                 '-f',
                 target_fmt,
                 '-bc',
@@ -599,9 +593,7 @@ def bake_cutout_diffuse(
                 str(out_sub),
                 str(src_raw),
             ]
-            cp = subprocess.run(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
-            )
+            cp = pc.run_tool(texconv, cmd)
             produced = out_sub / 'src.dds'
             if cp.returncode == 0 and produced.is_file():
                 final_bytes = produced.read_bytes()
@@ -689,7 +681,6 @@ def ensure_eff_supported_texture(
     dest = cache_dir / f'{path.stem}_{digest}.dds'
     if not dest.is_file():
         cmd = [
-            str(texconv),
             '-f',
             target_fmt,
             '-dx10',
@@ -699,14 +690,7 @@ def ensure_eff_supported_texture(
             str(tmp_dir),
             str(path),
         ]
-        cp = subprocess.run(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding='utf-8',
-            errors='replace',
-        )
+        cp = pc.run_tool(texconv, cmd)
         produced = tmp_dir / (path.stem + '.dds')
         if cp.returncode != 0 or not produced.is_file():
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -1166,25 +1150,15 @@ def material_texture_overrides(
             continue
         path = (Path(mod_root) / rel).resolve()
         if not path.is_file():
-            # The INI spells the file one way (``_n.dds``), the disk another
-            # (``_N.dds``).  A case-insensitive filesystem loads either; here
-            # take the one name that folds to the same, when it is the only one.
-            target_cf = path.name.casefold()
-            parent = path.parent
-            folded = [
-                cand
-                for cand in (parent.iterdir() if parent.is_dir() else ())
-                if cand.is_file() and cand.name.casefold() == target_cf
-            ]
-            if len(folded) == 1:
-                warnings.append(
-                    f'{kind}: no file named {path.name}; using {folded[0].name} '
-                    f'(differs only in letter case)'
-                )
-                path = folded[0]
-            else:
+            folded = resolve_case_folded(path)
+            if folded is None:
                 warnings.append(f'{kind}: missing texture file {path}')
                 continue
+            warnings.append(
+                f'{kind}: no file named {path.name}; using {folded.name} '
+                f'(differs only in letter case)'
+            )
+            path = folded
         prop, warn = resolve_material_slot_for_kind(kind, source_mat, path)
         if warn:
             warnings.append(warn)
