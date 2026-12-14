@@ -6,6 +6,7 @@
 
 ### 新增与优化
 - **转换报告记录资源去重结果**：`conversion-report.json` 新增 `resource_dedupe`，列出导出收尾时合并掉的重复 mesh、材质和 Part；原先只打印在日志里。
+- **Nightly rolling 自动构建**：`dev` 每次推送后自动构建最新提交，rolling prerelease 使用固定文件名覆盖更新并清理旧版 nightly 资产/日期标签，发布页始终只保留当前 nightly 与正式 `v*` 版本。
 - **输出目录保护与 `--force-out`**：导出器在写出前检查输出目录（`studio/pipeline/blender/export/outguard.py`）。文件系统根、用户主目录、源 mod 根目录、仓库根目录或其上级，以及已存在但不是目录的路径一律拒绝，`--force-out` 也不解除；已存在的空目录或不存在的目录直接放行。已存在的非空目录只有带导出标记（包内的导出清单，或上次导出中断时留下的部分导出标记）时才会被替换，否则需要 `--force-out`。位于游戏 `plugin/mods`、`plugin/mod_library` 之下的已安装包即使带导出清单也需要 `--force-out`，因为包里的开关设置和预览图是用户数据；`--install` 的安装目标已存在且非空时同样需要。桌面端队列项对应 `forceOut` 开关。
 
 ### 修复

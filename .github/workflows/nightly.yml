@@ -2,7 +2,7 @@ name: Nightly Build
 
 on:
   push:
-    branches: [ main ]
+    branches: [ dev ]
   schedule:
     - cron: '0 18 * * *'
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: nightly-main
+  group: nightly-dev
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
@@ -143,19 +143,19 @@ jobs:
           echo "SWITCHER_ZIP=$switcherAsset" >> $env:GITHUB_ENV
           echo "NIGHTLY_NAME=Nightly ($dateTag · $sha)" >> $env:GITHUB_ENV
 
-      - name: Verify this run still targets main HEAD
+      - name: Verify this run still targets dev HEAD
         if: steps.check_diff.outputs.should_build == 'true'
         id: current_head
         shell: pwsh
         run: |
-          $remoteLine = (git ls-remote origin refs/heads/main | Select-Object -First 1)
-          if (-not $remoteLine) { throw "Unable to resolve origin refs/heads/main" }
+          $remoteLine = (git ls-remote origin refs/heads/dev | Select-Object -First 1)
+          if (-not $remoteLine) { throw "Unable to resolve origin refs/heads/dev" }
           $remoteHead = (($remoteLine -split '\s+')[0]).Trim().ToLowerInvariant()
           $headSha = "${{ steps.check_diff.outputs.head_sha }}"
           $isCurrent = $remoteHead -eq $headSha
           echo "is_current=$($isCurrent.ToString().ToLower())" >> $env:GITHUB_OUTPUT
           if (-not $isCurrent) {
-            echo "::notice::main moved to $remoteHead while this run was building; skipping stale publish for $headSha."
+            echo "::notice::dev moved to $remoteHead while this run was building; skipping stale publish for $headSha."
           }
 
       - name: Publish rolling Nightly pre-release
@@ -229,13 +229,13 @@ jobs:
         run: |
           $builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')
           $notes = @(
-            'Automated rolling build from main.'
+            'Automated rolling build from dev.'
             ''
             'Commit: ${{ steps.check_diff.outputs.head_sha }}'
             'Short SHA: ${{ steps.check_diff.outputs.short_sha }}'
             "Built at (UTC): $builtAt"
             ''
-            'This prerelease is rebuilt automatically when main changes. Its fixed asset names always point at the newest successful build; stable v* releases remain separate and are the only builds used by the in-app stable updater.'
+            'This prerelease is rebuilt automatically when dev changes. Its fixed asset names always point at the newest successful build; stable v* releases remain separate and are the only builds used by the in-app stable updater.'
           ) -join "`n"
           gh release edit nightly --notes $notes
           if ($LASTEXITCODE -ne 0) { throw "Failed to record nightly release metadata" }
