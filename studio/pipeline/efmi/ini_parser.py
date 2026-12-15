@@ -150,6 +150,38 @@ def _choose_primary_ini(root: Path, candidates: list[Path]) -> Path:
     if best_score > second_score and best_score > 0:
         return best_path
     names = ', '.join(p.name for p in candidates)
+    guids = _declared_object_guids(active)
+    if len(guids) == len(active) and len(set(guids.values())) == len(active):
+        # Every INI registers its own EFMI object: these are independent mods
+        # shipped in one folder (EF-Sign-10Chars: one eye sign per character),
+        # not a primary INI with helpers.  No choice among them is right.
+        listed = ', '.join(f'{p.name} ($object_guid={guids[p]})' for p in active)
+        raise ValueError(
+            f'{root}: cannot choose primary EFMI ini automatically; the folder holds '
+            f'{len(active)} independent EFMI mods, each INI declares its own '
+            f'$object_guid ({listed}); put each INI in a folder of its own and '
+            'convert them one at a time'
+        )
     raise ValueError(
         f'{root}: cannot choose primary EFMI ini automatically; found {names}'
     )
+
+
+_OBJECT_GUID_LINE_RE = re.compile(
+    r'^\s*global\s+(?:persist\s+)?\$object_guid\s*=\s*(-?\d+)',
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _declared_object_guids(paths: list[Path]) -> dict[Path, int]:
+    """Return ``{ini: $object_guid}`` for the INIs that declare one."""
+    found: dict[Path, int] = {}
+    for path in paths:
+        try:
+            text = path.read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            continue
+        match = _OBJECT_GUID_LINE_RE.search(text)
+        if match:
+            found[path] = int(match.group(1))
+    return found

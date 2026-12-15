@@ -393,6 +393,38 @@ class ExporterAliasTests(unittest.TestCase):
         self.assertNotIn('$swapvar_toggle_0_x_toggle_1', switches)
 
 
+class DerivedFlagAliasTests(unittest.TestCase):
+    """A draw gated on a parser-derived flag is planned over the flag's switches.
+
+    Si Ink Mist computes ``$v101 = ($v086 == 1)`` in an obfuscated per-frame
+    CommandList; the parser records it as ``['expr', ...]`` and the solver
+    follows it, but the plan never enumerated ``$v086``.  Every state then
+    sat at ``$v086``'s default and a draw shown only when the switch is on
+    was solved hidden.
+    """
+
+    def _plan(self, alias):
+        mod = _mod(
+            {7: _comp(7, [_draw(0, 30, ['$flag']), _draw(30, 60, ['$flag == 0'])])},
+            key_swaps=_swap(('$coat', [0, 1])),
+            defaults={'$coat': 0, '$flag': 0},
+            toggle_aliases={'$flag': alias},
+        )
+        return build_draw_plan(mod)
+
+    def test_expr_alias_switch_is_enumerated(self):
+        plan = self._plan(['expr', '($coat == 1)'])
+        self.assertEqual(plan.total_state_count, 2)
+        states = plan.components[7].states
+        self.assertEqual([d.first for d in states['$coat=1']], [0])
+        self.assertEqual([d.first for d in states['$coat=0']], [30])
+
+    def test_value_alias_switch_is_enumerated(self):
+        plan = self._plan(['$coat', [1], [0, 1]])
+        self.assertEqual(sorted(plan.state_keys), ['$coat=0', '$coat=1'])
+        self.assertEqual([d.first for d in plan.components[7].states['$coat=1']], [0])
+
+
 class StateCapTests(unittest.TestCase):
     def _wide_mod(self, condition):
         return _mod(

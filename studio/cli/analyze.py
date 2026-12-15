@@ -38,6 +38,7 @@ import re
 import struct
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -281,6 +282,42 @@ def surface_digest(positions, tri_indices) -> frozenset | None:
 def same_surface(left, right) -> bool:
     """Return whether two triangle sets (``surface_digest``) draw the same surface."""
     return left is not None and right is not None and bool(left) and left == right
+
+
+#: Two positions this close are one vertex: the 1e-5 grid of
+#: ``surface_digest`` alone splits a vertex whose copies straddle a cell edge
+#: (Si Ink Mist C7, the official iris re-encoded with 3e-7 noise: 28 of its
+#: 488 triangles changed cell).
+SNAP_TOLERANCE = 1e-5
+
+
+def snap_to_reference(positions, reference, tolerance: float = SNAP_TOLERANCE) -> np.ndarray:
+    """Return ``positions`` with each vertex replaced by a ``reference`` vertex
+    within ``tolerance`` (Chebyshev distance), when there is one.
+
+    Used only to decide whether a draw is the official surface: a vertex with
+    no reference vertex that close keeps its own position, so a real edit
+    still makes the surfaces differ.
+    """
+    pos = np.asarray(positions, dtype=np.float64)[:, :3].copy()
+    ref = np.asarray(reference, dtype=np.float64)[:, :3]
+    if not len(pos) or not len(ref):
+        return pos
+    cells: dict[tuple[int, int, int], list[int]] = {}
+    for index, cell in enumerate(map(tuple, np.floor(ref / tolerance).astype(np.int64))):
+        cells.setdefault(cell, []).append(index)
+    steps = [(dx, dy, dz) for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1)]
+    for row, cell in enumerate(map(tuple, np.floor(pos / tolerance).astype(np.int64))):
+        best = None
+        best_distance = tolerance
+        for dx, dy, dz in steps:
+            for index in cells.get((cell[0] + dx, cell[1] + dy, cell[2] + dz), ()):
+                distance = float(np.max(np.abs(ref[index] - pos[row])))
+                if distance <= best_distance:
+                    best, best_distance = index, distance
+        if best is not None:
+            pos[row] = ref[best]
+    return pos
 
 
 #: Strips the ``_lod<N>`` tail of an official mesh name.
@@ -634,9 +671,15 @@ def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
             # unmodified.  Whether the official mesh covers it depends on
             # whether the export carries a replacement Part; the checks decide.
             mesh, sub = matched.get(cid, (None, None))
-            if mesh is not None and count == len(official_sub_indices(mesh, sub)) \
-                    and same_surface(surface_digest(pos, tri_idx), official_surface(mesh, sub)):
-                passthrough_draws.add(draw_key)
+            if mesh is not None and count == len(official_sub_indices(mesh, sub)):
+                want = official_surface(mesh, sub)
+                same = same_surface(surface_digest(pos, tri_idx), want)
+                if not same:
+                    snapped = np.asarray(pos, dtype=np.float64)[:, :3].copy()
+                    snapped[uniq] = snap_to_reference(snapped[uniq], mesh['vertices'])
+                    same = same_surface(surface_digest(snapped, tri_idx), want)
+                if same:
+                    passthrough_draws.add(draw_key)
             if not len(weights) or weights.shape[1] == 0:
                 # A static mesh has no dominant-bone truth to compare.  Its
                 # vertices are already in ``draw_position_keys`` for coverage.
@@ -1066,13 +1109,24 @@ def check_textures(pkg_dir: Path, export, efmi):
                 # differs from the INI spelling only in letter case.
                 if resolve_case_folded(Path(mod_dir) / filename) is None:
                     source_missing.add(filename)
+    # A source that ships no texture file at all is a stripped package (the
+    # sample library: INIs and buffers only).  That is one fact about the
+    # source, said once as a note, not a per-texture shortfall of the export;
+    # a source that ships some textures and misses others still warns.
+    ships_no_textures = bool(source_missing) and source_missing == source_bound and not any(
+        path.suffix.casefold() == '.dds' for path in Path(mod_dir).rglob('*')
+    )
     status = 'ok'
     if missing_files or dangling or colorspace or cross_kind or two_channel:
         status = 'fail'
-    elif source_missing:
+    elif source_missing and not ships_no_textures:
         status = 'warn'
     return {
         'status': status,
+        'note': (
+            'the source package ships no texture files; every Part keeps its donor textures'
+            if ships_no_textures else ''
+        ),
         'exported_textures': len(export['textures']),
         'material_texture_bindings': bindings,
         'dangling_bindings': dangling[:8],
@@ -1318,13 +1372,16 @@ def check_unresolved_bones(export, eff_source: Path | None, eiem):
 # ---------------------------------------------------------------------------
 
 #: Past this many exported switch states the visibility comparison samples.
-MAX_EXPORT_STATES = 20000
+#: Walking a state costs about 0.4 ms (Tangtang: 138240 states in 55 s with
+#: the plan side), so the cap admits every package of both corpora whose
+#: product is below it as a whole-space comparison; past it, it samples.
+MAX_EXPORT_STATES = 262144
 
 #: Suffix of an exported Part that repeats its base draw: one per material
 #: pass (``__mpassN``), per disjoint disjunction box (``__altN``), and the
 #: upstream exporter's per-slot form (``_matN``).  They all show the same
 #: source geometry.
-_VARIANT_SUFFIX_RE = re.compile(r'(?:__(?:mpass|alt|cvar)\d+)+$')
+_VARIANT_SUFFIX_RE = re.compile(r'(?:__(?:mpass|alt|cvar|cut)\d+)+$')
 _MAT_SUFFIX_RE = re.compile(r'_mat\d+$')
 _BAD_NAME_RE = re.compile(r'[<>:"/\\|?*]')
 
@@ -1481,11 +1538,38 @@ _DRAW_COPY_RULES = (
 )
 
 
+#: Cutout variants (``entry.py``: one object per cutout state group, the
+#: first keeping the draw's own name) are named ``name[:46]__cutN``; the name
+#: depends on the first 46 characters only, so the copies above that share
+#: them give the same variant names.  Material passes are split after the
+#: cutout stage and may follow.
+_CUT_COPY_LIMIT = 32
+#: Same-name variants renamed ``.001`` … are counted up to this many.
+_CUT_REPEAT_LIMIT = 16
+
+
 def draw_copy_names(name: str) -> list[str]:
     """Return every Blender object name the exporter may give a copy of draw object ``name``."""
     names = [name]
     for limit, rule in _DRAW_COPY_RULES:
         names += [rule(base, i) for base in names for i in range(1, limit + 1)]
+    # The cutout stage runs on the disjunction boxes and colour cells (not
+    # on material passes, which come later), so its prefixes come from those.
+    (alt_limit, alt_rule), (mpass_limit, mpass_rule), (cvar_limit, cvar_rule) = _DRAW_COPY_RULES
+    staged = [name] + [alt_rule(name, i) for i in range(1, alt_limit + 1)]
+    staged += [cvar_rule(base, i) for base in staged for i in range(1, cvar_limit + 1)]
+    # Every staged copy whose first 46 characters agree gives the same
+    # variant names, and Blender renames the later objects ``.001``, ``.002``
+    # in creation order (庄方宜墨韵 C4: the disjunction boxes of one draw
+    # cut into ``…__cut1``, ``…__cut1.001``).  They all show that one draw.
+    sharing = Counter(base[:46] for base in staged)
+    cuts = [
+        f'{prefix}__cut{i}{repeat}'
+        for prefix, count in sharing.items()
+        for i in range(1, _CUT_COPY_LIMIT + 1)
+        for repeat in [''] + [f'.{r:03d}' for r in range(1, min(count, _CUT_REPEAT_LIMIT))]
+    ]
+    names += cuts + [mpass_rule(cut, i) for cut in cuts for i in range(1, mpass_limit + 1)]
     return names[1:]
 
 
@@ -1634,6 +1718,11 @@ def _export_state_product(
 #: ``body_base`` adapter also uses; past it the comparison is a sample.
 EXHAUSTIVE_STATE_LIMIT = 4096
 
+#: ``switch_alignment`` builds its plan up to the export side's cap: a plan
+#: of 138240 states takes 4 s, and a sampled side turns any mismatch into a
+#: warning that proves nothing (Si Ink Mist, Tangtang in M18).
+ALIGNMENT_PLAN_STATE_LIMIT = MAX_EXPORT_STATES
+
 
 def _plan_solver(parsed, plan) -> _EvalContext:
     """Return a solver context over exactly the switches the plan enumerates."""
@@ -1753,7 +1842,7 @@ def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_S
     if not parts:
         return {'status': 'skip', 'reason': 'no Part sections'}
     with contextlib.redirect_stdout(io.StringIO()):
-        plan = build_draw_plan(parsed, max_states=EXHAUSTIVE_STATE_LIMIT)
+        plan = build_draw_plan(parsed, max_states=ALIGNMENT_PLAN_STATE_LIMIT)
 
     sources = expand_toggle_aliases(parsed)
     solver = _plan_solver(parsed, plan)
@@ -1856,13 +1945,8 @@ def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_S
     }
 
     expressions = {name: sections[name].get('visible', '') for name in parts}
-    # Only switches an expression mentions carry state.
     used = {token for expr in expressions.values() for token in re.findall(r'\$\w+', expr)}
-    switches = {v: values for v, values in _parse_key_switches(sections).items() if v in used}
     unparsed = sorted(name for name, expr in expressions.items() if eval_visible_expr(expr, dict.fromkeys(used, 0)) is None)
-    states, total, truncated = _export_state_product(
-        switches, max_states, (export or {}).get('persist') or {}
-    )
     passthrough_parts = set()
     if export is not None and efmi and efmi.get('official'):
         passthrough_parts = official_passthrough_parts(
@@ -1889,6 +1973,20 @@ def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_S
         # replaces that draw and is compared normally.
         if export_keys[name] not in source_ids:
             export_keys[name] = None
+    # Only switches a compared Part's expression mentions carry state: the
+    # family and the doubled-Part check read no other Part, so a switch that
+    # gates only official passthrough or runtime-gated Parts adds states that
+    # are identical here and would only push the product past the cap.
+    compared_used = {
+        token for name in parts if export_keys[name] is not None
+        for token in re.findall(r'\$\w+', expressions[name])
+    }
+    switches = {
+        v: values for v, values in _parse_key_switches(sections).items() if v in compared_used
+    }
+    states, total, truncated = _export_state_product(
+        switches, max_states, (export or {}).get('persist') or {}
+    )
     export_family: set[frozenset[str]] = set()
     # A draw and the copies the exporter made of it (disjunction boxes,
     # colour cells) take turns: in no state may two Parts that show one draw
@@ -2753,6 +2851,14 @@ def analyze_one(pkg_dir: Path, mod_dir: Path | None, eff_source: Path | None, ei
             efmi = load_efmi_side(mod_dir, eff_source, eiem)
         except Exception as exc:  # noqa: BLE001 - Broad catch: report EFMI parse failure without aborting package checks
             report['errors'].append(f'efmi parse failed: {exc}')
+            # The source was named but could not be read: every source check
+            # below skips, so without this the verdict would say nothing
+            # about the package.  It fails instead of passing by omission.
+            report['checks']['efmi_source'] = {
+                'status': 'fail',
+                'reason': 'the named EFMI source could not be parsed; source checks skipped',
+                'error': str(exc),
+            }
     else:
         report['errors'].append('no efmi source resolved; source-dependent checks skipped')
 
@@ -2838,6 +2944,8 @@ def print_report(report: dict, verbose=False):
                 f" cross_kind={len(c.get('cross_kind_bindings') or [])}"
                 f" two_channel={len(c.get('two_channel_colour_bindings') or [])}"
             )
+            if c.get('note'):
+                details.append(f"  note: {c['note']}")
             for d in (c.get('colorspace_examples') or [])[:3]:
                 details.append(f"  colorspace {d['dds']} linear={d['linear']}")
             for d in (c.get('cross_kind_bindings') or [])[:3]:

@@ -511,3 +511,23 @@ outputs/exports/gilberta-formal-fixed2
 - `analyze`：19 包 verdict 与 M17 报告相同；逐项对比唯一的变化是新增的 `normals` 检查（全部 ok）。`textures` 在旧语料上一律 warn（`source_missing`），原因是旧语料本来就去掉了 `.dds`（第 3 类）。
 - 解析层：`texture_refs` 快照里旧语料只有 Kay Sugar Rush 变化（格式变量守卫），因为没有 `.dds`，导出产物不受影响；golden 贴图快照按此更新（见路线图）。
 - 未验证：游戏内外观；作者贴图在 EFF 运行时的实际显示；RabbitFX/TTL 效果本身。
+
+## 2026-12-15 批次 M19：离线可判定问题的继续研究（Linux + Wine，Blender 5.2.5）
+
+全部是离线验证，未进游戏。脚本、报告与表格在 `work/m19/`；新导出一律 `m19-*`，未覆盖任何已有导出。批次结论与候选表见 `docs/converter-architecture-roadmap.md`“批次 M19”。
+
+- **重导出**：两份语料 37 个包（新语料 19 包、旧语料 18 包，与 M18 的 `exports.tsv`/`old.tsv` 同一清单）全部用最终导出代码重导出，`rc` 全 0（`work/m19/exports.tsv`）。官方缓存用 `work/m13-coord/official-cache`：新代码的缓存名带 `_v2`，旧缓存被当作过期清理，每个角色重建一次。Si-Dragon 导出时 `analyze` 在并行跑，最低可用内存降到 272 MB；其余包最低 3998 MB。
+- **与 M18 逐包比较**（`work/m19/compare/`，`work/m19/bindings_by_content.py`）：
+  - 36 个包 Part 集合、拓扑、顶点、法线、切线、UV0、UV 通道全部相同；Si-Dragon 的逐 Part 比较两次因内存被杀，只比了 `mod.ini` 与材质。
+  - Kay Sugar Rush（新语料）：少了 `PartBodyBase_0`。它是 C3 身体整块的副本，在 `$Socks == 0`（穿袜子）的状态下可见；源 mod 在这个状态下由 C8 的袜子与 C3 的脚趾盖住身体下沿，覆盖判定现在能穷尽证明（32 个状态），不再加底板。
+  - 14 个包少了重述官方贴图的材质段/Texture 段（官方包缓存修复）：Moonlit、梨诺 维尔莫拉、Ardelia NSFW、Si Ink Mist、Kay Champagne Tide、Typhoeus Nya Tech（新语料 6 包），以及旧语料的 Champagne、梨诺 爱恋花见、维尔莫拉、Moonlit、Si Ink Mist、Typhoeus Luxuria、Nya Tech、Si-Dragon。按 DDS 内容逐材质核对，去掉的都是官方材质自己的贴图，作者贴图绑定不变。
+  - Kay Champagne Tide（新语料）多出 3 行 `wrap=1`（作者渐变贴图拿回被替换官方贴图的 Clamp）。
+  - 其余包 `mod.ini` 归一化后只差包 id。
+  - `Zhuang Fangyi Ultimate1.4` 不在 M18 的旧语料清单里（M18 单独导出），本批没有重导出。
+  - Typhoeus Luxuria 冷/热缓存各导出一次（`m19-luxuria-cachev2-cold/-warm`）都是 0 个材质段；旧代码冷缓存（`m19-luxuria-coldcache`）0 个、热缓存（`m19-luxuria-e895dbb`、`m19-luxuria-72d63e0`，在 M15、M16 的代码上导出）3 个，确认 M18 记的“多出 3 个官方材质”来自缓存状态而不是代码。
+- **`analyze`（最终代码，`work/m19/analyze-final/`、`analyze-old/`，`work/m19/verdicts.py` 逐项对比 M18）**：
+  - 新语料：Si Ink Mist、Tangtang、庄方宜墨韵 warn → ok（`switch_alignment` 两侧都穷尽：49152/24576、138240/138240、7680/7680）；其余 16 包 verdict 与 M18 相同。仍 fail 的是 Kay Champagne Tide、Kay Sugar Rush、庄方宜 Shu 的 `overlap`（M16/M18 记录的运行时 `vs ==` 守卫与同一索引区间读两遍，需帧捕获）。仍 warn 的是 `coverage`（Endmin 13.7%、Laevatain 7.1%，既有口径）和状态积超过 262144 的 `switch_alignment` 抽样。
+  - 旧语料：`textures` 的 `source_missing` warn 全部变成一条 `note`（源包不带任何贴图文件）；Ardelia、Estella、Kay Reverie、梨诺 爱恋花见、Moonlit、Serena、Si Ink Mist、Typhoeus Luxuria、庄方宜墨韵 warn → ok（其中 Ardelia、Kay Reverie、爱恋花见、Si Ink、Luxuria 的 `switch_alignment` 由抽样变为穷尽且 ok）。Ardelia NSFW 也 → ok。仍 warn 的 Arcane、陈千语、梨诺 维尔莫拉、Nya Tech、Si-Dragon 都是状态积超过上限的抽样；Champagne、Sugar Rush 的 `overlap` fail 同新语料。
+  - `material_edits` 在 6 个旧语料包上新出现 `skip`（Moonlit、爱恋花见、维尔莫拉、Si Ink、Luxuria、Si-Dragon）：缓存修复后这些包不再有材质段，没有可查的编辑。
+  - 代价：上限提高后，状态积大的包分析变慢（Ardelia 571 s、Kay Sugar Rush 490–524 s、庄方宜 Shu 440 s、Si-Dragon 1258 s）。
+- 未验证：游戏内外观（去掉的官方贴图重述、Champagne 的 `wrap=1`、Sugar Rush 去掉的底板都只在离线证据上成立）；Si-Dragon 的逐 Part 几何比较。

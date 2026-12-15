@@ -280,6 +280,63 @@ def collect_switch_domains(
     return domains
 
 
+def alias_reach_conditions(
+    toggle_aliases: Mapping[str, Any] | None,
+    referenced: Iterable[str],
+) -> list[str]:
+    """Return condition text for the switches ``referenced`` aliases resolve to.
+
+    ``toggle_aliases`` is ``ParsedMod.toggle_aliases``; its value shapes are
+    the ones the export solver (``conditions._EvalContext.eval_alias``)
+    follows: ``['expr', text]``, ``['joint', [[src, visible, states], ...]]``,
+    ``[src, visible, states]`` and ``[src, value(s)]``.  Each reached alias
+    contributes its expression (``expr``) or ``src == value`` comparisons, so
+    :func:`collect_switch_domains` keeps the source switches and synthesises
+    the domains of persisted ones from the compared values, the same as for a
+    condition that names them directly.  Aliases of other aliases are
+    followed; markers with no source switch (``draw_type``, ``shader_pass``)
+    contribute nothing.
+    """
+    aliases = {str(k).casefold(): v for k, v in (toggle_aliases or {}).items()}
+    found: list[str] = []
+    seen: set[str] = set()
+    pending = [str(v) for v in referenced]
+    while pending:
+        name = pending.pop()
+        key = name.casefold()
+        if key in seen or key not in aliases:
+            continue
+        seen.add(key)
+        alias = aliases[key]
+        if not isinstance(alias, (list, tuple)) or not alias:
+            continue
+        head = alias[0]
+        texts: list[str] = []
+        if head == 'expr' and len(alias) >= 2:
+            texts.append(str(alias[1]))
+        elif head == 'joint' and len(alias) >= 2:
+            for item in alias[1] or ():
+                if isinstance(item, (list, tuple)) and item:
+                    values = list(item[1] or ()) + (list(item[2] or ()) if len(item) >= 3 else [])
+                    texts.append(' || '.join(f'{item[0]} == {int(v)}' for v in values) or str(item[0]))
+        elif head in ('draw_type', 'shader_pass'):
+            continue
+        elif len(alias) in (2, 3) and str(head).startswith('$'):
+            raw = list(alias[1:]) if len(alias) == 3 else [alias[1]]
+            values: list[int] = []
+            for part in raw:
+                parts = part if isinstance(part, (list, tuple, set)) else [part]
+                for v in parts:
+                    number = _number(v)
+                    if isinstance(number, int):
+                        values.append(number)
+            texts.append(' || '.join(f'{head} == {v}' for v in values) or str(head))
+        for text in texts:
+            found.append(text)
+            pending.extend(_VAR_RE.findall(text))
+    return found
+
+
 def expand_toggle_aliases(parsed: ParsedMod) -> dict[str, str]:
     """Return ``{alias: source boolean expression}`` for ``[CommandListProcessToggles]``.
 
@@ -552,7 +609,15 @@ def build_draw_plan(
     referenced: set[str] = set()
     for condition in expanded:
         referenced.update(_VAR_RE.findall(condition))
-    domains = collect_switch_domains(parsed, expanded)
+    # The solver reads ``parsed.toggle_aliases`` itself, so a condition on an
+    # alias the text expansion above does not cover (the parser's derived
+    # flags, ``$v101 = ($v086 == 1)`` written in an obfuscated per-frame
+    # CommandList) is solved over the alias's own switches.  Those switches
+    # must be enumerated too, or every state the alias tells apart collapses
+    # into the switch's default and the plan shows the draw unconditionally.
+    domains = collect_switch_domains(
+        parsed, expanded + alias_reach_conditions(parsed.toggle_aliases, referenced)
+    )
     states, total = enumerate_states(domains, defaults, max_states)
     state_keys = [_state_key(state) for state in states]
     # The default state is every variable at its declared default, snapped to

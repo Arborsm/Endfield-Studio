@@ -903,11 +903,49 @@ class TextureBindingTests(unittest.TestCase):
         self.assertEqual(result['status'], 'fail')
         self.assertEqual(result['dangling_bindings'][0]['texture'], 'TextureGone')
 
-    def test_source_package_without_its_texture_files_warns(self):
-        # The sample library ships INIs and buffers but no .dds.
+    def test_source_package_without_any_texture_file_is_a_note(self):
+        # The sample library ships INIs and buffers but no .dds: a fact about
+        # the source, said once, not a warning on every package.
         result = self._check({}, source_file_exists=False)
-        self.assertEqual(result['status'], 'warn')
+        self.assertEqual(result['status'], 'ok')
+        self.assertIn('ships no texture files', result['note'])
         self.assertEqual(result['source_missing_examples'], ['body_d.dds'])
+
+    def test_source_missing_one_of_its_texture_files_warns(self):
+        # Arcane-Ink Snow Regalia: the package ships textures but not the
+        # one a draw binds.
+        with mock.patch.object(Path, 'rglob', return_value=iter([Path('other.dds')])):
+            result = self._check({}, source_file_exists=False)
+        self.assertEqual(result['status'], 'warn')
+        self.assertEqual(result['note'], '')
+
+
+class OfficialSurfaceSnapTests(unittest.TestCase):
+    """A re-encoded official mesh is still the official surface; an edit is not."""
+
+    def _tri(self, z):
+        return np.array([[0.0, 0.0, z], [1.0, 0.0, z], [0.0, 1.0, z]])
+
+    def test_noise_across_a_grid_edge_still_matches(self):
+        # Si Ink Mist C7: the iris is the official one plus 3e-7 noise, and
+        # 28 of 488 triangles fell into the neighbouring 1e-5 cell.
+        official = self._tri(0.0000149999)
+        author = self._tri(0.0000150002)
+        tri = np.arange(3)
+        self.assertFalse(analyze.same_surface(
+            analyze.surface_digest(author, tri), analyze.surface_digest(official, tri)))
+        snapped = analyze.snap_to_reference(author, official)
+        self.assertTrue(analyze.same_surface(
+            analyze.surface_digest(snapped, tri), analyze.surface_digest(official, tri)))
+
+    def test_a_moved_vertex_is_not_snapped_away(self):
+        official = self._tri(0.0)
+        author = self._tri(0.0)
+        author[2, 2] = 1e-3
+        snapped = analyze.snap_to_reference(author, official)
+        tri = np.arange(3)
+        self.assertFalse(analyze.same_surface(
+            analyze.surface_digest(snapped, tri), analyze.surface_digest(official, tri)))
 
 
 def _dds(dxgi: int) -> bytes:
@@ -1156,6 +1194,25 @@ class PartCopyResolutionTests(_ModDir):
         part = self._copy_part((name[:60 - len('__mpass1')] + '__mpass1')[:60])
         keys = analyze.resolve_part_keys([part], parsed)
         self.assertEqual(keys[part], analyze.source_draw_identities(parsed)[(0, 8, 8)])
+
+    def test_cutout_variants_of_one_draw_resolve_to_it(self):
+        # 庄方宜墨韵 C4: one draw split into disjunction boxes, each cut into
+        # cutout variants named `name[:46]__cutN`; the boxes share the first
+        # 46 characters, so Blender renames the second box's `__cut1`
+        # `__cut1.001`.  Both still show the one draw.
+        parsed = self.two_draws(
+            _plane(8, 1.0), _plane(8, 1.0) + [5, 0, 0],
+            (f'{self.LONG}{self.LONG} == 0 || {self.LONG}{self.LONG} == 2', '$coat == 1'),
+        )
+        long_name, short_name = self._names(parsed)
+        identities = analyze.source_draw_identities(parsed)
+        parts = {
+            self._copy_part(long_name[:46] + '__cut1'): identities[(0, 0, 8)],
+            self._copy_part(long_name[:46] + '__cut1.001'): identities[(0, 0, 8)],
+            self._copy_part(short_name[:46] + '__cut2'): identities[(0, 8, 8)],
+        }
+        keys = analyze.resolve_part_keys(list(parts), parsed)
+        self.assertEqual({part: keys[part] for part in parts}, parts)
 
     def test_copy_name_two_draws_give_is_not_guessed(self):
         parsed = self._parsed()

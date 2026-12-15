@@ -46,11 +46,16 @@ def _stage_timer(name: str, t0: float) -> float:
     return time.time()
 
 
+#: Bumped when what the cache keeps changes, so a cache written by an older
+#: rule is rebuilt instead of loaded.  v2: images with no users are kept.
+_OFFICIAL_CACHE_VERSION = 2
+
+
 def _load_or_cache_official(eff_dir: Path, cache_dir: Path) -> Path:
     cache_dir.mkdir(parents=True, exist_ok=True)
     mod_ini = eff_dir / 'mod.ini'
     mtime_ns = mod_ini.stat().st_mtime_ns if mod_ini.is_file() else 0
-    cache_file = cache_dir / f'{eff_dir.name}_{mtime_ns}.blend'
+    cache_file = cache_dir / f'{eff_dir.name}_{mtime_ns}_v{_OFFICIAL_CACHE_VERSION}.blend'
     if not cache_file.is_file():
         for stale in cache_dir.glob(f'{eff_dir.name}_*.blend'):
             if stale != cache_file:
@@ -80,6 +85,15 @@ def _load_or_cache_official(eff_dir: Path, cache_dir: Path) -> Path:
         f'[FAST-CACHE] imported official package {eff_dir.name} -> {res}',
         flush=True,
     )
+    # The importer creates one image per [Texture*] of the package, most with
+    # no users: material bindings name them by section, not through nodes.
+    # Blender does not save zero-user datablocks, so a cache saved without
+    # this loses every one of them and the exporter, comparing bindings
+    # against images that no longer exist, writes official materials as edits
+    # (Typhoeus Luxuria: three cloth materials only on a warm cache).
+    for image in bpy.data.images:
+        if image.users == 0:
+            image.use_fake_user = True
     tmp_file = cache_dir / f'.tmp_{os.getpid()}_{cache_file.name}'
     try:
         bpy.ops.wm.save_as_mainfile(filepath=str(tmp_file), check_existing=False)
