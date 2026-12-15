@@ -13,6 +13,7 @@ Part to the first section of the group and deletes the redundant files.
 from __future__ import annotations
 
 import hashlib
+import re
 import struct
 from pathlib import Path
 
@@ -27,6 +28,8 @@ _HEADER = struct.Struct('<16sIIQQ32s')
 _ENVELOPE_MAGIC = b'EFF_AUTHOR_FILE3'
 _EFFMESH_MAGIC = b'EFFMESH\x00'
 _MATERIAL_KIND = 2
+#: A section id as ``mod.ini`` values name it.
+_SECTION_ID_RE = re.compile(r'[A-Za-z0-9_.-]+')
 
 
 def _package_ini(root: Path) -> Path | None:
@@ -201,13 +204,15 @@ def dedupe_material_resources(package: Path | str) -> list[dict[str, object]]:
         return []
     remaining = [section for section in sections if section.name not in removed_sections]
     # Keep a resource if anything outside a Part still names it explicitly.
-    referenced = '\n'.join(
-        line for section in remaining for line in section.lines
-    )
-    kept_sections = set()
-    for name in removed_sections:
-        if name in referenced:
-            kept_sections.add(name)
+    # Whole ids only: a removed ``MaterialX_0`` is a substring of a kept
+    # ``MaterialX_0_2`` the rewritten Parts name (庄方宜墨韵).
+    referenced = {
+        token
+        for section in remaining
+        for line in section.lines
+        for token in _SECTION_ID_RE.findall(line.partition('=')[2])
+    }
+    kept_sections = removed_sections & referenced
     if kept_sections:
         removed_sections -= kept_sections
         remaining = [section for section in sections if section.name not in removed_sections]

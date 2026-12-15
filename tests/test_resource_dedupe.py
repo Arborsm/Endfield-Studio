@@ -60,6 +60,27 @@ class ResourceDedupeTests(unittest.TestCase):
             self.assertIn('[PartA]\nmesh=MeshA\nmaterial=MaterialM1\n', text)
             self.assertIn('[PartC]\nmesh=MeshC\nmaterial=MaterialM3\n', text)
 
+    def test_a_duplicate_whose_id_starts_the_kept_id_is_removed(self):
+        # 庄方宜墨韵: the kept material is `..._0_2`, its duplicate `..._0`.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'materials').mkdir()
+            for name in ('a', 'b'):
+                (root / 'materials' / f'{name}.effres').write_bytes(_envelope(2, b'format=EFFMAT body'))
+            (root / 'mod.ini').write_text('\n'.join([
+                '[Mod]', 'format=3', 'id=test', '',
+                '[MaterialBody_0_2]', 'path=materials/a.effres', '',
+                '[MaterialBody_0]', 'path=materials/b.effres', '',
+                '[PartA]', 'material=MaterialBody_0_2', 'visible=1', '',
+                '[PartB]', 'material=MaterialBody_0', 'visible=0',
+            ]) + '\n', encoding='utf-8')
+            report = dedupe_resource_package(root)
+            self.assertEqual(report['materials']['removed_materials'], 1)
+            text = (root / 'mod.ini').read_text(encoding='utf-8')
+            self.assertNotIn('[MaterialBody_0]', text)
+            self.assertFalse((root / 'materials' / 'b.effres').exists())
+            self.assertIn('[PartB]\nmaterial=MaterialBody_0_2\nvisible=0\n', text)
+
     def test_identical_parts_are_merged(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
