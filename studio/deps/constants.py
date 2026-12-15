@@ -19,8 +19,10 @@ EFF_ADDON_INI_SCRIPT_VERSION = 2
 #: Minimum EFF runtime release. Bound to the pinned addon revision
 #: ``EFF_ADDON_REVISION``: that export writes ``script_version=2`` +
 #: ``assembly_version=1`` (``EFF_ADDON_INI_SCRIPT_VERSION``), which the runtime
-#: first loads in this release. Bump together when ``EFF_ADDON_REVISION`` moves
-#: to a build writing a newer script version.
+#: first loads in v2.0.26. Later releases keep loading it (v2.0.28 accepts
+#: ``script_version`` 1, 2 and 3: ``ReadScriptVersion`` in
+#: ``src/eiem_control_program.h``). Bump together when ``EFF_ADDON_REVISION``
+#: moves to a build writing a newer script version.
 EFF_MIN_RUNTIME_VERSION = 'v2.0.26'
 BEM_TOOLS_REPO = 'Dr-hydra/Better-Endfield'
 BEM_TOOLS_VERSION = '1.7.3'

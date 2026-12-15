@@ -953,7 +953,7 @@ class DetectionMixin:
                 proxy_txt = tr('deps.hint.proxy_ok') if has_proxy else tr('deps.hint.proxy_warning')
                 eff_hint = tr('deps.hint.eff_installed', version_text=ver_txt, proxy=proxy_txt)
                 # Packages exported by EFF_Blender v0.50.43+ (script_version=2 +
-                # assembly_version=1) only load in EFF v2.0.26+.
+                # assembly_version=1) load in EFF v2.0.26 and later.
                 if eff_ver and is_newer_version(eff_ver, EFF_MIN_RUNTIME_VERSION):
                     eff_hint = tr(
                         'deps.hint.eff_too_old',

@@ -532,6 +532,18 @@ outputs/exports/gilberta-formal-fixed2
   - 代价：上限提高后，状态积大的包分析变慢（Ardelia 571 s、Kay Sugar Rush 490–524 s、庄方宜 Shu 440 s、Si-Dragon 1258 s）。
 - 未验证：游戏内外观（去掉的官方贴图重述、Champagne 的 `wrap=1`、Sugar Rush 去掉的底板都只在离线证据上成立）；Si-Dragon 的逐 Part 几何比较（M20 已补，见下节）。
 
+## 2026-12-15 批次 M22：旧导出的剪裁变体命名、撤回验证与 EFF v2.0.28（Linux + Wine，Blender 5.2.5）
+
+全部是离线验证，未进游戏。没有新的导出。脚本与报告在 `work/m22/`。机制见 `docs/converter-architecture-roadmap.md`“批次 M22”。
+
+- **旧导出里的剪裁变体**：M19 的导出器把剪裁变体命名为 `源名前 46 个字符 + __cutN`，两个源名前 46 个字符相同的对象会起出同名变体，Blender 把后建的改成 `.001`。分析器原先已经按这条规则重新起名，但没有为剪裁变体补上 `.001` 这一层重复，所以读 M19 的庄方宜墨韵时 7 个 Part 认不出。补上之后：
+  - `m19-zhuang-fangyi-ink-cheongsam`：认不出的 Part 7 → 0，`switch_alignment` 由 fail 回到 ok（与 M19 当时的报告一致），整包判定 ok；
+  - `m20-zfy-ink-base`（用 M19 代码重导的对照包）：同样 7 → 0，判定 ok；
+  - 新命名的 `m21-zhuang-fangyi-ink-cheongsam-r2`：判定 ok，与 M21 的报告一致。
+- **对现有导出的影响**：`work/m22/naming_diff.py` 用 M21 提交的分析器和当前分析器分别解析每个导出的 Part，逐个比较候选的源绘制和“旧命名”标记。37 个 `m21-*-r2` 导出全部 `changed=0`；5 个旧导出里只有上面两个墨韵包有变化，变化的就是那 7 个 Part。**没有重跑 37 个包的完整 `analyze`**（全部重跑要一个多小时），回归结论来自这份逐 Part 的解析对比，加上对变化的两个包和对应新导出跑的完整分析。
+- **撤回验证**（`work/m22/mutation_check.py`，结果 `mutation-check.tsv`）：把 M21 的实现逐项换回旧写法，共 30 种变异，对应测试全部失败；恢复后全部通过。最初有 6 种变异没有测试能发现（材质 id 的三条、路径解析的一条、分析器旧命名规则的两条），已补 6 条测试：`test_export_resource_ids.py` 4 条、`test_analyze_invariants.py` 的 `LegacyCopyKindNamesTests` 2 条。
+- **EFF v2.0.28**：逐条判断见 `docs/converter-architecture-roadmap.md`“批次 M22”。结论是 Studio 的导出和校验都不需要为 v2.0.28 改动，最低运行时版本保持 `v2.0.26`。
+
 ## 2026-12-15 批次 M21：其余副本规则、旧导出兼容与资源编号稳定（Linux + Wine，Blender 5.2.5）
 
 全部是离线验证，未进游戏。脚本与报告在 `work/m21/`；新导出一律 `m21-*`，未覆盖任何已有导出。机制、规则与单测见 `docs/converter-architecture-roadmap.md`“批次 M21”。两轮 opus 会话都因接口用量上限中断（16:56），收尾由协调会话完成，接手时核对的事实记在 `work/m21/PROGRESS.md`。

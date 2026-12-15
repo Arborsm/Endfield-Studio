@@ -313,6 +313,21 @@ class EffV2025CompatTests(unittest.TestCase):
         self.assertIsNone(validate_eff_key_expr('CTRL+CTRL+F1'))
         self.assertIsNone(validate_eff_key_expr('NOT_A_KEY'))
 
+    def test_exported_script_version_stays_within_the_runtime_floor(self):
+        # The packages the Studio exports carry the INI script version of the
+        # pinned EFF_Blender build. EFF v2.0.27 added script_version=3 and
+        # v2.0.28 still reads 1, 2 and 3 (``ReadScriptVersion``), so a user on
+        # the documented minimum runtime keeps loading them and the floor does
+        # not have to follow every upstream release.
+        from studio.deps.constants import EFF_ADDON_INI_SCRIPT_VERSION, EFF_MIN_RUNTIME_VERSION
+        self.assertEqual(EFF_ADDON_INI_SCRIPT_VERSION, 2)
+        self.assertEqual(EFF_MIN_RUNTIME_VERSION, 'v2.0.26')
+        # ``deps/detection.py`` calls it as is_newer_version(installed, floor):
+        # the floor being newer than the install means "runtime too old".
+        for installed in ('v2.0.26', 'v2.0.27', 'v2.0.28'):
+            self.assertFalse(uc.is_newer_version(installed, EFF_MIN_RUNTIME_VERSION), installed)
+        self.assertTrue(uc.is_newer_version('v2.0.25', EFF_MIN_RUNTIME_VERSION))
+
 
 if __name__ == '__main__':
     unittest.main()

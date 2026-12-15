@@ -36,6 +36,7 @@ EFF_KEY_ALIASES: dict[str, str] = {
 
 #: Exact special-key vocabulary accepted by ``ssice-a/EFF`` v2.0.25
 #: (``tools/nativepack/input_keys.def``) and ``EFF_Blender`` v0.50.42+.
+#: ``input_keys.def`` is unchanged through EFF v2.0.28.
 EFF_SPECIAL_KEYS = frozenset({
     'BACKSPACE', 'TAB', 'CLEAR', 'ENTER', 'MAINENTER', 'NUMPADENTER',
     'LEFTSHIFT', 'RIGHTSHIFT', 'LEFTCTRL', 'RIGHTCTRL',
