@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from studio.cli import analyze
+from studio.pipeline.blender.export.cutouts import cutout_variant_name
 from studio.pipeline.efmi.model import ComponentDef
 from studio.pipeline.efmi.model import DrawRange
 from studio.pipeline.efmi.model import IniSection
@@ -1195,22 +1196,27 @@ class PartCopyResolutionTests(_ModDir):
         keys = analyze.resolve_part_keys([part], parsed)
         self.assertEqual(keys[part], analyze.source_draw_identities(parsed)[(0, 8, 8)])
 
-    def test_cutout_variants_of_one_draw_resolve_to_it(self):
-        # 庄方宜墨韵 C4: one draw split into disjunction boxes, each cut into
-        # cutout variants named `name[:46]__cutN`; the boxes share the first
-        # 46 characters, so Blender renames the second box's `__cut1`
-        # `__cut1.001`.  Both still show the one draw.
+    def test_cutout_variants_resolve_through_the_object_they_were_cut_from(self):
+        # 庄方宜墨韵 C4: a draw and its disjunction box share their first 46
+        # characters; each is cut into variants named after it (variant 0
+        # keeps the name), so the variants stay apart and show the one draw.
         parsed = self.two_draws(
             _plane(8, 1.0), _plane(8, 1.0) + [5, 0, 0],
             (f'{self.LONG}{self.LONG} == 0 || {self.LONG}{self.LONG} == 2', '$coat == 1'),
         )
         long_name, short_name = self._names(parsed)
+        box = long_name[:60 - len('__alt1')] + '__alt1'
         identities = analyze.source_draw_identities(parsed)
+        first, second = identities[(0, 0, 8)], identities[(0, 8, 8)]
         parts = {
-            self._copy_part(long_name[:46] + '__cut1'): identities[(0, 0, 8)],
-            self._copy_part(long_name[:46] + '__cut1.001'): identities[(0, 0, 8)],
-            self._copy_part(short_name[:46] + '__cut2'): identities[(0, 8, 8)],
+            self._copy_part(long_name): first,
+            self._copy_part(box): first,
+            self._copy_part(cutout_variant_name(long_name, 1)): first,
+            self._copy_part(cutout_variant_name(box, 1)): first,
+            self._copy_part(short_name): second,
+            self._copy_part(cutout_variant_name(short_name, 2)): second,
         }
+        self.assertEqual(len(parts), 6)
         keys = analyze.resolve_part_keys(list(parts), parsed)
         self.assertEqual({part: keys[part] for part in parts}, parts)
 

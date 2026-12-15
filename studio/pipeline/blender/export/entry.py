@@ -45,6 +45,7 @@ from studio.pipeline.blender.export.conditions import or_condition_boxes  # noqa
 from studio.pipeline.blender.export.conditions import subtract_condition_boxes  # noqa: E402
 from studio.pipeline.blender.export.conditions import switch_condition_alternatives  # noqa: E402
 from studio.pipeline.blender.export.cutouts import build_culled_blender_object  # noqa: E402
+from studio.pipeline.blender.export.cutouts import cutout_variant_name  # noqa: E402
 from studio.pipeline.blender.export.cutouts import extract_object_triangle_uvs  # noqa: E402
 from studio.pipeline.blender.export.cutouts import load_cutout_plane_from_resource  # noqa: E402
 from studio.pipeline.blender.export.cutouts import parse_object_cutout_refs  # noqa: E402
@@ -2371,7 +2372,7 @@ def main(argv: list[str] | None = None) -> int:
                     else:
                         variant_obj = obj.copy()
                         variant_obj.data = obj.data.copy()
-                        variant_obj.name = f'{old_obj_name[:46]}__cut{v_idx}'[:60]
+                        variant_obj.name = cutout_variant_name(old_obj_name, v_idx)
                         link_col = (
                             obj.users_collection[0]
                             if obj.users_collection
@@ -2516,7 +2517,7 @@ def main(argv: list[str] | None = None) -> int:
                 v_name = (
                     old_obj_name
                     if v_idx == 0
-                    else f'{old_obj_name[:46]}__cut{v_idx}'
+                    else cutout_variant_name(old_obj_name, v_idx)
                 )
                 if keep_mask is not None:
                     if v_idx == 0:
@@ -2530,7 +2531,7 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     variant_obj = obj.copy()
                     variant_obj.data = obj.data.copy()
-                    variant_obj.name = v_name[:60]
+                    variant_obj.name = v_name
                     link_col = (
                         obj.users_collection[0]
                         if obj.users_collection

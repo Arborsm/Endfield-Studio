@@ -530,4 +530,54 @@ outputs/exports/gilberta-formal-fixed2
   - 旧语料：`textures` 的 `source_missing` warn 全部变成一条 `note`（源包不带任何贴图文件）；Ardelia、Estella、Kay Reverie、梨诺 爱恋花见、Moonlit、Serena、Si Ink Mist、Typhoeus Luxuria、庄方宜墨韵 warn → ok（其中 Ardelia、Kay Reverie、爱恋花见、Si Ink、Luxuria 的 `switch_alignment` 由抽样变为穷尽且 ok）。Ardelia NSFW 也 → ok。仍 warn 的 Arcane、陈千语、梨诺 维尔莫拉、Nya Tech、Si-Dragon 都是状态积超过上限的抽样；Champagne、Sugar Rush 的 `overlap` fail 同新语料。
   - `material_edits` 在 6 个旧语料包上新出现 `skip`（Moonlit、爱恋花见、维尔莫拉、Si Ink、Luxuria、Si-Dragon）：缓存修复后这些包不再有材质段，没有可查的编辑。
   - 代价：上限提高后，状态积大的包分析变慢（Ardelia 571 s、Kay Sugar Rush 490–524 s、庄方宜 Shu 440 s、Si-Dragon 1258 s）。
-- 未验证：游戏内外观（去掉的官方贴图重述、Champagne 的 `wrap=1`、Sugar Rush 去掉的底板都只在离线证据上成立）；Si-Dragon 的逐 Part 几何比较。
+- 未验证：游戏内外观（去掉的官方贴图重述、Champagne 的 `wrap=1`、Sugar Rush 去掉的底板都只在离线证据上成立）；Si-Dragon 的逐 Part 几何比较（M20 已补，见下节）。
+
+## 2026-12-15 批次 M20：剪裁变体命名与逐 Part 几何比较（Linux + Wine，Blender 5.2.5）
+
+全部是离线验证，未进游戏。脚本与报告在 `work/m20/`；新导出一律 `m20-*`，未覆盖任何已有导出。机制、规则与单测见 `docs/converter-architecture-roadmap.md`“批次 M20”。
+
+- **剪裁变体命名**（`cutouts.cutout_variant_name`）：
+  - 庄方宜墨韵（带贴图）：`m20-zfy-ink-base`（M19 代码）、`-a`/`-b`（新命名）、`-c`/`-d`（新命名 + 去重修复），每次约 97 s、最低可用内存 3567–4510 MB。同一代码的两次导出 `mod.ini` 归一化后相同、48 个 Part 逐 Part 相同；29 个剪裁变体里复制出来的 22 个 Part id 改变（M19 名字里 7 个带 `.001`），与 `m19-zhuang-fangyi-ink-cheongsam` 逐 Part 比较几何、`material_slot`、材质内容全部相同。`analyze`：`m20-zfy-ink-c` 12 项检查状态与 M19 报告相同（verdict ok，`switch_alignment` 7680/7680 穷尽）。`m20-zfy-ink-a`（去重修复前）多一个无人使用的身体材质段，见路线图。
+  - 伊冯 银莲织梦：`m20-yvonne-dreamweaver`（73 s），18 个剪裁变体里复制出来的 12 个 Part id 改变，与 `m19-yvonne-dreamweaver` 45/45 个 Part 逐 Part 相同、Part 顺序不变；`analyze` 与 M19 相同（warn，`switch_alignment` 抽样）。
+  - 用 M20 的 `analyze` 读 M19 的墨韵包：认不出 22 个旧名剪裁 Part，`switch_alignment` ok → fail；重新导出后 ok。
+- **逐 Part 几何比较**（`work/m20/compare_parts.py`，流式：每次只解一对 mesh 的作者快照，零拷贝视图；比较 Part 清单与顺序、顶点/索引数、位置、法线、切线、颜色、UV0–UV7、索引、submesh、蒙皮骨槽与权重、bindpose、骨骼调色板与 source 候选、BlendShape、`material_slot`，材质按 EFFMAT 内容与贴图 DDS 哈希比较；解码器在 6 个 mesh 上与上游 `decode_mesh` 逐字段一致）。M19 的 37 个导出全部与 M19 当时比较的 M18 导出逐 Part 比较（`work/m20/compare_all.sh`，`work/m20/compare/`），全程 56 s，单个比较最大常驻内存 334 MB（贴图读入；mesh 部分不超过 220 MB）：
+
+| 新 | 旧 | Part 旧/新 | mesh 对 | 顶点 | 相同 | 材质不同 | 切线 ≤1 ulp | 其他不同 | 只在旧/新 |
+|---|---|---|---|---|---|---|---|---|---|
+| `m19-old-si-dragon` | `m18-old-si-dragon` | 211/211 | 73 | 1797402 | 202 | 9 | 0 | 0 | 0/0 |
+| `m19-ardelia-nsfw` | `m18-ardelia-nsfw-r2` | 94/94 | 29 | 219652 | 91 | 2 | 1 | 0 | 0/0 |
+| `m19-kay-champagne-tide` | `m18-kay-champagne-tide-r3` | 126/126 | 117 | 125217 | 60 | 66 | 0 | 0 | 0/0 |
+| `m19-kay-sugar-rush-r2` | `m18-kay-sugar-rush-r2` | 61/60 | 46 | 688407 | 60 | 0 | 0 | 0 | 1/0 |
+| `m19-liino-velmora` | `m18-liino-velmora-r2` | 102/102 | 29 | 203455 | 100 | 2 | 0 | 0 | 0/0 |
+| `m19-moonlit` | `m18-moonlit-r2` | 36/36 | 35 | 236549 | 33 | 3 | 0 | 0 | 0/0 |
+| `m19-si-ink-mist` | `m18-si-ink-mist-r3` | 60/60 | 48 | 240963 | 52 | 4 | 4 | 0 | 0/0 |
+| `m19-typhoeus-nya-tech` | `m18-typhoeus-nya-tech-r2` | 56/56 | 37 | 203631 | 28 | 28 | 0 | 0 | 0/0 |
+| `m19-old-ardelia-nsfw` | `m18-old-ardelia-nsfw` | 7/7 | 7 | 61345 | 6 | 0 | 1 | 0 | 0/0 |
+| `m19-old-estella` | `m18-old-estella` | 12/12 | 8 | 48597 | 11 | 0 | 1 | 0 | 0/0 |
+| `m19-old-kay-champagne-tide` | `m18-old-kay-champagne-tide` | 125/125 | 117 | 125217 | 124 | 1 | 0 | 0 | 0/0 |
+| `m19-old-liino-blossom-romance` | `m18-old-liino-blossom-romance` | 27/27 | 26 | 108653 | 26 | 1 | 0 | 0 | 0/0 |
+| `m19-old-liino-velmora` | `m18-old-liino-velmora` | 28/28 | 27 | 188000 | 27 | 1 | 0 | 0 | 0/0 |
+| `m19-old-moonlit` | `m18-old-moonlit` | 32/32 | 32 | 211774 | 29 | 3 | 0 | 0 | 0/0 |
+| `m19-old-si-ink-mist` | `m18-old-si-ink-mist` | 53/53 | 46 | 215757 | 47 | 4 | 2 | 0 | 0/0 |
+| `m19-old-typhoeus-luxuria` | `m18-old-typhoeus-luxuria` | 23/23 | 23 | 264793 | 3 | 20 | 0 | 0 | 0/0 |
+| `m19-old-typhoeus-nya-tech` | `m18-old-typhoeus-nya-tech` | 41/41 | 36 | 188325 | 13 | 28 | 0 | 0 | 0/0 |
+| 其余 20 包（新语料 Arcane、Endmin、Laevatain、Last Rite、Perlica、Tangtang、Velvet Reverie、Camille、伊冯×2、墨韵、Shu；旧语料 Arcane、Ardelia、陈千语、Kay Reverie、Sugar Rush、Serena、Camille、墨韵） | 同 M19 | 相同 | | | 全部 | 0 | 0 | 0 | 0/0 |
+
+  - 没有一个 Part 的位置、法线、索引、UV、蒙皮、bindpose、骨骼调色板或 `material_slot` 不同。
+  - **材质不同**的 Part 全部来自 M19 的官方包缓存修复（`work/m20/material_diff.py` 逐键核对）：Part 的材质段被整个去掉（只重述官方贴图：Si-Dragon 9 个 Part 的 `M_fx_jsspsi_*` 的 `_MainTex/_BlendTex/_EmissionMap` 与 `M_actor_jsspsi_face_01`；Typhoeus 的 `_VertexAnimationNoise`；梨诺的 `face_01` `_EmissionMap`；Champagne 的 `M_fx_sweetpie_toppotential_weiba_03`），或材质里去掉 `_EmissionMap = common_deco_white`（Ardelia、梨诺、Moonlit、Si Ink 的脸）、`_VertexAnimationNoise = T_pipe_water_noise_01`（新语料 Nya Tech 28 个 Part），或 Champagne 65 个 Part 的 `_DiffRampMap` 贴图段多出 `wrap=1`（DDS 内容不变）。没有一处作者贴图的绑定变化。
+  - **只在旧**：Kay Sugar Rush（带贴图）的 `PartBodyBase_0`（M19 的 `body_base` 修复）。
+  - **切线**：5 个包、9 个 Part 有 1–23 个顶点的切线差 ≤ `1.19e-7`（一个 float32 ulp）。不是版本差：用 M20 代码把旧语料 Si Ink Mist、Estella、Ardelia NSFW 各导出两次（`m20-old-*-a`/`-b`），同一代码的两次导出在同样这些 Part 上就差 4–27 个顶点、同样的幅度，其余 Part 相同；Blender 为这些 Part 算出的切线在 ulp 级不确定，与 M18–M20 的改动无关。新语料的 Si Ink Mist（4 个 Part）与 Ardelia NSFW（1 个 Part）没有各导出两次，按同样的幅度与同一批 Part（Si Ink 的 C1、Ardelia 的 C0 颜色格）归为同一原因，未单独证明。
+- **Si-Dragon（旧语料 `m19-old-si-dragon` 对 `m18-old-si-dragon`）**：211 个 Part、73 个 mesh、1797402 个顶点，Part 清单与顺序相同；202 个 Part 完全相同，9 个只差材质（上面的缓存修复），几何全部相同。比较用时 1 s、最大常驻内存 187 MB。
+- **Si-Dragon 的 `analyze`**（M18：`work/m18/analyze-old/m18-old-si-dragon.json`；M19：`work/m19/analyze-old/m19-old-si-dragon.json`；M20 代码重跑同一个 M19 包：`work/m20/analyze/m19-old-si-dragon.json`，1138.6 s；逐项对比 `work/m20/diff_reports.py`）：
+
+| 检查 | M18 | M19 | M20 | 变化原因 |
+|---|---|---|---|---|
+| verdict | warn | warn | warn | |
+| `textures` | warn | ok | ok | M19 起源包整份不带贴图写成 `note`；缓存修复后导出不再有 Texture 段（`exported_textures` 6 → 0） |
+| `material_edits` | ok（6 个材质） | skip | skip | 缓存修复后包里没有材质段（上面 9 个 Part 的材质被去掉） |
+| `switch_alignment` | warn（导出侧 20000、计划侧 4096 抽样） | warn（两侧 262144 抽样） | warn（同 M19） | M19 提高上限；状态积 77309411328 仍远超上限。M19 与 M20 的 mismatch 示例逐字相同；M18 的示例不同，因为抽样集合不同 |
+| `uv_channels` | ok（207） | ok（207） | ok（211） | M20 的 `.001` 按对象数计：C5 的 4 个 Part（`PartC5_Component5_0439fd6bda`/`bb3bb3d08a`/`f9006c8d2e`/`84cb987791`）原先不对应任何源 draw，现在对应两条候选 draw（`C5:…3238c2840d`/`…37cf6057aa`）之一，于是也被检查（`work/m20/probe_repeat_resolution.py`；唯一指认的 Part 仍是 173 个） |
+| 其余 8 项 | ok | ok | ok | 不变 |
+
+- **其余用 M20 代码重跑的 `analyze`**：Moonlit（14 s）、Ardelia NSFW（399 s）的 M19 包所有检查状态与数值都与 M19 报告相同，与它们没有复制出来的剪裁变体一致。
+- 未验证：游戏内外观；剪裁变体改名后的包未进游戏（Part id 只是名字，几何、可见性与材质逐 Part 相同）。

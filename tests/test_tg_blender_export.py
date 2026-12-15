@@ -24,6 +24,7 @@ from studio.pipeline.blender.export.conditions import switch_condition_alternati
 from studio.pipeline.blender.export.cutouts import build_culled_blender_object
 from studio.pipeline.blender.export.cutouts import compute_kept_triangle_mask
 from studio.pipeline.blender.export.cutouts import cutout_mask_touches_mesh
+from studio.pipeline.blender.export.cutouts import cutout_variant_name
 from studio.pipeline.blender.export.cutouts import extract_cutout_plane
 from studio.pipeline.blender.export.cutouts import parse_object_cutout_refs
 from studio.pipeline.blender.export.cutouts import partition_cutout_states
@@ -221,6 +222,52 @@ class FiniteDomainBooleanSolverTests(unittest.TestCase):
 
 class DynamicUvCutoutTests(unittest.TestCase):
     """Verify DirectX UV cutout sampling, last-write-wins partitioning, and coalescing."""
+
+    #: 庄方宜墨韵 cutout sources: two C0 draws and a C4 draw with its
+    #: disjunction box, each pair sharing its first 46 characters.
+    MOYUN_SOURCES = (
+        'C0_Component0__draw_component_0_0f9e1087_peishi1',
+        'C0_Component0__draw_component_0_0f9e1087_peishi_s',
+        'C4_Component4__!(stockings_mode=0&&cheongsam_mode=-1&&swap',
+        'C4_Component4__!(stockings_mode=0&&cheongsam_mode=-1&&__alt1',
+    )
+
+    @staticmethod
+    def _cut_in_blender(sources, variants: int) -> dict[tuple[str, int], str]:
+        """Cut ``sources`` in this order; return the name Blender stores for each variant.
+
+        Blender keeps a requested name that is free and otherwise appends
+        the lowest free ``.001``, ``.002``, ...
+        """
+        taken = set(sources)
+        stored = {}
+        for source in sources:
+            for index in range(1, variants + 1):
+                name = requested = cutout_variant_name(source, index)
+                repeat = 0
+                while name in taken:
+                    repeat += 1
+                    name = f'{requested}.{repeat:03d}'
+                taken.add(name)
+                stored[(source, index)] = name
+        return stored
+
+    def test_cutout_variant_names_do_not_depend_on_creation_order(self) -> None:
+        expected = self._cut_in_blender(self.MOYUN_SOURCES, 5)
+        self.assertEqual(len(set(expected.values())), len(expected))
+        for order in itertools.permutations(self.MOYUN_SOURCES):
+            self.assertEqual(self._cut_in_blender(order, 5), expected)
+
+    def test_cutout_variant_name_keeps_its_suffix_within_the_limit(self) -> None:
+        self.assertEqual(
+            cutout_variant_name(self.MOYUN_SOURCES[0], 1),
+            self.MOYUN_SOURCES[0] + '__cut1',
+        )
+        for source in self.MOYUN_SOURCES[2:]:
+            name = cutout_variant_name(source, 12)
+            self.assertEqual(len(name), 60)
+            self.assertTrue(name.endswith('__cut12'))
+            self.assertTrue(name.startswith(source[:42]))
 
     def test_extract_cutout_plane_handles_alpha_and_bc7_quantized_zeros(self) -> None:
         rgba = np.zeros((4, 4, 4), dtype=np.uint8)

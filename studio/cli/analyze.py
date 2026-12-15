@@ -56,6 +56,7 @@ from studio.pipeline.blender.export.conditions import _parse_boolean_ast  # noqa
 from studio.pipeline.adapters import AdapterContext  # noqa: E402
 from studio.pipeline.adapters import apply_adapters  # noqa: E402
 from studio.pipeline.blender.export.conditions import combine_conditions  # noqa: E402
+from studio.pipeline.blender.export.cutouts import cutout_variant_name  # noqa: E402
 from studio.pipeline.efmi.draw_plan import build_draw_plan  # noqa: E402
 from studio.pipeline.efmi.draw_plan import expand_condition  # noqa: E402
 from studio.pipeline.efmi.draw_plan import expand_toggle_aliases  # noqa: E402
@@ -1538,39 +1539,34 @@ _DRAW_COPY_RULES = (
 )
 
 
-#: Cutout variants (``entry.py``: one object per cutout state group, the
-#: first keeping the draw's own name) are named ``name[:46]__cutN``; the name
-#: depends on the first 46 characters only, so the copies above that share
-#: them give the same variant names.  Material passes are split after the
-#: cutout stage and may follow.
+#: Cutout variants (``entry.py``: one object per cutout state group) are cut
+#: from a draw's object or from one of its copies above; the first keeps that
+#: object's name, the others are ``cutout_variant_name(source, N)``.  Material
+#: passes are split after the cutout stage and may follow.
 _CUT_COPY_LIMIT = 32
-#: Same-name variants renamed ``.001`` … are counted up to this many.
-_CUT_REPEAT_LIMIT = 16
+#: A copy name several objects may hold is renamed ``.001`` … by Blender;
+#: repeats are counted up to this many.
+_REPEAT_LIMIT = 16
 
 
 def draw_copy_names(name: str) -> list[str]:
-    """Return every Blender object name the exporter may give a copy of draw object ``name``."""
+    """Return the Blender object names the exporter may give a copy of draw object ``name``.
+
+    Cutout variants are not among them: they are named after the object they
+    were cut from (``cut_copy_names``).  A name appears once per object that
+    may hold it, so a repeated name tells how many objects compete for it.
+    """
     names = [name]
     for limit, rule in _DRAW_COPY_RULES:
         names += [rule(base, i) for base in names for i in range(1, limit + 1)]
-    # The cutout stage runs on the disjunction boxes and colour cells (not
-    # on material passes, which come later), so its prefixes come from those.
-    (alt_limit, alt_rule), (mpass_limit, mpass_rule), (cvar_limit, cvar_rule) = _DRAW_COPY_RULES
-    staged = [name] + [alt_rule(name, i) for i in range(1, alt_limit + 1)]
-    staged += [cvar_rule(base, i) for base in staged for i in range(1, cvar_limit + 1)]
-    # Every staged copy whose first 46 characters agree gives the same
-    # variant names, and Blender renames the later objects ``.001``, ``.002``
-    # in creation order (庄方宜墨韵 C4: the disjunction boxes of one draw
-    # cut into ``…__cut1``, ``…__cut1.001``).  They all show that one draw.
-    sharing = Counter(base[:46] for base in staged)
-    cuts = [
-        f'{prefix}__cut{i}{repeat}'
-        for prefix, count in sharing.items()
-        for i in range(1, _CUT_COPY_LIMIT + 1)
-        for repeat in [''] + [f'.{r:03d}' for r in range(1, min(count, _CUT_REPEAT_LIMIT))]
-    ]
-    names += cuts + [mpass_rule(cut, i) for cut in cuts for i in range(1, mpass_limit + 1)]
     return names[1:]
+
+
+def cut_copy_names(source: str) -> list[str]:
+    """Return every Blender object name the exporter may give a cutout variant of object ``source``."""
+    mpass_limit, mpass_rule = _DRAW_COPY_RULES[1]
+    cuts = [cutout_variant_name(source, i) for i in range(1, _CUT_COPY_LIMIT + 1)]
+    return cuts + [mpass_rule(cut, i) for cut in cuts for i in range(1, mpass_limit + 1)]
 
 
 _COMPACT_ID_RE = re.compile(r'(?P<stem>.+)_[0-9a-f]{10}')
@@ -1605,25 +1601,44 @@ def resolve_part_candidates(
     by_stem: dict[str, list[tuple[tuple, str]]] = {}
     for (key, _raw), name in zip(draws, blender_unique_names([n for _, n in draws])):
         by_stem.setdefault(compact_part_stem(name), []).append((key, name))
+    present = {part_identity_key(name) for name in part_names}
     copies: dict[str, dict[str, set[str]]] = {}
 
     def copy_identities(stem: str) -> dict[str, set[str]]:
         """``{copy identity: draw identities}`` for the draws whose compact stem is ``stem``."""
         if stem not in copies:
             givers: dict[str, set[str]] = {}
+            held: Counter[str] = Counter()
             for key, name in by_stem.get(stem, ()):
                 for copy in draw_copy_names(name):
                     givers.setdefault(copy, set()).add(identities[key])
-            # A name k draws give is held by k objects: Blender renames all
-            # but the first ``.001`` ... ``.(k-1)``, in an order the names do
-            # not tell, so each renamed one may show any of the k draws.
-            for copy, drawn in list(givers.items()):
-                for repeat in range(1, len(drawn)):
-                    givers.setdefault(f'{copy}.{repeat:03d}', set()).update(drawn)
+                    held[copy] += 1
+            # A name k objects may hold: Blender renames all but the first
+            # ``.001`` ... ``.(k-1)``, in an order the names do not tell, so
+            # each renamed one may show any of the draws that give the name
+            # (庄方宜墨韵 C4: a draw and its disjunction box both name a
+            # colour cell ``name[:46] + '__cvar1'``).
+            for copy, count in held.items():
+                for repeat in range(1, min(count, _REPEAT_LIMIT)):
+                    givers.setdefault(f'{copy}.{repeat:03d}', set()).update(givers[copy])
             found: dict[str, set[str]] = {}
+            # A cutout variant is named after the object it was cut from,
+            # which keeps its own name as variant 0 and so is one of the
+            # package's Parts: only those are tried as sources.
+            sources = [
+                (name, {identities[key]}) for key, name in by_stem.get(stem, ())
+                if part_identities(name) & present
+            ]
             for copy, drawn in givers.items():
-                for identity in part_identities(copy):
+                copy_names = part_identities(copy)
+                for identity in copy_names:
                     found.setdefault(identity, set()).update(drawn)
+                if copy_names & present:
+                    sources.append((copy, drawn))
+            for source, drawn in sources:
+                for cut in cut_copy_names(source):
+                    for identity in part_identities(cut):
+                        found.setdefault(identity, set()).update(drawn)
             copies[stem] = found
         return copies[stem]
 

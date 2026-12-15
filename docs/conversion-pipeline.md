@@ -84,6 +84,7 @@
 - 兄弟 `LOD*.ini` 提供的是官方 LOD 的独立简化替换路径；若其与主 INI 声明同一 Component，转换器优先主 INI 的 LOD0 draw，避免把 LOD1/LOD2 同一几何作为并行 mesh 重复导出；
 - 槽位映射（`bone_slots.match_components`）按索引数把组件配到官方网格：先整网格、后子网格，LOD 由低到高取第一个有精确匹配的层级。降级 LOD 的索引数可能同时等于两个网格族（Typhoeus Nya Tech C12 的 8961 同是 `cloth_04_lod1` 与 `vfxpart_01_lod1`）：此时取另一个组件已无歧义匹配到的那一族，两族都没有或都有时保持包内顺序。之后同族里匹配 LOD 更高的组件按 `lod_tier_duplicates` 丢掉，LOD0 一层展开到全部 LOD。此前 C12 按包内顺序配到 `vfxpart_01_lod1`，导出多出一个用 cloth_04 LOD1 几何替换 `S_actor_Typhoea_vfxpart_01` 的 Replace，蒙皮按 vfxpart_01 的 `tail_M_stone_a_*` 调色板解读；
 - 析取条件拆成多个盒时，每个额外盒的对象名是 `name[:60 - len(suffix)] + '__altN'`，后缀完整保留。此前 `(name + '__altN')[:60]` 对 60 字符以上的名字截掉后缀，所有盒同名，Part id 取决于 Blender 的 `.001` 重命名顺序（庄方宜 C4 的三盒否定）；几何与可见性不受影响，只有 id；
+- 剪裁变体（UV 剪裁遮罩把一个对象的开关状态分成几组，每组一个对象，`entry.py` 的像素 alpha-test 与几何剔除两条路径）：第 0 组保留源对象名，其余组的对象名是 `cutout_variant_name(source, N)`（`export/cutouts.py`）——`source + '__cutN'`，超过 60 个字符时把源名截短、补上 `_<sha256(source)[:10]>` 再接 `__cutN`。名字只取决于源对象名（Component、draw 名与条件、析取盒/颜色格后缀都在里面）和状态组的序号，后缀完整保留，与 `__altN` 同一写法。此前是 `name[:46] + '__cutN'`：前 46 个字符相同的源（庄方宜墨韵 C0 的 `…_peishi1`/`…_peishi_s` 两条 draw、C4 的 draw 与它的析取盒 `…__alt1`）给出同名变体，Blender 把后建的改成 `….001`，哪个源拿到 `.001` 取决于创建顺序，Part id 跟着变（M20）。几何、可见性、材质不受影响，只有 id。60 字符的预算：Blender 5.2 对象名上限 255 字节（`bpy.types.Object` 的 `name.length_max == 256`，实测 256 个字符截成 255），60 个字符即使每个 4 字节也留得下 `.001`；EFF Part id 不受这个长度影响——上游 exporter 对超过 24 个字符（或含 `[A-Za-z0-9_.-]` 以外字符）的名字一律写成 `<14 字符 stem>_<sha256(全名)[:10]>`，运行时对 Part 段名没有长度限制；
 - 每个 draw 的 polygon `material_index` 使用命中的官方 submesh/material slot，不能统一写 0；
 - `Diffuse → _BaseMap`；仅有 `texture_scale/offset` 元数据不足以证明可导出贴图槽——若材质完全没有任何真实 `eiem_texture.*` 绑定，上游 authoring 没有可复用的贴图模板，应跳过该 override 而不是让整次导出硬失败（Endministrator Chromium 的 hairshadow 即为此类）；
 - 非绘制 helper 中直接绑定最终资源的高槽位（`ps-t60` 以上的非库槽位）会按资源名语义进入同一材质链路，save/restore 包装只恢复状态、不会在 draw 前错误清空绑定；
@@ -440,6 +441,8 @@ Rossi_Bunny 冻结 `T=31`（D8 身体贴图）并移除官方身体底板后：P
 ### 资源去重（导出收尾）
 
 带几十档贴图选择器和颜色变体的 Mod 会为每个 Part 各写一份 Mesh/Material，即使几何或有效材质完全相同（Rossi_Bunny：2567 Mesh = 94 份几何、2558 Material = 57 份有效材质）。`studio/pipeline/efmi/resource_dedupe.py` 在导出收尾按 Mesh 的 EFFMESH author 快照（加 `skeleton`）与 Material 的 payload + 段内 `texture.*`/属性分组，把多个 Part 重写到同一 `[Mesh*]`/`[Material*]` 段并删除重复 `.effres`；不改变 Part 数量、可见性和材质外观，只减少流式加载与运行时资源准备量。Bunny 包 2.3 GB → 729 MB，首载明显加快；仍保留 4K 贴图，需要进一步压缩可用 `--max-texture-size`（有损）。
+
+重复的材质段只有在没有任何键值仍按完整 id 引用它时才删除（M20）。此前按子串判断，留下的段名以被删段名开头时（庄方宜墨韵：保留 `MaterialM_actor_zhuangfy_body_01_0_2`、删除 `…_body_01_0`）被删的段被当成仍有引用，留下一个没有 Part 使用的材质段和文件；哪个段留下取决于 `mod.ini` 里的段序，段序又随 Part 名变化。
 
 ### 自动 LOD1–3 生成（`meshoptimizer v1.3`）与贴图/UV 图集优化
 
