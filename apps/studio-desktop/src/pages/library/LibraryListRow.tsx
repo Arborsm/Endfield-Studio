@@ -11,12 +11,10 @@ import {
 } from '@fluentui/react-components';
 import {
   ConvertIcon,
-  ExternalLinkIcon,
   FolderIcon,
   GridIcon,
   KeyIcon,
   SlidersIcon,
-  TrashIcon,
   ViewerIcon,
 } from '../../components/Icons';
 import { StatusPill } from '../../components/StudioPrimitives';
@@ -83,6 +81,7 @@ export function LibraryListRow({
   onOpenBemOptions,
   onSendToConvert,
   onOpenDir,
+  onEdit,
   onDelete,
   onLightbox,
 }: {
@@ -98,16 +97,18 @@ export function LibraryListRow({
   onOpenBemOptions?: () => void;
   onSendToConvert: (targetEco: 'eff' | 'bem') => void;
   onOpenDir: () => void;
+  onEdit: () => void;
   onDelete: () => void;
   onLightbox: (url: string) => void;
 }) {
   const { t } = useTranslation();
-  const previewUrl = item.preview
+  const cover = item.info?.cover;
+  const previewUrl = cover ?? (item.preview
     ? studioFileUrl(item.preview.rootId, item.preview.relativePath)
-    : null;
-  const fullUrl = item.previewFull
+    : null);
+  const fullUrl = cover ?? (item.previewFull
     ? studioFileUrl(item.previewFull.rootId, item.previewFull.relativePath)
-    : previewUrl;
+    : previewUrl);
   const hasBemOpts = item.ecosystem === 'bem' && hasBemPresetOptions(item);
 
   const statusPill =
@@ -249,25 +250,18 @@ export function LibraryListRow({
             </MenuPopover>
           </Menu>
         )}
-        <button
-          type="button"
-          className="lib-icon-action"
-          disabled={!item.path}
-          onClick={onOpenDir}
-          title={t('library.openDir', '打开目录')}
-          aria-label={t('library.openDir', '打开目录')}
-        >
-          <ExternalLinkIcon size={14} />
-        </button>
-        <button
-          type="button"
-          className="lib-icon-action"
-          onClick={onDelete}
-          title={t('library.deleteTitle', '删除')}
-          aria-label={t('library.deleteTitle', '删除')}
-        >
-          <TrashIcon size={14} />
-        </button>
+        <Menu>
+          <MenuTrigger disableButtonEnhancement>
+            <button type="button" className="lib-icon-action" aria-label={t('common.more', '更多')}>⋯</button>
+          </MenuTrigger>
+          <MenuPopover>
+            <MenuList>
+              <MenuItem onClick={onEdit}>{t('library.editInfo')}</MenuItem>
+              <MenuItem disabled={!item.path} onClick={onOpenDir}>{t('library.openDir')}</MenuItem>
+              <MenuItem onClick={onDelete}>{t('library.deleteTitle')}</MenuItem>
+            </MenuList>
+          </MenuPopover>
+        </Menu>
       </div>
     </div>
   );
