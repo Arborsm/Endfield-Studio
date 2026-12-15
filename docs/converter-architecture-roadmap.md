@@ -663,6 +663,48 @@ D 里的网格克隆、TTL/剪裁执行需要 Blender；"游戏内确认"只能 
 - **补进“不值得做”**：放开官方帧迁移 0.8 门槛（见遗留 1，会把 Si Ink C9/C11 的法线翻到背面）；`entry.py:3035` 官方对象颜色格副本名（`name[:44]+'__cvarN'`）的分析器识别——语料里没有作者 Part 用这个名字，这一条最初作为 Endmin 的解释加上，核对后撤回。另：M17 把“P0-8 其余三处大小写回退”列为不值得做（当时语料 0 例），新语料有 1 例（Last Rite），本批已修。
 - **新语料作长期基线的建议**：`work/` 不入库，语料不提交。建议把 `work/corpus-telegram/` 定为带贴图的回归语料根（与 `work/sample-library-full` 并列，可用 `EFMI_CORPUS_ROOT` 指过去），把 19 包代表集的清单（目录名、来源压缩包、sha1）写进 `docs/`，大文件留在本地。这需要用户决定：是否接受这个目录约定，以及是否要为它生成第二套 golden 快照（现在的 golden 快照只覆盖旧语料）。
 
+**批次 M19（2026-12-15，离线可判定问题的继续研究）**
+
+全部是离线验证，未进游戏。脚本与报告在 `work/m19/`；重导出一律 `m19-*`（Linux + Wine，Blender 5.2.5），未覆盖任何已有导出。本批只做不需要帧捕获、不需要进游戏就能判定的问题。
+
+- **方法**：三个只读子任务分别扫 `studio/pipeline/efmi/`、`studio/pipeline/blender/`（含 `ecosystems/eff/post_export.py`）、`studio/cli/analyze.py` + `studio/ecosystems/eff/`，只返回带文件:行号的候选；计数一律由本批脚本重测。同时把两份语料 38 个 M18 导出的所有非 ok 检查逐项归类（`work/m18/analyze-final/`、`analyze-old/`），逐个追到根因。
+- **候选与处理**（导出正确性 > 静默丢内容 > 报告清晰度）：
+
+| # | 候选 | 证据 | 语料命中 | 处理 |
+|---|---|---|---|---|
+| 1 | 官方包 `.blend` 缓存丢掉零使用者的图像，热缓存导出把官方材质写成材质段 | 同一代码（`e895dbb`、`72d63e0`、HEAD 三个版本）冷缓存 0 个、热缓存 3 个材质段；Blender 探针（`work/m19/probe_cache_materials.py`）：导入后 `bpy.data.images` 里官方贴图 `users == 0`，存档再打开后全部不在 | M13 起所有用共享缓存的导出；见下面的回归表 | **修**：`fast_pipeline.py` 存缓存前设 fake user，缓存名加 `_v2` |
+| 2 | `body_base` 覆盖判定被无关开关抽样，抽样证明不了全覆盖就照加整身底板 | `lower_body_coverage` 用全包 DrawPlan（上限 4096）；`work/m19/body_coverage.py` | 36 个身体判定里 14 个抽样；Kay Sugar Rush（带贴图）多出 `PartBodyBase_0` | **修**：只枚举伸到身体下沿以下的绘制的开关（`body_base._reaching_draws_only`） |
+| 3 | DrawPlan 不枚举派生 flag 背后的源开关 | `draw_plan.collect_switch_domains` 只看文本展开后的条件，泛化翻译层的 `['expr', ...]` 别名只在求解器里展开 | Si Ink Mist 两包（4 → 24576 个状态，3 条 draw 误判永不显示）、Tangtang（8 → 138240，5 条）；其余 35 个根不变（`work/m19/plan-before.json`/`plan-after.json`） | **修**：`draw_plan.alias_reach_conditions` |
+| 4 | `analyze` 的“原样官方网格”判定被 `1e-5` 量化格切开 | Si Ink Mist C7 虹膜与官方顶点最大偏差 `3.3e-7`，488 个三角形里 28 个跨格；导出器按覆盖率 ≥ 0.9 把它跳过，分析器又报它缺失 | 75 个被导出器跳过的原样目标里 73 个逐三角形相同，2 个（两份语料的 Si Ink C7）是这个噪声 | **修**：`analyze.snap_to_reference`（只把 `1e-5` 以内的顶点吸到官方顶点，真实编辑不受影响） |
+| 5 | `switch_alignment` 两侧都抽样，mismatch 只能 warn | 计划侧 4096、导出侧 20000；实测 0.4 ms/状态，计划 138240 个状态 4 s | 15 份 warn 里有的规模在 2^18 以内 | **修**：两侧上限 262144 |
+| 6 | 指定的 EFMI 源解析失败时 verdict 仍可 ok | `analyze_one` 只把异常写进 `errors` | `EF-Sign-10Chars` 一类 | **修**：新增 `efmi_source` fail |
+| 7 | 旧语料每包一条 `source_missing` warn | 旧语料是去掉 `.dds` 的源包（M18 第 3 类） | 19/19 | **改**：整包不带贴图时写成 `note`，部分缺失仍 warn |
+| 8 | 多个独立 mod 放在一个目录里只报“无法选择主 INI” | `EF-Sign-10Chars` 10 个 INI，`$object_guid` 两两不同 | 1 包 | **改**：报错写明独立 mod 并列出 `$object_guid`，不猜 |
+| 9 | `Resource\RabbitFx\Discardmap` 不在交接键表里 | `rabbitfx_slots.HANDOFF_KINDS` 没有 `DiscardMap`；`postprocess` 记成 `texture_refs['Discardmap']`，无人消费 | Shu 1 条 draw（`$hair == 1` 下）、Arcane-Ink Snow 1 处 | 未做：DiscardMap 是 RabbitFX 的像素裁剪遮罩，正确去处是剪裁路径，通道与极性要读 RabbitFX HLSL 才能定，见遗留 |
+| 10 | cutout / TTL 遮罩路径不做大小写折叠（`cutouts.py:737`、`textures.py:940`） | 代码 | 两份语料 0 个遮罩资源只差大小写（只差大小写的资源共 5 个，都不是遮罩） | 不做，补进“不值得做”（语料 0 例） |
+| 11 | `analyze` 认不出剪裁变体 Part | 导出器把剪裁状态组命名为 `name[:46]__cutN`（`entry.py:2374/2519`），分析器的副本规则里没有；同一 draw 的析取盒前 46 个字符相同，第二个盒的 `__cut1` 被 Blender 改成 `__cut1.001` | 庄方宜墨韵 22 个 Part 认不出；上限提高（上表 5）后由抽样 warn 变成穷尽 fail | **修**：`draw_copy_names` 加剪裁变体及其 `.001` 重命名 |
+
+- **M18 线索的结论**：
+  - **Typhoeus Luxuria 多出的 3 个官方材质**：不是哪一批代码改动，是缓存状态（上表 1）。`m15-typhoeus-luxuria` 是那次导出第一次建缓存（冷），之后的导出全部读缓存（热）；用 `e895dbb`（M15 本身）在热缓存上重导出同样得到 3 个材质段。
+  - **`switch_alignment` 全量枚举的成本**：导出侧约 0.4 ms/状态，计划侧 138240 个状态 4 s；Si Ink Mist（49152 / 24576）20.7 s、Tangtang（138240）54.8 s 全量比较，两包都是 ok。
+  - **`EF-Sign-10Chars`**：见上表 8。主 INI 的自动选择没有改，只是失败时说清楚为什么不选。
+  - **候选池**：`work/corpus-telegram/` 全部 46 个 mod 根只读解析（`work/m19/pool_parse.py`）：解析失败只有 `EF-Sign-10Chars`（上表 8）和 RabbitFX 库本身（不是 mod）；未知贴图种类只有 Shu 的 `Discardmap`（上表 9）；缺贴图文件只有 Arcane-Ink Snow 1 个（源包性质，M18 已记）。梨诺-深渊后裔（312 条 draw、2089 亿个状态）与 perlica Crimson Rumor 解析正常，没有新类型的问题，未补进语料集。
+  - **没有检查覆盖的输出**（骨骼旁观文件、`$swapkey`、颜色变体、预览图）：本批只核对了材质段（上表 1 的回归表）；其余仍无检查，见遗留。
+- **测试**：`tests/test_efmi_draw_plan.py::DerivedFlagAliasTests`、`tests/test_efmi_vanilla_base.py::CoverageStateSpaceTests`、`tests/test_efmi_primary_ini.py`、`tests/test_analyze_invariants.py`（`OfficialSurfaceSnapTests`、`TextureBindingTests` 的两条、`PartCopyResolutionTests.test_cutout_variants_of_one_draw_resolve_to_it`）。DrawPlan 与主 INI 两组在只回退对应改动时失败（3 个 FAIL），剪裁变体一条在关掉 `__cut` 规则时失败，恢复后通过。缓存修复需要 Blender，由冷/热缓存两次导出验证（Luxuria 两次都是 0 个材质段，`mod.ini` 归一化后相同）。
+- **golden 快照**：DrawPlan 快照只有 Si Ink Mist 变化（上表 3：状态 4 → 4096/24576 抽样，`always_covered_components` 15 → 7 个），贴图快照不变。
+- **两份语料的回归**（M18 清单里的 37 个包全部用最终代码重导出为 `m19-*`，`rc` 全 0；与 M18 同包逐 Part 比较，`work/m19/compare/`）：
+  - 所有包的 Part 集合、拓扑、顶点、法线、切线、UV0、UV 通道相同，只有 Kay Sugar Rush（带贴图）少了 `PartBodyBase_0`（上表 2）。Si-Dragon 的逐 Part 比较两次因内存被杀，只比了 `mod.ini` 与材质：差别只有下一条的材质段和随机开关名。
+  - 14 个包的 `mod.ini` 少了重述官方贴图的材质段/Texture 段（上表 1）：按 DDS 内容逐材质比较（`work/m19/bindings_by_content.py`），去掉的绑定全部是官方材质自己的贴图（`M_actor_*_face_01` 的 `_EmissionMap = common_deco_white`、Typhoeus 衣服的 `_VertexAnimationNoise`、`M_fx_*` 的 `_MainTex/_BlendTex`），作者贴图的绑定一个不变。Kay Champagne Tide 多出 3 行 `wrap=1`：三张作者贴图替换的是官方 `T_actor_common_*_RD` 渐变条，官方图像的 `eiem_wrap` 是 1（Clamp），以前缓存里没有这些图像，只能写默认 0（Repeat）。
+  - 其余 22 个包 `mod.ini` 归一化后只差包 id。Ardelia 另有三张剪裁贴图的文件名编号换了顺序，内容逐张相同。
+  - 冷/热缓存对照：Typhoeus Luxuria 用新代码冷缓存、热缓存各导出一次，都是 0 个材质段，`mod.ini` 归一化后相同。
+- **`analyze`**（最终代码，`work/m19/analyze-final/`、`analyze-old/`）：见 `docs/sample-status.md`“批次 M19”。
+- **遗留**：
+  1. `Resource\RabbitFx\Discardmap`（上表 9）：应走剪裁路径，需要先从 RabbitFX 着色器确认遮罩通道与比较方向；只读代码可以判定，本批没有做。
+  2. 没有检查覆盖的导出产物：`skeletons/` 旁观文件（只按大小判断是否复制，`post_export.py:442`）、预览图（会向上找两层父目录，可能拿到兄弟包的图，`post_export.py:365`）、`[KeySwitch*] key=`（保留键只在导出时检查）、颜色变体的单元互换（`switch_alignment` 把 `__cvarN` 归到同一 draw，互换后两族相同）。都是离线可判定，本批未做。
+  3. 剪裁变体的对象名不唯一（上表 11 的 `.001`）：Part id 取决于 Blender 的创建顺序，与 M16 的 `__altN` 同类；改名会改变导出的 Part id，本批只修了分析器。
+  4. `switch_alignment` 仍抽样的包：状态积超过 262144 的 Ardelia、Kay Sugar Rush、Nya Tech、梨诺 维尔莫拉、伊冯 银莲、庄方宜 Shu、Si-Dragon、陈千语等，全量比较的成本与状态数成正比（约 0.4 ms/状态），没有再提高上限。
+- **补进“不值得做”**：cutout / TTL 遮罩路径的大小写折叠（上表 10，两份语料 0 例）；子任务报的 `bake_cutout_diffuse` PNG 上下翻转——`textures.py:510` 写明官方 Unity PNG 行序与 D3D 相反，是有意为之，未见反例；像素剪裁 10 点探针把小岛判为 `drop`——语料没有触发它的遮罩形状，需要先有反例。
+
 ### 4.1 导出器的别名展开（2026-12-12 修复，不属于任何批次）
 
 导出器读的不是解析结果，而是重建阶段写进场景的自定义属性。`efmi_conditions` 由

@@ -131,31 +131,98 @@ def lower_body_coverage(
     the conversion can emit, so it counts here.  For an uncovered state the
     result also records the band of the body left undrawn.
     """
-    plan = build_draw_plan(parsed, max_states=max_states)
     z_ranges = _draw_z_ranges(parsed, Path(mod_root))
-    uncovered: list[str] = []
-    uncovered_z: dict[str, tuple[float, float]] = {}
-    for key in plan.state_keys:
-        lowest_reached: float | None = None
-        covered = False
-        for cid, component in plan.components.items():
-            for draw in component.states.get(key, ()):
-                span = z_ranges.get((cid, draw.source_index))
-                if span is None:
-                    continue
-                lowest_reached = (
-                    span[0]
-                    if lowest_reached is None
-                    else min(lowest_reached, span[0])
-                )
-                if span[0] < body_bottom - _EDGE_TOLERANCE:
-                    covered = True
-        if covered:
-            continue
-        uncovered.append(key)
-        if lowest_reached is not None:
-            uncovered_z[key] = (body_bottom, max(body_bottom, lowest_reached))
-    return LowerBodyCoverage(plan, uncovered, uncovered_z)
+    reaching = {
+        key for key, span in z_ranges.items() if span[0] < body_bottom - _EDGE_TOLERANCE
+    }
+    # Only a draw that reaches below the body can cover a state, so the
+    # question depends on those draws' switches alone: the plan is built over
+    # them and no other switch multiplies the states.  A mod whose switches
+    # number in the hundreds of thousands of states (Si Ink Mist, Tangtang)
+    # is then still answered exhaustively instead of from a sample.
+    narrowed = _reaching_draws_only(parsed, reaching)
+    plan = build_draw_plan(narrowed, max_states=max_states)
+    # Every draw left in the narrowed plan reaches below the body, so a state
+    # is covered exactly when the plan shows one of them in it.
+    uncovered = [
+        key for key in plan.state_keys
+        if not any(
+            draw.source_index is not None
+            for component in plan.components.values()
+            for draw in component.states.get(key, ())
+        )
+    ]
+    return LowerBodyCoverage(
+        plan, uncovered, _undrawn_bands(parsed, z_ranges, body_bottom, uncovered, max_states)
+    )
+
+
+def _state_values(key: str) -> dict[str, str]:
+    return dict(item.split('=', 1) for item in key.split(',') if '=' in item)
+
+
+def _undrawn_bands(
+    parsed: Any,
+    z_ranges: Mapping[tuple[int, int], tuple[float, float]],
+    body_bottom: float,
+    uncovered: list[str],
+    max_states: int,
+) -> dict[str, tuple[float, float]]:
+    """Return, per uncovered state, the body band from its bottom to the
+    lowest point any author draw reaches in that state.
+
+    An uncovered state names only the switches of the reaching draws; the
+    whole plan's states that agree with it on those switches are the ones it
+    stands for, and the band is the widest of theirs.  A state the whole plan
+    does not list (it was sampled) gets no band.
+    """
+    if not uncovered:
+        return {}
+    full = build_draw_plan(parsed, max_states=max_states)
+    lowest: dict[str, float] = {}
+    for key in full.state_keys:
+        reached = [
+            z_ranges[(cid, draw.source_index)][0]
+            for cid, component in full.components.items()
+            for draw in component.states.get(key, ())
+            if draw.source_index is not None and (cid, draw.source_index) in z_ranges
+        ]
+        if reached:
+            lowest[key] = min(reached)
+    bands: dict[str, tuple[float, float]] = {}
+    for key in uncovered:
+        want = _state_values(key).items()
+        matched = [
+            low for full_key, low in lowest.items()
+            if want <= _state_values(full_key).items()
+        ]
+        if matched:
+            bands[key] = (body_bottom, max(body_bottom, max(matched)))
+    return bands
+
+
+def _reaching_draws_only(parsed: Any, reaching: set[tuple[int, int]]) -> Any:
+    """Return a shallow copy of ``parsed`` cut down to the ``reaching`` draws.
+
+    The copy keeps each component (its flags steer the solver) with only the
+    draws in ``reaching``; colour bindings and cutout references, which gate
+    no draw, are dropped so their switches do not enter the plan.
+    """
+    import copy
+    import dataclasses
+
+    components: dict[int, Any] = {}
+    for cid, comp in parsed.components.items():
+        clone = copy.copy(comp)
+        clone.draws = [
+            dataclasses.replace(draw, cutout_refs=[])
+            for index, draw in enumerate(comp.draws) if (cid, index) in reaching
+        ]
+        clone.color_bindings = {}
+        components[cid] = clone
+    narrowed = copy.copy(parsed)
+    narrowed.components = components
+    return narrowed
 
 
 def _mod_ini(package: Path) -> Path | None:

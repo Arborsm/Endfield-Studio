@@ -508,5 +508,43 @@ class BodyBaseTests(unittest.TestCase):
             self.assertIn('TextureSkin', report['warnings'][0])
 
 
+class CoverageStateSpaceTests(unittest.TestCase):
+    """Switches that gate no draw reaching the body edge do not sample the answer.
+
+    M18: Kay Sugar Rush has 75 million switch states; only ``$Socks`` gates
+    the draws that reach below the body.  The sampled plan could not prove
+    coverage, so the adapter added a whole-body copy that showed under the
+    socks.
+    """
+
+    def test_unrelated_switches_leave_the_proof_exhaustive(self):
+        from unittest import mock
+
+        from studio.pipeline.efmi.model import ComponentDef, DrawRange, ParsedMod
+
+        def draw(first, condition):
+            return DrawRange(component_id=0, count=3, first=first, conditions=[condition],
+                             mesh_name='Body', commented_vertex_count=None)
+
+        # Draws 0 and 1 reach below the body, one per $leg state (bare legs
+        # or socks); the 13 accessory draws sit above it.
+        draws = [draw(0, '$leg == 0'), draw(3, '$leg == 1')]
+        draws += [draw(6 + 3 * i, f'$acc{i} == 1') for i in range(13)]
+        z = {(0, 0): (0.1, 1.0), (0, 1): (0.2, 1.0)}
+        z.update({(0, 2 + i): (1.2, 1.4) for i in range(13)})
+        swaps = {'$leg': {'values': [0, 1]}}
+        swaps.update({f'$acc{i}': {'values': [0, 1]} for i in range(13)})
+        parsed = ParsedMod(
+            pre_kv={}, sections=[], resources={}, root=None, ini_path=None,
+            components={0: ComponentDef(0, draws=draws, hash='00000000')},
+            defaults={}, key_swaps=swaps,
+        )
+        with mock.patch('studio.pipeline.adapters.body_base._draw_z_ranges', return_value=z):
+            coverage = lower_body_coverage(parsed, Path('.'), _OFFICIAL_BODY_BOTTOM)
+        self.assertTrue(coverage.exhaustive)
+        self.assertTrue(coverage.fully_covered)
+        self.assertEqual(coverage.plan.total_state_count, 2)
+
+
 if __name__ == '__main__':
     unittest.main()

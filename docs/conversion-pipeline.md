@@ -288,7 +288,7 @@ CLI 依赖解析规则：
 - 每个 AnimeStudio 导出的 `.eff` source 包写入 `.eff-source-info.json`（AnimeStudio 版本、prefab、导出时间）；批量导出结束后 `inputs/eff-character-sources/.sources-manifest.json` 汇总批次结果。
 - 转换时自动校验 source 版本：缺失标记或 AnimeStudio 版本落后于 `studio/core/source_versions.py` 的最低要求版本视为过期。注意 v1.9.9 的面部 morphMapping 走独立的 `--export-eff-animations` 导出 `.eanim`，不包含在 prefab source 包内；此处的版本门槛是为 source 格式演进准备的防线。CLI 交互模式询问是否重建（默认是），`--yes`/`--non-interactive`（GUI 路径）自动重建；无法定位 prefab 时仅警告并继续使用旧包。`--regenerate-source` 仍可随时强制重建。
 - `scripts/batch/export_characters.py` 是全量维护入口：默认只重建缺失或过期的包，`--force` 强制全量；覆盖 `outputs/reports/character-postmodel-prefabs.json` 清单与本地已有的全部 `.eff`（含 `abilityentity_*` 伴生实体），逐包日志在 `inputs/eff-character-sources/_logs/`。
-- Blender 官方包 `.blend` 缓存（`work/official-blend-cache/<eff>_<mod.ini-mtime>.blend`）随 source 重建自然失效，同名旧缓存会被自动清理。
+- Blender 官方包 `.blend` 缓存（`work/official-blend-cache/<eff>_<mod.ini-mtime>_v<N>.blend`）随 source 重建自然失效，同名旧缓存会被自动清理。写缓存前把所有零使用者的图像设为 fake user：导入器为每个 `[Texture*]` 建一张图，材质绑定按段名引用而不经节点，多数图没有使用者，Blender 存档时会丢掉它们，从缓存加载后导出器找不到这些图，就把官方材质当作改过的写成材质段（M19：Typhoeus Luxuria 冷缓存 0 个、热缓存 3 个材质段）。缓存内容的规则变了就提高 `fast_pipeline._OFFICIAL_CACHE_VERSION`，旧版本缓存会被当作过期清理并重建。
 - 转换产物根目录写入 `.eff-studio-export.json`（Studio 版本、`export_format_version`、source 包与其 AnimeStudio 版本、工具链版本）。Mod 库扫描据此评估每个包：导出格式版本落后为「需重建」(critical)，source 工具版本落后为「建议重建」(info)，桌面端 Mod 库以徽标展示。导出格式出现不兼容变更时递增 `studio/core/export_manifest.py` 的 `EXPORT_FORMAT_VERSION`。
 
 `--work` 保留中间 `.blend`、贴图预览和阶段日志；`--reports` 控制 JSON 报告目录。结束输出 `DONE/WORK/LOGS/REPORTS`。自动化可用 `--yes --non-interactive`；禁止下载用 `--no-download`。
@@ -367,6 +367,7 @@ plugin\mods\zhuangfangyi-efmi-static-test
 
 - 状态空间是用户开关值域的笛卡尔积，来源与导出器一致：`ParsedMod.key_swaps` / `float_key_swaps`，以及被绘制条件比较、但没有 `[Key*]` 绑定的 `persist` 变量（按比较到的值合成值域）。没有任何绘制引用的开关不参与枚举，否则只会把每个状态复制一遍。
 - 条件求值直接复用导出器的有限域求解器 `studio/pipeline/blender/export/conditions.py`（`_EvalContext`，不依赖 `bpy`），没有第二套条件语义。绘制条件里的 `[CommandListProcessToggles]` 别名先替换回它的源表达式再求解：解析器把 `$draw_x = ($a == -1) && ($b == 0)` 折算成的合成变量在 INI 中并无声明，也不受任何开关驱动，只有源表达式才说明作者到底按什么门控。
+- 枚举的开关包括经 `parsed.toggle_aliases` 才能到达的源开关（`draw_plan.alias_reach_conditions`）。解析器的泛化翻译层把任意命令列表里每帧重算的派生 flag 记成 `['expr', ...]` 别名（Si Ink Mist 的 `$v101 = ($v086 == 1)` 写在混淆命名的 `[CommandList023]` 里），求解器会展开它，但文本展开只认 `[CommandListProcessToggles]`；M19 之前 `$v086` 不在状态里，所有状态都停在它的默认值，Si Ink Mist 只有 4 个状态、3 条 draw 被判为永不显示。
 - 运行时门控（`$lod_level`、`$jet_mode_active`、`ps`/`vs` 等）不是用户状态：按求解器的稳态规则折叠，并记录在 `non_user` 里，不参与枚举。求解器无法归约到开关变量的条件按"可见"处理并记入 `runtime_gated_states`——不靠猜测隐藏几何。
 - 墙钟时间别名和 time-gated 帧计数器（`ParsedMod.time_variables`）也不是用户状态；DrawPlan 与导出器共用同一份扫描结果，把动画完成后的稳态比较按同一规则折叠，避免一侧认为恒假、另一侧已经输出几何。
 - 状态数上限默认 200。超出时做确定性抽样（结果可复现，`draw_plan.py::sample_product`），并记录 `truncated` 与 `total_state_count`。样本的顺序是：默认状态排第一（域外默认值吸附到最近的域内值）；其次是让每个开关的每个取值至少出现一次的那几行（上限允许时）；再是全最大、全最小状态；其余预算由一条与总状态数互质的格点走法补满：步长 `g` 是从 ⌊total·(√5−1)/2⌋ 起第一个与 total 互质的整数，全程只用整数运算。因此二值开关不会因为步长被基数整除而在样本里恒定。旧实现按浮点步长取样，总状态数与步长都是 2 的幂时低位开关恒定，全 1 状态缺失。**截断时逐状态的结果只描述被抽样的状态**：`uncovered_states` 为空不代表每个状态都被覆盖；能对全部状态成立的结论是 `ComponentPlan.always_covered`，它来自无条件的绘制而不是抽样结果。
@@ -395,6 +396,8 @@ plugin\mods\zhuangfangyi-efmi-static-test
 - raw 路径的裁切：`RestoreInitialTextures` 和 Clean 不清除已经记录的裁切，直接绑定 `cutoutselected` 也不算作裁切。语料里走 raw 路径又带裁切的实例为 0。修法见 `studio/pipeline/efmi/raw_crossib.py:923-930` 和 `studio/pipeline/efmi/command_parser.py:721-727`。
 
 **`body_base` 的判定**。是否需要素体底板由源 mod 决定，而不是由已导出的包决定：对每个用户开关状态，检查是否有某个作者绘制的最低顶点低于官方身体网格的最低点。DrawPlan 与导出器共用同一套运行时门控折叠规则；因此 DrawPlan 保守保留为可见的几何，就是转换器当前会输出的几何，在覆盖判定里也算覆盖。判定不按 Replace target 排除其他组件：丝袜、腿壳等相邻衣物虽然不是 body mesh 的替换 Part，却正是需要避免重复底板的几何。代价是这个最低-z 启发式很粗：发尾、武器或裙摆垂得足够低时，即使没有真正盖住身体表面，也可能让判定认为已覆盖；目前报告只记录状态/z 区间，不把它当作已证明无误的几何覆盖。全部状态都被覆盖时不再生成底板，报告的 `evidence.lower_body_coverage` 写明状态数与未覆盖状态。只有部分状态未覆盖时才生成，但此时可见条件仍是来源 Part 自身可见条件的补集，并未收窄到未覆盖的状态——因为把状态翻译成 EFF 的 `$switch_N` 表达式需要导出器算出的开关映射，这一限制记录在 `downgrade` 里。底板仍是来源网格的整块复制；当所有未覆盖状态的 z 区间相同，该区间写入 `downgrade`，完整逐状态数据始终在 `evidence.lower_body_coverage.uncovered_z` 里。来源 Part 的贴图与同一目标下多数 Part 的皮肤贴图不一致（例如丝袜）时写入 `warnings`。
+
+**覆盖判定只枚举伸到身体下沿以下的绘制的开关**（M19）。一个状态是否被覆盖只取决于那些最低点低于官方身体下沿的绘制，所以 `lower_body_coverage` 先按 z 区间挑出这些绘制，把源 mod 裁成只含它们的副本（颜色绑定与剪裁引用一并去掉，它们不门控绘制）再建 DrawPlan；其他开关不再把状态数乘到 4096 以上。两份语料 36 个身体判定里 14 个由抽样变为穷尽（Kay Sugar Rush 7549 万个状态只剩 `$Socks` 等 4 个开关的 32 个）。未覆盖状态的“未画到的身体区间”仍按全量计划求：取全量计划里与该状态在这些开关上取值相同的状态，区间取其中最宽的；全量计划被抽样、没有对应状态时不给区间。
 
 覆盖判定里的 z 区间必须按**每条 draw 当时的资源绑定**计算：`studio/pipeline/efmi/buffers.py::load_draw_mesh_buffers` 会把组件默认 `ib/vb*` 与 draw 前的重绑定合并，而不是只按组件默认 buffer 解码。两条 draw 即使 `(first,count)` 相同，也可能因跨 buffer 重绑定而是不同几何；`body_base` 的内部 z 区间以 draw 序号为键，不能互相覆盖。
 
