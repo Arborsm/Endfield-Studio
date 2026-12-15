@@ -1713,10 +1713,28 @@ def _resolve_part_naming(
                 if copy_names:
                     sources.append((copy, drawn))
             del givers
+            # Cutout variants of different sources may share a legacy name
+            # too (``name[:46] + '__cutN'``): Blender renamed the later ones
+            # ``.001`` ... just as above (庄方宜墨韵 M19: C0's ``..._peishi1``
+            # and ``..._peishi_s`` both cut ``..._0f9e1087_peish__cut1``-``5``,
+            # C4's ``...&&swap`` and ``...&&__alt1`` both cut
+            # ``...&&cheongsam_m__cut1``/``2``; the later one of each pair
+            # holds ``.001``).
+            merged: dict[str, set[str]] = {}
             for source, drawn in sources:
+                merged.setdefault(source, set()).update(drawn)
+            cut_givers: dict[str, list] = {}
+            for source, drawn in merged.items():
                 for cut in cut_copy_names(source, old):
-                    for identity in part_identities(cut) & present:
-                        found.setdefault(identity, set()).update(drawn)
+                    held = cut_givers.setdefault(cut, [0, set()])
+                    held[0] += 1
+                    held[1].update(drawn)
+            for cut, (count, drawn) in list(cut_givers.items()):
+                for repeat in range(1, min(count, _REPEAT_LIMIT)):
+                    cut_givers.setdefault(f'{cut}.{repeat:03d}', [0, set()])[1].update(drawn)
+            for cut, (_count, drawn) in cut_givers.items():
+                for identity in part_identities(cut) & present:
+                    found.setdefault(identity, set()).update(drawn)
             copies[(stem, old)] = found
         return copies[(stem, old)]
 

@@ -743,10 +743,34 @@ D 里的网格克隆、TTL/剪裁执行需要 Blender；"游戏内确认"只能 
   - 37 个包对基准逐 Part 比较：几何全部相同；差异只有材质 id 后缀、贴图来源模板、烘焙贴图文件名，以及 Typhoeus 那 3 张贴图的 `wrap=1`（数字见 `docs/sample-status.md`）。
 - **Part id 与资源名变化**：187 个 Part id（11 个包）和全部带后缀的材质段名、烘焙贴图文件名、`$switch_…` 变量名都变了。新旧 Part id 对照在 `work/m21/compare-r2/*.rename.json`；材质段名新旧对照没有单独导出（按内容比较确认一致）。
 - **遗留**：
-  1. 旧导出里的剪裁变体分析器读不了，原因未查清（见上）；受影响的是 M20 之前导出的、剪裁源名字超过 46 个字符的包。
+  1. 旧导出里的剪裁变体分析器读不了，原因未查清（见上）；受影响的是 M20 之前导出的、剪裁源名字超过 46 个字符的包。（已在批次 M22 查清并修复。）
   2. 149 个 m14–m20 历史导出只重跑了 24 个，其余没跑。
   3. 材质段名的新旧对照表没有导出。
   4. 三个规则的变化都没有进游戏：Typhoeus 的 `wrap=1`；来源模板取最小值是否是对的选择；开关变量改名是否影响游戏里已保存的开关状态——`$switch_…` 是导出包 `mod.ini` 里的变量名，这一次把随机值换成了固定值，**游戏是否按变量名保存开关设置、换名后旧设置是否失效，没有核实**。
+  5. 新规则的单测没有逐条做“撤回改动即失败”的验证。（已在批次 M22 补齐。）
+
+**批次 M22（2026-12-15，旧导出的剪裁变体命名、撤回验证、EFF v2.0.28）**
+
+全部是离线验证，未进游戏。没有新的导出。脚本与报告在 `work/m22/`。逐包结果见 `docs/sample-status.md`“批次 M22”。
+
+- **旧导出里的剪裁变体**：M21 的分析器已经按 M21 之前的各条截断规则给副本重新起名，并为“多个对象可能持有同一个名字”的情况补了 Blender 的 `.001` 重命名，但只做了绘制副本（`draw_copy_names`），没有做剪裁变体。M19 的导出器给剪裁变体起的名字是 `f'{name[:46]}__cut{N}'[:60]`，庄方宜墨韵 C0 的 `…_peishi1` 与 `…_peishi_s`、C4 的一条绘制与它的析取盒，前 46 个字符相同，起出的变体同名，后一个源的变体是 `.001`。`_resolve_part_naming` 现在把同名剪裁变体的来源合并计数，并为每个重复名生成 `.001` 起的候选（`analyze.py`，`cut_givers`）。复现证据：按这条规则算出的 7 个名字 `…_peish__cut1.001` … `cut5.001`、`…cheongsam_m__cut1.001`/`cut2.001` 的 Part id 与 M19 导出里的 7 个 Part 逐一相等（`tests/test_analyze_invariants.py::PartCopyResolutionTests.test_m19_cutout_names_give_the_exported_part_ids`）。
+- **影响**：只有 M20 之前导出的、且两个剪裁源前 46 个字符相同的包会变（语料里是庄方宜墨韵）；新命名的导出解析结果不变（`work/m22/naming_diff.log`，37 个 `m21-*-r2` 全部 `changed=0`）。
+- **撤回验证**：`work/m22/mutation_check.py` 对 `naming.py`、`resource_ids.py`、`switches.py`、`analyze.py` 的实现各做一次“换回旧写法”，共 30 种变异（命名 9、材质 id 与贴图模板 11、开关 id 2、分析器 8），在子进程里跑对应测试文件。30 种全部被测试发现，基线无失败。第一次跑时有 6 种没有测试能发现，已补 6 条测试：`stable_material_ids` 的“名字带 `.001` 的 id 也要稳定”“id 比较不区分大小写”、`material_content_items` 的“`eiem_native_id` 不算内容”、`local_path_identity` 的“相对路径不解析”，以及分析器的旧 `__mpassN`、`__diffuse_N` 规则。
+- **EFF v2.0.28 逐条判断**（依据 `reference/upstream/EFF` 的 `v2.0.28` 标签，只 fetch 未改子模块指针）：
+
+| 上游变化 | 对 Studio 的影响 | 依据 | 改动 |
+|---|---|---|---|
+| INI script v3（v2.0.27 引入，`script_version=3`） | 无。Studio 固定用 EFF_Blender v0.50.43 导出 `script_version=2` | `src/eiem_control_program.h` 的 `ReadScriptVersion` 接受 `1`、`2`、`3`，v3 的语法按 `scriptVersion>=3` 逐项放开 | 无 |
+| 最低运行时版本 | 保持 `v2.0.26` | v2.0.26、v2.0.27、v2.0.28 都能加载 v2 导出；抬高到 `v2.0.28` 会让 v2.0.26/2.0.27 的用户看到“运行时太旧”的误报 | 只改了注释（`studio/deps/constants.py`、`detection.py`），补一条测试固定这个门槛 |
+| 快捷键词汇 | 无 | `tools/nativepack/input_keys.def` 在 v2.0.25 与 v2.0.28 之间逐字节相同（141 行）；`studio/core/effkeys.py` 的别名表覆盖了上游其余写法 | 注释补一句 |
+| `eff.ini` 新增 `[Graphics] allow_mod_camera`、`[Audio]` 四项 | 无 | Studio 只在安装运行时时保留用户已有的 `plugin/eff.ini`（`studio/deps/runtime.py`），不读写其中的键；新键在运行时都有内置默认值 | 无 |
+| `examples/EFF-Functions/` 拆成多个包 | 无 | 仓库里只有 `docs/sample-status.md` 把它当语料类型提到一次，没有代码引用该路径 | 无 |
+| `MaterialSwitch` 改为显式租约 | 无 | 控件 id 的 16 位十六进制格式由 EFF_Blender 的 `eiem_blender_controls.author_identity` 校验，运行时把它当作不透明的变量名；M21 写入的固定值符合这个格式，并且已经过真实导出 | 无 |
+| `RendererCompositor`、mesh handoff 的原生可见性恢复 | **未验证** | 这是渲染行为，离线无法判断我们靠条件表达式表达的部件可见性在新运行时里是否一致 | 需要进游戏 |
+
+- **遗留**：
+  1. 没有重跑 37 个包的完整 `analyze`（用了逐 Part 的解析对比代替，见 `docs/sample-status.md`）。
+  2. EFF v2.0.28 在游戏里的表现没有验证，尤其是 `RendererCompositor` 对部件可见性的处理。
 
 ### 4.1 导出器的别名展开（2026-12-12 修复，不属于任何批次）
 

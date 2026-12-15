@@ -102,8 +102,59 @@ class StableMaterialIdTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(local_path_identity(tmp, str), 'dir:' + Path(tmp).name)
             self.assertIsNone(local_path_identity(str(Path(tmp) / 'missing.dds'), str))
-            self.assertIsNone(local_path_identity('textures/body.dds', str))
             self.assertIsNone(local_path_identity('MaterialM_actor_x_1', str))
+
+    def test_a_relative_path_is_kept_as_written_even_when_it_exists(self):
+        # Where a relative path points depends on the working directory the
+        # export runs from; it is not a property of the material.
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = os.getcwd()
+            os.chdir(tmp)
+            try:
+                Path('body.dds').write_bytes(b'pixels')
+                Path('textures').mkdir()
+                self.assertIsNone(local_path_identity('body.dds', str))
+                self.assertIsNone(local_path_identity('textures', str))
+            finally:
+                os.chdir(saved)
+            # the same two names, absolute, are replaced
+            self.assertEqual(local_path_identity(str(Path(tmp) / 'body.dds'), lambda path: 'aa'), 'file:aa')
+            self.assertEqual(local_path_identity(str(Path(tmp) / 'textures'), str), 'dir:textures')
+
+    def test_an_id_coming_from_a_blender_name_is_made_stable(self):
+        # A material without ``eiem_section`` is named by the EFF exporter
+        # after its Blender name, which may carry a creation-order ``.001``.
+        lone = (self.SECTION + '_CV1', [], ['C0_x#0'], True)
+        ids = stable_material_ids({'MaterialM_actor_zhuangfy_cloth_01_1_CV1': lone})
+        export_id, = ids.values()
+        self.assertTrue(export_id.startswith(self.SECTION + '_CV1_'))
+        self.assertNotEqual(export_id, lone[0])
+
+    def test_ids_differing_only_in_case_share_a_group(self):
+        # The exporter compares ids case-folded: ``..._1`` and ``..._1_A`` are
+        # two materials only when their content says so.
+        upper = self.SECTION.upper()
+        rows = {
+            'MaterialM_actor_zhuangfy_cloth_01_1': (self.SECTION, material_content_items(
+                {'eiem_section': self.SECTION, 'eiem_texture._BaseMap': 'body.dds'}, _no_files), ['C0_a#0'], False),
+            'MaterialM_Actor_Zhuangfy_Cloth_01_1': (upper, material_content_items(
+                {'eiem_section': upper, 'eiem_texture._BaseMap': 'other.dds'}, _no_files), ['C0_b#0'], False),
+        }
+        ids = stable_material_ids(rows)
+        # one group, two materials of different content: both get an id of their own
+        self.assertEqual(len(ids), 2)
+        self.assertNotEqual(ids['MaterialM_actor_zhuangfy_cloth_01_1'].casefold(),
+                            ids['MaterialM_Actor_Zhuangfy_Cloth_01_1'].casefold())
+
+    def test_export_bookkeeping_is_not_content(self):
+        # ``eiem_native_id`` is where this module stores its result; reading it
+        # back would make a material's id depend on the id it already has.
+        props = {'eiem_section': self.SECTION, 'eiem_native_id': self.SECTION + '_old', 'eiem_float._Cutoff': 0.5}
+        with_id = material_content_items(props, _no_files)
+        without_id = material_content_items({key: value for key, value in props.items() if key != 'eiem_native_id'}, _no_files)
+        self.assertEqual(with_id, without_id)
+        props['eff_tag'] = 'cutout'
+        self.assertNotEqual(material_content_items(props, _no_files), with_id)
 
 
 class _NativeExport:

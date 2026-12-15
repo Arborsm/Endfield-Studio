@@ -21,6 +21,7 @@ import numpy as np
 
 from studio.cli import analyze
 from studio.pipeline.blender.export.naming import colour_cell_name
+from studio.pipeline.blender.export import naming
 from studio.pipeline.blender.export.naming import cutout_variant_name
 from studio.pipeline.efmi.model import ComponentDef
 from studio.pipeline.efmi.model import DrawRange
@@ -1255,6 +1256,54 @@ class PartCopyResolutionTests(_ModDir):
         keys = analyze.resolve_part_keys([copy, own], parsed, {copy: 'MeshA', own: 'MeshA'})
         self.assertEqual(keys[copy], identities[(0, 0, 8)])
 
+    #: 庄方宜墨韵 M19 (``outputs/exports/m19-zhuang-fangyi-ink-cheongsam``):
+    #: the exporter of the time named cutout variant N of an object
+    #: ``f'{name[:46]}__cut{N}'[:60]``, so two sources sharing 46 characters
+    #: cut variants of the same name and Blender renamed the later source's
+    #: ``.001``.  The M20 conversion report
+    #: (``work/m20/m20-zfy-ink-d/reports/*-conversion-report.json``,
+    #: ``cutout_variants``) names the sources; these are the Part ids of the
+    #: M19 export the renamed variants hold.
+    M19_MOYUN_RENAMED_CUTS = {
+        'C0_Component0__draw_component_0_0f9e1087_peish__cut1.001': 'C0_Component0_a9289c6066',
+        'C0_Component0__draw_component_0_0f9e1087_peish__cut2.001': 'C0_Component0_7d9507413c',
+        'C0_Component0__draw_component_0_0f9e1087_peish__cut3.001': 'C0_Component0_43156895c8',
+        'C0_Component0__draw_component_0_0f9e1087_peish__cut4.001': 'C0_Component0_055a9af138',
+        'C0_Component0__draw_component_0_0f9e1087_peish__cut5.001': 'C0_Component0_7b615ca6f9',
+        'C4_Component4__!(stockings_mode=0&&cheongsam_m__cut1.001': 'C4_Component4_353ff7080c',
+        'C4_Component4__!(stockings_mode=0&&cheongsam_m__cut2.001': 'C4_Component4_82dcf77438',
+    }
+
+    def test_m19_cutout_names_give_the_exported_part_ids(self):
+        sources = (
+            ('C0_Component0__draw_component_0_0f9e1087_peishi1', 'C0_Component0__draw_component_0_0f9e1087_peishi_s'),
+            ('C4_Component4__!(stockings_mode=0&&cheongsam_mode=-1&&swap',
+             'C4_Component4__!(stockings_mode=0&&cheongsam_mode=-1&&__alt1'),
+        )
+        renamed = {}
+        for first, second in sources:
+            for index in range(1, 6 if first.startswith('C0') else 3):
+                name = f'{first[:46]}__cut{index}'[:60]
+                self.assertEqual(name, f'{second[:46]}__cut{index}'[:60])
+                renamed[name + '.001'] = analyze.part_identity_pair(name + '.001')[0]
+        self.assertEqual(renamed, self.M19_MOYUN_RENAMED_CUTS)
+
+    def test_renamed_repeat_of_a_shared_cutout_name_resolves_to_its_sources(self):
+        # 庄方宜墨韵 M19: two draws sharing 46 characters were each cut into
+        # variants `name[:46] + '__cut1'`; the second source's is `....001`.
+        parsed = self._parsed()
+        first, second = self._names(parsed)
+        self.assertEqual(first[:46], second[:46])
+        cut = f'{first[:46]}__cut1'[:60]
+        parts = [self._copy_part(first), self._copy_part(second), self._copy_part(cut),
+                 self._copy_part(cut + '.001')]
+        identities = analyze.source_draw_identities(parsed)
+        both = frozenset({identities[(0, 0, 8)], identities[(0, 8, 8)]})
+        found, legacy = analyze.resolve_part_naming(parts, parsed)
+        self.assertEqual(found[parts[2]], both)
+        self.assertEqual(found[parts[3]], both)
+        self.assertEqual(sorted(legacy), sorted(parts[2:]))
+
     def _colour_cell_package(self, copy_name) -> tuple[object, Path]:
         """Write an export of two ``$coat`` draws whose second is split into two colour cells.
 
@@ -1619,3 +1668,42 @@ class ExportSideTests(unittest.TestCase):
             by_part = {part['part']: part for part in export['parts']}
             self.assertIs(by_part['PartHidden']['visible_default'], False)
             self.assertIs(by_part['PartShown']['visible_default'], True)
+
+
+class LegacyCopyKindNamesTests(PartCopyResolutionTests):
+    """Copy names of the exporters before M21 that only a long draw name tells apart."""
+
+    def _long_parsed(self):
+        # A draw object name of 62 characters: its material-pass and diffuse
+        # copies are cut by the rules before M21 and digested by the current one.
+        switch = self.LONG
+        parsed = self.two_draws(
+            _plane(8, 1.0), _plane(8, 1.0) + [5, 0, 0],
+            (f'{switch} == 0 && {switch} == 0 && $coat == 0', f'{switch} == 0 && {switch} == 0 && $coat == 1'),
+        )
+        return parsed, self._names(parsed)[1]
+
+    def _assert_legacy(self, parsed, legacy, rule):
+        self.assertNotEqual(analyze.part_identity_pair(legacy)[0], analyze.part_identity_pair(
+            rule(parsed[1], 1))[0])
+        part = 'Part' + analyze.part_identity_pair(legacy)[0]
+        found, legacy_parts = analyze.resolve_part_naming([part], parsed[0])
+        identities = analyze.source_draw_identities(parsed[0])
+        # The two draws of the fixture share the characters the old rule kept,
+        # so the cut name may show either; what must not happen is an empty
+        # answer (the Part known by no rule) or a current-rule name.
+        self.assertTrue({identities[(0, 0, 8)], identities[(0, 8, 8)]} & found[part])
+        self.assertTrue(found[part])
+        self.assertIn(part, legacy_parts)
+
+    def test_a_legacy_material_pass_name_of_a_long_draw_is_read(self):
+        # Before M21: ``(name[:60 - len(suffix)] + suffix)[:60]``.
+        parsed = self._long_parsed()
+        name = parsed[1]
+        self.assertGreater(len(name), 60)
+        self._assert_legacy(parsed, (name[:60 - len('__mpass1')] + '__mpass1')[:60], naming.material_pass_name)
+
+    def test_a_legacy_diffuse_state_name_of_a_long_draw_is_read(self):
+        # Before M21: ``name[:48] + '__diffuse_N'``.
+        parsed = self._long_parsed()
+        self._assert_legacy(parsed, f'{parsed[1][:48]}__diffuse_1', naming.diffuse_variant_name)

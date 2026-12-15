@@ -9,8 +9,12 @@
 - **Nightly rolling 自动构建**：`dev` 每次推送后自动构建最新提交，rolling prerelease 使用固定文件名覆盖更新并清理旧版 nightly 资产/日期标签，发布页始终只保留当前 nightly 与正式 `v*` 版本。
 - **输出目录保护与 `--force-out`**：导出器在写出前检查输出目录（`studio/pipeline/blender/export/outguard.py`）。文件系统根、用户主目录、源 mod 根目录、仓库根目录或其上级，以及已存在但不是目录的路径一律拒绝，`--force-out` 也不解除；已存在的空目录或不存在的目录直接放行。已存在的非空目录只有带导出标记（包内的导出清单，或上次导出中断时留下的部分导出标记）时才会被替换，否则需要 `--force-out`。位于游戏 `plugin/mods`、`plugin/mod_library` 之下的已安装包即使带导出清单也需要 `--force-out`，因为包里的开关设置和预览图是用户数据；`--install` 的安装目标已存在且非空时同样需要。桌面端队列项对应 `forceOut` 开关。
 
+### 修复（批次 M22）
+- **分析器能读 M20 之前导出的剪裁变体了**：此前读这类旧包时，`switch_alignment` 会把复制出来的剪裁变体当成认不出的 Part 而判为 fail（M19 导出的庄方宜墨韵有 7 个这样的 Part）。现在按当时的命名规则连同 Blender 的 `.001` 重命名一起还原，这个包的判定回到 ok。用新命名导出的包不受影响。
+- **EFF v2.0.28 适配核对**：Studio 导出的包（`script_version=2`）在 v2.0.28 上照常加载，不需要为它改动导出或校验；最低运行时版本仍是 v2.0.26（v2.0.26、v2.0.27、v2.0.28 都支持）。v2.0.28 的渲染合成改动在游戏里的表现没有验证，逐条依据见 `docs/converter-architecture-roadmap.md`“批次 M22”。
+
 ### 修复（批次 M21）
-- **已知缺口：分析器读不了 M20 之前导出的、带复制剪裁变体的包**。用当前分析器读 M19 导出的庄方宜墨韵时，`switch_alignment` 误判为 fail（7 个 Part 认不出；M20 的分析器认不出 22 个，同样误判）。这类旧包需要重新导出后再分析。
+- **已知缺口：分析器读不了 M20 之前导出的、带复制剪裁变体的包**。用当前分析器读 M19 导出的庄方宜墨韵时，`switch_alignment` 误判为 fail（7 个 Part 认不出；M20 的分析器认不出 22 个，同样误判）。这类旧包需要重新导出后再分析。（批次 M22 已修复。）
 - **所有导出副本的名字不再随创建顺序变化（Part id 有变化）**：导出阶段复制的 Blender 对象（`__altN` 析取盒、`__mpassN` 材质通道、`__diffuse_N`、`__cvarN` 颜色格、`__cutN` 剪裁组、`__ctex_N`、官方回退对象）现在统一由 `export/naming.py` 的 `derived_name` 命名：前缀与后缀完整保留，超过 60 个字符时源名截短并补 `_<sha256(源名)[:10]>`。旧写法把源名截到 46–60 个字符再加后缀，长名或前缀相同的源会撞名，Blender 把后建的改成 `.001`，Part id 随之变化。19 个带贴图样例包共 313 个副本，其中 127 个需要截短并补摘要；旧写法会让 18 个副本被 Blender 改名。两份语料 37 个包里有 11 个包的 187 个 Part id 因此改变（Arcane Libertas、Endmin、Liino Velmora、Serena Gilberta、Si-Dragon、Typhoeus Nya Tech、庄方宜墨韵、Velvet Reverie、Yvonne Dreamweaver 的新旧两份语料导出），新旧对照在 `work/m21/compare-r2/*.rename.json`。
 - **Material 段 id 只取决于内容（材质段名有变化）**：同一组共享 `eiem_section` 的材质（颜色格、剪裁、条件贴图、`_EFMI_C` 覆盖）原先由写出器按 `sha256(源 | 名字)` 与遍历顺序编号，名字里的 `.001` 会让编号随创建顺序变化。转换器现在给这类材质写入 `eiem_native_id = <共享 id>_<内容摘要>`，内容由 `eiem_*`/`eff_*` 属性和它们指向的文件字节决定；官方包缓存的绝对路径只按目录名参与，同一份源在不同机器上导出得到同样的 id。
 - **作者贴图的来源模板不取决于材质遍历顺序**：一张作者贴图被多个官方材质绑定时，写出器用的 `sourcePath`/`sourceAsset` 模板原先取决于最后处理的材质（Typhoeus Nya Tech 的 `Texture…DiffuseMap`/`NormalMap` 在 M19→M21 之间因此变过）；现在每次绑定后保留最小的 `(path, asset)`。**这是一条只保证结果固定的规则，不保证选到的是更合适的官方贴图**：Typhoeus Nya Tech 有 3 张贴图因此多出 `wrap=1`（Repeat 变 Clamp），是否正确需要进游戏确认。
