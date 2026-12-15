@@ -32,6 +32,31 @@ _TRANSCODED_CACHE: dict[tuple[str, str], str] = {}
 _TRANSCODED_REPORT: list[dict[str, str]] = []
 _EMISSIVE_NONBLACK_CACHE: dict[str, bool] = {}
 _CUTOUT_BAKE_CACHE: dict[tuple[Any, ...], Path] = {}
+_FILE_SHA256_CACHE: dict[tuple[str, int, int], str] = {}
+
+#: Hex digits of the content digest in a generated texture's file name
+#: (``Cutout_``, ``TTL_``, ``LayerMix_`` and transcoded DDS).  The EFF
+#: exporter names the Texture after the file stem and strips a run of 12 or
+#: more hex digits before numbering stems that collide in the order it meets
+#: them (``author_format3._resource_stem`` / ``_readable_public_ini``); ten
+#: digits stay in the name, so each generated texture keeps a name of its own.
+BAKED_TEXTURE_DIGEST_LENGTH = 10
+
+
+def baked_texture_digest(data: bytes) -> str:
+    """Return the file-name digest of a generated texture made from ``data``."""
+    return hashlib.sha256(data).hexdigest()[:BAKED_TEXTURE_DIGEST_LENGTH]
+
+
+def file_sha256(path: Path) -> str:
+    """Return the SHA-256 of the bytes of ``path``, read once per size and mtime."""
+    st = path.stat()
+    key = (str(path), st.st_size, st.st_mtime_ns)
+    if key not in _FILE_SHA256_CACHE:
+        with path.open('rb') as stream:
+            _FILE_SHA256_CACHE[key] = hashlib.file_digest(stream, 'sha256').hexdigest()
+    return _FILE_SHA256_CACHE[key]
+
 
 _SRGB_DXGI_FORMATS = frozenset({29, 72, 75, 78, 91, 99})
 _SRGB_SLOTS = frozenset({
@@ -147,9 +172,7 @@ def bake_untinted_diffuse(
     )
     payload = rgba8_unorm_dds(composed)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    target = cache_dir / (
-        'LayerMix_' + hashlib.sha256(payload).hexdigest() + '.dds'
-    )
+    target = cache_dir / f'LayerMix_{baked_texture_digest(payload)}.dds'
     if not target.is_file():
         with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as output:
             tmp = Path(output.name)
@@ -410,7 +433,7 @@ def bake_ttl_diffuse(
             if cp.returncode == 0 and produced.is_file():
                 payload = produced.read_bytes()
     cache_dir.mkdir(parents=True, exist_ok=True)
-    target = cache_dir / ('TTL_' + hashlib.sha256(payload).hexdigest() + '.dds')
+    target = cache_dir / f'TTL_{baked_texture_digest(payload)}.dds'
     if not target.is_file():
         with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as stream:
             tmp = Path(stream.name)
@@ -534,9 +557,11 @@ def bake_cutout_diffuse(
     if cached is not None and cached.is_file():
         return cached
 
-    sig = hashlib.sha256(
-        '|'.join(str(x) for x in cache_key[:-1]).encode('utf-8')
-    ).hexdigest()[:32]
+    # Named after what goes into the bake, not where the base lives or when
+    # it was written: the file name is the exported Texture's name.
+    sig = baked_texture_digest('|'.join((
+        file_sha256(base_path), mask_digest, *map(str, cache_key[4:7]),
+    )).encode('utf-8'))
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     target = cache_dir / f'Cutout_{sig}.dds'
@@ -671,11 +696,7 @@ def ensure_eff_supported_texture(
         )
     cache_dir = (Path(out_dir).parent / '.eff_transcoded_dds').resolve()
     cache_dir.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha1(
-        f'{path}|{path.stat().st_size}|{path.stat().st_mtime_ns}|{target_fmt}'.encode(
-            'utf-8'
-        )
-    ).hexdigest()[:10]
+    digest = baked_texture_digest(f'{file_sha256(path)}|{target_fmt}'.encode('utf-8'))
     tmp_dir = cache_dir / f'tmp_{digest}'
     tmp_dir.mkdir(parents=True, exist_ok=True)
     dest = cache_dir / f'{path.stem}_{digest}.dds'

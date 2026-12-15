@@ -97,8 +97,10 @@ def dedupe_mesh_resources(package: Path | str) -> list[dict[str, object]]:
     for rows in groups.values():
         if len(rows) < 2:
             continue
-        keeper, keeper_relative = rows[0]
-        for section, relative in rows[1:]:
+        # The keeper is the least id, not the first in the file: the file
+        # order follows the order the exporter met the Parts in.
+        keeper, keeper_relative = min(rows, key=lambda row: row[0].name)
+        for section, relative in rows:
             if section.name == keeper.name:
                 continue
             for part in sections:
@@ -185,8 +187,8 @@ def dedupe_material_resources(package: Path | str) -> list[dict[str, object]]:
     for rows in groups.values():
         if len(rows) < 2:
             continue
-        keeper, keeper_relative = rows[0]
-        for section, relative in rows[1:]:
+        keeper, keeper_relative = min(rows, key=lambda row: row[0].name)
+        for section, relative in rows:
             if section.name == keeper.name:
                 continue
             for part in sections:
@@ -236,14 +238,15 @@ def dedupe_material_resources(package: Path | str) -> list[dict[str, object]]:
 
 
 def dedupe_part_sections(package: Path | str) -> list[dict[str, object]]:
-    """Remove Parts whose every key/value equals an earlier Part's.
+    """Remove Parts whose every key/value equals another Part's.
 
     Only Parts that are identical in all keys merge (a differing ``visible=``
     keeps both: the condition may be the only thing telling two pass branches
     apart).  Run after the mesh and material passes, so Parts of one payload
-    already name the same ``mesh=`` and ``material=`` sections.  The first
-    Part of a group stays; every ``parts=`` list that names a removed one
-    drops it.
+    already name the same ``mesh=`` and ``material=`` sections.  The Part of
+    a group with the least id stays (not the first in the file, whose order
+    follows the exporter's traversal); every ``parts=`` list that names a
+    removed one drops it.
     """
     root = Path(package)
     ini_path = _package_ini(root)
@@ -257,7 +260,8 @@ def dedupe_part_sections(package: Path | str) -> list[dict[str, object]]:
         groups.setdefault(_part_body(section), []).append(section)
     removed: set[str] = set()
     for rows in groups.values():
-        removed.update(section.name for section in rows[1:])
+        keeper = min(section.name for section in rows)
+        removed.update(section.name for section in rows if section.name != keeper)
     if not removed:
         return []
     # ``parts=`` lists are rewritten below; a duplicate named by any other

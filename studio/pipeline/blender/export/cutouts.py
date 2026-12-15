@@ -30,7 +30,6 @@ from __future__ import annotations
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
-import hashlib
 import json
 import re
 from pathlib import Path
@@ -47,31 +46,6 @@ from studio.pipeline.blender.export.conditions import or_condition_boxes
 from studio.pipeline.blender.export.conditions import subtract_condition_boxes
 from studio.pipeline.blender.export.textures import _decode_rgba
 from studio.pipeline.blender.export.transfer import record_normal_baseline
-
-
-#: Longest Blender object name the exporter derives for a copy of an object.
-#: Blender 5.2 stores up to 255 bytes; 60 characters of up to 4 UTF-8 bytes
-#: each still leave room for Blender's own ``.001`` repeat suffix.
-DERIVED_NAME_LIMIT = 60
-
-
-def cutout_variant_name(source: str, index: int) -> str:
-    """Return the Blender object name of cutout variant ``index`` of object ``source``.
-
-    Variant 0 keeps ``source``; the others are ``source + '__cut<index>'``,
-    the suffix kept whole as the disjunction boxes' ``__alt<index>`` is.
-    When that exceeds ``DERIVED_NAME_LIMIT``, the source is cut short and
-    ``_<sha256(source)[:10]>`` stands in for what was cut, so sources that
-    share a long prefix (庄方宜墨韵 C4: a draw and its disjunction box
-    ``…__alt1``; C0: the draws ``…_peishi1`` and ``…_peishi_s``) still name
-    their variants apart.  The name depends on the source object and the
-    index of the state group only, never on which object Blender made first.
-    """
-    suffix = f'__cut{index}'
-    if len(source) + len(suffix) <= DERIVED_NAME_LIMIT:
-        return source + suffix
-    digest = hashlib.sha256(source.encode('utf-8')).hexdigest()[:10]
-    return f'{source[:DERIVED_NAME_LIMIT - len(suffix) - 11]}_{digest}{suffix}'
 
 
 def extract_cutout_plane(mask_rgba: np.ndarray) -> np.ndarray:

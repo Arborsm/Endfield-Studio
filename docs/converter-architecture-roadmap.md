@@ -727,6 +727,27 @@ D 里的网格克隆、TTL/剪裁执行需要 Blender；"游戏内确认"只能 
   3. 材质与贴图段的编号（`Material…_N`、`Cutout_N.dds`）按导出顺序给出，而导出顺序随对象名变；内容相同，编号不同。若要求这些 id 也不随 Part 改名变化，需要另定规则。
   4. 原生 mesh 段里的 `__EFF_PART_<hash>` 标记每次导出都不同，包的 mesh 文件因此不能按字节比较；这是上游原生写出器的行为，比较一律用作者快照。
 
+**批次 M21（2026-12-15，其余副本规则、分析器读旧导出、资源编号稳定）**
+
+全部是离线验证，未进游戏。脚本与报告在 `work/m21/`；新导出一律 `m21-*`（Linux + Wine，Blender 5.2.5），未覆盖任何已有导出。两轮实现会话都在中途因接口用量上限退出，接手核对时留下的事实按阶段记在 `work/m21/PROGRESS.md`。逐包结果见 `docs/sample-status.md`“批次 M21”。
+
+- **副本清点**：导出阶段复制 Blender 对象并起名的地方共 7 种，全部收进 `studio/pipeline/blender/export/naming.py` 的 `derived_name(source, suffix, prefix='')`——`prefix + source + suffix`，超过 60 个字符时前缀与后缀完整保留、源名截短并补 `_<sha256(source)[:10]>`。七种是：`__altN` 析取盒、`__mpassN` 材质通道、`__diffuse_N` TTL 漫反射状态、`__cvarN` 颜色格、`__cutN` 剪裁组（M20 已改）、`C<cid>_vanilla_fallback[_N]_<official>` 官方回退对象、`__ctex_N` 条件贴图格；另有一个只用于解除链接的 `__unculled_src`。19 个带贴图样例包共 313 个副本（颜色格 206、材质通道 55、剪裁 34、漫反射 12、析取盒 6），127 个用到摘要；按旧写法其中 18 个会被 Blender 改成 `.001`。
+- **Material 段 id**（`export/resource_ids.py::stable_material_ids`）：转换器复制的材质共享源材质的 `eiem_section`，上游写出器原先按 `sha256(源 | Blender 名字)` 和遇到顺序区分它们，名字里的 `.001` 让编号随创建顺序变化。现在同组的每个材质写入 `eiem_native_id = <共享 id>_<内容摘要10位>`，内容取 `eiem_*`/`eff_*` 属性，文件按字节摘要、目录按目录名参与（导入器把官方包的绝对目录记在 `eiem_author_package` 里，缓存建在哪里不属于内容）；同组内容相同的两个材质再由使用它们的 Part 区分。摘要保持 10 位，低于公开化阶段会剥掉的 12 位十六进制。
+- **作者贴图的来源模板**（`least_texture_template_patch`）：上游 `eiem_native_export.collect_material` 按 Texture id 存记录、后写覆盖先写，一张被多个官方材质绑定的作者贴图拿到“最后处理的材质”的 `sourcePath`/`sourceAsset`；运行时按这个模板克隆官方 Texture2D。现在每次写入后保留 `(path, asset)` 最小的一组。**这是一条确定性规则，不是语义上更正确的选择**：Typhoeus Nya Tech 有 3 张贴图因此从 Repeat 变成 Clamp（`wrap=1`），对不对需要进游戏确认。
+- **开关变量 id**（`export/switches.py`）：`eiem_control_id = sha256(<源 mod 目录名> \0 <EFMI 变量名>)[:16]`，不再使用 EFF_Blender 每次导出随机生成的值。同一源开关每次导出得到同一个 `$switch_<16位>`。
+- **烘焙贴图文件名**：剪裁和 TTL 烘焙出的 DDS 按像素内容命名（`Cutout_<摘要>.dds`），不再按遇到顺序编号。
+- **分析器读旧导出**：`resolve_part_naming(legacy=True)` 先按现行规则给副本起名，认不出的 Part 再按 M21 之前各版本的截断规则起名，并把用上旧规则的包标成 `naming=legacy`。**没有完全修好**：读 M19 的庄方宜墨韵导出时仍有 7 个 Part 认不出，`switch_alignment` 判 fail（当时 M19 的分析器对同一个包判 ok）。对照（在临时 `git worktree` 里检出 HEAD 的分析器跑同一个包）显示 HEAD 的分析器认不出 22 个、同样判 fail——问题从 M20 改剪裁名时就有，M21 的兼容把 22 个降到 7 个，但没降到 0。剩下 7 个的原因**没有查清**：它们是 M19 导出里复制出来的剪裁变体，按旧截断规则重新生成的名字，其摘要与导出里的 Part id 对不上（例如 `…peishi1` 的 `__cut1` 按旧规则生成 `C0_Component0_0a4c267e7a` 一类的 id，导出里是 `PartC0_Component0_055a9af138`）。**现状：新分析器能读旧导出里的颜色格、析取盒和材质通道副本；读 M20 之前导出的、带复制剪裁变体的包时，`switch_alignment` 会误判为 fail。**要修好需要查清 M19 导出器生成这些对象名的实际过程（当时是否有 Blender 的 `.001` 重命名参与、截断发生在重命名之前还是之后），本批没有做完。
+- **验证**：
+  - 单测：`tests/test_export_resource_ids.py`（稳定 id、按字节比较文件、缓存位置不属于内容、模板不随材质顺序变化、烘焙贴图名跟像素）、`tests/test_analyze_invariants.py`（旧颜色格名字被认出并标记）、`tests/test_resource_dedupe.py`、`tests/test_tg_blender_export.py`。全套 1179 条通过。没有做“回退即失败”的逐条变异验证（实现会话中断前没来得及做），这一条是缺口。
+  - 同一代码连续导出两次：Endmin、Typhoeus Nya Tech、庄方宜墨韵、Velvet Reverie、Si-Dragon 五组，`mod.ini` 除包名外逐字节相同，文件清单相同，逐 Part 相同（`work/m21/compare-repeat/`）。
+  - 37 个包对基准逐 Part 比较：几何全部相同；差异只有材质 id 后缀、贴图来源模板、烘焙贴图文件名，以及 Typhoeus 那 3 张贴图的 `wrap=1`（数字见 `docs/sample-status.md`）。
+- **Part id 与资源名变化**：187 个 Part id（11 个包）和全部带后缀的材质段名、烘焙贴图文件名、`$switch_…` 变量名都变了。新旧 Part id 对照在 `work/m21/compare-r2/*.rename.json`；材质段名新旧对照没有单独导出（按内容比较确认一致）。
+- **遗留**：
+  1. 旧导出里的剪裁变体分析器读不了，原因未查清（见上）；受影响的是 M20 之前导出的、剪裁源名字超过 46 个字符的包。
+  2. 149 个 m14–m20 历史导出只重跑了 24 个，其余没跑。
+  3. 材质段名的新旧对照表没有导出。
+  4. 三个规则的变化都没有进游戏：Typhoeus 的 `wrap=1`；来源模板取最小值是否是对的选择；开关变量改名是否影响游戏里已保存的开关状态——`$switch_…` 是导出包 `mod.ini` 里的变量名，这一次把随机值换成了固定值，**游戏是否按变量名保存开关设置、换名后旧设置是否失效，没有核实**。
+
 ### 4.1 导出器的别名展开（2026-12-12 修复，不属于任何批次）
 
 导出器读的不是解析结果，而是重建阶段写进场景的自定义属性。`efmi_conditions` 由

@@ -314,6 +314,23 @@ class SwitchOverridesTests(unittest.TestCase):
             )
         self.assertEqual(info2[0]['default'], 1)
 
+        # The published `$switch_<id>` follows the source switch, not chance:
+        # both exports give the group the same id, another mod another one.
+        groups = [
+            next(c for c in bpy_.data.collections if c.get('eiem_switch_group'))
+            for bpy_ in (fake_bpy, fake_bpy2)
+        ]
+        self.assertRegex(groups[0]['eiem_control_id'], r'^[0-9a-f]{16}$')
+        self.assertEqual(groups[0]['eiem_control_id'], groups[1]['eiem_control_id'])
+        fake_bpy3 = _FakeBpy()
+        with patch('studio.pipeline.blender.export.switches.bpy', fake_bpy3):
+            create_efmi_switch_collections(
+                objs, switchable, False, key_swaps,
+                {'$\\QAQM\\Persist\\Bridge\\SwapVar': 1}, {}, validate_eff_key, 'other mod',
+            )
+        other = next(c for c in fake_bpy3.data.collections if c.get('eiem_switch_group'))
+        self.assertNotEqual(other['eiem_control_id'], groups[0]['eiem_control_id'])
+
 
 if __name__ == '__main__':
     unittest.main()

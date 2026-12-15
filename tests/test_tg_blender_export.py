@@ -24,11 +24,12 @@ from studio.pipeline.blender.export.conditions import switch_condition_alternati
 from studio.pipeline.blender.export.cutouts import build_culled_blender_object
 from studio.pipeline.blender.export.cutouts import compute_kept_triangle_mask
 from studio.pipeline.blender.export.cutouts import cutout_mask_touches_mesh
-from studio.pipeline.blender.export.cutouts import cutout_variant_name
 from studio.pipeline.blender.export.cutouts import extract_cutout_plane
 from studio.pipeline.blender.export.cutouts import parse_object_cutout_refs
 from studio.pipeline.blender.export.cutouts import partition_cutout_states
 from studio.pipeline.blender.export.cutouts import partition_pixel_cutout_states
+from studio.pipeline.blender.export import naming
+from studio.pipeline.blender.export.naming import cutout_variant_name
 from studio.pipeline.blender.export.entry import _normalize_color_binding_arms
 from studio.pipeline.blender.export.entry import _official_material_slot_patch
 from studio.pipeline.blender.export.entry import _prune_redundant_color_complements
@@ -220,6 +221,81 @@ class FiniteDomainBooleanSolverTests(unittest.TestCase):
         self.assertAlmostEqual(val or 0.0, 0.5, places=6)
 
 
+def _create_in_blender(sources, rule, copies: int) -> dict[tuple[str, int], str]:
+    """Copy ``sources`` in this order; return the name Blender stores for each copy.
+
+    Blender keeps a requested name that is free and otherwise appends the
+    lowest free ``.001``, ``.002``, ...
+    """
+    taken = set(sources)
+    stored = {}
+    for source in sources:
+        for index in range(1, copies + 1):
+            name = requested = rule(source, index)
+            repeat = 0
+            while name in taken:
+                repeat += 1
+                name = f'{requested}.{repeat:03d}'
+            taken.add(name)
+            stored[(source, index)] = name
+    return stored
+
+
+class DerivedCopyNameTests(unittest.TestCase):
+    """Every copy kind is named after its source, never after what Blender already holds."""
+
+    #: Sources the corpora copy whose names share a long prefix: Si-Dragon
+    #: C5's colour cells (two draws and a disjunction box of the same
+    #: ``Legbelt`` condition), Endministrator Chromium C0's ``_swapkey7``
+    #: pair, and 庄方宜墨韵's cutout sources.
+    SOURCES = (
+        'C5_Component5__(Legbelt=0__Legbelt=1)&&Legbelt=0_dress=1',
+        'C5_Component5__(Legbelt=0__Legbelt=1)&&Legbelt=0_dress=0',
+        'C5_Component5__(Legbelt=0__Legbelt=1)&&Legbelt=0_dr__alt1',
+        'C0_Component0__draw_component_0_swapkey3=1_swapkey7=0',
+        'C0_Component0__draw_component_0_swapkey3=1_swapkey7=1',
+        'C0_Component0__draw_component_0_0f9e1087_peishi1',
+        'C0_Component0__draw_component_0_0f9e1087_peishi_s',
+        'C4_Component4__!(stockings_mode=0&&cheongsam_mode=-1&&swap',
+        'C4_Component4__!(stockings_mode=0&&cheongsam_mode=-1&&__alt1',
+    )
+    RULES = (
+        naming.disjunction_box_name,
+        naming.material_pass_name,
+        naming.diffuse_variant_name,
+        naming.colour_cell_name,
+        naming.cutout_variant_name,
+        naming.conditional_texture_name,
+    )
+
+    def test_copy_names_do_not_depend_on_creation_order(self) -> None:
+        for rule in self.RULES:
+            with self.subTest(rule=rule.__name__):
+                expected = _create_in_blender(self.SOURCES, rule, 3)
+                self.assertFalse([n for n in expected.values() if '.0' in n[-4:]])
+                self.assertEqual(len(set(expected.values())), len(expected))
+                for order in (self.SOURCES[::-1], self.SOURCES[1:] + self.SOURCES[:1]):
+                    self.assertEqual(_create_in_blender(order, rule, 3), expected)
+
+    def test_copy_names_keep_their_suffix_within_the_limit(self) -> None:
+        for source in self.SOURCES:
+            name = naming.colour_cell_name(source, 12)
+            self.assertLessEqual(len(name), naming.DERIVED_NAME_LIMIT)
+            self.assertTrue(name.endswith('__cvar12'))
+            self.assertTrue(name.startswith(source[:40]))
+        short = 'C0_Component0__coat=1'
+        self.assertEqual(naming.colour_cell_name(short, 1), short + '__cvar1')
+        self.assertEqual(naming.material_pass_name(short, 3), short + '__mpass3')
+
+    def test_fallback_copies_of_long_official_names_stay_apart(self) -> None:
+        names = {
+            naming.vanilla_fallback_name(12, index, f'MeshS_actor_endminf_cloth_01_lod0_{part}')
+            for index in (0, 1) for part in ('cloth_01_12', 'cloth_01_13')
+        }
+        self.assertEqual(len(names), 4)
+        self.assertTrue(all(len(name) <= naming.DERIVED_NAME_LIMIT for name in names))
+
+
 class DynamicUvCutoutTests(unittest.TestCase):
     """Verify DirectX UV cutout sampling, last-write-wins partitioning, and coalescing."""
 
@@ -232,31 +308,11 @@ class DynamicUvCutoutTests(unittest.TestCase):
         'C4_Component4__!(stockings_mode=0&&cheongsam_mode=-1&&__alt1',
     )
 
-    @staticmethod
-    def _cut_in_blender(sources, variants: int) -> dict[tuple[str, int], str]:
-        """Cut ``sources`` in this order; return the name Blender stores for each variant.
-
-        Blender keeps a requested name that is free and otherwise appends
-        the lowest free ``.001``, ``.002``, ...
-        """
-        taken = set(sources)
-        stored = {}
-        for source in sources:
-            for index in range(1, variants + 1):
-                name = requested = cutout_variant_name(source, index)
-                repeat = 0
-                while name in taken:
-                    repeat += 1
-                    name = f'{requested}.{repeat:03d}'
-                taken.add(name)
-                stored[(source, index)] = name
-        return stored
-
     def test_cutout_variant_names_do_not_depend_on_creation_order(self) -> None:
-        expected = self._cut_in_blender(self.MOYUN_SOURCES, 5)
+        expected = _create_in_blender(self.MOYUN_SOURCES, cutout_variant_name, 5)
         self.assertEqual(len(set(expected.values())), len(expected))
         for order in itertools.permutations(self.MOYUN_SOURCES):
-            self.assertEqual(self._cut_in_blender(order, 5), expected)
+            self.assertEqual(_create_in_blender(order, cutout_variant_name, 5), expected)
 
     def test_cutout_variant_name_keeps_its_suffix_within_the_limit(self) -> None:
         self.assertEqual(
