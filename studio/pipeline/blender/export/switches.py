@@ -1,6 +1,7 @@
 """EFF switch collection construction for reconstructed EFMI exports."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any
@@ -75,10 +76,17 @@ def create_efmi_switch_collections(
     efmi_defaults: dict[str, int],
     switch_overrides: Any,
     validate_key: Any,
-    output_name: str,
+    identity_namespace: str,
 ) -> list[dict[str, Any]]:
-    """Create ``EFF Switches`` collections for all switchable EFMI objects."""
-    del output_name
+    """Create ``EFF Switches`` collections for all switchable EFMI objects.
+
+    Each group carries ``eiem_control_id`` = ``sha256(namespace, variable)[:16]``,
+    the identity EFF Blender publishes as ``$switch_<id>``
+    (``eiem_blender_controls.author_identity``, which otherwise draws a random
+    one per export): the same source switch gets the same INI variable on
+    every export.  ``identity_namespace`` names the source mod, so two mods'
+    ``$swapkey1`` stay apart.
+    """
     by_variable: dict[str, dict[int, list[Any]]] = {}
     for obj in sorted(objects, key=lambda item: item.name):
         membership = object_switch_membership(
@@ -159,6 +167,10 @@ def create_efmi_switch_collections(
             variable, bpy.data.collections, raw_label
         )
         group = bpy.data.collections.new(col_name)
+        group['eiem_control_id'] = hashlib.sha256(
+            f'{identity_namespace}\0{variable}'.encode('utf-8')
+        ).hexdigest()[:16]
+        group['eiem_control_owner'] = group.name
         group['eiem_switch_group'] = True
         group['eiem_key'] = key
         group['eiem_label'] = label

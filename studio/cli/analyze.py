@@ -38,6 +38,7 @@ import re
 import struct
 import sys
 import time
+import weakref
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -56,7 +57,7 @@ from studio.pipeline.blender.export.conditions import _parse_boolean_ast  # noqa
 from studio.pipeline.adapters import AdapterContext  # noqa: E402
 from studio.pipeline.adapters import apply_adapters  # noqa: E402
 from studio.pipeline.blender.export.conditions import combine_conditions  # noqa: E402
-from studio.pipeline.blender.export.cutouts import cutout_variant_name  # noqa: E402
+from studio.pipeline.blender.export import naming  # noqa: E402
 from studio.pipeline.efmi.draw_plan import build_draw_plan  # noqa: E402
 from studio.pipeline.efmi.draw_plan import expand_condition  # noqa: E402
 from studio.pipeline.efmi.draw_plan import expand_toggle_aliases  # noqa: E402
@@ -1379,10 +1380,12 @@ def check_unresolved_bones(export, eff_source: Path | None, eiem):
 MAX_EXPORT_STATES = 262144
 
 #: Suffix of an exported Part that repeats its base draw: one per material
-#: pass (``__mpassN``), per disjoint disjunction box (``__altN``), and the
-#: upstream exporter's per-slot form (``_matN``).  They all show the same
-#: source geometry.
-_VARIANT_SUFFIX_RE = re.compile(r'(?:__(?:mpass|alt|cvar|cut)\d+)+$')
+#: pass (``__mpassN``), per disjoint disjunction box (``__altN``), per colour
+#: state (``__diffuse_N``, ``__cvarN``) and cutout group (``__cutN``)
+#: (``studio/pipeline/blender/export/naming.py``), and the upstream
+#: exporter's per-slot form (``_matN``).  They all show the same source
+#: geometry.
+_VARIANT_SUFFIX_RE = re.compile(r'(?:__(?:mpass|alt|cvar|cut|diffuse_)\d+)+$')
 _MAT_SUFFIX_RE = re.compile(r'_mat\d+$')
 _BAD_NAME_RE = re.compile(r'[<>:"/\\|?*]')
 
@@ -1522,74 +1525,132 @@ def source_draw_identities(parsed) -> dict[tuple[int, int, int], str]:
     return source_draw_identity_maps(parsed)[0]
 
 
-#: How the exporter names the copies it makes of a draw's Blender object, in
-#: the order it makes them, with the most copies of each kind looked for: one
-#: per further disjoint box of a disjunction (``entry.py``, ``__altN`` kept
-#: within 60 characters), per extra renderer material pass
-#: (``transfer.expand_renderer_material_passes``, ``__mpassN`` kept within 60
-#: characters) and per colour-variant cell (``entry.py``,
-#: ``name[:46] + '__cvarN'``).  Every copy shows the draw's own geometry.  A
-#: short name keeps its suffix readable in the Part id (``part_identity_key``
-#: strips it); a long one is compacted with a digest of the whole name, so
-#: the copy can only be recognised by naming it again.
-_DRAW_COPY_RULES = (
-    (16, lambda name, i: name[:60 - len(f'__alt{i}')] + f'__alt{i}'),
-    (8, lambda name, i: (name[:60 - len(f'__mpass{i}')] + f'__mpass{i}')[:60]),
-    (64, lambda name, i: f'{name[:46]}__cvar{i}'),
+#: How the exporter names the copies it makes of a draw's Blender object
+#: (``studio/pipeline/blender/export/naming.py``), stage by stage in the order
+#: it makes them, with the most copies of each kind looked for: per further
+#: disjoint box of a disjunction (``__altN``), per extra renderer material
+#: pass (``__mpassN``, ``N`` the slot) and, in the colour stage, per TTL
+#: diffuse state (``__diffuse_N``) or per colour-variant cell (``__cvarN``),
+#: never both.  Every copy shows the draw's own geometry.  A short name keeps
+#: its suffix readable in the Part id (``part_identity_key`` strips it); a long
+#: one is compacted with a digest of the whole name, so the copy can only be
+#: recognised by naming it again.
+#:
+#: Each kind is ``(most copies, current rule, legacy rules)``.  The legacy
+#: rules are those of exporters before M21, which cut the source name to a
+#: fixed length and so let sources that share a prefix name their copies
+#: alike (Blender then renames the later ones ``.001``, in creation order):
+#: ``__altN`` ``name[:60 - len(suffix)] + suffix`` (72d63e0 to M20) and
+#: ``(name + suffix)[:60]`` (before), ``__mpassN``
+#: ``(name[:60 - len(suffix)] + suffix)[:60]``, ``__diffuse_N``
+#: ``name[:48] + suffix``, ``__cvarN`` ``name[:46] + suffix``.  For a name
+#: short enough to keep its suffix every rule gives the same name.
+_DRAW_COPY_STAGES = (
+    ((16, naming.disjunction_box_name, (
+        lambda name, i: name[:60 - len(f'__alt{i}')] + f'__alt{i}',
+        lambda name, i: f'{name}__alt{i}'[:60],
+    )),),
+    ((8, naming.material_pass_name, (
+        lambda name, i: (name[:60 - len(f'__mpass{i}')] + f'__mpass{i}')[:60],
+    )),),
+    (
+        (16, naming.diffuse_variant_name, (lambda name, i: f'{name[:48]}__diffuse_{i}',)),
+        (64, naming.colour_cell_name, (lambda name, i: f'{name[:46]}__cvar{i}',)),
+    ),
 )
-
 
 #: Cutout variants (``entry.py``: one object per cutout state group) are cut
 #: from a draw's object or from one of its copies above; the first keeps that
-#: object's name, the others are ``cutout_variant_name(source, N)``.  Material
-#: passes are split after the cutout stage and may follow.
-_CUT_COPY_LIMIT = 32
-#: A copy name several objects may hold is renamed ``.001`` … by Blender;
-#: repeats are counted up to this many.
+#: object's name, the others are ``naming.cutout_variant_name(source, N)``
+#: (M20 on; before, ``f'{name[:46]}__cutN'[:60]``).  Material passes are
+#: looked for after them too.
+_CUT_COPY_KIND = (32, naming.cutout_variant_name, (lambda name, i: f'{name[:46]}__cut{i}'[:60],))
+#: A legacy copy name several objects may hold is renamed ``.001`` … by
+#: Blender; repeats are counted up to this many.
 _REPEAT_LIMIT = 16
 
 
-def draw_copy_names(name: str) -> list[str]:
+def _copy_names(kind, base: str, legacy: bool) -> list[str]:
+    """Return the names copies of ``base`` of one kind may have, once per copy."""
+    limit, current, older = kind
+    rules = (current, *older) if legacy else (current,)
+    return [
+        name
+        for index in range(1, limit + 1)
+        for name in dict.fromkeys(rule(base, index) for rule in rules)
+    ]
+
+
+def draw_copy_names(name: str, legacy: bool = False) -> list[str]:
     """Return the Blender object names the exporter may give a copy of draw object ``name``.
 
+    ``legacy`` adds the names earlier exporters gave (``_DRAW_COPY_STAGES``).
     Cutout variants are not among them: they are named after the object they
     were cut from (``cut_copy_names``).  A name appears once per object that
     may hold it, so a repeated name tells how many objects compete for it.
     """
     names = [name]
-    for limit, rule in _DRAW_COPY_RULES:
-        names += [rule(base, i) for base in names for i in range(1, limit + 1)]
+    for stage in _DRAW_COPY_STAGES:
+        names += [copy for base in names for kind in stage for copy in _copy_names(kind, base, legacy)]
     return names[1:]
 
 
-def cut_copy_names(source: str) -> list[str]:
+def cut_copy_names(source: str, legacy: bool = False) -> list[str]:
     """Return every Blender object name the exporter may give a cutout variant of object ``source``."""
-    mpass_limit, mpass_rule = _DRAW_COPY_RULES[1]
-    cuts = [cutout_variant_name(source, i) for i in range(1, _CUT_COPY_LIMIT + 1)]
-    return cuts + [mpass_rule(cut, i) for cut in cuts for i in range(1, mpass_limit + 1)]
+    (mpass,) = _DRAW_COPY_STAGES[1]
+    cuts = _copy_names(_CUT_COPY_KIND, source, legacy)
+    return cuts + [copy for cut in cuts for copy in _copy_names(mpass, cut, legacy)]
 
 
 _COMPACT_ID_RE = re.compile(r'(?P<stem>.+)_[0-9a-f]{10}')
 
 
-def resolve_part_candidates(
-    part_names, parsed, part_meshes: dict[str, str] | None = None,
-) -> dict[str, frozenset[str]]:
-    """Return ``{exported Part section name: identities of the source draws it may show}``.
+#: ``{id(parsed): (weakref to parsed, {arguments: result})}``: every check of
+#: one package resolves the same Parts, and with the legacy rules that costs
+#: half a minute on Si-Dragon.
+_PART_NAMING_CACHE: dict[int, tuple[weakref.ref, dict]] = {}
+
+
+def resolve_part_naming(
+    part_names, parsed, part_meshes: dict[str, str] | None = None, *, legacy: bool = True,
+) -> tuple[dict[str, frozenset[str]], list[str]]:
+    """Return ``_resolve_part_naming`` for these arguments, once per parsed mod."""
+    names = tuple(part_names)
+    key = (names, tuple(sorted((part_meshes or {}).items())), legacy)
+    entry = _PART_NAMING_CACHE.get(id(parsed))
+    if entry is None or entry[0]() is not parsed:
+        entry = (weakref.ref(parsed, lambda _ref, i=id(parsed): _PART_NAMING_CACHE.pop(i, None)), {})
+        _PART_NAMING_CACHE[id(parsed)] = entry
+    if key not in entry[1]:
+        entry[1][key] = _resolve_part_naming(names, parsed, part_meshes, legacy=legacy)
+    candidates, legacy_parts = entry[1][key]
+    return dict(candidates), list(legacy_parts)
+
+
+def _resolve_part_naming(
+    part_names, parsed, part_meshes: dict[str, str] | None = None, *, legacy: bool = True,
+) -> tuple[dict[str, frozenset[str]], list[str]]:
+    """Return ``({exported Part section name: identities of the source draws it may show}, legacy Parts)``.
 
     A Part shows the draw whose own Part, repeat (``part_identity_key``) or
-    exporter copy (``draw_copy_names``) it is named after.  A copy name is not
-    always one draw's: the colour-cell rule cuts the name to 46 characters
-    before its suffix, so draws whose names share that prefix give their
-    copies the same name, and Blender renames the later ones in creation
-    order (Si-Dragon: ``C5:39240:2277`` and ``C5:1791366:5880#21``/``#22``
-    all name a copy ``C5_Component5__(Legbelt=0__Legbelt=1)&&Legbelt__cvar1``;
-    Endministrator Chromium's ``…_swapkey7=0``/``=1`` draws both name one
-    ``…_sw__cvar1`` and the second becomes ``…_sw__cvar1.001``).
-    Such a name is narrowed by ``part_meshes`` (``{Part: mesh section}``): the
-    exporter shares one mesh resource between Parts of identical geometry, so
-    the draws other Parts of the same mesh name unambiguously are the only
-    ones it can show.  An empty set means the Part answers to no source draw.
+    exporter copy (``draw_copy_names``, ``cut_copy_names``) it is named after.
+    Copy names are tried by the current rules first (``naming``); a Part none
+    of them names is tried by the rules of exporters before M21 too, when
+    ``legacy`` is set, and is then listed among the legacy Parts: the package
+    was exported with the old naming.
+
+    An old copy name is not always one draw's: the colour-cell rule cut the
+    name to 46 characters before its suffix, so draws whose names share that
+    prefix gave their copies the same name, and Blender renamed the later
+    ones in creation order (Si-Dragon: ``C5:39240:2277`` and
+    ``C5:1791366:5880#21``/``#22`` all named a copy
+    ``C5_Component5__(Legbelt=0__Legbelt=1)&&Legbelt__cvar1``; Endministrator
+    Chromium's ``…_swapkey7=0``/``=1`` draws both named one ``…_sw__cvar1``
+    and the second became ``…_sw__cvar1.001``).  Such a name is narrowed by
+    ``part_meshes`` (``{Part: mesh section}``): the exporter shares one mesh
+    resource between Parts of identical geometry, so the draws other Parts of
+    the same mesh name unambiguously are the only ones it can show.  An empty
+    set means the Part answers to no source draw.
     """
     identities, aliases = source_draw_identity_maps(parsed)
     keymap = draw_key_map(parsed)
@@ -1602,25 +1663,40 @@ def resolve_part_candidates(
     for (key, _raw), name in zip(draws, blender_unique_names([n for _, n in draws])):
         by_stem.setdefault(compact_part_stem(name), []).append((key, name))
     present = {part_identity_key(name) for name in part_names}
-    copies: dict[str, dict[str, set[str]]] = {}
+    copies: dict[tuple[str, bool], dict[str, set[str]]] = {}
 
-    def copy_identities(stem: str) -> dict[str, set[str]]:
-        """``{copy identity: draw identities}`` for the draws whose compact stem is ``stem``."""
-        if stem not in copies:
-            givers: dict[str, set[str]] = {}
-            held: Counter[str] = Counter()
+    def copy_identities(stem: str, old: bool) -> dict[str, set[str]]:
+        """``{copy identity: draw identities}`` for the draws whose compact stem is ``stem``.
+
+        Only identities some Part of the package has are kept: the legacy
+        rules give a stem's draws millions of names (Si-Dragon C5).
+        """
+        if (stem, old) not in copies:
+            # ``{name: draw identity}`` while one object may hold the name,
+            # ``{name: [count, {draw identities}]}`` once several may.
+            givers: dict[str, str | list] = {}
             for key, name in by_stem.get(stem, ()):
-                for copy in draw_copy_names(name):
-                    givers.setdefault(copy, set()).add(identities[key])
-                    held[copy] += 1
+                drawn = identities[key]
+                for copy in draw_copy_names(name, old):
+                    held = givers.get(copy)
+                    if held is None:
+                        givers[copy] = drawn
+                    elif isinstance(held, str):
+                        givers[copy] = [2, {held, drawn}]
+                    else:
+                        held[0] += 1
+                        held[1].add(drawn)
             # A name k objects may hold: Blender renames all but the first
             # ``.001`` ... ``.(k-1)``, in an order the names do not tell, so
             # each renamed one may show any of the draws that give the name
-            # (庄方宜墨韵 C4: a draw and its disjunction box both name a
-            # colour cell ``name[:46] + '__cvar1'``).
-            for copy, count in held.items():
-                for repeat in range(1, min(count, _REPEAT_LIMIT)):
-                    givers.setdefault(f'{copy}.{repeat:03d}', set()).update(givers[copy])
+            # (庄方宜墨韵 C4 before M21: a draw and its disjunction box both
+            # named a colour cell ``name[:46] + '__cvar1'``).  The current
+            # rules give every copy a name of its own.
+            for copy, held in list(givers.items()):
+                if isinstance(held, list):
+                    givers[copy] = held[1]
+                    for repeat in range(1, min(held[0], _REPEAT_LIMIT)):
+                        givers[f'{copy}.{repeat:03d}'] = held[1]
             found: dict[str, set[str]] = {}
             # A cutout variant is named after the object it was cut from,
             # which keeps its own name as variant 0 and so is one of the
@@ -1630,19 +1706,22 @@ def resolve_part_candidates(
                 if part_identities(name) & present
             ]
             for copy, drawn in givers.items():
-                copy_names = part_identities(copy)
+                drawn = {drawn} if isinstance(drawn, str) else drawn
+                copy_names = part_identities(copy) & present
                 for identity in copy_names:
                     found.setdefault(identity, set()).update(drawn)
-                if copy_names & present:
+                if copy_names:
                     sources.append((copy, drawn))
+            del givers
             for source, drawn in sources:
-                for cut in cut_copy_names(source):
-                    for identity in part_identities(cut):
+                for cut in cut_copy_names(source, old):
+                    for identity in part_identities(cut) & present:
                         found.setdefault(identity, set()).update(drawn)
-            copies[stem] = found
-        return copies[stem]
+            copies[(stem, old)] = found
+        return copies[(stem, old)]
 
     candidates: dict[str, frozenset[str]] = {}
+    legacy_parts: list[str] = []
     for name in part_names:
         raw = part_identity_key(name)
         key = aliases.get(raw)
@@ -1650,7 +1729,12 @@ def resolve_part_candidates(
             candidates[name] = frozenset((key,))
             continue
         compact = _COMPACT_ID_RE.fullmatch(raw)
-        candidates[name] = frozenset(copy_identities(compact['stem']).get(raw, ())) if compact else frozenset()
+        found = frozenset(copy_identities(compact['stem'], False).get(raw, ())) if compact else frozenset()
+        if not found and compact and legacy:
+            found = frozenset(copy_identities(compact['stem'], True).get(raw, ()))
+            if found:
+                legacy_parts.append(name)
+        candidates[name] = found
     if part_meshes:
         named: dict[str, set[str]] = {}
         for name, found in candidates.items():
@@ -1660,7 +1744,14 @@ def resolve_part_candidates(
             narrowed = found & named.get(part_meshes.get(name, ''), set())
             if len(found) > 1 and narrowed:
                 candidates[name] = frozenset(narrowed)
-    return candidates
+    return candidates, legacy_parts
+
+
+def resolve_part_candidates(
+    part_names, parsed, part_meshes: dict[str, str] | None = None,
+) -> dict[str, frozenset[str]]:
+    """Return ``{exported Part section name: identities of the source draws it may show}`` (``resolve_part_naming``)."""
+    return resolve_part_naming(part_names, parsed, part_meshes)[0]
 
 
 def resolve_part_keys(
@@ -1802,6 +1893,33 @@ def _runtime_gated_variables(plan, conditions) -> list[str]:
 
 #: Variables in a condition text, after alias expansion.
 _CONDITION_VARIABLE_RE = re.compile(r'\$[\\\w]+')
+
+
+def export_naming(parsed, pkg_dir: Path) -> dict:
+    """Report whether the package's copy Parts follow the current naming or a pre-M21 one.
+
+    ``legacy_parts`` are the Parts only the old copy rules name
+    (``resolve_part_naming``): the package was exported before M21 and its
+    copy ids depend on the order Blender made the copies in.  The checks read
+    such a package all the same; this says which naming they read it by.
+    """
+    if parsed is None:
+        return {'naming': 'unknown', 'reason': 'no efmi source'}
+    mod_ini = pkg_dir / 'mod.ini'
+    if not mod_ini.is_file():
+        mod_ini = pkg_dir / 'mod.ini.off'
+    if not mod_ini.is_file():
+        return {'naming': 'unknown', 'reason': 'no mod.ini'}
+    sections = parse_export_ini(mod_ini)['sections']
+    parts = [name for name, section in sections.items() if name.startswith('Part') and section]
+    _found, legacy_parts = resolve_part_naming(
+        parts, parsed, {name: sections[name].get('mesh', '') for name in parts},
+    )
+    return {
+        'naming': 'legacy' if legacy_parts else 'current',
+        'parts': len(parts),
+        'legacy_parts': sorted(legacy_parts),
+    }
 
 
 def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_STATES,
@@ -2892,6 +3010,7 @@ def analyze_one(pkg_dir: Path, mod_dir: Path | None, eff_source: Path | None, ei
     report['checks']['mirror_sanity'] = check_mirror_sanity(export)
     report['checks']['unresolved_bones'] = check_unresolved_bones(export, eff_source, eiem)
     report['checks']['material_edits'] = check_material_edits(pkg_dir)
+    report['export_naming'] = export_naming(efmi['parsed'], pkg_dir)
     report['checks']['switch_alignment'] = check_switch_alignment(efmi['parsed'], pkg_dir, efmi=efmi, export=export)
     report['checks']['overlap'] = (
         check_overlap(efmi['parsed'], mod_dir, overlap_targets(pkg_dir, efmi))
@@ -2916,6 +3035,12 @@ def print_report(report: dict, verbose=False):
     print(f"== {report['package']}  verdict={report['verdict']}  ({report['seconds']}s)")
     es = report.get('export_summary', {})
     print(f"   export: parts={es.get('parts')} meshes={es.get('meshes_decoded')} textures={es.get('textures')}")
+    naming_info = report.get('export_naming') or {}
+    if naming_info.get('naming') == 'legacy':
+        print(
+            f"   naming: legacy export (pre-M21 copy names) on"
+            f" {len(naming_info['legacy_parts'])}/{naming_info['parts']} Parts"
+        )
     for name, c in report['checks'].items():
         status = c.get('status')
         line = f"   [{status:4s}] {name}"

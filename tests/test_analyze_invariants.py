@@ -20,7 +20,8 @@ from pathlib import Path
 import numpy as np
 
 from studio.cli import analyze
-from studio.pipeline.blender.export.cutouts import cutout_variant_name
+from studio.pipeline.blender.export.naming import colour_cell_name
+from studio.pipeline.blender.export.naming import cutout_variant_name
 from studio.pipeline.efmi.model import ComponentDef
 from studio.pipeline.efmi.model import DrawRange
 from studio.pipeline.efmi.model import IniSection
@@ -1253,6 +1254,53 @@ class PartCopyResolutionTests(_ModDir):
         )
         keys = analyze.resolve_part_keys([copy, own], parsed, {copy: 'MeshA', own: 'MeshA'})
         self.assertEqual(keys[copy], identities[(0, 0, 8)])
+
+    def _colour_cell_package(self, copy_name) -> tuple[object, Path]:
+        """Write an export of two ``$coat`` draws whose second is split into two colour cells.
+
+        The draw names are 53 characters: the current rule keeps them whole
+        before ``__cvar1``, the rule before M21 cut them to 46.
+        """
+        conditions = tuple(' && '.join([f'$coat == {value}'] * 5) for value in (0, 1))
+        parsed = self.two_draws(_plane(8, 1.0), _plane(8, 1.0) + [5, 0, 0], conditions)
+        first, second = self._names(parsed)
+        self.assertEqual((len(first), len(second)), (53, 53))
+        package = self.root / 'package'
+        package.mkdir()
+        rows = (
+            (self._copy_part(first), 'MeshA', '($switch_1 == 0)'),
+            (self._copy_part(second), 'MeshB', '(($switch_1 == 1) && ($switch_2 == 0))'),
+            (self._copy_part(copy_name(second, 1)), 'MeshC', '(($switch_1 == 1) && ($switch_2 == 1))'),
+        )
+        text = (
+            '[KeySwitch1]\nkey=1\ntype=cycle\n$switch_1=0,1\nlabel=coat\n\n'
+            '[KeySwitch2]\nkey=2\ntype=cycle\n$switch_2=0,1\nlabel=cell\n\n'
+        )
+        for index, (part, mesh, visible) in enumerate(rows, 1):
+            text += f'[{part}]\nmesh={mesh}\nvisible={visible}\nmaterial=Material{index}\n\n'
+        (package / 'mod.ini').write_text(text, encoding='utf-8', newline='\n')
+        return parsed, package
+
+    def test_legacy_colour_cell_names_are_read_and_flagged(self):
+        # A package exported before M21 names its colour cell `name[:46] +
+        # '__cvar1'`; the analyzer reads it by the old rule and says so.
+        parsed, package = self._colour_cell_package(lambda name, i: f'{name[:46]}__cvar{i}')
+        result = analyze.check_switch_alignment(parsed, package)
+        self.assertEqual(result['status'], 'ok')
+        self.assertEqual(result['mismatches'], [])
+        naming_info = analyze.export_naming(parsed, package)
+        self.assertEqual(naming_info['naming'], 'legacy')
+        self.assertEqual(len(naming_info['legacy_parts']), 1)
+
+    def test_current_colour_cell_names_need_no_legacy_rule(self):
+        parsed, package = self._colour_cell_package(colour_cell_name)
+        self.assertEqual(analyze.check_switch_alignment(parsed, package)['status'], 'ok')
+        self.assertEqual(analyze.export_naming(parsed, package)['naming'], 'current')
+        sections = analyze.parse_export_ini(package / 'mod.ini')['sections']
+        parts = [name for name in sections if name.startswith('Part')]
+        current, _ = analyze.resolve_part_naming(parts, parsed, legacy=False)
+        either, legacy_parts = analyze.resolve_part_naming(parts, parsed)
+        self.assertEqual((current, legacy_parts), (either, []))
 
     def test_a_copy_name_one_draw_gives_has_no_renamed_repeat(self):
         parsed = self._parsed()

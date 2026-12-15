@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any
 import zlib
 
+from studio.pipeline.blender.export.naming import material_pass_name
+
 
 def normal_state_crc(mesh: Any) -> str:
     """Fingerprint Blender's evaluated corner normals matching EFF_Blender."""
@@ -208,8 +210,7 @@ def expand_renderer_material_passes(
                 continue
             dup = obj.copy()
             dup.data = obj.data.copy()
-            suffix = f'__mpass{pass_slot}'
-            dup.name = (obj.name[:60 - len(suffix)] + suffix)[:60]
+            dup.name = material_pass_name(obj.name, pass_slot)
             if obj.users_collection:
                 link_collection = obj.users_collection[0]
             else:

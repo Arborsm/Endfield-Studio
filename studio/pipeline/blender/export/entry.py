@@ -45,12 +45,22 @@ from studio.pipeline.blender.export.conditions import or_condition_boxes  # noqa
 from studio.pipeline.blender.export.conditions import subtract_condition_boxes  # noqa: E402
 from studio.pipeline.blender.export.conditions import switch_condition_alternatives  # noqa: E402
 from studio.pipeline.blender.export.cutouts import build_culled_blender_object  # noqa: E402
-from studio.pipeline.blender.export.cutouts import cutout_variant_name  # noqa: E402
 from studio.pipeline.blender.export.cutouts import extract_object_triangle_uvs  # noqa: E402
 from studio.pipeline.blender.export.cutouts import load_cutout_plane_from_resource  # noqa: E402
 from studio.pipeline.blender.export.cutouts import parse_object_cutout_refs  # noqa: E402
 from studio.pipeline.blender.export.cutouts import partition_cutout_states  # noqa: E402
 from studio.pipeline.blender.export.cutouts import partition_pixel_cutout_states  # noqa: E402
+from studio.pipeline.blender.export.naming import colour_cell_name  # noqa: E402
+from studio.pipeline.blender.export.naming import conditional_texture_name  # noqa: E402
+from studio.pipeline.blender.export.naming import cutout_variant_name  # noqa: E402
+from studio.pipeline.blender.export.naming import diffuse_variant_name  # noqa: E402
+from studio.pipeline.blender.export.naming import disjunction_box_name  # noqa: E402
+from studio.pipeline.blender.export.naming import unculled_source_name  # noqa: E402
+from studio.pipeline.blender.export.naming import vanilla_fallback_name  # noqa: E402
+from studio.pipeline.blender.export.resource_ids import least_texture_template_patch  # noqa: E402
+from studio.pipeline.blender.export.resource_ids import local_path_identity  # noqa: E402
+from studio.pipeline.blender.export.resource_ids import material_content_items  # noqa: E402
+from studio.pipeline.blender.export.resource_ids import stable_material_ids  # noqa: E402
 from studio.core.export_manifest import write_export_partial  # noqa: E402
 from studio.pipeline.blender.export.outguard import check_output_dir  # noqa: E402
 from studio.pipeline.blender.export.materials import material_slot_for_object  # noqa: E402
@@ -75,6 +85,7 @@ from studio.pipeline.blender.export.textures import decided_ttl_bake_plan  # noq
 from studio.pipeline.efmi.material_decisions import decode_material_decision  # noqa: E402
 from studio.pipeline.blender.export.textures import emissive_texture_is_nonblack  # noqa: E402
 from studio.pipeline.blender.export.textures import ensure_eff_supported_texture  # noqa: E402
+from studio.pipeline.blender.export.textures import file_sha256  # noqa: E402
 from studio.pipeline.blender.export.textures import material_supports_pixel_cutout  # noqa: E402
 from studio.pipeline.blender.export.textures import material_texture_overrides  # noqa: E402
 from studio.pipeline.blender.export.textures import resolve_material_base_texture_path  # noqa: E402
@@ -348,6 +359,56 @@ def _official_material_slot_patch(native_export: Any, objects: list[Any]) -> Any
             native_export.inherited_source_material_slot = original_slot
 
     return patch()
+
+
+def _id_property_value(value: Any) -> Any:
+    """Return a Blender ID property as plain Python data."""
+    for method in ('to_dict', 'to_list'):
+        if hasattr(value, method):
+            return getattr(value, method)()
+    return value
+
+
+def assign_stable_material_ids(objects: list[Any]) -> dict[str, str]:
+    """Give the materials ``objects`` export an id that follows their content (``resource_ids``).
+
+    Only materials a polygon of an exported object uses are exported, so only
+    they are compared.  The ids are stored in ``eiem_native_id``; the result
+    is ``{material name: export id}`` for the materials given one.
+    """
+    def path_identity(value: str) -> str | None:
+        return local_path_identity(value, file_sha256)
+
+    materials: dict[str, Any] = {}
+    users: dict[str, list[str]] = {}
+    for obj in objects:
+        mesh = obj.data
+        if not mesh.polygons:
+            continue
+        indices = np.empty(len(mesh.polygons), dtype=np.int32)
+        mesh.polygons.foreach_get('material_index', indices)
+        for slot in np.unique(indices).tolist():
+            if slot >= len(obj.material_slots):
+                continue
+            material = obj.material_slots[slot].material
+            if material is None:
+                continue
+            materials[material.name] = material
+            users.setdefault(material.name, []).append(f'{obj.name}#{slot}')
+    rows = {}
+    for name, material in materials.items():
+        section = str(material.get('eiem_section', '') or '')
+        default = 'Material' + re.sub(
+            r'[^A-Za-z0-9_.-]', '_', section or name
+        ).removeprefix('Material')
+        props = {str(k): _id_property_value(material[k]) for k in material.keys()}
+        rows[name] = (
+            default, material_content_items(props, path_identity), users[name], not section
+        )
+    ids = stable_material_ids(rows)
+    for name, export_id in ids.items():
+        materials[name]['eiem_native_id'] = export_id
+    return ids
 
 
 def _official_material_slot(author_slot: int) -> int:
@@ -1071,6 +1132,9 @@ def main(argv: list[str] | None = None) -> int:
         if use_efmi_switches and alternatives is not None:
             alternatives_by_object[obj.name] = alternatives
 
+    # Every object the export stage copies, in the order it copies them
+    # (``naming``): ``{kind, source, index, object}``.
+    derived_copies: list[dict[str, Any]] = []
     if use_efmi_switches:
         comp_obj_counts: dict[int, int] = {}
         for obj in all_reconstructed:
@@ -1089,11 +1153,10 @@ def main(argv: list[str] | None = None) -> int:
             for index, alternative in enumerate(alternatives[1:], 1):
                 dup = obj.copy()
                 dup.data = obj.data.copy()
-                # Keep the suffix whole: cutting it off a long name would give
-                # every box the same name and leave the ids to Blender's
-                # `.001` renaming (Zhuang Fangyi C4's three-box negation).
-                suffix = f'__alt{index}'
-                dup.name = obj.name[:60 - len(suffix)] + suffix
+                dup.name = disjunction_box_name(obj.name, index)
+                derived_copies.append(
+                    {'kind': 'alt', 'source': obj.name, 'index': index, 'object': dup.name}
+                )
                 collection = (
                     obj.users_collection[0]
                     if obj.users_collection
@@ -1197,6 +1260,14 @@ def main(argv: list[str] | None = None) -> int:
     }
     reconstructed, renderer_material_pass_reports = expand_renderer_material_passes(
         reconstructed, components, official_by_component, switchable
+    )
+    derived_copies.extend(
+        {
+            'kind': 'mpass', 'source': row['object'],
+            'index': created['material_slot'], 'object': created['object'],
+        }
+        for row in renderer_material_pass_reports
+        for created in row['passes']
     )
     if renderer_material_pass_reports:
         print(
@@ -1967,7 +2038,11 @@ def main(argv: list[str] | None = None) -> int:
                     if index:
                         target = obj.copy()
                         target.data = obj.data.copy()
-                        target.name = f'{obj.name[:48]}__diffuse_{index}'
+                        target.name = diffuse_variant_name(obj.name, index)
+                        derived_copies.append({
+                            'kind': 'diffuse', 'source': obj.name, 'index': index,
+                            'object': target.name,
+                        })
                         link_col = (
                             obj.users_collection[0]
                             if obj.users_collection
@@ -2120,7 +2195,11 @@ def main(argv: list[str] | None = None) -> int:
                 if c_idx:
                     target = obj.copy()
                     target.data = obj.data.copy()
-                    target.name = f'{obj.name[:46]}__cvar{c_idx}'
+                    target.name = colour_cell_name(obj.name, c_idx)
+                    derived_copies.append({
+                        'kind': 'cvar', 'source': obj.name, 'index': c_idx,
+                        'object': target.name,
+                    })
                     link_col = (
                         obj.users_collection[0]
                         if obj.users_collection
@@ -2373,6 +2452,10 @@ def main(argv: list[str] | None = None) -> int:
                         variant_obj = obj.copy()
                         variant_obj.data = obj.data.copy()
                         variant_obj.name = cutout_variant_name(old_obj_name, v_idx)
+                        derived_copies.append({
+                            'kind': 'cut', 'source': old_obj_name, 'index': v_idx,
+                            'object': variant_obj.name,
+                        })
                         link_col = (
                             obj.users_collection[0]
                             if obj.users_collection
@@ -2521,10 +2604,15 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if keep_mask is not None:
                     if v_idx == 0:
-                        obj.name = (old_obj_name[:48] + '__unculled_src')[:60]
+                        obj.name = unculled_source_name(old_obj_name)
                     variant_obj = build_culled_blender_object(
                         bpy, obj, keep_mask, v_name
                     )
+                    if v_idx:
+                        derived_copies.append({
+                            'kind': 'cut', 'source': old_obj_name, 'index': v_idx,
+                            'object': variant_obj.name,
+                        })
                 elif v_idx == 0:
                     variant_obj = obj
                     reused_source = True
@@ -2532,6 +2620,10 @@ def main(argv: list[str] | None = None) -> int:
                     variant_obj = obj.copy()
                     variant_obj.data = obj.data.copy()
                     variant_obj.name = v_name
+                    derived_copies.append({
+                        'kind': 'cut', 'source': old_obj_name, 'index': v_idx,
+                        'object': variant_obj.name,
+                    })
                     link_col = (
                         obj.users_collection[0]
                         if obj.users_collection
@@ -2654,8 +2746,11 @@ def main(argv: list[str] | None = None) -> int:
                     continue
                 dup = off.copy()
                 dup.data = off.data.copy()
-                suffix = f'_{fb_idx}' if fb_idx else ''
-                dup.name = f'C{cid}_vanilla_fallback{suffix}_{off.name}'[:60]
+                dup.name = vanilla_fallback_name(cid, fb_idx, off.name)
+                derived_copies.append({
+                    'kind': 'vanilla_fallback', 'source': off.name, 'index': fb_idx,
+                    'component': cid, 'object': dup.name,
+                })
                 link_col = (
                     off.users_collection[0]
                     if off.users_collection
@@ -2817,7 +2912,10 @@ def main(argv: list[str] | None = None) -> int:
             for v_idx, (box, cell_map) in enumerate(flat_ctex):
                 dup = obj.copy()
                 dup.data = obj.data.copy()
-                dup.name = f'{obj.name[:44]}__ctex_{v_idx}'
+                dup.name = conditional_texture_name(obj.name, v_idx)
+                derived_copies.append(
+                    {'kind': 'ctex', 'source': obj.name, 'index': v_idx, 'object': dup.name}
+                )
                 dup['efmi_conditional_passthrough'] = True
                 link_col = (
                     obj.users_collection[0]
@@ -2867,7 +2965,7 @@ def main(argv: list[str] | None = None) -> int:
             efmi_defaults_int,
             switch_overrides,
             addon.validate_switch_key,
-            out.name,
+            mod_root.name,
         )
         if use_efmi_switches
         else []
@@ -3033,7 +3131,11 @@ def main(argv: list[str] | None = None) -> int:
                     if index:
                         target = off.copy()
                         target.data = off.data.copy()
-                        target.name = f'{off.name[:44]}__cvar{index}'
+                        target.name = colour_cell_name(off.name, index)
+                        derived_copies.append({
+                            'kind': 'cvar', 'source': off.name, 'index': index,
+                            'object': target.name,
+                        })
                         link_col = (
                             off.users_collection[0]
                             if off.users_collection
@@ -3229,6 +3331,8 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             current_source_object = None
 
+    material_ids = assign_stable_material_ids(export_objects)
+    print('MATERIAL_IDS', len(material_ids))
     addon.shared_bone_source_candidates = scoped_shared_candidates
     addon.export_skin_binding = scoped_export_skin_binding
     material_slot_patch = (
@@ -3237,7 +3341,7 @@ def main(argv: list[str] | None = None) -> int:
         else contextlib.nullcontext()
     )
     try:
-        with material_slot_patch:
+        with material_slot_patch, least_texture_template_patch(addon.native_export):
             result = addon.export_package(
                 out,
                 mesh_objects=export_objects,
@@ -3436,6 +3540,8 @@ def main(argv: list[str] | None = None) -> int:
         'resource_dedupe': dedupe_reports,
         'renderer_material_passes': renderer_material_pass_reports,
         'cutout_variants': cutout_reports,
+        'derived_copies': derived_copies,
+        'material_ids': material_ids,
         'driven_shape_bindings': driven_shape_reports,
         'auto_ttl_donor': auto_ttl_donor_info,
         'skipped_unmodified_targets': skipped_unmodified_targets,

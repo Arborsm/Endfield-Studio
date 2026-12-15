@@ -532,6 +532,24 @@ outputs/exports/gilberta-formal-fixed2
   - 代价：上限提高后，状态积大的包分析变慢（Ardelia 571 s、Kay Sugar Rush 490–524 s、庄方宜 Shu 440 s、Si-Dragon 1258 s）。
 - 未验证：游戏内外观（去掉的官方贴图重述、Champagne 的 `wrap=1`、Sugar Rush 去掉的底板都只在离线证据上成立）；Si-Dragon 的逐 Part 几何比较（M20 已补，见下节）。
 
+## 2026-12-15 批次 M21：其余副本规则、旧导出兼容与资源编号稳定（Linux + Wine，Blender 5.2.5）
+
+全部是离线验证，未进游戏。脚本与报告在 `work/m21/`；新导出一律 `m21-*`，未覆盖任何已有导出。机制、规则与单测见 `docs/converter-architecture-roadmap.md`“批次 M21”。两轮 opus 会话都因接口用量上限中断（16:56），收尾由协调会话完成，接手时核对的事实记在 `work/m21/PROGRESS.md`。
+
+- **副本清点**（`work/m21/copy_census.py`，19 个带贴图的新语料包）：导出阶段共复制 313 个对象——颜色格 `__cvarN` 206、材质通道 `__mpassN` 55、剪裁组 `__cutN` 34、TTL 漫反射状态 `__diffuse_N` 12、析取盒 `__altN` 6。统一规则下 127 个名字因源名过长而截短并补摘要；按 M21 之前的写法，其中 18 个（颜色格 11、剪裁 7）会被 Blender 改成 `.001`。19 个包的副本名字全部互不相同。
+- **同一代码连续导出两次**（`work/m21/compare-repeat/`，比较时不归一化任何名字）：Endmin（28 个 Part）、Typhoeus Nya Tech（56）、庄方宜墨韵（48）、Velvet Reverie（47）、旧语料 Si-Dragon（211）五组 `-r2`/`-r2b` 逐 Part 全部相同，`mod.ini` 除包名一行外逐字节相同，文件清单相同；`$switch_<16 位>` 变量名两次导出相同（Si-Dragon 共 3 个）。
+- **37 个包与基准的逐 Part 比较**（基准是 M20 重导过的包，其余取 M19；`work/m21/compare_r2.sh` + `work/m20/compare_parts.py`）：共 1820 个 Part，1587 个逐字节相同，193 个只有下列差异，40 个因与同网格的兄弟 Part 同名规则变化而无法按内容配对。
+  - **几何**：配对上的 Part 中，位置、法线、颜色、UV0–UV7、索引、子网格、蒙皮、bindpose、骨骼调色板、混合形状全部相同；切线只在 6 个包的 12 个 Part 上有 ulp 级差异（Ardelia NSFW 3、Si Ink Mist 4+2、旧语料 Ardelia NSFW / 陈千语 / Estella 各 1）。
+  - **无法按内容配对的 40 个 Part**：改用“同一包里（网格内容，材质内容）的多重集合相等”比较（`work/m21/compare_by_condition.py`，材质内容不含贴图的 `source.path`/`source.asset`、文件名，按 DDS 字节比较）：12 个含未配对 Part 的包全部相等，没有几何或材质内容丢失。
+  - **材质与贴图**：193 个差异里 181 个是材质引用名变化——160 个只差贴图的来源模板（见下），21 个只差烘焙贴图的文件名（`Cutout.dds` → `Cutout_<摘要>.dds`，按像素命名）。所有 DDS 的字节相同。187 个 Part id 变了（11 个包，新旧对照在各包的 `.rename.json`）。
+  - **需要单独说明的一处**：Typhoeus Nya Tech 有 3 张贴图的 `[Texture*]` 段多了 `wrap=1`。作者的一张贴图被多个官方材质绑定时，运行时克隆哪个官方 Texture2D 由来源模板决定；新的规则固定取 `(source.path, source.asset)` 最小的那个，这张贴图因此从 Repeat 变成 Clamp。是否正确需要进游戏确认。
+- **分析器读旧导出（没有完全做到）**：
+  - 用当前分析器重跑了 `outputs/exports/` 下 149 个 m14–m20 历史导出中的 24 个（m14–m16 各包，`work/m21/analyze-hist/`）。这 24 个包的 `switch_alignment` 都是 `ok` 或 `warn`，没有 `fail`。其余 125 个没有重跑：协调会话为给批量导出让出内存停掉了这个任务。
+  - 单独用当前分析器读 M19 导出的庄方宜墨韵（带旧命名的剪裁变体，`work/m21/legacy-zfy-m19.json`）：`switch_alignment` **判 fail**，7 个 Part 认不出；而 M19 当时的分析器对同一个包判 ok。对照 HEAD（M20）的分析器：认不出 22 个，同样判 fail。也就是说这个误判从 M20 就有，M21 的兼容把它从 22 个减到 7 个，但没有修好。新分析器目前**读不了 M20 之前导出的、带复制剪裁变体的包**。
+- **r2 导出的分析结果**：见本节末尾的表（`work/m21/analyze-r2/summary.tsv`）。
+- **导出耗时与内存**（`work/m21/exports-r2.tsv`、`batch_r2.log`）：37 个包加 5 个重复导出共 42 次导出全部 `rc=0`，单包 17–673 s；Si-Dragon 两次分别 432 s 和 436 s，最低可用内存 702 MB 和 569 MB（导出期间没有并行任务）。
+- **没有做的**：新规则的单测没有逐条做“撤回改动即失败”的验证；`docs/converter-architecture-roadmap.md`“批次 M21”的遗留清单列出了其余缺口。
+
 ## 2026-12-15 批次 M20：剪裁变体命名与逐 Part 几何比较（Linux + Wine，Blender 5.2.5）
 
 全部是离线验证，未进游戏。脚本与报告在 `work/m20/`；新导出一律 `m20-*`，未覆盖任何已有导出。机制、规则与单测见 `docs/converter-architecture-roadmap.md`“批次 M20”。

@@ -60,26 +60,31 @@ class ResourceDedupeTests(unittest.TestCase):
             self.assertIn('[PartA]\nmesh=MeshA\nmaterial=MaterialM1\n', text)
             self.assertIn('[PartC]\nmesh=MeshC\nmaterial=MaterialM3\n', text)
 
-    def test_a_duplicate_whose_id_starts_the_kept_id_is_removed(self):
-        # 庄方宜墨韵: the kept material is `..._0_2`, its duplicate `..._0`.
+    def test_a_duplicate_whose_id_starts_a_kept_id_is_removed(self):
+        # 庄方宜墨韵 (M20): a removed `..._0_1` is the start of a kept, still
+        # referenced `..._0_12`; only a whole id keeps a resource.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'materials').mkdir()
             for name in ('a', 'b'):
                 (root / 'materials' / f'{name}.effres').write_bytes(_envelope(2, b'format=EFFMAT body'))
+            (root / 'materials' / 'c.effres').write_bytes(_envelope(2, b'format=EFFMAT face'))
             (root / 'mod.ini').write_text('\n'.join([
                 '[Mod]', 'format=3', 'id=test', '',
-                '[MaterialBody_0_2]', 'path=materials/a.effres', '',
+                '[MaterialBody_0_1]', 'path=materials/a.effres', '',
                 '[MaterialBody_0]', 'path=materials/b.effres', '',
-                '[PartA]', 'material=MaterialBody_0_2', 'visible=1', '',
-                '[PartB]', 'material=MaterialBody_0', 'visible=0',
+                '[MaterialBody_0_12]', 'path=materials/c.effres', '',
+                '[PartA]', 'material=MaterialBody_0_1', 'visible=1', '',
+                '[PartB]', 'material=MaterialBody_0', 'visible=0', '',
+                '[PartC]', 'material=MaterialBody_0_12', 'visible=1',
             ]) + '\n', encoding='utf-8')
             report = dedupe_resource_package(root)
             self.assertEqual(report['materials']['removed_materials'], 1)
             text = (root / 'mod.ini').read_text(encoding='utf-8')
-            self.assertNotIn('[MaterialBody_0]', text)
-            self.assertFalse((root / 'materials' / 'b.effres').exists())
-            self.assertIn('[PartB]\nmaterial=MaterialBody_0_2\nvisible=0\n', text)
+            self.assertNotIn('[MaterialBody_0_1]', text)
+            self.assertFalse((root / 'materials' / 'a.effres').exists())
+            self.assertIn('[PartA]\nmaterial=MaterialBody_0\nvisible=1\n', text)
+            self.assertIn('[PartC]\nmaterial=MaterialBody_0_12\n', text)
 
     def test_identical_parts_are_merged(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -119,6 +124,31 @@ class ResourceDedupeTests(unittest.TestCase):
             text = ini.read_text(encoding='utf-8')
             self.assertIn('[PartB]\nmesh=MeshA', text)
             self.assertIn('parts=PartA,PartB', text)
+
+    def test_the_kept_resources_do_not_depend_on_section_order(self):
+        # The exporter writes sections in the order it meets the Parts; the
+        # least id of each group stays, whatever that order is.
+        results = []
+        for reverse in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self._package(root)
+                ini = root / 'mod.ini'
+                text = ini.read_text(encoding='utf-8') + '\n[ReplaceBody]\nparts=PartA,PartB,PartC\n'
+                head, *rest = text.split('\n[')
+                blocks = ['[' + block.strip('\n') for block in rest]
+                if reverse:
+                    blocks.reverse()
+                ini.write_text(head + '\n\n' + '\n\n'.join(blocks) + '\n', encoding='utf-8')
+                dedupe_resource_package(root)
+                kept = ini.read_text(encoding='utf-8').split('\n[')[1:]
+                results.append((
+                    sorted('[' + block.strip('\n') for block in kept),
+                    sorted(path.name for path in root.rglob('*.effres')),
+                ))
+        self.assertEqual(results[0], results[1])
+        self.assertIn('[PartA]\nmesh=MeshA\nmaterial=MaterialM1\nvisible=1', results[0][0])
+
     def test_meshes_with_different_skeletons_are_not_shared(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
