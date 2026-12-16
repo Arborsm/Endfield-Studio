@@ -2,13 +2,18 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)；正式 GitHub Release 的发布说明从本文件对应版本章节提取。
 
-## [Unreleased]
+## [1.3.2] - 2026-12-16
+
+> **PS**：由于作者的主板还没修好，本版本不包含新一轮转换管线相关的内容，主要收录近期合并的 PR 与少量配套维护更新。
 
 ### 新增与优化
+- **模组库支持编辑显示名称、封面与 GameBanana 链接（#8，@RovingAimer）**：在模组网格卡片与列表行中新增信息编辑弹窗，支持自定义模组显示名称、替换封面图片以及维护关联的 GameBanana 链接。
+- **本地 MCP 服务（#7，@RovingAimer）**：新增 `studio.mcp` 本地 MCP 工具（详见 `docs/mcp.md`），支持离线角色检索与原生 EFFSOURCE 加载、经由 MCP 发起 EFMI → EFF 转换、预览 DDS 贴图以及在 3D 查看器中对可见部件拍摄特写。
 - **Nightly rolling 自动构建**：`main` 每次推送后自动构建最新提交，rolling prerelease 使用固定文件名覆盖更新并清理旧版 nightly 资产/日期标签，发布页始终只保留当前 nightly 与正式 `v*` 版本。
 
 ### 修复
 - **正式版更新通道隔离**：Studio 自更新检查只接受非 prerelease 的严格 `vX.Y.Z` 正式标签，rolling nightly 或语义化预发布再也不会被正式版误判为可更新版本。
+- **EFF_Blender v0.50.43 工具链与导出兼容**：固定 `EFF_Blender v0.50.43` 并按 INI `script_version=2` 校验共享工具链，兼容新版材质导入记录、标点按键名及导出调用形态，同时补齐直通组件（`draw = from_caller`）的材质覆盖与官方子网格材质槽保留。
 
 ## [1.3.1] - 2026-12-10
 
