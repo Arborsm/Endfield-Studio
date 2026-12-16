@@ -521,6 +521,12 @@ def run_conversion(
             'shape_probe': bool(
                 getattr(args, 'shape_probe', False) or opts.get('shape_probe')
             ),
+            'dissolve_transitions': bool(
+                getattr(args, 'dissolve_transitions', False)
+            ),
+            'synthesize_rain_controls': bool(
+                getattr(args, 'synthesize_rain_controls', False)
+            ),
             'bone_audit_report': str(bone_rep),
             'import_audit_report': str(import_rep),
             'geom_audit_report': str(geom_rep),
@@ -677,6 +683,10 @@ def run_conversion(
             export_args.extend(['--installed-root', str(installed_root)])
         if getattr(args, 'shape_probe', False) or opts.get('shape_probe'):
             export_args.append('--shape-probe')
+        if getattr(args, 'dissolve_transitions', False):
+            export_args.append('--dissolve-transitions')
+        if getattr(args, 'synthesize_rain_controls', False):
+            export_args.append('--synthesize-rain-controls')
 
         emit_progress(
             stage='pipeline',
@@ -956,6 +966,17 @@ def run_conversion(
             )
         except OSError as exc:
             print('[export] WARNING failed to write export manifest:', exc, flush=True)
+
+
+    if getattr(args, 'emit_dissolve_logic_pack', False) and not args.dry_run:
+        from studio.pipeline.efmi.ini_rules import build_logic_dissolve_ini
+        pack_dir = out.parent / f'{out.name}-logic-dissolve'
+        pack_dir.mkdir(parents=True, exist_ok=True)
+        (pack_dir / 'mod.ini').write_text(
+            build_logic_dissolve_ini(mod_id=f'{out.name}_dissolve'),
+            encoding='utf-8',
+        )
+        print(f'[dissolve-logic-pack] {pack_dir}', flush=True)
 
     final_out = out
     if args.install:

@@ -418,10 +418,6 @@ def parse_raw_crossib_components(
                 _is_shadow_only_guard(c) for c in conditions
             ):
                 return
-            if kind in ('DiscardMap', 'RainMap', 'FXMap'):
-                # Effect data the library's own shader reads; it never enters
-                # a material slot, so the decision channel need not hear of it.
-                return
             kept = [item for item in pending_handoffs if item[3] != kind]
             header = getattr(sec, 'source_line', None)
             kept.append((
@@ -994,7 +990,7 @@ def parse_raw_crossib_components(
                                     if c != user_c
                                 ]
                                 active_cutouts.append((user_c, rhs_res))
-                            else:
+                            elif kind not in ('DiscardMap', 'RainMap'):
                                 _record_texture(kind, rhs_res)
                             continue
 

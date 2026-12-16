@@ -61,7 +61,7 @@
     "deps.hint.eff_installed": "Installed{version_text} ({proxy} · you can check and update to the latest GitHub version at any time)",
     "deps.hint.eff_missing": "Not installed (click “Install / Update” to pull the latest version from GitHub ssice-a/EFF while preserving eff.ini and mods)",
     "deps.hint.eff_need_game_dir": "Specify the Endfield game directory (Endfield.exe) first, then install/update the EFF framework in one click",
-    "deps.hint.eff_too_old": "Installed {version} ({proxy} · too old for packages exported by EFF_Blender v0.50.43+; update to EFF {required} or later)",
+    "deps.hint.eff_too_old": "Installed {version} ({proxy} · cannot load packages exported by Endfield Studio; update to EFF {required} or later)",
     "deps.hint.game_extra_regions": " ({count} other regional installations detected; use “Specify path” to switch)",
     "deps.hint.game_not_found": "Not found in the registry, Player.log, or default install paths; manually specify the directory containing Endfield.exe",
     "deps.hint.game_source": "Source: {source}",

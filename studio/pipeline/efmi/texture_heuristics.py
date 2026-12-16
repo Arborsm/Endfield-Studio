@@ -456,6 +456,11 @@ class TextureKindInference:
         fname = fname0.lower()
         stem_low = Path(fname).stem if fname else ''
 
+        if (
+            'dissolvemap' in low or 'dissolve' in low or 'dissolve' in stem_low
+            or low.endswith(('_dissolvetex', '_dissolve'))
+        ):
+            return 'DissolveMap'
         if 'fxmap' in low or 'cutout' in low or 'fxmap' in stem_low:
             return 'FXMap'
         if 'highlight' in low or 'highlight' in stem_low:

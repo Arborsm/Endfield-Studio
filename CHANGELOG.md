@@ -5,6 +5,9 @@
 ## [Unreleased]
 
 ### 新增与优化
+- **EFF v2.0.31 适配（M23）**：最低运行时提升为 **EFF v2.0.31**（覆盖 v2.0.27–v2.0.29 的 INI v3 / `RendererCompositor` 与 v2.0.30–v2.0.31 的 #19/#26 冲刺材质控制同步及 #24/#27 崩溃修复），共享工具链要求支持 INI script v3；按包输出 `script_version=2/3`（纯材质规则保持 2，表面/弹簧规则升级 3）。
+- **RabbitFX/EFMITTL 材质数值与贴图语义**：`DiscardMap → _HairBrowMask`（保留官方阈值）、`DissolveMap → _DissolveTex`、`RainMap` 降级与 mod-local 雨雪/湿润 `per_draw` 规则；RabbitFX `$\RabbitFX\brightness` 开关/滑块/静态与 HSV 捕获；EFMITTL 连续透明度滑块生成 `_BaseColor.a` 规则；新增 `[Parameter*]`/`[Rule*]`/`[UI*]` 折叠组生成，变量复用与单写入者去重。
+- **导出与诊断**：窄边（`<4px`）BC5/BC7 DDS 自动转 RGBA8（避免 v2.0.23+ 回退原皮）；`analyze` 新增 `check_ini_rules` 与窄边贴图检查；`conversion-report.json` 新增 `interactions`（3D 鼠标软体拖拽检测降级）与 `ini_rules`；CLI 新增 `--dissolve-transitions`、`--synthesize-rain-controls`、`--emit-dissolve-logic-pack`。
 - **转换报告记录资源去重结果**：`conversion-report.json` 新增 `resource_dedupe`，列出导出收尾时合并掉的重复 mesh、材质和 Part；原先只打印在日志里。
 - **Nightly rolling 自动构建**：`dev` 每次推送后自动构建最新提交，rolling prerelease 使用固定文件名覆盖更新并清理旧版 nightly 资产/日期标签，发布页始终只保留当前 nightly 与正式 `v*` 版本。
 - **输出目录保护与 `--force-out`**：导出器在写出前检查输出目录（`studio/pipeline/blender/export/outguard.py`）。文件系统根、用户主目录、源 mod 根目录、仓库根目录或其上级，以及已存在但不是目录的路径一律拒绝，`--force-out` 也不解除；已存在的空目录或不存在的目录直接放行。已存在的非空目录只有带导出标记（包内的导出清单，或上次导出中断时留下的部分导出标记）时才会被替换，否则需要 `--force-out`。位于游戏 `plugin/mods`、`plugin/mod_library` 之下的已安装包即使带导出清单也需要 `--force-out`，因为包里的开关设置和预览图是用户数据；`--install` 的安装目标已存在且非空时同样需要。桌面端队列项对应 `forceOut` 开关。

@@ -461,7 +461,7 @@ def check_all_updates(
     })
 
     # 4b. EFF Shared Native Tools (tracks ssice-a/EFF release + the INI script
-    # version of the installed EFF_Blender; 0.50.43+ exports script_version=2)
+    # version this pipeline can emit; EFF_ADDON_INI_SCRIPT_VERSION is 3)
     nt_info = env.get('shared_tools') or {}
     nt_ok = bool(nt_info.get('ok'))
     nt_local = str(nt_info.get('version') or '')

@@ -332,6 +332,21 @@ def build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     ap.add_argument(
+        '--dissolve-transitions',
+        action='store_true',
+        help='emit script_version=3 mod-local spring dissolve rules for Parts',
+    )
+    ap.add_argument(
+        '--synthesize-rain-controls',
+        action='store_true',
+        help='add a rain intensity control when the mod supplies a RabbitFX RainMap',
+    )
+    ap.add_argument(
+        '--emit-dissolve-logic-pack',
+        action='store_true',
+        help='also write a standalone type=logic outfit-dissolve pack beside the export',
+    )
+    ap.add_argument(
         '--no-body-base',
         action='store_true',
         help=(

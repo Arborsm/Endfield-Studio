@@ -800,6 +800,10 @@ def main() -> int:
         export_args.extend(['--installed-root', str(installed_root)])
     if cfg.get('shape_probe'):
         export_args.append('--shape-probe')
+    if cfg.get('dissolve_transitions'):
+        export_args.append('--dissolve-transitions')
+    if cfg.get('synthesize_rain_controls'):
+        export_args.append('--synthesize-rain-controls')
 
     _emit_progress(
         stage='pipeline',

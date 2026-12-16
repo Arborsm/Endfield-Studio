@@ -105,15 +105,23 @@ def _dds_is_eff_supported(path: Path) -> tuple[bool, str]:
         return True, 'unreadable'
     if len(hdr) < 128 or hdr[:4] != b'DDS ':
         return False, 'invalid_dds'
+    height, width = struct.unpack_from('<II', hdr, 12)
+    narrow = (0 < width < 4) or (0 < height < 4)
     pf_flags, fourcc, rgb_bits, r_mask, g_mask, b_mask, a_mask = (
         struct.unpack_from('<I4sIIIII', hdr, 80)
     )
     if fourcc == b'DX10' and len(hdr) >= 148:
         dxgi_fmt = struct.unpack_from('<I', hdr, 128)[0]
+        if narrow and dxgi_fmt in (83, 84, 98, 99):
+            # EFF v2.0.23+ falls back to the declared game texture for BC5/BC7
+            # whose base side is below four pixels; RGBA8 is the accepted form.
+            return False, 'narrow-bc-format'
         if dxgi_fmt in (28, 29, 83, 84, 98, 99):
             return True, f'DXGI_{dxgi_fmt}'
         return False, f'DXGI_{dxgi_fmt}'
     if fourcc in (b'ATI2', b'BC5U', b'BC5S'):
+        if narrow:
+            return False, 'narrow-bc-format'
         return True, fourcc.decode('ascii', 'replace')
     if (
         (pf_flags & 0x40)
@@ -673,6 +681,14 @@ def activate_material_alpha_cutout(
         material['eiem_tag.RenderType'] = 'Opaque'
 
 
+def _eff_transcode_target(prop: str, fmt_tag: str) -> str:
+    """The DDS format texconv should write for an unsupported source."""
+    is_srgb = prop in _SRGB_SLOTS
+    if fmt_tag == 'narrow-bc-format':
+        return 'R8G8B8A8_UNORM_SRGB' if is_srgb else 'R8G8B8A8_UNORM'
+    return 'BC7_UNORM_SRGB' if is_srgb else 'BC7_UNORM'
+
+
 def ensure_eff_supported_texture(
     path: Path, prop: str, out_dir: Path
 ) -> tuple[str, str | None]:
@@ -680,8 +696,7 @@ def ensure_eff_supported_texture(
     supported, fmt_tag = _dds_is_eff_supported(path)
     if supported:
         return str(path), None
-    is_srgb = prop in _SRGB_SLOTS
-    target_fmt = 'BC7_UNORM_SRGB' if is_srgb else 'BC7_UNORM'
+    target_fmt = _eff_transcode_target(prop, fmt_tag)
     cache_key = (str(path), target_fmt)
     if cache_key in _TRANSCODED_CACHE:
         return (
@@ -896,12 +911,19 @@ def resolve_material_slot_for_kind(
             None,
             f'{kind}: source material has no _OutlineMask; skipped {path.name}',
         )
-    if kind == 'HairBrowMask':
+    if kind in ('HairBrowMask', 'DiscardMap'):
         if _has_tex_slot(source_mat, '_HairBrowMask'):
             return '_HairBrowMask', None
         return (
             None,
             f'{kind}: source material has no _HairBrowMask; skipped {path.name}',
+        )
+    if kind in ('DissolveMap', 'DissolveTex'):
+        if _has_tex_slot(source_mat, '_DissolveTex'):
+            return '_DissolveTex', None
+        return (
+            None,
+            f'{kind}: source material has no _DissolveTex; skipped {path.name}',
         )
     if kind == 'EmotionMap':
         if _has_tex_slot(source_mat, '_EmotionMap'):

@@ -37,7 +37,12 @@ from typing import Any
 from studio.pipeline.adapters import Adapter, AdapterContext, register_adapter
 from studio.pipeline.adapters.ini_lines import code, section_line_offsets, section_source
 from studio.pipeline.efmi.expressions import eval_default_expression
-from studio.pipeline.efmi.material_decisions import MaterialDecision, OpacityDecision, OpacityLevel
+from studio.pipeline.efmi.material_decisions import (
+    MaterialDecision,
+    MaterialParamRule,
+    OpacityDecision,
+    OpacityLevel,
+)
 
 __all__ = [
     'analyse_alpha',
@@ -180,6 +185,24 @@ def decide_efmittl_opacity(parsed: Any, evidence: dict[str, Any]) -> list[Materi
             analysis = analyse_alpha(draw.ttl_alpha_expr, draw.ttl_alpha, parsed)
             kind = analysis['kind']
             channel = draw.ttl_mask_channel
+            slider_var = str(analysis.get('slider_variable') or '')
+            slider_default = analysis.get('slider_default')
+            param_rules: list[MaterialParamRule] = []
+            if slider_var and isinstance(slider_default, (int, float)):
+                norm = float(slider_default)
+                if norm > 0:
+                    expr = f'clamp({slider_var} / {norm:g}, 0, 1)'
+                    param_rules.append(MaterialParamRule(
+                        target_prop='_BaseColor',
+                        prop_kind='color',
+                        component='a',
+                        expr=expr,
+                        variable=slider_var,
+                        default=norm,
+                        min_val=analysis.get('slider_min'),
+                        max_val=analysis.get('slider_max'),
+                        ui_label='Opacity',
+                    ))
             decided.append(MaterialDecision(
                 component_id=draw.component_id,
                 source_index=source_index,
@@ -198,7 +221,12 @@ def decide_efmittl_opacity(parsed: Any, evidence: dict[str, Any]) -> list[Materi
                         OpacityLevel(float(level['value']), _bake_alpha(level['alpha']))
                         for level in analysis.get('levels') or ()
                     ) if kind == 'cycle' else (),
+                    slider_var=slider_var,
+                    slider_min=analysis.get('slider_min'),
+                    slider_max=analysis.get('slider_max'),
+                    slider_default=slider_default if isinstance(slider_default, (int, float)) else None,
                 ),
+                param_rules=tuple(param_rules),
             ))
     return decided
 
@@ -241,13 +269,29 @@ def analyse_alpha(expr: str | None, literal: float | None, parsed: Any) -> dict[
         for value in parsed.float_key_swaps[variable]:
             alpha = eval_default_expression(expr, {**defaults, variable: value})
             levels.append({'value': value, 'alpha': alpha})
-        return {
+        result = {
             'kind': 'cycle',
             'variables': [variable],
             'default': defaults.get(variable),
             'levels': levels,
             'continuous_writers': _continuous_writers(parsed, variable),
         }
+        has_key = _variable_has_key_cycle(parsed, variable)
+        slider_default = defaults.get(variable)
+        if (
+            not has_key
+            and isinstance(slider_default, (int, float))
+            and math.isfinite(float(slider_default))
+            and levels
+        ):
+            values = [float(level['value']) for level in levels]
+            result.update({
+                'slider_variable': variable,
+                'slider_default': float(slider_default),
+                'slider_min': min(values),
+                'slider_max': max(values),
+            })
+        return result
     # An unknown variable evaluates to 0, which would read as "invisible";
     # the default is only real when every variable in the formula has one.
     known = {str(key).casefold() for key in defaults}
@@ -260,6 +304,23 @@ def analyse_alpha(expr: str | None, literal: float | None, parsed: Any) -> dict[
         'variables': variables,
         'value': max(0.0, float(default)) if isinstance(default, (int, float)) else None,
     }
+
+
+def _variable_has_key_cycle(parsed: Any, variable: str) -> bool:
+    """True when a ``[Key*]`` section declares a cycle for ``variable``."""
+    target = variable.casefold()
+    sections = getattr(parsed, 'all_sections', None) or getattr(parsed, 'sections', [])
+    for section in sections or ():
+        if not str(section.name).casefold().startswith('key'):
+            continue
+        for key in (section.kv or {}):
+            if str(key).casefold() == target:
+                return True
+        for raw in getattr(section, 'lines', ()) or ():
+            line = code(raw)
+            if line.casefold().startswith(target + ' ') or line.casefold().startswith(target + '='):
+                return True
+    return False
 
 
 def _continuous_writers(parsed: Any, variable: str) -> list[dict[str, Any]]:
