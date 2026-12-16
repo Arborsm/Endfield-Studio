@@ -27,6 +27,7 @@ import { EffHeaderActions, EffImportCard } from './EffModActions';
 import { KeybindEditor } from './KeybindEditor';
 import './library.css';
 import { LibraryCoverBatchDialog, LibraryDeleteDialog, LibraryLightboxDialog } from './LibraryDialogs';
+import { ModInfoDialog } from './ModInfoDialog';
 import { LibraryGridCard } from './LibraryGridCard';
 import { LibraryListRow } from './LibraryListRow';
 import { LibraryCharRail, LibraryToolbar } from './LibraryToolbar';
@@ -51,6 +52,7 @@ export function LibraryPage({
   const settings = useAppStore((s) => s.settings);
   const enabledEcosystems = useMemo(() => getEnabledEcosystems(settings), [settings]);
   const ctl = useLibraryController(ecosystem);
+  const [editing, setEditing] = useState<LibraryItem | null>(null);
 
   const switchEcosystem = (eco: EcosystemId) => {
     const dest =
@@ -391,6 +393,7 @@ export function LibraryPage({
                               ? () => void ctl.runEffAction('library.archive', item)
                               : undefined
                           }
+                          onEdit={() => setEditing(item)}
                           onDelete={() => ctl.setDeleteTarget(item)}
                           onKeybind={
                             ecosystem === 'eff'
@@ -467,6 +470,7 @@ export function LibraryPage({
                         }
                         onSendToConvert={(targetEco) => ctl.sendToConvert(item, targetEco)}
                         onOpenDir={() => void openLocalPath(item.path)}
+                        onEdit={() => setEditing(item)}
                         onDelete={() => ctl.setDeleteTarget(item)}
                         onLightbox={(url) => ctl.setLightbox({ title: item.name, url })}
                       />
@@ -479,6 +483,7 @@ export function LibraryPage({
         </div>
       </div>
 
+      {editing && <ModInfoDialog item={editing} onClose={() => setEditing(null)} onSave={ctl.saveInfo} />}
       <LibraryDeleteDialog
         ecosystem={ecosystem}
         target={ctl.deleteTarget}

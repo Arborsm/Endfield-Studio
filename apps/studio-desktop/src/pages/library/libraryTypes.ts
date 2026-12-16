@@ -13,6 +13,8 @@ export type StatusFilter = 'all' | 'active' | 'archived';
 export type SortMode = 'active' | 'name' | 'size' | 'switches';
 
 export interface LibraryItem {
+  ambiguousPath?: boolean;
+  info?: import('./libraryModInfo').ModInfo;
   id: string;
   ecosystem: EcosystemId;
   name: string;

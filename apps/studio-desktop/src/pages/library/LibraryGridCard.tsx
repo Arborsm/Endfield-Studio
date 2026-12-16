@@ -29,6 +29,7 @@ export function LibraryGridCard({
   onSelect,
   onToggle,
   onArchive,
+  onEdit,
   onDelete,
   onKeybind,
   onOpenBemOptions,
@@ -46,6 +47,7 @@ export function LibraryGridCard({
   onSelect: () => void;
   onToggle: () => void;
   onArchive?: () => void;
+  onEdit: () => void;
   onDelete: () => void;
   onKeybind?: () => void;
   onOpenBemOptions?: () => void;
@@ -56,15 +58,14 @@ export function LibraryGridCard({
   onLightbox: (url: string) => void;
 }) {
   const { t } = useTranslation();
-  const [imgError, setImgError] = useState(false);
-  const previewUrl =
-    item.preview && !imgError
-      ? studioFileUrl(item.preview.rootId, item.preview.relativePath)
-      : null;
-  const fullUrl =
-    item.previewFull && !imgError
-      ? studioFileUrl(item.previewFull.rootId, item.previewFull.relativePath)
-      : previewUrl;
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const cover = item.info?.cover;
+  const previewUrl = cover ?? (item.preview
+    ? studioFileUrl(item.preview.rootId, item.preview.relativePath)
+    : null);
+  const fullUrl = cover ?? (item.previewFull
+    ? studioFileUrl(item.previewFull.rootId, item.previewFull.relativePath)
+    : previewUrl);
   const bemVer =
     typeof item.meta.format_version === 'string' ? item.meta.format_version : '';
   const hasBemOpts = item.ecosystem === 'bem' && hasBemPresetOptions(item);
@@ -86,13 +87,13 @@ export function LibraryGridCard({
           }
         }}
       >
-        {previewUrl ? (
+        {previewUrl && previewUrl !== failedUrl ? (
           <img
             className="lib-cover-img"
             src={previewUrl}
             loading="lazy"
             decoding="async"
-            onError={() => setImgError(true)}
+            onError={() => setFailedUrl(previewUrl)}
             alt=""
           />
         ) : (
@@ -110,7 +111,7 @@ export function LibraryGridCard({
             ) : null}
           </div>
         </div>
-        {previewUrl ? (
+        {previewUrl && previewUrl !== failedUrl ? (
           <span className="lib-cover-zoom">{t('library.quickPreview', '点击放大')}</span>
         ) : null}
       </div>
@@ -218,6 +219,7 @@ export function LibraryGridCard({
             </MenuTrigger>
             <MenuPopover>
               <MenuList>
+                <MenuItem onClick={onEdit}>{t('library.editInfo')}</MenuItem>
                 <MenuItem onClick={onPreview3d}>
                   {t('library.preview3d', '在 3D 查看器中打开')}
                 </MenuItem>

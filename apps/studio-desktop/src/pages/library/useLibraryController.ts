@@ -22,6 +22,7 @@ import {
   type SortMode,
   type StatusFilter,
 } from './libraryTypes';
+import { withModInfo, modInfoStore, type ModInfo } from './libraryModInfo';
 
 const LIBRARY_SCAN_CACHE = new Map<string, NormalizedLibraryScan>();
 
@@ -156,7 +157,23 @@ export function useLibraryController(ecosystem: EcosystemId) {
     });
   }, [ecosystem, refresh]);
 
-  const entries = scan?.entries ?? [];
+  const [infos, setInfos] = useState<ModInfo[]>([]);
+  useEffect(() => {
+    modInfoStore().then(setInfos).catch((err) => setError(String(err)));
+  }, []);
+  const saveInfo = async (info: ModInfo, previousKey?: string) => {
+    await modInfoStore(info, previousKey);
+    setInfos(rows => [...rows.filter(row => row.key !== info.key && row.key !== previousKey), info]);
+  };
+  const forgetInfo = async (info: ModInfo) => {
+    setInfos(rows => rows.filter(row => row.key !== info.key));
+    try {
+      await modInfoStore(info.key);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+  const entries = useMemo(() => withModInfo(scan?.entries ?? [], infos), [scan, infos]);
   const displayCharOf = useCallback(
     (item: LibraryItem) => item.charDisplay || t('library.otherChar', '未归类'),
     [t],
@@ -308,6 +325,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
       if (res?.scan && Array.isArray(res.scan.entries)) {
         setScan(normalizeEffScan(res.scan));
       }
+      if (method === 'library.delete' && item.info) await forgetInfo(item.info);
     } catch (err) {
       setError(String(err));
       refresh(true);
@@ -383,6 +401,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
       if (res.scan) {
         setScan(normalizeEcoScan(res.scan));
       }
+      if (target.info) await forgetInfo(target.info);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -466,7 +485,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
       return [];
     }
     return entries
-      .filter((e) => !e.preview && !e.previewFull)
+      .filter((e) => !e.info?.cover && !e.preview && !e.previewFull)
       .map((e) => ({
         name: e.name,
         ...(ecosystem === 'eff'
@@ -506,6 +525,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
 
   return {
     scan,
+    saveInfo,
     setScan,
     catalogChars,
     scanning,
