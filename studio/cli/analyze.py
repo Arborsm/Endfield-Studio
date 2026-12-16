@@ -1090,6 +1090,38 @@ def check_textures(pkg_dir: Path, export, efmi):
         for value, slots in slots_by_texture.items():
             if slots & _COLOUR_SLOTS and slots & _DATA_SLOTS:
                 cross_kind.append({'material': name, 'texture': value, 'slots': sorted(slots)})
+    # EFF v2.0.23+ rejects BC5/BC7 DDS whose base side is below four pixels
+    # (``[MOD-DDS-SOURCE-FALLBACK]``); the exporter must write RGBA8 instead.
+    narrow_bc = []
+    for name, kv in sections.items():
+        if not name.startswith('Texture'):
+            continue
+        dds = kv.get('dds')
+        if not dds:
+            continue
+        path = pkg_dir / dds
+        if not path.is_file():
+            continue
+        try:
+            with path.open('rb') as stream:
+                hdr = stream.read(148)
+        except OSError:
+            continue
+        if len(hdr) < 128 or hdr[:4] != b'DDS ':
+            continue
+        height, width = struct.unpack_from('<II', hdr, 12)
+        if width == 0 or height == 0 or (width >= 4 and height >= 4):
+            continue
+        fourcc = hdr[84:88]
+        narrow_bc_format = fourcc in (b'ATI2', b'BC5U', b'BC5S')
+        if fourcc == b'DX10' and len(hdr) >= 148:
+            dxgi_fmt = struct.unpack_from('<I', hdr, 128)[0]
+            narrow_bc_format = dxgi_fmt in (83, 84, 98, 99)
+        if narrow_bc_format:
+            narrow_bc.append({
+                'texture': name, 'dds': dds,
+                'width': int(width), 'height': int(height),
+            })
     # The draws' own textures that the source package does not ship: the
     # export cannot carry them, so the Parts fall back to the donor material.
     source_bound = set()
@@ -1119,7 +1151,10 @@ def check_textures(pkg_dir: Path, export, efmi):
         path.suffix.casefold() == '.dds' for path in Path(mod_dir).rglob('*')
     )
     status = 'ok'
-    if missing_files or dangling or colorspace or cross_kind or two_channel:
+    if (
+        missing_files or dangling or colorspace or cross_kind or two_channel
+        or narrow_bc
+    ):
         status = 'fail'
     elif source_missing and not ships_no_textures:
         status = 'warn'
@@ -1137,11 +1172,260 @@ def check_textures(pkg_dir: Path, export, efmi):
         'colorspace_examples': colorspace[:8],
         'cross_kind_bindings': cross_kind[:8],
         'two_channel_colour_bindings': two_channel[:8],
+        'narrow_bc_textures': narrow_bc[:8],
         'source_bound_textures': len(source_bound),
         'source_missing_textures': len(source_missing),
         'source_missing_examples': sorted(source_missing)[:8],
         'sampled': sampled,
         'dark_or_flat': dark[:8],
+    }
+
+
+_V3_RULE_SECTION_PREFIXES = ('Spring', 'Interact', 'Audio', 'ChainDriver',
+                              'RigProfile', 'Variant', 'Stage', 'ActorSlot',
+                              'ActorPrefab', 'ActorPool', 'Contact', 'Anchor')
+_UI_LAYOUT_TYPES = frozenset({'group', 'row', 'tabs', 'tab'})
+
+
+def _inline_rule_body(lines: list[str]) -> list[str]:
+    """Return a Rule/UI section's logical lines with continuation joins."""
+    out: list[str] = []
+    for raw in lines:
+        line = raw.rstrip()
+        stripped = line.strip()
+        if not stripped or stripped.startswith((';', '#')):
+            continue
+        if line.startswith((' ', '\t')) and out:
+            out[-1] = out[-1] + '\n' + stripped
+        else:
+            out.append(stripped)
+    return out
+
+
+def check_ini_rules(pkg_dir: Path) -> dict:
+    """Validate ``[Rule*]``/``[Spring*]``/``[Interact*]``/``[UI*]`` sections."""
+    from studio.pipeline.efmi.ini_parser import parse_ini
+
+    pkg_dir = Path(pkg_dir)
+    ini_path = pkg_dir / 'mod.ini'
+    if not ini_path.is_file():
+        ini_path = pkg_dir / 'mod.ini.off'
+    if not ini_path.is_file():
+        return {'status': 'skip', 'reason': 'no mod.ini'}
+    _pre, parsed_sections = parse_ini(ini_path)
+    sections = {section.name: section for section in parsed_sections}
+    rule_like = [
+        name for name in sections
+        if name.startswith(('Rule', 'Transition', 'Spring', 'Interact', 'UI',
+                            'Parameter', 'Dissolve', 'CharacterSurface'))
+    ]
+    if not any(name.startswith(('Rule', 'Transition', 'Spring', 'Interact', 'UI'))
+               for name in sections):
+        return {'status': 'skip', 'reason': 'no INI rule sections'}
+    mod = sections.get('Mod')
+    mod_kv = mod.kv if mod else {}
+    mod_type = (mod_kv.get('type') or '').strip()
+    try:
+        script_version = int((mod_kv.get('script_version') or '0').strip() or 0)
+    except ValueError:
+        script_version = 0
+    failures: list[str] = []
+    # Declared variables: Constants + Parameter/Spring declarations.
+    declared_vars: set[str] = set()
+    constants = sections.get('Constants')
+    if constants is not None:
+        for raw in constants.lines:
+            text = raw.partition(';')[0].strip()
+            m = re.match(r'^(?:global\s+)?(?:persist\s+)?(\$[\w\\]+)\s*=', text)
+            if m:
+                declared_vars.add(m.group(1).casefold())
+    params: dict[str, dict[str, str]] = {}
+    param_by_var: dict[str, tuple[str, dict[str, str]]] = {}
+    for name, section in sections.items():
+        if name.startswith('Parameter'):
+            variable = (section.kv.get('variable') or '').strip()
+            if variable.startswith('$'):
+                declared_vars.add(variable.casefold())
+                param_by_var[variable.casefold()] = (name, section.kv)
+            params[name] = section.kv
+        if name.startswith('Spring'):
+            variable = (section.kv.get('variable') or '').strip()
+            if variable.startswith('$'):
+                declared_vars.add(variable.casefold())
+                param_by_var[variable.casefold()] = (name, section.kv)
+            params[name] = section.kv
+    # Section-level version / type gates.
+    for name, section in sections.items():
+        if name.startswith(('Dissolve', 'CharacterSurface')) and mod_type != 'logic':
+            failures.append(f'{name}: global render rules require type=logic')
+        if name.startswith(_V3_RULE_SECTION_PREFIXES) and script_version < 3:
+            failures.append(f'{name}: requires script_version >= 3')
+        if not name.startswith('Rule'):
+            continue
+        body = '\n'.join(_inline_rule_body(section.lines))
+        kv = section.kv
+        scope = (kv.get('scope') or 'mod').strip()
+        if scope == 'global' and mod_type != 'logic':
+            failures.append(f'{name}: global Rules require type=logic')
+        target = (kv.get('target') or '').strip()
+        if 'where' in section.kv and script_version < 3:
+            failures.append(f'{name}: where= requires script_version >= 3')
+        if target.startswith('game.renderers') and script_version < 3:
+            failures.append(f'{name}: target=game.renderers requires script_version >= 3')
+        v3_syntax = any(token in body for token in (
+            'target.per_draw.', 'target.material.keyword.',
+            'target.material.shader', 'on=interact.',
+        )) or (
+            scope != 'global' and 'on=part.visibility.changed' in body
+        )
+        do_text = '\n'.join(
+            line for line in _inline_rule_body(section.lines)
+            if line.lstrip().startswith('do=')
+        )
+        if do_text.count('\n') > 1 and any(
+            line.strip().startswith('target.') and '=' in line
+            for line in do_text.splitlines()[1:]
+        ) and script_version < 3:
+            # Multiple renderer assignments in one do block are v3.
+            target_lines = [
+                line for line in do_text.splitlines()
+                if line.strip().startswith('target.') and '=' in line
+            ]
+            if len(target_lines) > 1 and not any(
+                token in do_text for token in ('if ', 'let ')
+            ):
+                failures.append(f'{name}: multi-action renderer Rule requires script_version >= 3')
+        if v3_syntax and script_version < 3:
+            failures.append(f'{name}: v3 Rule syntax requires script_version >= 3')
+        if target.startswith('Material') and script_version < 2:
+            failures.append(f'{name}: Material Rule target requires script_version >= 2')
+    # References: targets, variables, UI graph, transitions.
+    part_ids = {name for name in sections if name.startswith('Part')}
+    material_ids = {
+        name for name in sections
+        if name.startswith('Material')
+        and not name.startswith(('MaterialTrack', 'MaterialAnimation'))
+    }
+    for name, section in sections.items():
+        if not name.startswith('Rule'):
+            continue
+        body_text = '\n'.join(section.lines)
+        target = (section.kv.get('target') or '').strip()
+        if target:
+            base = target.split('.', 1)[0]
+            if base.startswith('Part') and base not in part_ids:
+                failures.append(f'{name}: target Part absent: {base}')
+            if base.startswith('Part') and base in part_ids:
+                part = sections[base]
+                mesh_id = (part.kv.get('mesh') or '').strip()
+                mesh = sections.get(mesh_id)
+                mesh_path = (mesh.kv.get('path') or '').strip() if mesh else ''
+                if mesh_path and not (pkg_dir / mesh_path).is_file():
+                    failures.append(
+                        f'{name}: Part {base} mesh resource file absent: {mesh_path}'
+                    )
+            if base.startswith('Material'):
+                if base not in material_ids:
+                    failures.append(f'{name}: target Material absent: {base}')
+                else:
+                    mat = sections[base]
+                    mat_path = (mat.kv.get('path') or '').strip()
+                    if mat_path and not (pkg_dir / mat_path).is_file():
+                        failures.append(
+                            f'{name}: target Material resource file absent: {mat_path}'
+                        )
+        # variable declarations used by the rule (skip let-local names)
+        local_names = set(re.findall(r'\blet\s+([A-Za-z_][A-Za-z0-9_]*)', body_text))
+        for token in re.findall(r'\$[A-Za-z_][A-Za-z0-9_\\]*', body_text):
+            low = token.casefold()
+            if low == '$dt' or low in declared_vars:
+                continue
+            if any(low == '$' + local.casefold() for local in local_names):
+                continue
+            failures.append(f'{name}: undeclared variable {token}')
+    # UI references and acyclicity (mirrors ``eiem_control_program.h:3784-3791``).
+    ui = {name: section for name, section in sections.items() if name.startswith('UI')}
+    for name, section in ui.items():
+        kv = section.kv
+        parent = (kv.get('parent') or '').strip()
+        if parent and parent not in ui:
+            failures.append(f'{name}: UI parent absent: {parent}')
+        utype = (kv.get('type') or '').strip().lower()
+        variable = (kv.get('variable') or '').strip()
+        if variable:
+            if variable.casefold() not in declared_vars:
+                failures.append(f'{name}: UI variable absent: {variable}')
+            elif utype in ('slider', 'number', 'checkbox', 'dropdown'):
+                param_entry = param_by_var.get(variable.casefold())
+                if param_entry is None:
+                    failures.append(f'{name}: UI {utype} requires a [Parameter*] declaration for {variable}')
+                else:
+                    pname, pkv = param_entry
+                    if (pkv.get('public') or 'false').strip().lower() not in ('true', '1'):
+                        failures.append(f'{name}: parameter {pname} ({variable}) must be public (public=true)')
+                    if utype == 'checkbox' and (pkv.get('type') or 'float').strip().lower() != 'bool':
+                        failures.append(f'{name}: UI checkbox requires bool parameter ({pname})')
+        action = (kv.get('action') or '').strip()
+        if action and action not in sections:
+            failures.append(f'{name}: UI action absent: {action}')
+    for start in ui:
+        seen: set[str] = set()
+        node = start
+        while node:
+            if node in seen:
+                failures.append(f'{start}: UI parent cycle')
+                break
+            seen.add(node)
+            parent = (ui[node].kv.get('parent') or '').strip()
+            node = parent if parent in ui else ''
+    for name, section in sections.items():
+        if not name.startswith('Transition'):
+            continue
+        seconds = section.kv.get('seconds')
+        if seconds is not None:
+            try:
+                value = float(seconds)
+            except ValueError:
+                failures.append(f'{name}: invalid seconds {seconds}')
+            else:
+                if not (0.05 <= value <= 2.0):
+                    failures.append(f'{name}: seconds out of range 0.05..2.0: {seconds}')
+        for key, value in section.kv.items():
+            if key.startswith('texture.') and value and not value.startswith('game:assets/'):
+                failures.append(f'{name}: {key} must use game:assets/ prefix: {value}')
+    # Single writer per (target, property, component) across Rule sections.
+    writers: dict[tuple[str, str, str], str] = {}
+    for name, section in sections.items():
+        if not name.startswith('Rule'):
+            continue
+        target = (section.kv.get('target') or '').strip()
+        if not target:
+            continue
+        text = '\n'.join(section.lines)
+        for match in re.finditer(
+            r'target\.(?:material\.)?(float|color|vector|keyword)\.([A-Za-z0-9_]+)'
+            r'(?:\.([rgbaxyzw]?))?',
+            text,
+        ):
+            prop = f'{match.group(1)}.{match.group(2)}.{match.group(3) or ""}'
+            key = (target, match.group(1), match.group(2) + ('.' + match.group(3) if match.group(3) else ''))
+            previous = writers.get(key)
+            if previous is not None and previous != name:
+                failures.append(
+                    f'{name}: duplicate writer of {target} {key[1]}.{key[2]} '
+                    f'(already written by {previous})'
+                )
+            else:
+                writers[key] = name
+    return {
+        'status': 'fail' if failures else 'ok',
+        'script_version': script_version,
+        'rule_sections': len([n for n in sections if n.startswith('Rule')]),
+        'ui_sections': len(ui),
+        'parameter_sections': len(params),
+        'failures': failures[:16],
+        'failures_count': len(failures),
+        'sections_checked': len(rule_like),
     }
 
 
@@ -3023,6 +3307,7 @@ def analyze_one(pkg_dir: Path, mod_dir: Path | None, eff_source: Path | None, ei
     report['checks']['uv_channels'] = check_uv_channels(export, efmi)
     report['checks']['normals'] = check_normals(export, efmi, pkg_dir)
     report['checks']['textures'] = check_textures(pkg_dir, export, efmi)
+    report['checks']['ini_rules'] = check_ini_rules(pkg_dir)
     if mod_dir and mod_dir.is_dir():
         report['checks']['parser_consistency'] = check_parser_consistency(mod_dir, efmi)
     report['checks']['mirror_sanity'] = check_mirror_sanity(export)
@@ -3124,6 +3409,14 @@ def print_report(report: dict, verbose=False):
         if name == 'unresolved_bones' and c.get('missing_bones'):
             for b in c['missing_bones'][:4]:
                 details.append(f"  missing {b['bone']} in {b['parts']}")
+        if name == 'ini_rules' and c.get('status') != 'skip':
+            details.append(
+                f"script_version={c.get('script_version')} rules={c.get('rule_sections')} "
+                f"ui={c.get('ui_sections')} params={c.get('parameter_sections')} "
+                f"failures={c.get('failures_count')}"
+            )
+            for failure in (c.get('failures') or [])[:3]:
+                details.append(f"  {failure}")
         if name == 'material_edits' and c.get('materials_scanned') is not None:
             details.append(
                 f"materials={c['materials_scanned']} bad_keys={sum(len(b['keys']) for b in c.get('bad_keys') or [])}"

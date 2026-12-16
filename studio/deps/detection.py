@@ -773,8 +773,9 @@ class DetectionMixin:
         reused = self.native_tools_are_reused(native)
         nt_release = native_tools.installed_release(native.parent) if native else ''
         nt_sv = native_tools.script_version(native) if native else 0
-        # The minimum addon exports script_version=EFF_ADDON_INI_SCRIPT_VERSION, so
-        # tools known to report less cannot run this Studio's exports. An unknown
+        # Studio can write script_version up to EFF_ADDON_INI_SCRIPT_VERSION
+        # (v2 for material bindings, v3 for surface/dissolve rules), so tools
+        # known to report less cannot run these exports. An unknown
         # version (None: the DLL cannot be queried on this host) does not block.
         addon_needs_v2 = bool(a_found and a_ver)
         tools_outdated = nt_sv is not None and nt_sv < EFF_ADDON_INI_SCRIPT_VERSION
@@ -952,8 +953,8 @@ class DetectionMixin:
                 ver_txt = f' {eff_ver}' if eff_ver else ''
                 proxy_txt = tr('deps.hint.proxy_ok') if has_proxy else tr('deps.hint.proxy_warning')
                 eff_hint = tr('deps.hint.eff_installed', version_text=ver_txt, proxy=proxy_txt)
-                # Packages exported by EFF_Blender v0.50.43+ (script_version=2 +
-                # assembly_version=1) load in EFF v2.0.26 and later.
+                # Studio packages use script_version 2/3 (EFF_Blender v0.50.43+
+                # assembly_version=1) and require EFF v2.0.31 or later.
                 if eff_ver and is_newer_version(eff_ver, EFF_MIN_RUNTIME_VERSION):
                     eff_hint = tr(
                         'deps.hint.eff_too_old',

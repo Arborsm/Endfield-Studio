@@ -793,6 +793,10 @@ def _infer_ps_slot_kind(
 #: guessed into a material kind by name/format inference.
 RABBITFX_OWNED_SLOTS: frozenset[str] = frozenset(LIBRARY_SLOT_KINDS)
 _RABBITFX_SLOT_KINDS: dict[str, str] = LIBRARY_SLOT_KINDS
+#: RabbitFX hand-offs that never enter EFF's heuristic texture_refs table:
+#: the adapter settles them (DiscardMap -> _HairBrowMask, RainMap downgrade,
+#: FXMap cutout pipeline).  They still travel as DrawRange.handoffs.
+_HANDOFF_ONLY_KINDS: frozenset[str] = frozenset({'DiscardMap', 'RainMap'})
 
 
 def _handoff_source(section: IniSection, mod_root: Any = None) -> str:
@@ -1687,10 +1691,6 @@ def collect_component_draws(
                 _is_shadow_only_guard(c) for c in conditions
             ):
                 return
-            if kind in ('DiscardMap', 'RainMap', 'FXMap'):
-                # Effect data the library's own shader reads; it never enters
-                # a material slot, so the decision channel need not hear of it.
-                return
             kept = [item for item in pending_handoffs if item[3] != kind]
             kept.append((
                 _handoff_source(section, _handoff_mod_root), section.name,
@@ -1856,7 +1856,8 @@ def collect_component_draws(
                     if k == 'FXMap' and _is_cutout_resource(rname):
                         _set_cutout(user_conds, rname)
                     elif (
-                        not _is_backup_or_null_resource(rname)
+                        k not in _HANDOFF_ONLY_KINDS
+                        and not _is_backup_or_null_resource(rname)
                         and default_condition_visible(full_conds, defaults, dynamic_set)
                     ):
                         _record_tex_binding(k, rname)
@@ -2378,7 +2379,10 @@ def collect_component_draws(
                 if kind == 'FXMap' and _is_cutout_resource(resource_name):
                     user_conds = _filter_user_conditions(condition_stack, dynamic_cf)
                     _set_cutout(user_conds, resource_name)
-                elif not _is_backup_or_null_resource(resource_name):
+                elif (
+                    kind not in _HANDOFF_ONLY_KINDS
+                    and not _is_backup_or_null_resource(resource_name)
+                ):
                     _record_tex_binding(kind, resource_name)
                 continue
 
@@ -2458,7 +2462,9 @@ def collect_component_draws(
                 continue
 
             is_ttl_draw = is_ttl_comment
+            ttl_source = 'unknown'
             if ttl_run_re.match(code):
+                ttl_source = 'library'
                 if pending_ttl_arms:
                     arms_to_emit = list(pending_ttl_arms)
                     pending_ttl_arms = []
@@ -2805,6 +2811,7 @@ def collect_component_draws(
                 mesh_name=pending_mesh_name,
                 commented_vertex_count=pending_vertex_count,
                 ttl=is_ttl_draw,
+                ttl_source=ttl_source,
                 ttl_alpha=ttl_alpha,
                 ttl_alpha_expr=ttl_alpha_expr,
                 ttl_mask_channel=ttl_mask_channel,
@@ -3082,7 +3089,10 @@ def replay_external_draws(
             if tex:
                 kind = handoff_kind(tex.group(1))
                 _record_handoff(kind, tex.group(2), local_conditions)
-                if not _is_backup_or_null_resource(tex.group(2)):
+                if (
+                    kind not in _HANDOFF_ONLY_KINDS
+                    and not _is_backup_or_null_resource(tex.group(2))
+                ):
                     target_texture_refs[kind] = tex.group(2)
                 continue
 

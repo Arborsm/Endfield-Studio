@@ -28,7 +28,7 @@ tool_timeout_sec = 90
 
 ## 查看 EFF Mod
 
-将完整的 EFF Mod 副本放在 `incoming/<名称>/`，保留 `mod.ini` 及其引用的 `.effres`、DDS 等资源。DDS 预览使用 EFF 共享作者工具里的 `texconv.exe`。将共享工具解包至 `studio-data/dependencies/eff-resources/tools/EFF_Native_Tools/`，保留 `nativepack/` 和同级资源。 [EFF 共享作者工具发布](https://github.com/ssice-a/EFF/releases/tag/v2.0.27)
+将完整的 EFF Mod 副本放在 `incoming/<名称>/`，保留 `mod.ini` 及其引用的 `.effres`、DDS 等资源。DDS 预览使用 EFF 共享作者工具里的 `texconv.exe`。将共享工具解包至 `studio-data/dependencies/eff-resources/tools/EFF_Native_Tools/`，保留 `nativepack/` 和同级资源。 [EFF 共享作者工具发布](https://github.com/ssice-a/EFF/releases/tag/v2.0.31)
 
 | 工具 | 使用方式 |
 | --- | --- |

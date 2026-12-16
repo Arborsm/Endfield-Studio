@@ -1,4 +1,4 @@
-"""Regression tests for EFF v2.0.26 + EFF_Blender v0.50.43 (INI script v2) compatibility."""
+"""Regression tests for EFF v2.0.31 + EFF_Blender v0.50.43 (INI script v2/v3) compatibility."""
 from __future__ import annotations
 
 import base64
@@ -314,19 +314,18 @@ class EffV2025CompatTests(unittest.TestCase):
         self.assertIsNone(validate_eff_key_expr('NOT_A_KEY'))
 
     def test_exported_script_version_stays_within_the_runtime_floor(self):
-        # The packages the Studio exports carry the INI script version of the
-        # pinned EFF_Blender build. EFF v2.0.27 added script_version=3 and
-        # v2.0.28 still reads 1, 2 and 3 (``ReadScriptVersion``), so a user on
-        # the documented minimum runtime keeps loading them and the floor does
-        # not have to follow every upstream release.
+        # Studio emits script_version 2 for pure material bindings and
+        # upgrades to 3 for surface/spring rules; shared tools must support 3
+        # and EFF v2.0.31 is the runtime that accepts 1, 2 and 3 (and carries
+        # the #19/#26 dash material-controller sync plus #24/#27 crash fixes).
         from studio.deps.constants import EFF_ADDON_INI_SCRIPT_VERSION, EFF_MIN_RUNTIME_VERSION
-        self.assertEqual(EFF_ADDON_INI_SCRIPT_VERSION, 2)
-        self.assertEqual(EFF_MIN_RUNTIME_VERSION, 'v2.0.26')
+        self.assertEqual(EFF_ADDON_INI_SCRIPT_VERSION, 3)
+        self.assertEqual(EFF_MIN_RUNTIME_VERSION, 'v2.0.31')
         # ``deps/detection.py`` calls it as is_newer_version(installed, floor):
         # the floor being newer than the install means "runtime too old".
-        for installed in ('v2.0.26', 'v2.0.27', 'v2.0.28'):
+        for installed in ('v2.0.31', 'v2.0.32'):
             self.assertFalse(uc.is_newer_version(installed, EFF_MIN_RUNTIME_VERSION), installed)
-        self.assertTrue(uc.is_newer_version('v2.0.25', EFF_MIN_RUNTIME_VERSION))
+        self.assertTrue(uc.is_newer_version('v2.0.30', EFF_MIN_RUNTIME_VERSION))
 
 
 if __name__ == '__main__':

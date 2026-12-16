@@ -23,10 +23,11 @@ class SharedToolsScriptVersionTests(unittest.TestCase):
         module = next(m for m in report['modules'] if m['key'] == 'shared_tools')
         return 1 if module['local_version'] == uc.tr('updates.status.old_version') else None
 
-    def test_addon_at_pinned_version_requires_script_version_2(self):
+    def test_addon_at_pinned_version_requires_script_version_3(self):
         addon = {'ok': True, 'version': uc.EFF_ADDON_VERSION}
         self.assertEqual(self._required(addon, 1), 1)
-        self.assertIsNone(self._required(addon, 2))
+        self.assertEqual(self._required(addon, 2), 1)
+        self.assertIsNone(self._required(addon, 3))
 
     def test_older_addon_only_requires_script_version_1(self):
         addon = {'ok': False, 'version': '0.50.42'}

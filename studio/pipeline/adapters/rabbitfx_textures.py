@@ -36,7 +36,11 @@ from typing import Any
 
 from studio.pipeline.adapters import Adapter, AdapterContext, register_adapter
 from studio.pipeline.adapters.ini_lines import code, section_line_offsets, section_source
-from studio.pipeline.efmi.material_decisions import MaterialDecision
+from studio.pipeline.efmi.material_decisions import (
+    EmissionDecision,
+    MaterialDecision,
+    MaterialParamRule,
+)
 from studio.pipeline.efmi.postprocess import is_polluted_binding
 from studio.pipeline.efmi.rabbitfx_slots import LIBRARY_SLOTS
 
@@ -65,6 +69,8 @@ MATERIAL_TARGET_SLOTS: dict[str, str] = {
     'NormalMap': '_BumpMap',
     'LightMap': '_MetallicGlossMap',
     'GlowMap': '_EmissionMap',
+    'DiscardMap': '_HairBrowMask',
+    'DissolveMap': '_DissolveTex',
 }
 #: The EFF material key each mappable texture becomes.  A texture that is not
 #: here has no EFF destination and is reported as a downgrade.
@@ -79,11 +85,21 @@ MATERIAL_TARGETS: dict[str, str] = {
         'Emissive texture (eiem_texture._EmissionMap, falling back to '
         '_EmissiveTex/_EmissionTex)'
     ),
+    'DiscardMap': (
+        'texture._HairBrowMask (only if the source material declares that '
+        'slot; otherwise skipped)'
+    ),
+    'DissolveMap': (
+        'texture._DissolveTex (only if the source material declares that '
+        'slot; otherwise skipped)'
+    ),
 }
 _UNMAPPED_REASONS: dict[str, str] = {
-    'DiscardMap': 'pixel clip mask read by the RabbitFX shader; a cutout needs the Blender cutout path',
-    'FXMap': 'shader-private effect data on ps-t61; no EFF material slot reads it',
-    'RainMap': 'shader-private effect data on ps-t74; no EFF material slot reads it',
+    'FXMap': 'handled by the cutout pipeline (pixel clip mask on ps-t61)',
+    'RainMap': (
+        'no HGRP/CharacterNPR texture slot; character rain/wetness is a '
+        'per_draw surface channel, not a material map'
+    ),
 }
 #: Reasons that describe the binding itself rather than one texture, so the
 #: report line carries no resource name.  A kind bound once per switch arm is
@@ -103,7 +119,13 @@ _SLOT_RE = re.compile(
     re.IGNORECASE,
 )
 _RUN_RE = re.compile(r'^\s*run\s*=\s*CommandList\\RabbitFX\\Run\b', re.IGNORECASE)
-_BRIGHTNESS_RE = re.compile(r'^\s*\$\\RabbitFX\\brightness\s*=\s*(-?[\d.]+)', re.IGNORECASE)
+_BRIGHTNESS_RE = re.compile(r'^\s*\$\\RabbitFX\\brightness\s*=\s*(\S.*?)\s*$', re.IGNORECASE)
+_HSV_RE = re.compile(r'^\s*\$\\RabbitFX\\([hsv])\s*=\s*(-?[\d.]+)', re.IGNORECASE)
+_IF_RE = re.compile(r'^if\s+(.+)$', re.IGNORECASE)
+_ELIF_RE = re.compile(r'^elif\s+(.+)$', re.IGNORECASE)
+_NUM_RE = re.compile(r'^-?\d+(?:\.\d+)?$')
+_VAR_EQ_RE = re.compile(r'^(\$[\w\\]+)\s*==\s*(-?\d+(?:\.\d+)?)$')
+_VAR_GT_RE = re.compile(r'^(\$[\w\\]+)\s*>\s*(-?\d+(?:\.\d+)?)$')
 _DRAW_RE = re.compile(r'^\s*draw(?:indexed(?:instanced)?)?\s*=', re.IGNORECASE)
 
 
@@ -123,9 +145,13 @@ def scan_rabbitfx_bindings(context: AdapterContext) -> dict[str, Any]:
     bindings: list[dict[str, Any]] = []
     runs: list[dict[str, Any]] = []
     brightness: list[float] = []
+    emission_rules: dict[str, dict[str, Any]] = {}
     sections = context.parse().all_sections
     offsets = section_line_offsets(context.mod_root, sections)
     for section in sections:
+        section_emission = _scan_section_emission(section, context.mod_root)
+        if section_emission is not None:
+            emission_rules[section_source(context.mod_root, section) + '::' + section.name] = section_emission
         draws = [index for index, raw in enumerate(section.lines, start=1)
                  if _DRAW_RE.match(code(raw))]
         offset = offsets.get(id(section), 0)
@@ -164,11 +190,158 @@ def scan_rabbitfx_bindings(context: AdapterContext) -> dict[str, Any]:
             else:
                 bright = _BRIGHTNESS_RE.match(line)
                 if bright:
-                    brightness.append(float(bright.group(1)))
+                    token = bright.group(1).strip()
+                    if _NUM_RE.match(token):
+                        brightness.append(float(token))
     return {
         'bindings': bindings,
         'runs': runs,
         'brightness_values': sorted(set(brightness)),
+        'emission_rules': emission_rules,
+    }
+
+
+def _scan_section_emission(section: Any, mod_root: Path) -> dict[str, Any] | None:
+    """Return the RabbitFX emission verdict a section's lines express.
+
+    Handles the four corpus shapes: an if/else literally setting brightness
+    (Arcane ``$glowkey``), a conditional GlowMap plus a static brightness
+    (SERA ``$glowToggle``), a ``$var > 0`` guard whose brightness is that same
+    variable (NoM ``$SiMD1_Val_A``), and a bare static brightness (Neurolink).
+    """
+    stack: list[list[str]] = []  # [if_cond, current_branch_cond]
+    branches: list[tuple[str, ...]] = [()]
+    brightness_arms: list[tuple[tuple[str, ...], str]] = []
+    glow_arms: list[tuple[tuple[str, ...], str]] = []
+    hsv: dict[str, float] = {}
+    for raw in section.lines:
+        line = code(raw).strip()
+        if not line:
+            continue
+        low = line.lower()
+        m_if = _IF_RE.match(low)
+        if m_if:
+            cond = line[3:].strip()
+            stack.append([cond, cond])
+            branches.append(tuple(stack[i][1] for i in range(len(stack))))
+            continue
+        m_elif = _ELIF_RE.match(low)
+        if m_elif and stack:
+            cond = line[5:].strip()
+            base = stack[-1][0]
+            stack[-1][1] = f'!({base}) && ({cond})'
+            branches[-1] = tuple(stack[i][1] for i in range(len(stack)))
+            continue
+        if low == 'else' and stack:
+            base = stack[-1][0]
+            stack[-1][1] = f'!({base})'
+            branches[-1] = tuple(stack[i][1] for i in range(len(stack)))
+            continue
+        if low == 'endif' and stack:
+            stack.pop()
+            branches.pop()
+            continue
+        cond = branches[-1]
+        bright = _BRIGHTNESS_RE.match(line)
+        if bright:
+            brightness_arms.append((cond, bright.group(1).strip()))
+            continue
+        glow = re.match(
+            r'^Resource\\RabbitF[Xx]\\Glowmap\s*=\s*(?:(?:ref|res|reference)\s+)?(\S+)',
+            line, re.IGNORECASE,
+        )
+        if glow:
+            glow_arms.append((cond, glow.group(1).strip()))
+            continue
+        hsv_m = _HSV_RE.match(line)
+        if hsv_m and _NUM_RE.match(hsv_m.group(2)):
+            hsv[hsv_m.group(1).lower()] = float(hsv_m.group(2))
+    if not brightness_arms and not glow_arms and not hsv:
+        return None
+    # Drop cleanup arms: a bare ``brightness = 0`` or Glowmap = null after a
+    # pass is not an authored setting when a positive arm exists.
+    positives = [
+        (cond, val) for cond, val in brightness_arms
+        if _NUM_RE.match(val) and float(val) > 0
+    ]
+    slider = next(
+        ((cond, val) for cond, val in brightness_arms
+         if not _NUM_RE.match(val) and val.startswith('$')),
+        None,
+    )
+    hsv_tuple = tuple(hsv.get(k) for k in ('h', 's', 'v'))
+    has_hsv = any(v is not None for v in hsv_tuple)
+    if not positives and slider is None and not has_hsv:
+        return None
+
+    variable = ''
+    on_value = None
+    brightness_value = None
+    off_brightness = 0.0
+    kind = 'static'
+    if slider is not None:
+        cond, expr = slider
+        cond_text = ' && '.join(cond)
+        m_gt = _VAR_GT_RE.match(cond_text)
+        variable = m_gt.group(1) if m_gt else expr
+        on_value = float(m_gt.group(2)) if m_gt else 0.0
+        brightness_value = None
+        kind = 'slider'
+    else:
+        # A toggle variable comes from the positive arm's condition or from
+        # the conditional GlowMap arm (Serena).
+        toggle = None
+        for cond, _val in positives:
+            for part in reversed(cond):
+                m_eq = _VAR_EQ_RE.match(part)
+                if m_eq:
+                    toggle = (m_eq.group(1), float(m_eq.group(2)))
+                    break
+            if toggle:
+                break
+        if toggle is None:
+            for cond, val in glow_arms:
+                if val.casefold() == 'null':
+                    continue
+                for part in reversed(cond):
+                    m_eq = _VAR_EQ_RE.match(part)
+                    if m_eq:
+                        toggle = (m_eq.group(1), float(m_eq.group(2)))
+                        break
+                if toggle:
+                    break
+        if toggle is not None:
+            variable, on_value = toggle
+            brightness_value = max(float(val) for _c, val in positives) if positives else 0.0
+            kind = 'toggle'
+        elif positives:
+            brightness_value = max(float(val) for _c, val in positives)
+            kind = 'static'
+    glow_resource = ''
+    for cond, val in glow_arms:
+        if val.casefold() == 'null':
+            continue
+        if not cond:
+            glow_resource = val
+            break
+        if variable and any(variable in part for part in cond):
+            glow_resource = val
+            break
+        if not glow_resource:
+            glow_resource = val
+    return {
+        'kind': kind,
+        'brightness': brightness_value,
+        'variable': variable,
+        'on_value': on_value,
+        'off_brightness': off_brightness,
+        'min_value': 0.0 if kind == 'slider' else None,
+        'max_value': 100.0 if kind == 'slider' else None,
+        'glow_resource': glow_resource,
+        'hue': hsv_tuple[0] if hsv_tuple[0] is not None else 0.0,
+        'saturation': hsv_tuple[1] if hsv_tuple[1] is not None else 1.0,
+        'value': hsv_tuple[2] if hsv_tuple[2] is not None else 1.0,
+        'has_hsv': has_hsv,
     }
 
 
@@ -189,6 +362,8 @@ MATERIAL_KINDS: dict[str, str] = {
     'NormalMap': 'NormalMap',
     'LightMap': 'LightMap',
     'GlowMap': 'Emissive',
+    'DiscardMap': 'HairBrowMask',
+    'DissolveMap': 'DissolveMap',
 }
 
 #: The kinds this adapter can rule on: the ones it maps onto a material kind
@@ -257,13 +432,23 @@ def decide_rabbitfx_handoffs(
                 source_file=file, section=section_name, **fields,
             )
 
-        if len(group) > 1:
+        real = [b for b in group if b['resource'].casefold() != 'null']
+        if len(real) > 1:
             decisions.append(settle(reason=(
                 f'bound {len(group)} times in one section (switch branches); '
                 f'a Part holds one material, so each variant needs its own Part'
             )))
-        elif bound.casefold() == 'null':
+        elif not real:
             decisions.append(settle(reason='cleared (bound to null); nothing to map'))
+        elif not material_kind:
+            decisions.append(settle(
+                reason=_UNMAPPED_REASONS.get(kind, 'not a texture RabbitFX 2.8 reads'),
+            ))
+        elif len(group) > 1:
+            # A conditional real binding plus its ``null`` cleanup arm is one
+            # hand-off: the texture survives, the branch is recorded by the
+            # emission/param decision on the draw.
+            decisions.append(settle(file=files[0]))
         elif is_polluted_binding(bound, {}):
             # The rule the parser's binding path lives by: a slot a mod parks
             # under a staging name, or a dumped vanilla texture, is
@@ -272,10 +457,6 @@ def decide_rabbitfx_handoffs(
             # handed to this function.
             decisions.append(settle(
                 reason='staging name or vanilla dump, not a material texture',
-            ))
-        elif not material_kind:
-            decisions.append(settle(
-                reason=_UNMAPPED_REASONS.get(kind, 'not a texture RabbitFX 2.8 reads'),
             ))
         elif files == ['None']:
             decisions.append(settle(
@@ -340,6 +521,7 @@ def decide_rabbitfx_textures(
 def decide_rabbitfx_draws(
     parsed: Any,
     decisions: list[HandoffDecision],
+    evidence: dict[str, Any] | None = None,
 ) -> list[MaterialDecision]:
     """Return one :class:`MaterialDecision` per draw that carries a RabbitFX hand-off.
 
@@ -388,7 +570,37 @@ def decide_rabbitfx_draws(
                         downgrade.append(f'{where}: {reason}')
                     else:
                         downgrade.append(f'{where}: {resource} not mapped ({reason})')
-            if not textures and not downgrade:
+            emission = None
+            has_glow = bool(textures.get('Emissive')) or any(
+                kind in ('Emissive', 'GlowMap')
+                and resource.casefold() != 'null'
+                for _f, _s, _l, kind, resource in handoffs
+            )
+            if evidence is not None:
+                rules = evidence.get('emission_rules') or {}
+                for source_file, section, _line, _kind, _resource in handoffs:
+                    rule = rules.get(f'{source_file}::{section}')
+                    if rule is None:
+                        continue
+                    if not (has_glow or rule.get('has_hsv')):
+                        continue
+                    emission = EmissionDecision(
+                        kind=rule['kind'],
+                        brightness=rule.get('brightness'),
+                        variable=rule.get('variable', ''),
+                        on_value=rule.get('on_value'),
+                        off_brightness=rule.get('off_brightness'),
+                        min_value=rule.get('min_value'),
+                        max_value=rule.get('max_value'),
+                        glow_resource=rule.get('glow_resource', ''),
+                        key_binding=rule.get('key_binding', ''),
+                        hue=rule.get('hue', 0.0),
+                        saturation=rule.get('saturation', 1.0),
+                        value=rule.get('value', 1.0),
+                        has_hsv=bool(rule.get('has_hsv')),
+                    )
+                    break
+            if not textures and not downgrade and emission is None:
                 continue
             decided.append(MaterialDecision(
                 component_id=component.component_id,
@@ -396,6 +608,7 @@ def decide_rabbitfx_draws(
                 source='rabbitfx_textures',
                 textures=textures,
                 downgrade=downgrade,
+                emission=emission,
             ))
     return decided
 
@@ -416,6 +629,7 @@ def _evidence(context: AdapterContext) -> dict[str, Any]:
         'section_kinds': sorted({binding['section_kind'] for binding in bindings}),
         'run_count': len(found['runs']),
         'brightness_values': found['brightness_values'],
+        'emission_rules': found.get('emission_rules', {}),
         'bindings': bindings,
         'runs': found['runs'],
     }
@@ -446,7 +660,9 @@ def _apply(context: AdapterContext) -> tuple[list[str], list[str], list[str], li
 
 def _decide(context: AdapterContext) -> list[MaterialDecision]:
     parsed, verdicts = _settle(context)
-    return decide_rabbitfx_draws(parsed, verdicts)
+    return decide_rabbitfx_draws(
+        parsed, verdicts, context.extras.get('evidence')
+    )
 
 
 register_adapter(Adapter(

@@ -361,6 +361,22 @@ def _official_material_slot_patch(native_export: Any, objects: list[Any]) -> Any
     return patch()
 
 
+def _hsv_to_rgb(hue: float, saturation: float, value: float) -> tuple[float, float, float]:
+    """Convert RabbitFX's hue degrees / saturation % / value % to RGB."""
+    h = (float(hue) % 360.0) / 360.0
+    s = max(0.0, min(1.0, float(saturation) / 100.0))
+    v = max(0.0, min(1.0, float(value) / 100.0))
+    i = int(h * 6.0)
+    f = h * 6.0 - i
+    p = v * (1.0 - s)
+    q = v * (1.0 - f * s)
+    t = v * (1.0 - (1.0 - f) * s)
+    return [
+        (v, t, p), (q, v, p), (p, v, t),
+        (p, q, v), (t, p, v), (v, p, q),
+    ][i % 6]
+
+
 def _id_property_value(value: Any) -> Any:
     """Return a Blender ID property as plain Python data."""
     for method in ('to_dict', 'to_list'):
@@ -1564,6 +1580,9 @@ def main(argv: list[str] | None = None) -> int:
             # the parser's table stays in force for every other kind, and for
             # the whole draw when no adapter decided anything.
             decision_warnings: list[str] = []
+            decoded_decision = decode_material_decision(
+                ef.get('efmi_material_decision_json')
+            )
             if ef.get('efmi_material_decision_json'):
                 decided_textures, decision_warnings = decided_texture_overrides(
                     material_entry.get('textures'),
@@ -1867,6 +1886,16 @@ def main(argv: list[str] | None = None) -> int:
                 # Apply texture overrides AFTER TTL base properties so custom
                 # emissive overrides on TTL draws still activate `_UseEmission`.
                 apply_overrides_to_material_clone(clone, material_spec)
+                if decoded_decision is not None and decoded_decision.emission is not None:
+                    emission = decoded_decision.emission
+                    if emission.kind == 'static' and emission.brightness is not None:
+                        clone['eiem_float._EmissionBrightness'] = f'{emission.brightness:g}'
+                    if emission.has_hsv:
+                        r, g, b = _hsv_to_rgb(
+                            emission.hue, emission.saturation, emission.value
+                        )
+                        clone['eiem_value4._EmissionColor'] = f'{r:g},{g:g},{b:g},1'
+                        clone['eiem_float._UseEmission'] = '1'
                 ef.data.materials[material_slot] = clone
         if len(ef.data.polygons):
             ef.data.polygons.foreach_set(
@@ -1882,6 +1911,7 @@ def main(argv: list[str] | None = None) -> int:
             'exported_material': used_mat.name if used_mat else None,
             'texture_overrides': material_spec,
             'ttl_transparent': ttl_transparent,
+            'material_decision': ef.get('efmi_material_decision_json'),
             'warnings': material_warnings,
         })
 
@@ -3333,6 +3363,20 @@ def main(argv: list[str] | None = None) -> int:
 
     material_ids = assign_stable_material_ids(export_objects)
     print('MATERIAL_IDS', len(material_ids))
+    # Decisions live on the reconstructed objects; colour/cutout copies may
+    # swap the material datablock, so collect the final material links here.
+    final_material_decisions: list[dict[str, Any]] = []
+    for _obj in export_objects:
+        _raw_dec = _obj.get('efmi_material_decision_json')
+        if not _raw_dec:
+            continue
+        for _slot in _obj.material_slots:
+            _mat = _slot.material
+            if _mat is not None:
+                final_material_decisions.append({
+                    'exported_material': _mat.name,
+                    'material_decision': _raw_dec,
+                })
     addon.shared_bone_source_candidates = scoped_shared_candidates
     addon.export_skin_binding = scoped_export_skin_binding
     material_slot_patch = (
@@ -3456,6 +3500,65 @@ def main(argv: list[str] | None = None) -> int:
     if any(dedupe_reports.get(key) for key in ('meshes', 'materials', 'parts')):
         print('RESOURCE_DEDUPE', dedupe_reports)
 
+    def _ini_rules() -> dict[str, Any]:
+        import io as _io
+        from studio.pipeline.efmi.ini_rules import (
+            SurfaceRuleSpec,
+            apply_ini_rules,
+            detect_surface_rules,
+        )
+        from studio.pipeline.efmi.parser import parse_mod
+
+        parsed_source = None
+        try:
+            with contextlib.redirect_stdout(_io.StringIO()):
+                parsed_source = parse_mod(mod_root)
+        except Exception as exc:  # noqa: BLE001 - rules are optional post-export
+            print('INI_RULES_PARSE_FAILED', exc)
+        surface_rules = detect_surface_rules(parsed_source) if parsed_source else []
+        if (
+            '--synthesize-rain-controls' in args
+            and parsed_source is not None
+            and not any(spec.channel == 'rain' for spec in surface_rules)
+        ):
+            has_rain_map = any(
+                'RainMap' in (draw.texture_refs or {})
+                or any(item[3] == 'RainMap' for item in (draw.handoffs or ()))
+                for comp in parsed_source.components.values()
+                for draw in comp.draws
+            )
+            if has_rain_map:
+                surface_rules.append(SurfaceRuleSpec(
+                    channel='rain', variable='$efmi_rain',
+                    default=0.0, min_val=0.0, max_val=1.0,
+                ))
+        dissolve_transitions = '--dissolve-transitions' in args
+        if not dissolve_transitions and parsed_source is not None:
+            dissolve_transitions = any(
+                'DissolveMap' in (draw.texture_refs or {})
+                or any(
+                    'dissolve' in (resource or '').casefold()
+                    for resource in (draw.texture_refs or {}).values()
+                )
+                for comp in parsed_source.components.values()
+                for draw in comp.draws
+            )
+        return apply_ini_rules(
+            Path(out),
+            mod_root=mod_root,
+            material_reports=material_reports + final_material_decisions,
+            material_ids=material_ids,
+            dedupe_reports=dedupe_reports,
+            parsed=parsed_source,
+            switch_info=switch_info,
+            surface_rules=surface_rules,
+            synthesize_rain_controls='--synthesize-rain-controls' in args,
+            dissolve_transitions=dissolve_transitions,
+        )
+
+    ini_rules_report = _stage('ini_rules', _ini_rules, {})
+    print('INI_RULES', ini_rules_report)
+
     def _shape_controls() -> Any:
         from studio.pipeline.efmi.package_ini import promote_shape_control_sections
 
@@ -3529,8 +3632,17 @@ def main(argv: list[str] | None = None) -> int:
         if driven_shape_channels and switch_info
         else []
     )
+    def _interactions() -> dict[str, Any]:
+        from studio.pipeline.efmi.interactions import scan_interactions
+
+        return scan_interactions(mod_root)
+
+    interaction_report = _stage('interactions', _interactions, {})
+    print('INTERACTIONS', len(interaction_report.get('interactions') or []))
     report = {
         'bone_slot_map': str(map_path),
+        'interactions': interaction_report,
+        'ini_rules': ini_rules_report,
         'bindings': bindings,
         'material_assignments': material_reports,
         'transcoded_dds': _TRANSCODED_REPORT,

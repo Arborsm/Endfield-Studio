@@ -168,17 +168,23 @@ class RawCrossibHandoffTests(unittest.TestCase):
             (('', section.name, 3, 'Diffuse', 'null'),),
         )
 
-    def test_shader_private_slots_never_reach_the_decision_channel(self) -> None:
-        # DiscardMap / FXMap / RainMap are read by the library's own shader and
-        # have no material slot, on either path.
+    def test_shader_private_slots_are_handoffs_not_guessed_material_refs(self) -> None:
+        # DiscardMap / FXMap / RainMap now travel as hand-offs (the adapter
+        # settles DiscardMap -> _HairBrowMask and reports the other two), while
+        # none of them becomes a guessed material texture_ref.
         section = self._section(
             'ps-t73 = ref Resource_Cutout', 'ps-t61 = ref Resource_Cutout', 'ps-t74 = null',
         )
         components = _parse(section, ['Resource_Cutout'])
-        self.assertEqual(components[0].draws[0].handoffs, ())
-        self.assertEqual(components[0].draws[0].texture_refs, {})
+        draw = components[0].draws[0]
+        self.assertEqual(
+            [(kind, resource) for *_, kind, resource in draw.handoffs],
+            [('DiscardMap', 'Resource_Cutout'), ('FXMap', 'Resource_Cutout'),
+             ('RainMap', 'null')],
+        )
+        self.assertEqual(draw.texture_refs, {})
         # The cut-out slots bound directly are cut-outs, as on the main path.
-        self.assertEqual(components[0].draws[0].cutout_refs, [((), 'Resource_Cutout')])
+        self.assertEqual(draw.cutout_refs, [((), 'Resource_Cutout')])
 
     def test_restoring_a_saved_cutout_slot_is_not_a_cutout(self) -> None:
         # ``ps-t61 = ref <saved copy>`` puts a saved bind back: not a cut-out,
@@ -190,7 +196,10 @@ class RawCrossibHandoffTests(unittest.TestCase):
         components = _parse(section, ['Resource_Cutout'])
         draw = components[0].draws[0]
         self.assertEqual(draw.cutout_refs, [((), 'Resource_Cutout')])
-        self.assertEqual(draw.handoffs, ())
+        self.assertEqual(
+            [(kind, resource) for *_, kind, resource in draw.handoffs],
+            [('FXMap', 'ResourceSaved61')],
+        )
 
     def test_direct_cutout_slot_binding_agrees_with_the_main_path(self) -> None:
         with tempfile.TemporaryDirectory() as td:

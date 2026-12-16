@@ -772,6 +772,22 @@ D 里的网格克隆、TTL/剪裁执行需要 Blender；"游戏内确认"只能 
   1. 没有重跑 37 个包的完整 `analyze`（用了逐 Part 的解析对比代替，见 `docs/sample-status.md`）。
   2. EFF v2.0.28 在游戏里的表现没有验证，尤其是 `RendererCompositor` 对部件可见性的处理。
 
+**批次 M23（2026-12-16，EFF v2.0.3 → v2.0.31 适配与材质/天气/溶解规则）**
+
+全部为离线实现与验证，未进游戏。上游源码依据临时只读克隆的 `v2.0.29`–`v2.0.31` 标签（未触碰 `reference/upstream/EFF` 子模块指针）；语料统计来自 19 无贴图旧语料 + 59 解压包 / 47 EFMI 根；新增回归导出统一 `m23-*`。
+
+- **运行时边界（v2.0.31 C++ 源码核实）**：
+  - 窄边（宽或高 `<4px`）BC5/BC7 DDS（v2.0.23）会触发 `[MOD-DDS-SOURCE-FALLBACK]`，必须写 RGBA8；Mip Streaming（v2.0.21/26）需要完整 Mip 链（单级 Mip 在 `mod_texture_max_size` 下回退），本批不强制重生成 Mip。
+  - 普通角色 Mod（无 `type=logic`）禁止 `[Dissolve*]`、`[CharacterSurface*]` 与 `scope=global` 的 `[Rule*]`（`src/eiem_runtime_author_manifest.h` 与 `src/eiem_control_program.h`）；`target=Material*` 与单材质值写入/滑块需要 `script_version=2`（v2.0.26，v2.0.29–v2.0.30 #19/#26 完整修复冲刺后材质控制器同步与换色回退，v2.0.30–v2.0.31 另修 #24/#27 崩溃；v2.0.30–v2.0.31 无新增 INI 语法）；`target.per_draw.*`、多行渲染赋值、`where=`、`[Spring*]`、`[Interact*]`、`[Audio*]`、本地 `on=part.visibility.changed` 需要 v3；全局 `[Interact*]` 的 `pull/look_at/chain`、`[ClothProfile*]`、`[Collider*]` 仅 `type=logic`。`[UI*]` 的 `slider`/`number`/`checkbox`/`dropdown` 要求引用具备 `public=true` 的 `[Parameter*]`（`eiem_control_program.h:3787`），`[Key*]` 循环值必须为有限数值（`eiem_author_controls_ini.h:145`）。
+  - 按包策略：纯 A3 材质规则保持 `script_version=2`；表面 `per_draw` 规则与弹簧溶解才把该包升到 `script_version=3`。最低运行时 `v2.0.31`（`EFF_MIN_RUNTIME_VERSION`），共享工具检查版本 `EFF_ADDON_INI_SCRIPT_VERSION=3`。
+- **A1 表面/遮罩**：`command_parser` 不再丢弃 `DiscardMap`/`RainMap`/`FXMap`（前两者不写 `texture_refs`）；`DiscardMap`→`_HairBrowMask`（正例 `Zhuang Fangyi-Shu` `Component1` 头发，`ResourceTP`），`RainMap` 记降级并支持按作者变量/`--synthesize-rain-controls` 写 mod-local `target.per_draw.character_rain|wetness|snow`（v3）；`FXMap` 保持剪裁管线并显式标记。双语料 0 个 EFMI 包声明天气强度变量；提供 `emit_logic_character_surface_sections()` 给独立 logic 包。
+- **A2 溶解**：新增 `DissolveMap`/`DissolveTex` 语义与 `texture._DissolveTex` 映射；默认不改 37 包。`--dissolve-transitions`/检测到溶解输入时写 mod-local v3 `[Spring*]` + `[Rule*]`（`VFX_CHARACTER_DISSOLVE`、`_UseDissolve`、`_DissolveScheduleOffset`）；`--emit-dissolve-logic-pack` 另生成 `type=logic`、v2 的 `RuleOutfitDissolve`+`TransitionOutfit`（`game:assets/`）。双语料 0 个溶解贴图/换装过渡正例（5 个 `$fade` 命中均为 2D 帮助浮层淡出）。
+- **A3 材质数值**：`MaterialDecision` 版本 3（`emission`、`param_rules`、`OpacityDecision.slider_*`，读 1/2/3）。捕获 4 种 RabbitFX `brightness` 模式（Arcane `$glowkey` 10/0、Serena `$glowToggle` 50/0、NoM `$SiMD1_Val_A` 0..100 滑块、Neurolink 静态 50）与 `h/s/v` 接口；EFMITTL 连续滑块记录并生成 `_BaseColor.a` 规则；变量复用仅在导出 `$switch_<hash>` 默认值与源默认值一致时发生（浮点循环的整数索引不复用）；`[UIEfmiMaterialControls]` 折叠组与单写入者去重；导出前从最终对象材质链接取决策（修正颜色变体换材质后的映射）。
+- **B4/B5/B6**：19+59 包中相机动画、独立音频正例均为 0（EFMI/XXMI 无对应原语），不硬造。B6 新增 `interactions.py` 区分 2D 菜单（27 包）与 3D 鼠标逐顶点 CS 变形（`Typhoeus_Interaction.ini`（37 包内）+ Gilberta Chest/HipDrag（候选池）），`report.json.interactions` 输出结构化降级；默认 Level 1 不改几何。
+- **诊断/防护**：`export/textures.py` 窄边 BC5/BC7 → RGBA8（`R8G8B8A8_UNORM[_SRGB]`）；`analyze.py` 新增 `check_ini_rules`（`script_version`/`type=logic`/引用/文件/变量/UI 公开参数与无环图/Transition/双写入者/悬空 Part/Material）与 `check_textures` 窄边 BC5/BC7 fail；`check_ini_rules` 对旧包无规则节返回 skip。
+- **测试与撤回**：新增 `tests/test_m23_{surface_and_discard,dissolve_rules,material_value_rules,interactions_and_analyze}.py`；`work/m23/mutation_check.py` 的 10 项撤回（解析器丢弃、映射移除、v3 升级、Spring 规则、brightness 决策、EFMITTL 滑块、A3 规则、窄边防护、analyzer logic 检查、常量退回）全部被对应测试检出（`work/m23/mutation-check.tsv`），恢复后基线通过；语料快照按新 `kind_sources`/decision rows 刷新。
+- **回归与遗留**：见 `docs/sample-status.md`“批次 M23”。未做项：Mip 链补全默认关闭；Typhoeus/Typhoeus Nya Tech 的连续滑块保持默认 5 档结构；B6 Level 2 形态键合成未启用；游戏内观感（`DiscardMap` 头发阴影、`_EmissionBrightness` 10/50/滑块、`_BaseColor.a` 滑块、`per_draw` 与 Spring 消融）待实机确认。
+
 ### 4.1 导出器的别名展开（2026-12-12 修复，不属于任何批次）
 
 导出器读的不是解析结果，而是重建阶段写进场景的自定义属性。`efmi_conditions` 由

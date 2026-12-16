@@ -64,6 +64,8 @@ HANDOFF_KINDS: dict[str, str] = {
     'NormalMap': 'NormalMap',
     'GlowMap': 'Emissive',
     'Emissive': 'Emissive',
+    'DiscardMap': 'DiscardMap',
+    'DissolveMap': 'DissolveMap',
     'RainMap': 'RainMap',
     'Mask': 'Mask',
     'FXMap': 'FXMap',

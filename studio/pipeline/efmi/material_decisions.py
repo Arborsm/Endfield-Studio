@@ -36,7 +36,9 @@ from typing import Any
 __all__ = [
     'DECISION_PROP',
     'DECISION_VERSION',
+    'EmissionDecision',
     'MaterialDecision',
+    'MaterialParamRule',
     'OpacityDecision',
     'OpacityLevel',
     'apply_material_decision',
@@ -53,11 +55,12 @@ DECISION_PROP = 'efmi_material_decision_json'
 
 #: Payload layout version.  Bump when a field changes meaning; a consumer that
 #: meets a newer payload treats the decision as absent and takes the fallback.
-#: Version 2 adds ``kind_sources``; a version-1 payload is still read, with
-#: its sources derived from ``source`` (``decode_material_decision``).
-DECISION_VERSION = 2
+#: Version 2 adds ``kind_sources``; version 3 adds ``emission`` and the
+#: per-material ``param_rules`` plus the TTL slider fields.  Every older payload
+#: is still read (``decode_material_decision``).
+DECISION_VERSION = 3
 #: Payload versions this module reads.
-_READABLE_VERSIONS = frozenset({1, DECISION_VERSION})
+_READABLE_VERSIONS = frozenset({1, 2, DECISION_VERSION})
 
 
 @dataclass(frozen=True)
@@ -95,6 +98,49 @@ class OpacityDecision:
     mask_channel: int = 0
     mask_invert: bool = False
     levels: tuple[OpacityLevel, ...] = ()
+    #: A persistent value the author also drives with a continuous GUI slider
+    #: (``$gauze_op``); the default bake keeps the material's automatic alpha
+    #: while ``ini_rules`` binds the material's alpha to this variable.
+    slider_var: str = ''
+    slider_min: float | None = None
+    slider_max: float | None = None
+    slider_default: float | None = None
+
+
+@dataclass(frozen=True)
+class EmissionDecision:
+    """RabbitFX's ``$\\RabbitFX\\brightness`` (and optional HSV) verdict."""
+
+    kind: str
+    brightness: float | None = None
+    variable: str = ''
+    on_value: float | None = None
+    off_brightness: float | None = None
+    min_value: float | None = None
+    max_value: float | None = None
+    glow_resource: str = ''
+    key_binding: str = ''
+    hue: float = 0.0
+    saturation: float = 1.0
+    value: float = 1.0
+    has_hsv: bool = False
+
+
+@dataclass(frozen=True)
+class MaterialParamRule:
+    """A material scalar/colour rule the author exposed through a variable."""
+
+    target_prop: str
+    prop_kind: str
+    expr: str
+    variable: str = ''
+    component: str = ''
+    default: float | None = None
+    min_val: float | None = None
+    max_val: float | None = None
+    is_bool: bool = False
+    ui_label: str = ''
+    key_raw: str = ''
 
 
 @dataclass(frozen=True)
@@ -122,6 +168,8 @@ class MaterialDecision:
     #: treats this payload as absent.
     opacity: OpacityDecision | None = None
     kind_sources: dict[str, str] = field(default_factory=dict)
+    emission: EmissionDecision | None = None
+    param_rules: tuple[MaterialParamRule, ...] = ()
 
     @property
     def with_kind_sources(self) -> MaterialDecision:
@@ -131,6 +179,10 @@ class MaterialDecision:
             sources.setdefault(kind, self.source)
         if self.opacity is not None:
             sources.setdefault('opacity', self.source)
+        if self.emission is not None:
+            sources.setdefault('emission', self.source)
+        for rule in self.param_rules:
+            sources.setdefault(f'param:{rule.target_prop}', self.source)
         return replace(self, kind_sources=sources)
 
     @property
@@ -146,7 +198,10 @@ class MaterialDecision:
             'textures': dict(self.textures),
             'downgrade': list(self.downgrade),
             'kind_sources': dict(self.with_kind_sources.kind_sources),
-        } | ({'opacity': _opacity_to_json(self.opacity)} if self.opacity is not None else {})
+        } | ({'opacity': _opacity_to_json(self.opacity)} if self.opacity is not None else {}) \
+          | ({'emission': _emission_to_json(self.emission)} if self.emission is not None else {}) \
+          | ({'param_rules': [_param_rule_to_json(r) for r in self.param_rules]}
+             if self.param_rules else {})
 
 
 def _opacity_to_json(opacity: OpacityDecision) -> dict[str, Any]:
@@ -158,7 +213,113 @@ def _opacity_to_json(opacity: OpacityDecision) -> dict[str, Any]:
         'mask_channel': opacity.mask_channel,
         'mask_invert': opacity.mask_invert,
         'levels': [[level.value, level.alpha] for level in opacity.levels],
+        'slider_var': opacity.slider_var,
+        'slider_min': opacity.slider_min,
+        'slider_max': opacity.slider_max,
+        'slider_default': opacity.slider_default,
     }
+
+
+def _emission_to_json(emission: EmissionDecision) -> dict[str, Any]:
+    return {
+        'kind': emission.kind,
+        'brightness': emission.brightness,
+        'variable': emission.variable,
+        'on_value': emission.on_value,
+        'off_brightness': emission.off_brightness,
+        'min_value': emission.min_value,
+        'max_value': emission.max_value,
+        'glow_resource': emission.glow_resource,
+        'key_binding': emission.key_binding,
+        'hue': emission.hue,
+        'saturation': emission.saturation,
+        'value': emission.value,
+        'has_hsv': emission.has_hsv,
+    }
+
+
+def _emission_from_json(raw: Any) -> EmissionDecision | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        kind = str(raw['kind'])
+        variable = str(raw.get('variable', ''))
+        glow_resource = str(raw.get('glow_resource', ''))
+        key_binding = str(raw.get('key_binding', ''))
+        numbers = {
+            key: raw.get(key)
+            for key in ('brightness', 'on_value', 'off_brightness',
+                        'min_value', 'max_value', 'hue', 'saturation', 'value')
+        }
+        has_hsv = bool(raw.get('has_hsv', False))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if kind not in ('static', 'toggle', 'slider', 'expr'):
+        return None
+    if any(value is not None and not _number(value) for value in numbers.values()):
+        return None
+    return EmissionDecision(
+        kind=kind,
+        brightness=None if numbers['brightness'] is None else float(numbers['brightness']),
+        variable=variable,
+        on_value=None if numbers['on_value'] is None else float(numbers['on_value']),
+        off_brightness=None if numbers['off_brightness'] is None else float(numbers['off_brightness']),
+        min_value=None if numbers['min_value'] is None else float(numbers['min_value']),
+        max_value=None if numbers['max_value'] is None else float(numbers['max_value']),
+        glow_resource=glow_resource,
+        key_binding=key_binding,
+        hue=float(numbers['hue']) if numbers['hue'] is not None else 0.0,
+        saturation=float(numbers['saturation']) if numbers['saturation'] is not None else 1.0,
+        value=float(numbers['value']) if numbers['value'] is not None else 1.0,
+        has_hsv=has_hsv,
+    )
+
+
+def _param_rule_to_json(rule: MaterialParamRule) -> dict[str, Any]:
+    return {
+        'target_prop': rule.target_prop,
+        'prop_kind': rule.prop_kind,
+        'expr': rule.expr,
+        'variable': rule.variable,
+        'component': rule.component,
+        'default': rule.default,
+        'min_val': rule.min_val,
+        'max_val': rule.max_val,
+        'is_bool': rule.is_bool,
+        'ui_label': rule.ui_label,
+        'key_raw': rule.key_raw,
+    }
+
+
+def _param_rule_from_json(raw: Any) -> MaterialParamRule | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        target_prop = str(raw['target_prop'])
+        prop_kind = str(raw['prop_kind'])
+        expr = str(raw['expr'])
+        variable = str(raw.get('variable', ''))
+        component = str(raw.get('component', ''))
+        is_bool = bool(raw.get('is_bool', False))
+        ui_label = str(raw.get('ui_label', ''))
+        key_raw = str(raw.get('key_raw', ''))
+        default = raw.get('default')
+        min_val = raw.get('min_val')
+        max_val = raw.get('max_val')
+    except (KeyError, TypeError, ValueError):
+        return None
+    if prop_kind not in ('float', 'color', 'vector', 'keyword'):
+        return None
+    if any(v is not None and not _number(v) for v in (default, min_val, max_val)):
+        return None
+    return MaterialParamRule(
+        target_prop=target_prop, prop_kind=prop_kind, expr=expr,
+        variable=variable, component=component,
+        default=None if default is None else float(default),
+        min_val=None if min_val is None else float(min_val),
+        max_val=None if max_val is None else float(max_val),
+        is_bool=is_bool, ui_label=ui_label, key_raw=key_raw,
+    )
 
 
 def _opacity_from_json(raw: Any) -> OpacityDecision | None:
@@ -200,6 +361,10 @@ def _opacity_from_json(raw: Any) -> OpacityDecision | None:
         mask_invert=invert,
         levels=tuple(OpacityLevel(float(value), None if alpha_of is None else float(alpha_of))
                      for value, alpha_of in levels),
+        slider_var=str(raw.get('slider_var', '') or ''),
+        slider_min=(float(raw['slider_min']) if _number(raw.get('slider_min')) else None),
+        slider_max=(float(raw['slider_max']) if _number(raw.get('slider_max')) else None),
+        slider_default=(float(raw['slider_default']) if _number(raw.get('slider_default')) else None),
     )
 
 
@@ -248,6 +413,22 @@ def merge_material_decisions(
                     f'{current.source} already decided {kind} = {textures[kind]}'
                 )
         downgrade.extend(decision.downgrade)
+        emission = current.emission
+        if decision.emission is not None and current.emission is not None:
+            downgrade.append(
+                f'{decision.source}: emission ignored; {current.source} already decided it'
+            )
+        elif decision.emission is not None:
+            emission = decision.emission
+            kind_sources['emission'] = decision.source
+        param_rules = list(current.param_rules)
+        known_rule = {(r.target_prop, r.prop_kind, r.component) for r in param_rules}
+        for rule in decision.param_rules:
+            key = (rule.target_prop, rule.prop_kind, rule.component)
+            if key not in known_rule:
+                param_rules.append(rule)
+                known_rule.add(key)
+                kind_sources[f'param:{rule.target_prop}'] = decision.source
         if decision.opacity is not None and current.opacity is not None:
             downgrade.append(
                 f'{decision.source}: opacity ignored; {current.source} already decided it'
@@ -263,6 +444,8 @@ def merge_material_decisions(
             textures=textures,
             downgrade=downgrade,
             opacity=kept_opacity,
+            emission=emission,
+            param_rules=tuple(param_rules),
             kind_sources=kind_sources,
         )
     return merged
@@ -308,12 +491,30 @@ def decode_material_decision(raw: Any) -> MaterialDecision | None:
     opacity = _opacity_from_json(opacity_raw) if opacity_raw is not None else None
     if opacity_raw is not None and opacity is None:
         return None
+    emission_raw = payload.get('emission')
+    emission = _emission_from_json(emission_raw) if emission_raw is not None else None
+    if emission_raw is not None and emission is None:
+        return None
+    param_rules: list[MaterialParamRule] = []
+    if version >= 3:
+        raw_rules = payload.get('param_rules') or []
+        if not isinstance(raw_rules, list):
+            return None
+        for raw_rule in raw_rules:
+            rule = _param_rule_from_json(raw_rule)
+            if rule is None:
+                return None
+            param_rules.append(rule)
     if version == 1:
         # Version 1 named one adapter for the whole decision, so every kind
         # in ``textures`` and the ``opacity`` are that adapter's.
         kind_sources = {kind: source for kind in textures}
         if opacity is not None:
             kind_sources['opacity'] = source
+        if emission is not None:
+            kind_sources['emission'] = source
+        for rule in param_rules:
+            kind_sources[f'param:{rule.target_prop}'] = source
     else:
         raw = payload.get('kind_sources')
         if not isinstance(raw, dict):
@@ -326,6 +527,8 @@ def decode_material_decision(raw: Any) -> MaterialDecision | None:
         textures=textures,
         downgrade=downgrade,
         opacity=opacity,
+        emission=emission,
+        param_rules=tuple(param_rules),
         kind_sources=kind_sources,
     )
 

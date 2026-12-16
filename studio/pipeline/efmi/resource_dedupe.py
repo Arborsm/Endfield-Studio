@@ -183,6 +183,7 @@ def dedupe_material_resources(package: Path | str) -> list[dict[str, object]]:
     rewritten = 0
     removed_sections: set[str] = set()
     removed_files: set[str] = set()
+    remapped: dict[str, str] = {}
     saved = 0
     for rows in groups.values():
         if len(rows) < 2:
@@ -196,6 +197,7 @@ def dedupe_material_resources(package: Path | str) -> list[dict[str, object]]:
                     _set_kv(part, 'material', keeper.name)
                     rewritten += 1
             removed_sections.add(section.name)
+            remapped[section.name] = keeper.name
             if relative != keeper_relative:
                 removed_files.add(relative)
                 try:
@@ -234,6 +236,7 @@ def dedupe_material_resources(package: Path | str) -> list[dict[str, object]]:
         'removed_materials': len(removed_sections),
         'rewritten_parts': rewritten,
         'removed_bytes': saved,
+        'remapped': {k: v for k, v in sorted(remapped.items()) if k not in kept_sections},
     }]
 
 
