@@ -7,11 +7,14 @@
  *   the rest may be alphanumeric/underscore. Every variable must be declared
  *   in the provided defaults — unknown variables are an error.
  * - Literals: floats, `true`, `false`.
- * - Unary `! - +`; binary `|| && == != <= >= < > + - * / %`.
- * - Precedence: `||` < `&&` < equality < comparison < additive <
+ * - Built-in math functions: `clamp(x, lo, hi)`, `abs(x)`, `sqrt(x)`,
+ *   `min(a, b)`, `max(a, b)`, `lerp(a, b, t)`.
+ * - Unary `! - +`; binary `|| && == != <= >= < > + - * / %`;
+ *   ternary `cond ? a : b` (right-associative).
+ * - Precedence: ternary < `||` < `&&` < equality < comparison < additive <
  *   multiplicative < unary.
- * - `&&`/`||` short-circuit; division/modulo by zero and non-finite results
- *   are errors. Truthiness is numeric (non-zero).
+ * - `&&`/`||`/ternary short-circuit; division/modulo by zero and non-finite
+ *   results are errors. Truthiness is numeric (non-zero).
  */
 
 export class ExpressionError extends Error { }
@@ -19,11 +22,24 @@ export class ExpressionError extends Error { }
 type Token =
   | { kind: 'num'; value: number }
   | { kind: 'var'; name: string }
+  | { kind: 'ident'; name: string }
   | { kind: 'op'; op: string }
   | { kind: 'lparen' }
-  | { kind: 'rparen' };
+  | { kind: 'rparen' }
+  | { kind: 'comma' }
+  | { kind: 'question' }
+  | { kind: 'colon' };
 
 const OPERATORS = ['||', '&&', '==', '!=', '<=', '>=', '<', '>', '+', '-', '*', '/', '%', '!'];
+
+const BUILTIN_ARITY: Record<string, number> = {
+  abs: 1,
+  sqrt: 1,
+  min: 2,
+  max: 2,
+  clamp: 3,
+  lerp: 3,
+};
 
 function tokenize(input: string): Token[] {
   const tokens: Token[] = [];
@@ -42,6 +58,21 @@ function tokenize(input: string): Token[] {
     }
     if (ch === ')') {
       tokens.push({ kind: 'rparen' });
+      i++;
+      continue;
+    }
+    if (ch === ',') {
+      tokens.push({ kind: 'comma' });
+      i++;
+      continue;
+    }
+    if (ch === '?') {
+      tokens.push({ kind: 'question' });
+      i++;
+      continue;
+    }
+    if (ch === ':') {
+      tokens.push({ kind: 'colon' });
       i++;
       continue;
     }
@@ -77,15 +108,14 @@ function tokenize(input: string): Token[] {
       i = j;
       continue;
     }
-    if (/[a-z]/.test(ch)) {
-      // true / false literals
-      const word = text.slice(i).match(/^[a-z]+/)?.[0] ?? '';
+    if (/[A-Za-z_]/.test(ch)) {
+      const word = text.slice(i).match(/^[A-Za-z_][A-Za-z0-9_]*/)?.[0] ?? '';
       if (word === 'true') {
         tokens.push({ kind: 'num', value: 1 });
       } else if (word === 'false') {
         tokens.push({ kind: 'num', value: 0 });
       } else {
-        throw new ExpressionError(`unknown literal: ${word}`);
+        tokens.push({ kind: 'ident', name: word });
       }
       i += word.length;
       continue;
@@ -137,7 +167,32 @@ export function evaluateExpression(input: string, variables: Record<string, numb
     return value;
   };
 
-  function parsePrimary(): number {
+  function evalBuiltin(name: string, args: number[], active: boolean): number {
+    if (!active) {
+      return 0;
+    }
+    switch (name) {
+      case 'abs':
+        return assertFinite(Math.abs(args[0]));
+      case 'sqrt':
+        if (args[0] < 0) {
+          throw new ExpressionError('sqrt of negative number');
+        }
+        return assertFinite(Math.sqrt(args[0]));
+      case 'min':
+        return assertFinite(Math.min(args[0], args[1]));
+      case 'max':
+        return assertFinite(Math.max(args[0], args[1]));
+      case 'clamp':
+        return assertFinite(Math.min(Math.max(args[0], args[1]), args[2]));
+      case 'lerp':
+        return assertFinite(args[0] + (args[1] - args[0]) * args[2]);
+      default:
+        throw new ExpressionError(`unknown function: ${name}`);
+    }
+  }
+
+  function parsePrimary(active: boolean): number {
     const token = peek();
     if (!token) {
       throw new ExpressionError('unexpected end of expression');
@@ -150,9 +205,41 @@ export function evaluateExpression(input: string, variables: Record<string, numb
       pos++;
       return variableValue(token.name);
     }
+    if (token.kind === 'ident') {
+      pos++;
+      if (peek()?.kind !== 'lparen') {
+        throw new ExpressionError(`unknown literal: ${token.name}`);
+      }
+      const expectedArity = BUILTIN_ARITY[token.name];
+      if (expectedArity === undefined) {
+        throw new ExpressionError(`unknown function: ${token.name}`);
+      }
+      pos++; // consume '('
+      const args: number[] = [];
+      if (peek()?.kind !== 'rparen') {
+        for (; ;) {
+          args.push(parseTernary(active));
+          if (peek()?.kind === 'comma') {
+            pos++;
+            continue;
+          }
+          break;
+        }
+      }
+      if (peek()?.kind !== 'rparen') {
+        throw new ExpressionError('missing closing parenthesis');
+      }
+      pos++; // consume ')'
+      if (args.length !== expectedArity) {
+        throw new ExpressionError(
+          `function ${token.name} expects ${expectedArity} argument(s), got ${args.length}`,
+        );
+      }
+      return evalBuiltin(token.name, args, active);
+    }
     if (token.kind === 'lparen') {
       pos++;
-      const value = parseOr();
+      const value = parseTernary(active);
       if (peek()?.kind !== 'rparen') {
         throw new ExpressionError('missing closing parenthesis');
       }
@@ -162,28 +249,33 @@ export function evaluateExpression(input: string, variables: Record<string, numb
     throw new ExpressionError('unexpected token in primary position');
   }
 
-  function parseUnary(): number {
+  function parseUnary(active: boolean): number {
     const op = takeOp(['!', '-', '+']);
     if (op === '!') {
-      return parseUnary() === 0 ? 1 : 0;
+      return parseUnary(active) === 0 ? 1 : 0;
     }
     if (op === '-') {
-      return assertFinite(-parseUnary());
+      const value = parseUnary(active);
+      return active ? assertFinite(-value) : 0;
     }
     if (op === '+') {
-      return parseUnary();
+      return parseUnary(active);
     }
-    return parsePrimary();
+    return parsePrimary(active);
   }
 
-  function parseMultiplicative(): number {
-    let left = parseUnary();
+  function parseMultiplicative(active: boolean): number {
+    let left = parseUnary(active);
     for (; ;) {
       const op = takeOp(['*', '/', '%']);
       if (!op) {
         return left;
       }
-      const right = parseUnary();
+      const right = parseUnary(active);
+      if (!active) {
+        left = 0;
+        continue;
+      }
       if ((op === '/' || op === '%') && right === 0) {
         throw new ExpressionError('division by zero');
       }
@@ -191,74 +283,92 @@ export function evaluateExpression(input: string, variables: Record<string, numb
     }
   }
 
-  function parseAdditive(): number {
-    let left = parseMultiplicative();
+  function parseAdditive(active: boolean): number {
+    let left = parseMultiplicative(active);
     for (; ;) {
       const op = takeOp(['+', '-']);
       if (!op) {
         return left;
       }
-      const right = parseMultiplicative();
-      left = assertFinite(op === '+' ? left + right : left - right);
+      const right = parseMultiplicative(active);
+      left = active ? assertFinite(op === '+' ? left + right : left - right) : 0;
     }
   }
 
-  function parseComparison(): number {
-    let left = parseAdditive();
+  function parseComparison(active: boolean): number {
+    let left = parseAdditive(active);
     for (; ;) {
       const op = takeOp(['<=', '>=', '<', '>']);
       if (!op) {
         return left;
       }
-      const right = parseAdditive();
-      left = (op === '<' ? left < right : op === '>' ? left > right : op === '<=' ? left <= right : left >= right) ? 1 : 0;
+      const right = parseAdditive(active);
+      left = active
+        ? (op === '<' ? left < right : op === '>' ? left > right : op === '<=' ? left <= right : left >= right) ? 1 : 0
+        : 0;
     }
   }
 
-  function parseEquality(): number {
-    let left = parseComparison();
+  function parseEquality(active: boolean): number {
+    let left = parseComparison(active);
     for (; ;) {
       const op = takeOp(['==', '!=']);
       if (!op) {
         return left;
       }
-      const right = parseComparison();
-      left = (op === '==' ? left === right : left !== right) ? 1 : 0;
+      const right = parseComparison(active);
+      left = active ? (op === '==' ? left === right : left !== right) ? 1 : 0 : 0;
     }
   }
 
-  function parseAnd(): number {
-    let left = parseEquality();
+  function parseAnd(active: boolean): number {
+    let left = parseEquality(active);
     for (; ;) {
       if (!takeOp(['&&'])) {
         return left;
       }
-      if (left === 0) {
-        // short-circuit: still parse for syntax validity, discard value
-        parseEquality();
+      if (!active || left === 0) {
+        // short-circuit: still parse for syntax validity, skip evaluation
+        parseEquality(false);
         left = 0;
       } else {
-        left = parseEquality() !== 0 ? 1 : 0;
+        left = parseEquality(true) !== 0 ? 1 : 0;
       }
     }
   }
 
-  function parseOr(): number {
-    let left = parseAnd();
+  function parseOr(active: boolean): number {
+    let left = parseAnd(active);
     for (; ;) {
       if (!takeOp(['||'])) {
         return left;
       }
-      if (left !== 0) {
-        parseAnd();
-        left = 1;
+      if (!active || left !== 0) {
+        parseAnd(false);
+        left = active ? 1 : 0;
       } else {
-        left = parseAnd() !== 0 ? 1 : 0;
+        left = parseAnd(true) !== 0 ? 1 : 0;
       }
     }
   }
 
-  const result = parseOr();
+  function parseTernary(active: boolean): number {
+    const cond = parseOr(active);
+    if (peek()?.kind !== 'question') {
+      return cond;
+    }
+    pos++; // consume '?'
+    const takeThen = active && cond !== 0;
+    const thenValue = parseTernary(takeThen);
+    if (peek()?.kind !== 'colon') {
+      throw new ExpressionError('missing colon in ternary expression');
+    }
+    pos++; // consume ':'
+    const elseValue = parseTernary(active && !takeThen);
+    return active ? (takeThen ? thenValue : elseValue) : 0;
+  }
+
+  const result = parseTernary(true);
   if (pos !== tokens.length) {
     throw new ExpressionError('unexpected trailing tokens');
   }

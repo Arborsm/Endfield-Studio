@@ -1,7 +1,9 @@
-"""Viewer-only INI script v1 parameter and material binding extraction."""
+"""Viewer-only INI script v1/v2 parameter, rule, UI and material binding extraction."""
+import tempfile
 import unittest
+from pathlib import Path
 
-from studio.viewer.package_descriptor import _viewer_bindings
+from studio.viewer.package_descriptor import _viewer_bindings, describe_package, parse_package_ini
 
 
 class ViewerMaterialBindingTests(unittest.TestCase):
@@ -102,3 +104,255 @@ class ViewerMaterialBindingTests(unittest.TestCase):
 
         for invalid in ('', '0', '-1', 'yes'):
             self.assertEqual(_viewer_bindings({'Mod': {'script_version': invalid}}), {})
+
+    def test_m23_single_line_and_if_else_rules_extract_bindings(self):
+        sections = {
+            'Mod': {'script_version': '2'},
+            'MaterialCloth': {},
+            'MaterialGlow': {},
+            'MaterialTrackAnim': {},
+            'MaterialAnimationFoo': {},
+            'PartBody': {},
+            'RuleEfmiParam_MaterialCloth': {
+                'target': 'MaterialCloth',
+                'do': 'target.color._BaseColor.a = clamp($efmi_gauze_op / 0.8, 0, 1)',
+            },
+            'RuleEfmiEmission_MaterialGlow': {
+                'target': 'MaterialGlow',
+                'do': (
+                    'if $switch_abc == 0\n'
+                    '    target.float._EmissionBrightness = 50\n'
+                    'else\n'
+                    '    target.float._EmissionBrightness = 0\n'
+                    'endif'
+                ),
+            },
+            'RuleEfmiSpec_MaterialCloth': {
+                'target': 'MaterialCloth',
+                'do': (
+                    'target.float._Specular = lerp(0.2, 0.8, $efmi_shine)\n'
+                    'target.float._SilkStockingsMinAffect = $low\n'
+                    'target.float._SilkStockingsMaxAffect = $high'
+                ),
+            },
+            'RuleGlobalSkip': {
+                'scope': 'global',
+                'target': 'MaterialCloth',
+                'do': 'target.float._Specular = 99',
+            },
+            'RuleEventSkip': {
+                'on': 'parameter.changed($switch_abc)',
+                'target': 'MaterialGlow',
+                'do': 'target.float._EmissionBrightness = 99',
+            },
+            'RuleTrackSkip': {
+                'target': 'MaterialTrackAnim',
+                'do': 'target.float._Specular = 1',
+            },
+            'RuleAnimSkip': {
+                'target': 'MaterialAnimationFoo',
+                'do': 'target.float._Specular = 1',
+            },
+            'RulePartSkip': {
+                'target': 'PartBody',
+                'do': 'target.per_draw.character_wetness = $wet',
+            },
+            'RuleUnsupportedPropSkip': {
+                'target': 'MaterialGlow',
+                'do': (
+                    'target.float._UseEmission = 1\n'
+                    'target.color._BaseColor.r = 0.5\n'
+                    'target.float._UnknownProp = 2'
+                ),
+            },
+        }
+        self.assertEqual(
+            _viewer_bindings(sections)['viewerBindings']['materials'],
+            {
+                'MaterialCloth': [
+                    {'property': '_BaseColor', 'value': 'clamp($efmi_gauze_op / 0.8, 0, 1)', 'part': ''},
+                    {'property': '_Specular', 'value': 'lerp(0.2, 0.8, $efmi_shine)', 'part': ''},
+                    {'property': '_SilkStockingsMinAffect', 'value': '$low', 'part': ''},
+                    {'property': '_SilkStockingsMaxAffect', 'value': '$high', 'part': ''},
+                ],
+                'MaterialGlow': [
+                    {
+                        'property': '_EmissionBrightness',
+                        'value': '($switch_abc == 0) ? (50) : (0)',
+                        'part': '',
+                    },
+                ],
+            },
+        )
+
+    def test_rule_elif_and_single_branch_if_with_when_guard(self):
+        sections = {
+            'Mod': {'script_version': '2'},
+            'MaterialM': {},
+            'RuleMultiBranch': {
+                'target': 'MaterialM',
+                'do': (
+                    'if $mode == 0\n'
+                    '    target.float._EmissionBrightness = 0\n'
+                    'elif $mode == 1\n'
+                    '    target.float._EmissionBrightness = 25\n'
+                    'else\n'
+                    '    target.float._EmissionBrightness = 50\n'
+                    'endif'
+                ),
+            },
+            'RuleGuarded': {
+                'target': 'MaterialM',
+                'enabled': '$enable_fx',
+                'when': '$power > 0',
+                'do': (
+                    'if $boost == 1\n'
+                    '    target.float._Specular = $power * 2\n'
+                    'endif'
+                ),
+            },
+            'RuleNestedIgnored': {
+                'target': 'MaterialM',
+                'do': (
+                    'if $a == 0\n'
+                    '    if $b == 1\n'
+                    '        target.float._Specular = 9\n'
+                    '    endif\n'
+                    'endif'
+                ),
+            },
+        }
+        self.assertEqual(
+            _viewer_bindings(sections)['viewerBindings']['materials'],
+            {
+                'MaterialM': [
+                    {
+                        'property': '_EmissionBrightness',
+                        'value': '($mode == 0) ? (0) : (($mode == 1) ? (25) : (50))',
+                        'part': '',
+                    },
+                    {
+                        'property': '_Specular',
+                        'value': '$power * 2',
+                        'part': '',
+                        'when': '(($enable_fx) && ($power > 0)) && ($boost == 1)',
+                    },
+                ],
+            },
+        )
+
+    def test_binding_section_also_accepts_emission_brightness(self):
+        sections = {
+            'Mod': {'script_version': '2'},
+            'MaterialM': {},
+            'BindingGlow': {
+                'target': 'material.float',
+                'material': 'MaterialM',
+                'property': '_EmissionBrightness',
+                'value': 'max(0, $glow)',
+                'part': 'PartBody',
+            },
+        }
+        self.assertEqual(
+            _viewer_bindings(sections)['viewerBindings']['materials'],
+            {'MaterialM': [{'property': '_EmissionBrightness', 'value': 'max(0, $glow)', 'part': 'Body'}]},
+        )
+
+    def test_describe_package_parses_m23_rules_parameters_and_ui_without_duplicating_switches(self):
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td)
+            (pkg / 'mod.ini').write_text(
+                '[Mod]\nformat=3\nid=m23-demo\ncontrols=ini\nscript_version=2\n\n'
+                '[MaterialGauze]\npath=materials/gauze.effres\n\n'
+                '[MaterialGlow]\npath=materials/glow.effres\n\n'
+                '[PartBody]\nmesh=Mesh1\nmaterial=MaterialGlow\nvisible=($switch_abc == 0)\n\n'
+                '[KeySwitch1]\nkey=9\ntype=cycle\nlabel=glowToggle\n$switch_abc=0,1\n\n'
+                '[Parameter_switch_abc]\n'
+                'variable=$switch_abc\ntype=int\ndefault=0\nmin=0\nmax=1\npersist=true\npublic=true\n\n'
+                '[ParameterEfmi_gauze_op]\n'
+                'variable=$efmi_gauze_op\ntype=float\ndefault=0.8\nmin=0\nmax=1\n'
+                'persist=true\npublic=true\nlabel=Opacity\nui.type=slider\n\n'
+                '[ParameterEfmi_simd1_val_a]\n'
+                'variable=$efmi_simd1_val_a\ntype=float\ndefault=0\nmin=0\nmax=100\n'
+                'persist=true\npublic=true\nlabel=Emission Brightness\n\n'
+                '[ParameterEfmi_bool_flag]\n'
+                'variable=$efmi_bool_flag\ntype=bool\ndefault=false\n'
+                'persist=true\npublic=true\nlabel=Bool Flag\n\n'
+                '[UIEfmiMaterialControls]\n'
+                'type=group\nlabel=Material Controls\nexpanded=true\n\n'
+                '[UIEfmiParam_glowToggle]\n'
+                'type=slider\nparent=UIEfmiMaterialControls\nvariable=$switch_abc\norder=0\nlabel=Glow\n\n'
+                '[UIEfmiParam_gauze_op]\n'
+                'type=slider\nparent=UIEfmiMaterialControls\nvariable=$efmi_gauze_op\norder=1\nlabel=Opacity\n\n'
+                '[UIEfmiParam_simd1_val_a]\n'
+                'type=slider\nparent=UIEfmiMaterialControls\nvariable=$efmi_simd1_val_a\norder=2\nlabel=Emission Brightness\n\n'
+                '[UIEfmiParam_bool_flag]\n'
+                'type=checkbox\nparent=UIEfmiMaterialControls\nvariable=$efmi_bool_flag\norder=3\nlabel=Bool Flag\n\n'
+                '[RuleEfmiParam_MaterialGauze]\n'
+                'target=MaterialGauze\n'
+                'do=target.color._BaseColor.a = clamp($efmi_gauze_op / 0.8, 0, 1)\n\n'
+                '[RuleEfmiEmission_MaterialGlow]\n'
+                'target=MaterialGlow\n'
+                'do=\n'
+                '    if $switch_abc == 0\n'
+                '        target.float._EmissionBrightness = 50\n'
+                '    else\n'
+                '        target.float._EmissionBrightness = 0\n'
+                '    endif\n',
+                encoding='utf-8',
+            )
+            sections = parse_package_ini(pkg / 'mod.ini')
+            self.assertIn('if $switch_abc == 0', sections['RuleEfmiEmission_MaterialGlow']['do'])
+            self.assertIn('target.float._EmissionBrightness = 50', sections['RuleEfmiEmission_MaterialGlow']['do'])
+            model = describe_package(pkg)
+
+        # Rules extracted from disk INI including multiline if/else block.
+        self.assertEqual(
+            model['viewerBindings']['materials'],
+            {
+                'MaterialGauze': [
+                    {'property': '_BaseColor', 'value': 'clamp($efmi_gauze_op / 0.8, 0, 1)', 'part': ''},
+                ],
+                'MaterialGlow': [
+                    {
+                        'property': '_EmissionBrightness',
+                        'value': '($switch_abc == 0) ? (50) : (0)',
+                        'part': '',
+                    },
+                ],
+            },
+        )
+        # Slider controls: both float sliders included once in UI order; reused switch & bool excluded.
+        self.assertEqual(
+            [sc['variable'] for sc in model['shapeControls']],
+            ['$efmi_gauze_op', '$efmi_simd1_val_a'],
+        )
+        self.assertEqual(model['shapeControls'][0]['min'], '0')
+        self.assertEqual(model['shapeControls'][0]['max'], '1')
+        self.assertEqual(model['shapeControls'][1]['max'], '100')
+
+        # Switch groups: existing KeySwitch preserved once (key 9), bool checkbox has [0, 1],
+        # and pure float sliders do not create stray single-value switch cards.
+        sw_by_var = {sw['variable']: sw for sw in model['switchGroups']}
+        self.assertEqual(set(sw_by_var), {'$switch_abc', '$efmi_bool_flag'})
+        self.assertEqual(sw_by_var['$switch_abc']['key'], '9')
+        self.assertEqual(sw_by_var['$switch_abc']['label'], 'glowToggle')
+        self.assertEqual(sw_by_var['$switch_abc']['values'], [0, 1])
+        self.assertEqual(sw_by_var['$efmi_bool_flag']['label'], 'Bool Flag')
+        self.assertEqual(sw_by_var['$efmi_bool_flag']['type'], 'checkbox')
+        self.assertEqual(sw_by_var['$efmi_bool_flag']['values'], [0, 1])
+
+        # Public parameter and UI control metadata exposed cleanly.
+        self.assertEqual(
+            [p['variable'] for p in model['parameters']],
+            ['$switch_abc', '$efmi_gauze_op', '$efmi_simd1_val_a', '$efmi_bool_flag'],
+        )
+        self.assertEqual(
+            [(c['variable'], c['type'], c['groupLabel'], c['order']) for c in model['uiControls']],
+            [
+                ('$switch_abc', 'slider', 'Material Controls', 0),
+                ('$efmi_gauze_op', 'slider', 'Material Controls', 1),
+                ('$efmi_simd1_val_a', 'slider', 'Material Controls', 2),
+                ('$efmi_bool_flag', 'checkbox', 'Material Controls', 3),
+            ],
+        )

@@ -54,6 +54,33 @@ export interface FeaturedClipGroup {
   items: FeaturedClipItem[];
 }
 
+export interface ViewerParameterMeta {
+  section: string;
+  variable: string;
+  type: string;
+  default: number;
+  min: number | null;
+  max: number | null;
+  public: boolean;
+  persist: boolean;
+  label: string;
+  uiType: string;
+}
+
+export interface ViewerUiControl {
+  section: string;
+  type: 'slider' | 'checkbox';
+  variable: string;
+  label: string;
+  parent: string;
+  groupLabel: string;
+  order: number;
+  valueType: string;
+  default: number;
+  min: number | null;
+  max: number | null;
+}
+
 export interface PackageModel {
   id: string;
   format: string;
@@ -70,6 +97,8 @@ export interface PackageModel {
   texCacheDir?: string;
   texCacheRootId?: string;
   constants: Record<string, { value: number; persist: boolean }>;
+  parameters?: ViewerParameterMeta[];
+  uiControls?: ViewerUiControl[];
   parts: Record<
     string,
     {

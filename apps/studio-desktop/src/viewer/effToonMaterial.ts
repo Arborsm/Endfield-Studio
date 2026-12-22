@@ -717,7 +717,7 @@ void main() {
 
     if (useEmission > 0.5) {
         vec3 emissive = srgbToLinear3(texture2D(emissionMap, vUv).rgb);
-        toon += emissive * emissionColor * emissionBrightness * emissionStrength;
+        toon += emissive * emissionColor * max(emissionBrightness, 0.0) * emissionStrength;
     }
 
     // Opaque EFF albedo alpha carries lighting/iris masks. Passing it to the

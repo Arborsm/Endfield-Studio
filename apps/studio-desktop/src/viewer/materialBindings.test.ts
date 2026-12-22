@@ -194,6 +194,88 @@ describe('EFF material bindings', () => {
     update({ ...input, width: 0.4, scale: 0 });
     expect(a.stockingFalloff.value).toBe(1);
   });
+
+  it('updates _EmissionBrightness live for M23 toggle and slider rules while strictly gating on _UseEmission', () => {
+    const emissionTex = new THREE.Texture();
+    const model: PackageModel = {
+      id: 'm23-emission', format: '3', rootId: '', packageDir: '', constants: {}, meshes: {},
+      skeletons: {}, meshMeta: {}, textures: {}, materials: {}, materialPayloads: {},
+      keySwitches: [], shapeControls: [],
+      materialProps: {
+        GlowMat: { useEmission: true, emissionBrightness: 2.5 },
+        FaceMat: { useEmission: false, emissionBrightness: 1.0 },
+        GauzeMat: { transparent: true, baseColor: [1, 1, 1, 0.8] },
+      },
+      parts: {
+        GlowPart: { mesh: 'M', materialSlot: '0', material: 'GlowMat', visible: '' },
+        FacePart: { mesh: 'M', materialSlot: '0', material: 'FaceMat', visible: '' },
+        GauzePart: { mesh: 'M', materialSlot: '0', material: 'GauzeMat', visible: '' },
+      },
+      viewerBindings: {
+        parameters: [],
+        materials: {
+          GlowMat: [
+            { property: '_EmissionBrightness', value: '($switch_glow == 0) ? (50) : (0)', part: '' },
+          ],
+          FaceMat: [
+            { property: '_EmissionBrightness', value: '50', part: '' },
+          ],
+          GauzeMat: [
+            { property: '_BaseColor', value: 'clamp($efmi_gauze_op / 0.8, 0, 1)', part: '' },
+          ],
+        },
+      },
+    };
+    const glowMat = createEffToonMaterial({
+      role: 'cloth', lighting: LIINO_LIGHTING, diffuse: null, light: null, ramp: null, sdf: null,
+      emissionMap: emissionTex, useEmission: true, emissionBrightness: 2.5,
+    });
+    const faceMat = createEffToonMaterial({
+      role: 'face', lighting: LIINO_LIGHTING, diffuse: null, light: null, ramp: null, sdf: null,
+      emissionMap: emissionTex, useEmission: false, emissionBrightness: 1.0,
+    });
+    const gauzeMat = createEffToonMaterial({
+      role: 'cloth', transparent: true, lighting: LIINO_LIGHTING, diffuse: null, light: null, ramp: null, sdf: null,
+      baseColor: [1, 1, 1, 0.8],
+    });
+    const parts = [
+      { name: 'GlowPart', materialSlotCount: 1, geometry: new THREE.BufferGeometry(), materials: [glowMat] },
+      { name: 'FacePart', materialSlotCount: 1, geometry: new THREE.BufferGeometry(), materials: [faceMat] },
+      { name: 'GauzePart', materialSlotCount: 1, geometry: new THREE.BufferGeometry(), materials: [gauzeMat] },
+    ];
+    const update = bindViewerMaterials(model, parts)!;
+    update({ switch_glow: 0, efmi_gauze_op: 0.4 });
+    expect(glowMat.uniforms.useEmission.value).toBe(1);
+    expect(glowMat.uniforms.emissionBrightness.value).toBe(50);
+    // Face without _UseEmission must stay dark / untouched.
+    expect(faceMat.userData.hasEmission).toBe(false);
+    expect(faceMat.uniforms.useEmission.value).toBe(0);
+    expect(faceMat.uniforms.emissionBrightness.value).toBe(1);
+    // EFMITTL opacity slider rule clamps cleanly.
+    expect(gauzeMat.uniforms.baseColor.value.w).toBeCloseTo(0.5);
+    expect(gauzeMat.uniforms.roleOpacity.value).toBeCloseTo(0.5);
+
+    update({ switch_glow: 1, efmi_gauze_op: 1.0 });
+    expect(glowMat.uniforms.emissionBrightness.value).toBe(0);
+    expect(gauzeMat.uniforms.baseColor.value.w).toBe(1);
+
+    // Missing input restores authored source emission brightness.
+    update({});
+    expect(glowMat.uniforms.emissionBrightness.value).toBe(2.5);
+    expect(gauzeMat.uniforms.baseColor.value.w).toBe(0.8);
+  });
+
+  it('honors optional when guard on rules and restores source value when false', () => {
+    const { model, parts, a } = fixture(false);
+    model.viewerBindings!.materials.Cloth = [
+      { property: '_Specular', value: 'max(0, $shine * 2)', part: 'A', when: '$boost == 1' },
+    ];
+    const update = bindViewerMaterials(model, parts)!;
+    update({ ...input, boost: 1 });
+    expect(a.matSpecular.value).toBe(1);
+    update({ ...input, boost: 0 });
+    expect(a.matSpecular.value).toBe(0.25);
+  });
 });
 
 describe('rebuilding material bindings', () => {

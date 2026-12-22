@@ -8,7 +8,7 @@ type Setter = (value: number | undefined) => void;
 
 export interface ViewerBindings {
   parameters: [string, string][];
-  materials: Record<string, { property: string; value: string; part: string }[]>;
+  materials: Record<string, { property: string; value: string; part: string; when?: string }[]>;
 }
 
 type BindingRule = ViewerBindings['materials'][string][number];
@@ -37,11 +37,15 @@ function pickRule(
 export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
   const bindings = model.viewerBindings;
   if (!bindings) return;
-  const writers = new Map<string, Setter[]>();
-  function register(expression: string, write: Setter) {
-    const list = writers.get(expression) ?? [];
-    list.push(write);
-    writers.set(expression, list);
+  const writers = new Map<string, { value: string; when?: string; targets: Setter[] }>();
+  function register(rule: BindingRule, write: Setter) {
+    const key = rule.when ? `${rule.when}\0${rule.value}` : rule.value;
+    let entry = writers.get(key);
+    if (!entry) {
+      entry = { value: rule.value, when: rule.when, targets: [] };
+      writers.set(key, entry);
+    }
+    entry.targets.push(write);
   }
   for (const part of parts) {
     const entry = model.parts[part.name];
@@ -56,12 +60,12 @@ export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
       if (!rules) continue;
       const shader = mat as ShaderMaterial;
       if (!shader.isShaderMaterial) continue;
-      const { baseColor, matSpecular, roleOpacity, blendDiffuseAlpha } = shader.uniforms;
+      const { baseColor, matSpecular, roleOpacity, blendDiffuseAlpha, emissionBrightness } = shader.uniforms;
       const props = model.materialProps?.[key];
       const alpha = pickRule(rules, '_BaseColor', part.name);
       if (alpha && baseColor?.value?.isVector4) {
         const original = props?.baseColor?.[3] ?? 1;
-        register(alpha.value, value => {
+        register(alpha, value => {
           const next = value ?? original;
           if (baseColor.value.w !== next) baseColor.value.w = next;
           // Transparent output multiplies the sampled alpha by roleOpacity.
@@ -69,6 +73,16 @@ export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
           if (blendDiffuseAlpha?.value && roleOpacity && roleOpacity.value !== next) {
             roleOpacity.value = next;
           }
+        });
+      }
+      const emission = pickRule(rules, '_EmissionBrightness', part.name);
+      // Strictly gate emission on _UseEmission + emissionMap (hasEmission) so
+      // non-emissive materials such as faces with white fallback maps never whiteout.
+      if (emission && emissionBrightness && shader.userData.hasEmission) {
+        const original = props?.emissionBrightness ?? 1;
+        register(emission, value => {
+          const next = value ?? original;
+          if (emissionBrightness.value !== next) emissionBrightness.value = next;
         });
       }
       const silk = shader.defines.SILK_STOCKINGS === 1;
@@ -79,7 +93,7 @@ export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
           ['_SilkStockingsMaxAffect', 'y', props?.stockingMax ?? 0.9],
         ] as const) {
           const rule = pickRule(rules, property, part.name);
-          if (rule) register(rule.value, value => { range[axis] = value ?? original; });
+          if (rule) register(rule, value => { range[axis] = value ?? original; });
         }
       }
       const width = shader.uniforms.stockingFalloff;
@@ -89,14 +103,14 @@ export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
           const initial = props?.stockingFalloff !== undefined && props.stockingFalloff > 0
             ? props.stockingFalloff
             : 1;
-          register(falloff.value, value => { width.value = value ?? initial; });
+          register(falloff, value => { width.value = value ?? initial; });
         }
       }
       const silkRule = silk ? pickRule(rules, '_SilkStockingsSpecularInt', part.name) : undefined;
       const spec = silkRule ?? pickRule(rules, '_Specular', part.name);
       if (spec && matSpecular) {
         const original = props?.specular ?? 1;
-        register(spec.value, value => {
+        register(spec, value => {
           const next = value ?? original;
           if (matSpecular.value !== next) matSpecular.value = next;
         });
@@ -123,16 +137,18 @@ export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
         delete vars[name];
       }
     }
-    for (const [expression, targets] of writers) {
+    for (const [key, entry] of writers) {
       let value: number | undefined;
       try {
-        value = evaluateExpression(expression, vars);
+        if (!entry.when || evaluateExpression(entry.when, vars) !== 0) {
+          value = evaluateExpression(entry.value, vars);
+        }
       } catch {
         // Invalid or missing inputs restore the source value, never the last slider sample.
       }
-      if (previous.has(expression) && previous.get(expression) === value) continue;
-      previous.set(expression, value);
-      for (const write of targets) write(value);
+      if (previous.has(key) && previous.get(key) === value) continue;
+      previous.set(key, value);
+      for (const write of entry.targets) write(value);
     }
     let visibilityChanged = !previousVars;
     if (previousVars) {

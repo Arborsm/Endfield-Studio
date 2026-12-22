@@ -66,15 +66,21 @@ def parse_package_ini(path: Path) -> dict[str, dict[str, str]]:
     """Parse a package INI with upstream-style conditional stripping.
 
     Sections inside ``if``/``endif`` control blocks are skipped; duplicate-key
-    tolerant, case-preserving. Indented continuation lines (INI script v1
-    ``do=``/``code=``/``when=`` bodies) and ``#`` comments are ignored so they
-    never overwrite section fields or trip top-level conditional depth.
+    tolerant, case-preserving. Indented continuation lines inside multiline
+    ``do=``/``code=``/``when=`` bodies are appended to the active field rather
+    than splitting into new keys or tripping top-level conditional depth.
     """
     sections: dict[str, dict[str, str]] = {}
     cur: str | None = None
+    last_key: str | None = None
     conditional_depth = 0
     for raw in path.read_text(encoding='utf-8', errors='replace').splitlines():
         if raw[:1] in (' ', '\t'):
+            if conditional_depth == 0 and cur is not None and last_key in ('do', 'when', 'code'):
+                cont = raw.strip()
+                if cont and not cont.startswith((';', '#')):
+                    existing = sections[cur].get(last_key, '')
+                    sections[cur][last_key] = f'{existing}\n{cont}' if existing else cont
             continue
         s = raw.strip()
         if not s or s.startswith((';', '#')):
@@ -94,10 +100,13 @@ def parse_package_ini(path: Path) -> dict[str, dict[str, str]]:
         if m:
             cur = m.group(1)
             sections.setdefault(cur, {})
+            last_key = None
             continue
         if cur is not None and '=' in s:
             key, value = s.split('=', 1)
-            sections[cur][key.strip()] = value.strip()
+            k = key.strip()
+            sections[cur][k] = value.strip()
+            last_key = k
     return sections
 
 
@@ -154,6 +163,168 @@ def _parse_script_version(sections: dict[str, dict[str, str]]) -> int:
         return 0
 
 
+_SUPPORTED_FLOAT_PROPS = frozenset({
+    '_EmissionBrightness',
+    '_Specular',
+    '_SilkStockingsSpecularInt',
+    '_SilkStockingsMinAffect',
+    '_SilkStockingsMaxAffect',
+    '_SilkStockingsSpecularFalloff',
+})
+
+_RULE_ASSIGN_RE = re.compile(
+    r'^target\.(?:material\.)?(color|float)\.([A-Za-z_][A-Za-z0-9_]*)(?:\.([A-Za-z]))?\s*=\s*(.+)$'
+)
+
+
+def _is_valid_material_target(material: str, sections: dict[str, dict[str, str]]) -> bool:
+    return (
+        material.startswith('Material')
+        and not material.startswith(('MaterialTrack', 'MaterialAnimation'))
+        and material in sections
+    )
+
+
+def _normalize_part_name(raw_part: str) -> str:
+    clean = raw_part.strip()
+    return clean[4:] if clean.startswith('Part') and len(clean) > 4 else clean
+
+
+def _combine_guards(*guards: str) -> str:
+    parts = [
+        ' '.join(g.split())
+        for g in guards
+        if g and g.strip() and g.strip().lower() not in ('true', '1')
+    ]
+    if not parts:
+        return ''
+    if len(parts) == 1:
+        return parts[0]
+    return ' && '.join(f'({p})' for p in parts)
+
+
+def _parse_rule_assignment(line: str) -> tuple[str, str] | None:
+    match = _RULE_ASSIGN_RE.match(line)
+    if not match:
+        return None
+    kind, prop, channel, rhs = (
+        match.group(1),
+        match.group(2),
+        match.group(3) or '',
+        match.group(4).strip(),
+    )
+    if not rhs:
+        return None
+    if kind == 'color':
+        if prop == '_BaseColor' and channel == 'a':
+            return ('_BaseColor', rhs)
+        return None
+    if kind == 'float' and not channel and prop in _SUPPORTED_FLOAT_PROPS:
+        return (prop, rhs)
+    return None
+
+
+def _parse_rule_do(do_body: str) -> list[tuple[str, str, str]]:
+    """Extract ``(property, expr, guard)`` entries from a mod-local ``[Rule*]`` ``do=`` body."""
+    raw_lines = [
+        ln.strip()
+        for ln in do_body.splitlines()
+        if ln.strip() and not ln.strip().startswith((';', '#'))
+    ]
+    results: list[tuple[str, str, str]] = []
+    idx = 0
+    while idx < len(raw_lines):
+        line = raw_lines[idx]
+        low = line.lower()
+        if low.startswith(('if ', 'if\t', 'if(')):
+            cond = line[2:].strip()
+            if not cond:
+                return results
+            branches: list[tuple[str | None, dict[str, str]]] = [(cond, {})]
+            seen_else = False
+            nested = 0
+            valid = True
+            closed = False
+            idx += 1
+            while idx < len(raw_lines):
+                cur = raw_lines[idx]
+                cur_low = cur.lower()
+                idx += 1
+                if cur_low.startswith(('if ', 'if\t', 'if(')):
+                    nested += 1
+                    valid = False
+                    continue
+                if cur_low == 'endif':
+                    if nested > 0:
+                        nested -= 1
+                        continue
+                    closed = True
+                    break
+                if nested > 0:
+                    continue
+                if cur_low.startswith(('elif ', 'elif\t', 'elif(')):
+                    if seen_else:
+                        valid = False
+                        continue
+                    elif_cond = cur[4:].strip()
+                    if not elif_cond:
+                        valid = False
+                        continue
+                    branches.append((elif_cond, {}))
+                    continue
+                if cur_low == 'else':
+                    if seen_else:
+                        valid = False
+                        continue
+                    seen_else = True
+                    branches.append((None, {}))
+                    continue
+                parsed = _parse_rule_assignment(cur)
+                if parsed is not None:
+                    branches[-1][1][parsed[0]] = parsed[1]
+            if not closed or not valid:
+                continue
+            prop_order: list[str] = []
+            for _, assigns in branches:
+                for prop in assigns:
+                    if prop not in prop_order:
+                        prop_order.append(prop)
+            has_else = seen_else and branches[-1][0] is None
+            for prop in prop_order:
+                if has_else and all(prop in assigns for _, assigns in branches):
+                    expr = branches[-1][1][prop]
+                    for b_cond, b_assigns in reversed(branches[:-1]):
+                        assert b_cond is not None
+                        expr = f'({b_cond}) ? ({b_assigns[prop]}) : ({expr})'
+                    results.append((prop, expr, ''))
+                else:
+                    matched: list[tuple[str, str]] = []
+                    prior_conds: list[str] = []
+                    for b_cond, b_assigns in branches:
+                        negated = [f'!({c})' for c in prior_conds]
+                        if b_cond is not None:
+                            branch_guard = _combine_guards(*negated, b_cond)
+                            prior_conds.append(b_cond)
+                        else:
+                            branch_guard = _combine_guards(*negated)
+                        if prop in b_assigns:
+                            matched.append((branch_guard, b_assigns[prop]))
+                    if len(matched) == 1:
+                        results.append((prop, matched[0][1], matched[0][0]))
+                    elif len(matched) > 1:
+                        guard = ' || '.join(f'({g})' for g, _ in matched if g)
+                        expr = matched[-1][1]
+                        for m_guard, m_val in reversed(matched[:-1]):
+                            expr = f'({m_guard}) ? ({m_val}) : ({expr})'
+                        results.append((prop, expr, guard))
+            continue
+        parsed = _parse_rule_assignment(line)
+        if parsed is not None:
+            results.append((parsed[0], parsed[1], ''))
+        idx += 1
+    return results
+
+
 def _viewer_bindings(sections: dict[str, dict[str, str]]) -> dict[str, Any]:
     """Expose scalar INI script expressions only. No command, animation or script execution."""
     if _parse_script_version(sections) < 1:
@@ -161,37 +332,57 @@ def _viewer_bindings(sections: dict[str, dict[str, str]]) -> dict[str, Any]:
     derived = {}
     bindings: dict[str, list[dict[str, str]]] = {}
     for name, fields in sections.items():
-        value = fields.get('value')
-        if not value:
-            continue
         if name.startswith('Parameter'):
+            value = fields.get('value')
+            if not value:
+                continue
             var = fields.get('variable', '')
             if re.fullmatch(r'\$[A-Za-z_]\w*', var, re.ASCII):
                 derived[var[1:]] = value
         elif name.startswith('Binding'):
+            value = fields.get('value')
+            if not value:
+                continue
             material = fields.get('material', '')
             target = fields.get('target')
             prop = fields.get('property', '')
             channel = fields.get('channel', '')
             if (
-                not material.startswith('Material')
-                or material.startswith(('MaterialTrack', 'MaterialAnimation'))
-                or material not in sections
+                not _is_valid_material_target(material, sections)
                 or not (
                     (target == 'material.color' and prop == '_BaseColor' and channel == 'a')
-                    or (target == 'material.float' and not channel and prop in (
-                        '_Specular', '_SilkStockingsSpecularInt',
-                        '_SilkStockingsMinAffect', '_SilkStockingsMaxAffect',
-                        '_SilkStockingsSpecularFalloff',
-                    ))
+                    or (target == 'material.float' and not channel and prop in _SUPPORTED_FLOAT_PROPS)
                 )
             ):
                 continue
-            raw_part = fields.get('part', '').strip()
-            part_name = raw_part[4:] if raw_part.startswith('Part') and len(raw_part) > 4 else raw_part
+            part_name = _normalize_part_name(fields.get('part', ''))
             bindings.setdefault(material, []).append({
                 'property': prop, 'value': value, 'part': part_name,
             })
+        elif name.startswith('Rule'):
+            if fields.get('scope', '').strip().lower() == 'global':
+                continue
+            if fields.get('on', '').strip():
+                continue
+            material = fields.get('target', '').strip()
+            if not _is_valid_material_target(material, sections):
+                continue
+            do_body = (fields.get('do') or '').strip()
+            if not do_body:
+                continue
+            outer_guard = _combine_guards(
+                fields.get('enabled', ''),
+                fields.get('when', ''),
+            )
+            part_name = _normalize_part_name(fields.get('part', ''))
+            for prop, expr, inner_guard in _parse_rule_do(do_body):
+                guard = _combine_guards(outer_guard, inner_guard)
+                entry: dict[str, str] = {
+                    'property': prop, 'value': expr, 'part': part_name,
+                }
+                if guard:
+                    entry['when'] = guard
+                bindings.setdefault(material, []).append(entry)
 
     if not derived and not bindings:
         return {}
@@ -209,6 +400,130 @@ def _viewer_bindings(sections: dict[str, dict[str, str]]) -> dict[str, Any]:
         parameters.extend((key, derived[key]) for key in ready)
         order.done(*ready)
     return {'viewerBindings': {'parameters': parameters, 'materials': bindings}}
+
+
+def _csv_numbers(raw: str) -> list[int | float]:
+    out: list[int | float] = []
+    for piece in raw.split(','):
+        piece = piece.strip()
+        if not piece:
+            continue
+        try:
+            out.append(int(piece))
+        except ValueError:
+            try:
+                out.append(float(piece))
+            except ValueError:
+                pass
+    return out
+
+
+def _parse_bool_flag(raw: str | None, default: bool = False) -> bool:
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in ('1', 'true', 'yes')
+
+
+def _parse_parameters_and_ui(
+    sections: dict[str, dict[str, str]],
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Parse ``[Parameter*]`` and ``[UI*]`` slider/checkbox control metadata."""
+    param_by_var: dict[str, dict[str, Any]] = {}
+    public_params: list[dict[str, Any]] = []
+    ui_groups: dict[str, dict[str, Any]] = {}
+    raw_ui_controls: list[dict[str, Any]] = []
+
+    for section, fields in sections.items():
+        if section.startswith('Parameter'):
+            var = (fields.get('variable') or '').strip()
+            if not var.startswith('$'):
+                continue
+            if 'value' in fields and 'default' not in fields:
+                continue
+            param_type = (fields.get('type') or '').strip().lower()
+            default_val = _parse_scalar(fields['default']) if 'default' in fields else 0
+            min_raw = (fields.get('ui.min') or fields.get('min') or '').strip()
+            max_raw = (fields.get('ui.max') or fields.get('max') or '').strip()
+            min_val = _parse_scalar(min_raw) if min_raw else None
+            max_val = _parse_scalar(max_raw) if max_raw else None
+            is_public = _parse_bool_flag(fields.get('public'), default=False)
+            is_persist = _parse_bool_flag(fields.get('persist'), default=False)
+            label = (fields.get('label') or '').strip()
+            ui_type = (fields.get('ui.type') or '').strip().lower()
+            meta = {
+                'section': section,
+                'variable': var,
+                'type': param_type or 'float',
+                'default': default_val,
+                'min': min_val,
+                'max': max_val,
+                'minRaw': min_raw,
+                'maxRaw': max_raw,
+                'public': is_public,
+                'persist': is_persist,
+                'label': label,
+                'uiType': ui_type,
+            }
+            folded = var.lstrip('$').casefold()
+            param_by_var.setdefault(folded, meta)
+            if is_public:
+                public_params.append({
+                    'section': section,
+                    'variable': var,
+                    'type': meta['type'],
+                    'default': default_val,
+                    'min': min_val,
+                    'max': max_val,
+                    'public': True,
+                    'persist': is_persist,
+                    'label': label,
+                    'uiType': ui_type,
+                })
+        elif section.startswith('UI'):
+            ui_kind = (fields.get('type') or '').strip().lower()
+            if ui_kind == 'group':
+                ui_groups[section] = {
+                    'section': section,
+                    'label': (fields.get('label') or '').strip(),
+                    'expanded': _parse_bool_flag(fields.get('expanded'), default=True),
+                }
+            elif ui_kind in ('slider', 'checkbox'):
+                var = (fields.get('variable') or '').strip()
+                if not var.startswith('$'):
+                    continue
+                try:
+                    order_val = int((fields.get('order') or '0').strip())
+                except ValueError:
+                    order_val = 0
+                raw_ui_controls.append({
+                    'section': section,
+                    'type': ui_kind,
+                    'variable': var,
+                    'label': (fields.get('label') or '').strip(),
+                    'parent': (fields.get('parent') or '').strip(),
+                    'order': order_val,
+                })
+
+    raw_ui_controls.sort(key=lambda item: (item['order'], natural_key(item['section'])))
+    ui_controls: list[dict[str, Any]] = []
+    for ctrl in raw_ui_controls:
+        folded = ctrl['variable'].lstrip('$').casefold()
+        pmeta = param_by_var.get(folded)
+        parent_group = ui_groups.get(ctrl['parent'])
+        ui_controls.append({
+            'section': ctrl['section'],
+            'type': ctrl['type'],
+            'variable': ctrl['variable'],
+            'label': ctrl['label'] or (pmeta['label'] if pmeta else ''),
+            'parent': ctrl['parent'],
+            'groupLabel': parent_group['label'] if parent_group else '',
+            'order': ctrl['order'],
+            'valueType': pmeta['type'] if pmeta else ('bool' if ctrl['type'] == 'checkbox' else 'float'),
+            'default': pmeta['default'] if pmeta else 0,
+            'min': pmeta['min'] if pmeta else (0 if ctrl['type'] == 'checkbox' else None),
+            'max': pmeta['max'] if pmeta else (1 if ctrl['type'] == 'checkbox' else None),
+        })
+    return param_by_var, public_params, ui_controls
 
 
 
@@ -593,11 +908,26 @@ def _build_switch_groups(
     key_switches: list[dict],
     parts: dict,
     state_ini: dict | None,
+    *,
+    param_meta: dict[str, dict[str, Any]] | None = None,
+    ui_controls: list[dict[str, Any]] | None = None,
+    slider_only_vars: set[str] | None = None,
 ) -> list[dict]:
-    """Group switch variables from KeySwitch sections, Constants, and Part expressions."""
+    """Group switch variables from KeySwitch sections, Constants, Parameters, and Part expressions."""
+    param_meta = param_meta or {}
+    slider_only_vars = slider_only_vars or set()
+    ui_by_var: dict[str, dict[str, Any]] = {}
+    for ctrl in ui_controls or ():
+        folded = (ctrl.get('variable') or '').lstrip('$').casefold()
+        if folded:
+            ui_by_var.setdefault(folded, ctrl)
+
     by_var: dict[str, dict] = {}
     for var_raw, info in constants.items():
         var = var_raw.lstrip('$')
+        folded = var.casefold()
+        if folded in slider_only_vars:
+            continue
         default_val = info.get('value', 0)
         current_val = default_val
         if state_ini and var_raw in state_ini:
@@ -605,15 +935,38 @@ def _build_switch_groups(
                 current_val = int(state_ini[var_raw])
             except ValueError:
                 pass
+        pmeta = param_meta.get(folded)
+        umeta = ui_by_var.get(folded)
+        label = (
+            (umeta['label'] if umeta and umeta.get('label') else '')
+            or (pmeta['label'] if pmeta and pmeta.get('label') else '')
+            or var
+        )
+        ctrl_type = 'cycle'
+        values: list[int | float] = [default_val]
+        is_checkbox = (umeta and umeta.get('type') == 'checkbox') or (
+            pmeta and pmeta.get('type') == 'bool'
+        )
+        if is_checkbox:
+            ctrl_type = 'checkbox'
+            values = sorted({0, 1, default_val})
+        elif (
+            pmeta
+            and pmeta.get('type') == 'int'
+            and isinstance(pmeta.get('min'), int)
+            and isinstance(pmeta.get('max'), int)
+            and 0 < (pmeta['max'] - pmeta['min']) <= 10
+        ):
+            values = sorted({*range(pmeta['min'], pmeta['max'] + 1), default_val})
         by_var[var] = {
             'variable': f'${var}',
             'name': var,
-            'label': var,
+            'label': label,
             'key': '',
-            'type': 'cycle',
+            'type': ctrl_type,
             'defaultValue': default_val,
             'currentValue': current_val,
-            'values': [default_val],
+            'values': values,
             'valuePartCounts': {},
         }
 
@@ -791,11 +1144,11 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
             }
         elif section.startswith('Key') and any(k.startswith('$') for k in fields):
             variable = ''
-            values: list[int] = []
+            values: list[int | float] = []
             for key, value in fields.items():
                 if key.startswith('$'):
                     variable = key
-                    values = _csv_ints(value)
+                    values = _csv_numbers(value)
             key_switches.append(
                 {
                     'section': section,
@@ -819,18 +1172,69 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
                     'max': fields.get('max', '1'),
                 }
             )
-        elif section.startswith('Parameter') and fields.get('ui.type', '').strip().lower() == 'slider':
-            var = (fields.get('variable') or '').strip()
-            if var.startswith('$'):
-                shape_controls.append(
-                    {
-                        'section': section,
-                        'variable': var,
-                        'label': fields.get('label', ''),
-                        'min': fields.get('ui.min', fields.get('min', '0')),
-                        'max': fields.get('ui.max', fields.get('max', '1')),
-                    }
-                )
+
+    param_by_var, public_parameters, ui_controls = _parse_parameters_and_ui(sections)
+    key_switch_vars = {
+        (ks.get('variable') or '').lstrip('$').casefold()
+        for ks in key_switches
+        if ks.get('variable')
+    }
+    part_vis_vars = {
+        vm.group(1).casefold()
+        for pinfo in parts.values()
+        for vm in _VAR_EQ_RE.finditer(pinfo.get('visible') or '')
+    }
+    existing_shape_vars = {
+        (sc.get('variable') or '').lstrip('$').casefold()
+        for sc in shape_controls
+        if sc.get('variable')
+    }
+    ui_by_var: dict[str, dict[str, Any]] = {}
+    for ctrl in ui_controls:
+        folded = ctrl['variable'].lstrip('$').casefold()
+        ui_by_var.setdefault(folded, ctrl)
+
+    slider_candidates: list[str] = []
+    for ctrl in ui_controls:
+        if ctrl['type'] == 'slider':
+            slider_candidates.append(ctrl['variable'])
+    for pmeta in param_by_var.values():
+        if pmeta['uiType'] == 'slider' or (
+            pmeta['public']
+            and pmeta['type'] == 'float'
+            and pmeta['min'] is not None
+            and pmeta['max'] is not None
+        ):
+            slider_candidates.append(pmeta['variable'])
+
+    for var in slider_candidates:
+        folded = var.lstrip('$').casefold()
+        if folded in existing_shape_vars:
+            continue
+        pmeta = param_by_var.get(folded)
+        umeta = ui_by_var.get(folded)
+        if (umeta and umeta['type'] == 'checkbox') or (pmeta and pmeta['type'] == 'bool'):
+            continue
+        if pmeta and pmeta['type'] == 'int':
+            if folded in key_switch_vars:
+                continue
+            if pmeta['min'] == 0 and pmeta['max'] == 1:
+                continue
+        existing_shape_vars.add(folded)
+        shape_controls.append(
+            {
+                'section': (pmeta['section'] if pmeta else '') or (umeta['section'] if umeta else var),
+                'variable': var,
+                'label': (
+                    (umeta['label'] if umeta and umeta['label'] else '')
+                    or (pmeta['label'] if pmeta else '')
+                ),
+                'min': (pmeta['minRaw'] if pmeta and pmeta['minRaw'] else '0'),
+                'max': (pmeta['maxRaw'] if pmeta and pmeta['maxRaw'] else '1'),
+            }
+        )
+
+    slider_only_vars = existing_shape_vars - key_switch_vars - part_vis_vars
 
     key_switches.sort(key=lambda ks: natural_key(ks.get('label') or ks.get('section') or ''))
 
@@ -1001,7 +1405,15 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
 
     actor = _extract_actor(materials, material_payloads, replaces, renders=renders, pkg_dir=pkg_dir)
     material_props = extract_material_props(material_payloads)
-    switch_groups = _build_switch_groups(constants, key_switches, parts, state_ini)
+    switch_groups = _build_switch_groups(
+        constants,
+        key_switches,
+        parts,
+        state_ini,
+        param_meta=param_by_var,
+        ui_controls=ui_controls,
+        slider_only_vars=slider_only_vars,
+    )
     part_groups = _build_part_groups(parts, lod0_replaces)
 
     # Synthesize LOD0 parts from official [Render*] sections when no [Part*] exists
@@ -1090,6 +1502,8 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
         'keySwitchEnabled': mod.get('key_switch_enabled', '1').lower() not in ('0', 'false'),
         'constants': constants,
         **_viewer_bindings(sections),
+        **({'parameters': public_parameters} if public_parameters else {}),
+        **({'uiControls': ui_controls} if ui_controls else {}),
         'textures': textures,
         'materials': materials,
         'materialPayloads': material_payloads,
