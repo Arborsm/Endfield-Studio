@@ -14,13 +14,16 @@ import json
 from pathlib import Path
 import time
 
-from studio.deps.constants import ANIMESTUDIO_VERSION
+from studio.deps.constants import (
+    ANIMESTUDIO_VERSION,
+    MIN_CHARACTER_SOURCE_ANIMESTUDIO_VERSION,
+)
 
 # Minimum AnimeStudio version whose prefab source output the pipeline accepts.
 # Bump ONLY when a release actually changes .eff source content/structure in a
 # way the pipeline depends on -- not on every upstream release. The recording
 # of the exact exporting version still happens per package for diagnostics.
-MIN_SOURCE_VERSION = '1.9.9'
+MIN_SOURCE_VERSION = MIN_CHARACTER_SOURCE_ANIMESTUDIO_VERSION
 
 SOURCE_INFO_NAME = '.eff-source-info.json'
 SOURCE_INFO_FORMAT = 'EFF_CHARACTER_SOURCE/1'
@@ -67,7 +70,8 @@ def source_stale_reason(eff_dir: Path, expected_version: str | None = None) -> s
     """Return '' when the package is current, otherwise a short machine-ish reason.
 
     Stale means: no usable marker (pre-versioning export) or the exporting
-    AnimeStudio is older than the currently pinned one. Newer versions are
+    AnimeStudio is older than ``MIN_SOURCE_VERSION``
+    (``MIN_CHARACTER_SOURCE_ANIMESTUDIO_VERSION``). Newer versions are
     accepted as-is (never downgrade).
     """
     eff_dir = Path(eff_dir)

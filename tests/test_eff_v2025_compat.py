@@ -1,4 +1,4 @@
-"""Regression tests for EFF v2.0.31 + EFF_Blender v0.50.43 (INI script v2/v3) compatibility."""
+"""Regression tests for EFF v2.0.37 + EFF_Blender v0.50.44 (INI script v2/v3) compatibility."""
 from __future__ import annotations
 
 import base64
@@ -87,26 +87,47 @@ class EffV2025CompatTests(unittest.TestCase):
             old = resolve({'shared_tools': {'ok': True, 'version': '', 'script_version': 1}})
             self.assertEqual(old['local_version'], uc.tr('updates.status.old_version'))
 
-            # addon.update_eff_addon: unknown version keeps the installed tools.
+            # addon.update_eff_addon: unknown version keeps the installed tools,
+            # while outdated script_version OR installed_release < floor refreshes.
             from studio.deps.addon import AddonMixin
             mixin = AddonMixin()
             mixin.deps_dir = Path(td) / 'data' / 'dependencies'
-            mixin.download_pinned_eff_addon = mock.Mock(return_value=('r' * 40, 'v0.50.43'))
+            mixin.download_pinned_eff_addon = mock.Mock(return_value=('r' * 40, 'v0.50.44'))
             mixin.find_eff_native_tools = mock.Mock(return_value=tools)
             mixin.eff_resource_root = mock.Mock(return_value=Path(td) / 'eff-resources')
             mixin.log = mock.Mock()
             with mock.patch.object(native_tools, 'script_version', return_value=None), \
+                 mock.patch.object(native_tools, 'installed_release', return_value=''), \
+                 mock.patch.object(native_tools, 'install_native_tools') as install, \
+                 mock.patch.object(native_tools, 'cleanup_staging'):
+                mixin.update_eff_addon()
+            install.assert_not_called()
+            with mock.patch.object(native_tools, 'script_version', return_value=None), \
+                 mock.patch.object(native_tools, 'installed_release', return_value='unknown'), \
                  mock.patch.object(native_tools, 'install_native_tools') as install, \
                  mock.patch.object(native_tools, 'cleanup_staging'):
                 mixin.update_eff_addon()
             install.assert_not_called()
             with mock.patch.object(native_tools, 'script_version', return_value=1), \
+                 mock.patch.object(native_tools, 'installed_release', return_value=''), \
                  mock.patch.object(native_tools, 'install_native_tools') as install, \
                  mock.patch.object(native_tools, 'cleanup_staging'):
                 mixin.update_eff_addon()
             install.assert_called_once()
+            with mock.patch.object(native_tools, 'script_version', return_value=3), \
+                 mock.patch.object(native_tools, 'installed_release', return_value='v2.0.31'), \
+                 mock.patch.object(native_tools, 'install_native_tools') as install, \
+                 mock.patch.object(native_tools, 'cleanup_staging'):
+                mixin.update_eff_addon()
+            install.assert_called_once()
+            with mock.patch.object(native_tools, 'script_version', return_value=3), \
+                 mock.patch.object(native_tools, 'installed_release', return_value='v2.0.37'), \
+                 mock.patch.object(native_tools, 'install_native_tools') as install, \
+                 mock.patch.object(native_tools, 'cleanup_staging'):
+                mixin.update_eff_addon()
+            install.assert_not_called()
 
-    def _cli_shared_tools(self, version):
+    def _cli_shared_tools(self, version, release=''):
         from studio.deps import cli as deps_cli
         real_init = deps_cli.DependencyResolver.__init__
 
@@ -118,6 +139,7 @@ class EffV2025CompatTests(unittest.TestCase):
         with mock.patch.object(deps_cli.DependencyResolver, '__init__', init), \
              mock.patch.object(deps_cli, 'load_settings', return_value={}), \
              mock.patch.object(native_tools, 'script_version', return_value=version), \
+             mock.patch.object(native_tools, 'installed_release', return_value=release), \
              mock.patch.object(native_tools, 'install_native_tools', return_value=Path('/data/mine/tools')) as install, \
              mock.patch.object(native_tools, 'cleanup_staging'), \
              mock.patch.object(deps_cli.DependencyResolver, 'resolve_blender', return_value=Path('/blender')), \
@@ -131,15 +153,27 @@ class EffV2025CompatTests(unittest.TestCase):
 
     def test_cli_reuses_tools_whose_version_is_unknown(self):
         # Unknown is not "too old": no re-download.
-        rc, install, reused = self._cli_shared_tools(None)
-        self.assertEqual(rc, 0)
-        install.assert_not_called()
-        self.assertEqual(reused, '/data/other/tools')
+        for release in ('', 'unknown'):
+            with self.subTest(release=release):
+                rc, install, reused = self._cli_shared_tools(None, release=release)
+                self.assertEqual(rc, 0)
+                install.assert_not_called()
+                self.assertEqual(reused, '/data/other/tools')
 
     def test_cli_refreshes_tools_known_to_be_too_old(self):
         rc, install, _reused = self._cli_shared_tools(1)
         self.assertEqual(rc, 0)
         install.assert_called_once()
+
+    def test_cli_refreshes_tools_whose_release_is_below_floor(self):
+        rc, install, _reused = self._cli_shared_tools(3, release='v2.0.31')
+        self.assertEqual(rc, 0)
+        install.assert_called_once()
+
+        rc, install, reused = self._cli_shared_tools(3, release='v2.0.37')
+        self.assertEqual(rc, 0)
+        install.assert_not_called()
+        self.assertEqual(reused, '/data/other/tools')
 
     def test_material_import_record_plain_and_zlib_decode_identically(self):
         record = {
@@ -315,17 +349,27 @@ class EffV2025CompatTests(unittest.TestCase):
 
     def test_exported_script_version_stays_within_the_runtime_floor(self):
         # Studio emits script_version 2 for pure material bindings and
-        # upgrades to 3 for surface/spring rules; shared tools must support 3
-        # and EFF v2.0.31 is the runtime that accepts 1, 2 and 3 (and carries
-        # the #19/#26 dash material-controller sync plus #24/#27 crash fixes).
-        from studio.deps.constants import EFF_ADDON_INI_SCRIPT_VERSION, EFF_MIN_RUNTIME_VERSION
+        # upgrades to 3 for surface/spring rules; shared tools and runtime must
+        # meet EFF v2.0.37 (EFFMESH v7, LZ4 128KiB, ACL morph compression,
+        # binary controls.effres wire-value fix).
+        from studio.deps.constants import (
+            EFF_ADDON_INI_SCRIPT_VERSION,
+            EFF_MIN_NATIVE_TOOLS_VERSION,
+            EFF_MIN_RUNTIME_VERSION,
+        )
         self.assertEqual(EFF_ADDON_INI_SCRIPT_VERSION, 3)
-        self.assertEqual(EFF_MIN_RUNTIME_VERSION, 'v2.0.31')
+        self.assertEqual(EFF_MIN_RUNTIME_VERSION, 'v2.0.37')
+        self.assertEqual(EFF_MIN_NATIVE_TOOLS_VERSION, 'v2.0.37')
         # ``deps/detection.py`` calls it as is_newer_version(installed, floor):
         # the floor being newer than the install means "runtime too old".
-        for installed in ('v2.0.31', 'v2.0.32'):
+        for installed in ('v2.0.37', 'v2.0.38'):
             self.assertFalse(uc.is_newer_version(installed, EFF_MIN_RUNTIME_VERSION), installed)
-        self.assertTrue(uc.is_newer_version('v2.0.30', EFF_MIN_RUNTIME_VERSION))
+            self.assertFalse(native_tools.release_is_older_than(installed, EFF_MIN_NATIVE_TOOLS_VERSION), installed)
+        for outdated in ('v2.0.31', 'v2.0.36'):
+            self.assertTrue(uc.is_newer_version(outdated, EFF_MIN_RUNTIME_VERSION), outdated)
+            self.assertTrue(native_tools.release_is_older_than(outdated, EFF_MIN_NATIVE_TOOLS_VERSION), outdated)
+        for unknown in ('', 'unknown', 'UNKNOWN', None):
+            self.assertFalse(native_tools.release_is_older_than(unknown, EFF_MIN_NATIVE_TOOLS_VERSION), repr(unknown))
 
 
 if __name__ == '__main__':

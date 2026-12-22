@@ -38,6 +38,43 @@ class SharedToolsScriptVersionTests(unittest.TestCase):
         addon = {'ok': True, 'version': uc.EFF_ADDON_VERSION}
         self.assertIsNone(self._required(addon, None))
 
+    def test_release_floor_flags_old_release_but_accepts_unknown(self):
+        def check(shared_tools_env: dict, remote_ok: bool = True, remote_tag: str = 'v2.0.37'):
+            def release(repo, timeout=10.0):
+                if repo == 'ssice-a/EFF' and remote_ok:
+                    return {'ok': True, 'repo': repo, 'tag': remote_tag, 'url': '', 'published_at': '', 'notes': '', 'error': ''}
+                return {'ok': False, 'repo': repo, 'tag': '', 'url': '', 'error': 'offline'}
+
+            env = {
+                'eff_addon': {'ok': True, 'version': uc.EFF_ADDON_VERSION},
+                'shared_tools': shared_tools_env,
+            }
+            with tempfile.TemporaryDirectory() as td:
+                with mock.patch.object(uc, '_fetch_latest_github_release', side_effect=release), \
+                     mock.patch.object(uc, '_fetch_eff_addon_continuous', side_effect=RuntimeError('offline')):
+                    report = uc.check_all_updates(Path(td), env_info=env, force=True)
+            return next(m for m in report['modules'] if m['key'] == 'shared_tools')
+
+        # Installed pack below EFF_MIN_NATIVE_TOOLS_VERSION (v2.0.37) flags update
+        # even when probe_all marked ok=False due to outdated floor.
+        old_rel = check({'ok': False, 'path': '/tools/abc', 'version': 'v2.0.31', 'script_version': 3})
+        self.assertTrue(old_rel['has_update'])
+        self.assertEqual(old_rel['local_version'], 'v2.0.31')
+
+        # Same when offline: known-below-floor release still surfaces update.
+        old_offline = check({'ok': False, 'path': '/tools/abc', 'version': 'v2.0.31', 'script_version': 3}, remote_ok=False)
+        self.assertTrue(old_offline['has_update'])
+
+        # Current floor does not flag update.
+        current = check({'ok': True, 'path': '/tools/abc', 'version': 'v2.0.37', 'script_version': 3})
+        self.assertFalse(current['has_update'])
+
+        # Missing or 'unknown' release receipt without outdated script_version never falsely flags.
+        for ver in ('', 'unknown'):
+            with self.subTest(version=ver):
+                unk = check({'ok': True, 'path': '/tools/abc', 'version': ver, 'script_version': None})
+                self.assertFalse(unk['has_update'])
+
     def test_localizations_carry_shared_tools_outdated_hint(self):
         import json
         import re
@@ -45,6 +82,8 @@ class SharedToolsScriptVersionTests(unittest.TestCase):
         for name in ('en-US.json', 'zh-CN.json'):
             data = json.loads((studio_root / 'locales' / 'studio' / name).read_text(encoding='utf-8'))
             self.assertIn('{required}', data['messages']['deps.hint.shared_tools_outdated'])
+            self.assertIn('{current}', data['messages']['deps.hint.shared_tools_release_outdated'])
+            self.assertIn('{required}', data['messages']['deps.hint.shared_tools_release_outdated'])
         stale = re.compile(r'deps\.hint\.shared_tools_needs_v1')
         for folder in ('studio', 'locales', 'tests'):
             for path in (studio_root / folder).rglob('*'):

@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import time
 
-from studio.deps.constants import BEM_TOOLS_REPO, BEM_TOOLS_VERSION
+from studio.deps.constants import BEM_TOOLS_REPO, BEM_TOOLS_VERSION, BEM_TOOLS_WIN64_SHA256
 from studio.deps.progress import emit_progress
 
 
@@ -47,7 +47,7 @@ class BemToolsMixin:
                     version = str(data.get('tag') or data.get('version') or '')
                 except (OSError, ValueError, TypeError):
                     pass
-        if found_catalog and not version:
+        if (found_exe or found_catalog) and not version:
             version = BEM_TOOLS_VERSION
         return found_exe, found_catalog, version
 
@@ -62,7 +62,13 @@ class BemToolsMixin:
         emit_progress(stage='bem_tools', name='Querying latest BEM-Tools release', percent=5)
         tag, asset_name, url = self.fetch_latest_bem_tools_release()
         self.log(f'latest BEM-Tools release: {tag} ({asset_name})')
-        archive = self.download(f'BEM-Tools {tag}', url, sha256=None)
+        expected_sha = (
+            BEM_TOOLS_WIN64_SHA256
+            if BEM_TOOLS_WIN64_SHA256
+            and asset_name.lower() == f'bem-tools-{BEM_TOOLS_VERSION}-win-x64.zip'.lower()
+            else None
+        )
+        archive = self.download(f'BEM-Tools {tag}', url, sha256=expected_sha)
 
         dest = self.bem_tools_dir()
         staging = (self.downloads / f'bem_tools_{tag}.extracting').resolve()

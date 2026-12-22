@@ -75,6 +75,7 @@
     "deps.hint.shared_tools_missing": "Not prepared (requires Blender + EFF_Blender; can prepare in one click)",
     "deps.hint.shared_tools_outdated": "Outdated native tools installed (INI v{required} support required by the installed EFF_Blender; click to update)",
     "deps.hint.shared_tools_ready": "Ready (eff_author_core / texconv)",
+    "deps.hint.shared_tools_release_outdated": "Outdated native tools installed ({current}; EFF {required}+ required; click to update)",
     "deps.hint.shared_tools_reused": "Ready (reused toolchain from another Studio data root: {path})",
     "deps.hint.switcher_bundled_missing": "Bundled eff_mod_switcher.dll not found (run plugins/eff-mod-switcher/build.bat to build it first)",
     "deps.hint.switcher_installed": "Installed ({count} character avatars · press {key} in game)",

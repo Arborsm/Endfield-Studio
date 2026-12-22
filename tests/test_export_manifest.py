@@ -60,11 +60,27 @@ class ExportManifestTest(unittest.TestCase):
             write_export_manifest(mod)
             import json
             mf = json.loads((mod / EXPORT_MANIFEST_NAME).read_text(encoding='utf-8'))
-            mf['source_animestudio_version'] = '1.0.0'
+            mf['source_animestudio_version'] = '1.9.8'
             (mod / EXPORT_MANIFEST_NAME).write_text(json.dumps(mf), encoding='utf-8')
             status = mod_export_status(mod)
             self.assertEqual(status['state'], 'outdated')
             self.assertEqual(status['severity'], 'info')
+
+    def test_source_from_199_stays_current_under_1910_toolchain(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root / 'chr_x_postmodel.eff'
+            src.mkdir()
+            (src / 'mod.ini').write_text('[Mod]\n', encoding='utf-8')
+            write_source_info(src, 'p', animestudio_version='1.9.9')
+            out = root / 'mymod199'
+            out.mkdir()
+            write_export_manifest(out, character='liino', source_eff=src)
+            status = mod_export_status(out)
+            self.assertEqual(status['state'], 'current')
+            self.assertEqual(status['severity'], '')
+            self.assertEqual(status['manifest']['source_animestudio_version'], '1.9.9')
+            self.assertEqual(status['manifest']['toolchain']['animestudio'], '1.9.10')
 
 
 if __name__ == '__main__':

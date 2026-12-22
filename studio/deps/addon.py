@@ -9,11 +9,13 @@ import time
 
 from studio import platform_compat as pc
 from studio.deps.constants import (
+    EFF_ADDON_CONTINUOUS_URL,
     EFF_ADDON_INI_SCRIPT_VERSION,
     EFF_ADDON_REVISION,
     EFF_ADDON_SHA256,
     EFF_ADDON_URL,
     EFF_ADDON_VERSION,
+    EFF_MIN_NATIVE_TOOLS_VERSION,
 )
 from studio.deps.progress import emit_progress
 from studio.i18n import tr
@@ -51,25 +53,42 @@ class AddonMixin:
     def download_pinned_eff_addon(self, addon_dir: Path) -> tuple[str, str]:
         """Download and install the pinned EFF_Blender build into *addon_dir*.
 
-        The upstream continuous feed is only consulted to refuse a build that is
-        not the one this Studio is pinned to (``EFF_ADDON_REVISION`` /
-        ``EFF_ADDON_SHA256``); the archive always comes from ``EFF_ADDON_URL``.
+        Downloads directly from the immutable release archive ``EFF_ADDON_URL``
+        (falling back to ``EFF_ADDON_CONTINUOUS_URL`` if the release URL fails),
+        strictly verified by ``EFF_ADDON_SHA256``. Does not consult the mutable
+        continuous feed so upstream commits never break pinned installs.
         Returns ``(revision, tag)``.
         """
-        feed = self.fetch_continuous_eff_addon()
-        revision = str(feed['revision'])
-        tag = 'v' + '.'.join(str(int(x)) for x in feed['version'])
-        if revision != EFF_ADDON_REVISION:
-            raise RuntimeError(
-                f'EFF_Blender continuous feed is at revision {revision[:8]} but this Studio is pinned to '
-                f'v{EFF_ADDON_VERSION} ({EFF_ADDON_REVISION[:8]}); refusing to install a different build'
-            )
-        if str(feed['sha256']).lower() != EFF_ADDON_SHA256.lower():
-            raise RuntimeError('EFF_Blender continuous feed does not match the pinned archive SHA256')
-        archive = self.download(f'EFF_Blender {tag} ({revision[:8]})', EFF_ADDON_URL, sha256=EFF_ADDON_SHA256)
+        revision = EFF_ADDON_REVISION
+        tag = f'v{EFF_ADDON_VERSION}'
+        label = f'EFF_Blender {tag} ({revision[:8]})'
+        used_url = EFF_ADDON_URL
+        try:
+            archive = self.download(label, EFF_ADDON_URL, sha256=EFF_ADDON_SHA256)
+        except Exception as primary_exc:  # noqa: BLE001 - fall back to continuous mirror on transfer/HTTP failure
+            if (
+                not getattr(self, 'allow_download', True)
+                or 'download declined' in str(primary_exc).lower()
+                or not EFF_ADDON_CONTINUOUS_URL
+                or EFF_ADDON_CONTINUOUS_URL == EFF_ADDON_URL
+            ):
+                raise
+            self.log(f'EFF_Blender release archive failed ({primary_exc}); falling back to continuous mirror')
+            used_url = EFF_ADDON_CONTINUOUS_URL
+            archive = self.download(label, EFF_ADDON_CONTINUOUS_URL, sha256=EFF_ADDON_SHA256)
         self.install_archive('EFF_Blender', archive, addon_dir, '__init__.py')
         (addon_dir / '.version.json').write_text(
-            json.dumps({'tag': tag, 'revision': revision, 'channel': 'continuous', 'asset': Path(EFF_ADDON_URL).name, 'installed_at': time.strftime('%Y-%m-%d %H:%M:%S')}, ensure_ascii=False, indent=2),
+            json.dumps(
+                {
+                    'tag': tag,
+                    'revision': revision,
+                    'channel': 'release',
+                    'asset': Path(used_url).name,
+                    'installed_at': time.strftime('%Y-%m-%d %H:%M:%S'),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
             encoding='utf-8',
         )
         return revision, tag
@@ -116,10 +135,14 @@ class AddonMixin:
             from studio.deps import native_tools
             existing_tools = self.find_eff_native_tools()
             tools_version = native_tools.script_version(existing_tools)
-            if existing_tools is None or (
-                tools_version is not None and tools_version < EFF_ADDON_INI_SCRIPT_VERSION
-            ):
-                self.log(f'EFF_Blender update requires INI v{EFF_ADDON_INI_SCRIPT_VERSION} shared native tools; refreshing...')
+            tools_release = native_tools.installed_release(existing_tools.parent) if existing_tools else ''
+            sv_outdated = tools_version is not None and tools_version < EFF_ADDON_INI_SCRIPT_VERSION
+            rel_outdated = native_tools.release_is_older_than(tools_release, EFF_MIN_NATIVE_TOOLS_VERSION)
+            if existing_tools is None or sv_outdated or rel_outdated:
+                self.log(
+                    f'EFF_Blender update requires INI v{EFF_ADDON_INI_SCRIPT_VERSION} / '
+                    f'{EFF_MIN_NATIVE_TOOLS_VERSION}+ shared native tools; refreshing...'
+                )
                 tools_root = self.eff_resource_root() / 'tools'
                 native_tools.cleanup_staging(tools_root)
                 native_tools.install_native_tools(

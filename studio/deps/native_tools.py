@@ -28,6 +28,7 @@ import http.client
 import ctypes
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -39,6 +40,8 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from studio import platform_compat as pc
+from studio.deps.constants import EFF_MIN_NATIVE_TOOLS_VERSION
+from studio.versioning import is_newer_version
 
 TOOLS_API = 'https://api.github.com/repos/ssice-a/EFF/releases/latest'
 TOOLS_ASSET = 'eff-native-tools.json'
@@ -281,7 +284,7 @@ def latest_manifest(timeout: float = 20.0) -> dict[str, Any] | None:
         'url': str(manifest.get('url') or ''),
         'bytes': total,
         'sha256': digest,
-        'framework': framework or str(manifest.get('release') or ''),
+        'framework': framework or str(manifest.get('framework') or manifest.get('release') or ''),
     }
 
 
@@ -590,6 +593,19 @@ def installed_release(tools_root: Path | str) -> str:
     """The framework tag recorded by the last successful install ('' if none)."""
     receipt = _read_receipt(Path(tools_root))
     return str(receipt.get('release') or '')
+
+
+def release_is_older_than(release: str | None, minimum: str = EFF_MIN_NATIVE_TOOLS_VERSION) -> bool:
+    """True when *release* is a known version strictly older than *minimum*.
+
+    Empty, ``'unknown'``, or non-numeric release values (such as offline packs
+    without a ``current.json`` receipt) return ``False`` so they do not falsely
+    fail validation when ``script_version`` is acceptable.
+    """
+    raw = str(release or '').strip()
+    if not raw or raw.lower() == 'unknown' or not re.search(r'\d', raw):
+        return False
+    return is_newer_version(raw, minimum)
 
 
 def _read_receipt(tools_root: Path) -> dict[str, Any]:

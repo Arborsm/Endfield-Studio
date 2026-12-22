@@ -23,7 +23,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from studio.deps.constants import EFF_ADDON_INI_SCRIPT_VERSION, EFF_ADDON_VERSION
+from studio.deps.constants import (
+    EFF_ADDON_INI_SCRIPT_VERSION,
+    EFF_ADDON_VERSION,
+    EFF_MIN_NATIVE_TOOLS_VERSION,
+)
+from studio.deps.native_tools import release_is_older_than
 from studio.deps.resolver import ANIMESTUDIO_VERSION
 from studio.i18n import tr
 from studio.version import APP_NAME, APP_VERSION, GITHUB_REPO, SWITCHER_VERSION
@@ -461,12 +466,14 @@ def check_all_updates(
     })
 
     # 4b. EFF Shared Native Tools (tracks ssice-a/EFF release + the INI script
-    # version this pipeline can emit; EFF_ADDON_INI_SCRIPT_VERSION is 3)
+    # version & minimum framework floor this pipeline requires)
     nt_info = env.get('shared_tools') or {}
     nt_ok = bool(nt_info.get('ok'))
     nt_local = str(nt_info.get('version') or '')
+    nt_installed = bool(nt_ok or nt_info.get('path') or nt_local)
     # The tools must support the INI script version of whatever addon is
-    # installed (older addons wrote v1). An unknown version (None) never blocks.
+    # installed (older addons wrote v1) and meet EFF_MIN_NATIVE_TOOLS_VERSION
+    # when a release tag is recorded. Unknown/missing values never falsely block.
     nt_sv_raw = nt_info.get('script_version')
     nt_sv = None if nt_sv_raw is None else int(nt_sv_raw or 0)
     nt_required = (
@@ -474,23 +481,35 @@ def check_all_updates(
         if not ad_local or not is_newer_version(ad_local, EFF_ADDON_VERSION)
         else 1
     )
-    nt_needs_v1 = bool(nt_ok and nt_sv is not None and nt_sv < nt_required)
+    nt_needs_sv = bool(nt_installed and nt_sv is not None and nt_sv < nt_required)
+    nt_needs_release = bool(nt_installed and release_is_older_than(nt_local, EFF_MIN_NATIVE_TOOLS_VERSION))
+    nt_remote_newer = bool(nt_installed and rt_rem.get('ok') and rt_tag and release_is_older_than(nt_local, rt_tag))
     nt_has = bool(
-        nt_ok
-        and rt_rem.get('ok')
-        and rt_tag
-        and (nt_needs_v1 or (nt_local and is_newer_version(nt_local, rt_tag)))
+        nt_installed
+        and (
+            nt_needs_release
+            or (rt_rem.get('ok') and rt_tag and (nt_needs_sv or nt_remote_newer))
+        )
     )
-    if not nt_ok:
+    if not nt_installed:
         nt_status = tr('updates.status.not_installed_latest', version=rt_tag) if rt_tag else tr('updates.status.not_installed')
     elif nt_has:
-        nt_status = tr('updates.status.update_available', version=rt_tag)
+        nt_status = tr('updates.status.update_available', version=rt_tag or EFF_MIN_NATIVE_TOOLS_VERSION)
     else:
         nt_status = tr('updates.status.latest_short') if rt_rem.get('ok') else tr('updates.status.network_failed')
+    nt_local_display = (
+        nt_local
+        if nt_local and nt_local.strip().lower() != 'unknown'
+        else (
+            tr('updates.status.old_version')
+            if nt_needs_sv
+            else (tr('updates.status.installed') if nt_installed else tr('updates.status.not_installed'))
+        )
+    )
     modules.append({
         'key': 'shared_tools',
         'name': tr('updates.name.shared_tools'),
-        'local_version': nt_local or (tr('updates.status.old_version') if nt_needs_v1 else (tr('updates.status.installed') if nt_ok else tr('updates.status.not_installed'))),
+        'local_version': nt_local_display,
         'remote_version': rt_tag or '-',
         'has_update': nt_has,
         'can_in_app_update': True,

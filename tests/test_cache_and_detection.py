@@ -40,7 +40,7 @@ class TestNativeToolsFastPath(unittest.TestCase):
 
 
 class TestSharedToolsOutdatedHint(unittest.TestCase):
-    def _probe(self, addon_version: str, script_version):
+    def _probe(self, addon_version: str, script_version, release: str = ''):
         with tempfile.TemporaryDirectory() as td:
             parent = Path(td) / 'addons' / 'EFF_Blender'
             parent.mkdir(parents=True)
@@ -55,23 +55,37 @@ class TestSharedToolsOutdatedHint(unittest.TestCase):
             tools.mkdir(parents=True)
             resolver = DependencyResolver(Path(td), interactive=False, allow_download=False)
             from studio.deps import native_tools
+            from studio.deps.constants import EFF_MIN_NATIVE_TOOLS_VERSION
             from studio.i18n import tr
             with mock.patch.object(DependencyResolver, 'find_eff_native_tools', return_value=tools), \
                  mock.patch.object(native_tools, 'script_version', return_value=script_version), \
-                 mock.patch.object(native_tools, 'installed_release', return_value=''):
+                 mock.patch.object(native_tools, 'installed_release', return_value=release):
                 info = resolver.probe_all(explicit_addon=str(parent.parent))['shared_tools']
-        expected = script_version is not None and script_version < 3
-        self.assertEqual(info['ok'], not expected)
-        if expected:
+        sv_outdated = script_version is not None and script_version < 3
+        rel_outdated = native_tools.release_is_older_than(release, EFF_MIN_NATIVE_TOOLS_VERSION)
+        self.assertEqual(info['ok'], not (sv_outdated or rel_outdated))
+        if sv_outdated:
             self.assertEqual(info['hint'], tr('deps.hint.shared_tools_outdated', required=3))
+        elif rel_outdated:
+            self.assertEqual(
+                info['hint'],
+                tr('deps.hint.shared_tools_release_outdated', current=release, required=EFF_MIN_NATIVE_TOOLS_VERSION),
+            )
         else:
             self.assertNotEqual(info['hint'], tr('deps.hint.shared_tools_outdated', required=3))
 
     def test_pinned_addon_requires_script_version_3(self):
-        self._probe('0.50.43', 1)
-        self._probe('0.50.43', 2)
-        self._probe('0.50.43', 3)
-        self._probe('0.50.43', None)
+        self._probe('0.50.44', 1)
+        self._probe('0.50.44', 2)
+        self._probe('0.50.44', 3)
+        self._probe('0.50.44', None)
+
+    def test_shared_tools_enforces_minimum_release_floor_gracefully(self):
+        self._probe('0.50.44', 3, release='v2.0.31')
+        self._probe('0.50.44', None, release='v2.0.36')
+        self._probe('0.50.44', 3, release='v2.0.37')
+        self._probe('0.50.44', None, release='unknown')
+        self._probe('0.50.44', 3, release='')
 
 
 class TestOfficialSourcesUnification(unittest.TestCase):

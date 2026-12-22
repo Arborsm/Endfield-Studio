@@ -75,6 +75,7 @@
     "deps.hint.shared_tools_missing": "未准备（依赖 Blender + EFF_Blender，可一键准备）",
     "deps.hint.shared_tools_outdated": "已安装旧版工具链（不支持 INI v{required}，与当前 EFF_Blender 不兼容，请一键更新）",
     "deps.hint.shared_tools_ready": "已就绪（eff_author_core / texconv）",
+    "deps.hint.shared_tools_release_outdated": "已安装旧版工具链（当前 {current}，需要 EFF {required}+，请一键更新）",
     "deps.hint.shared_tools_reused": "已就绪（复用其他 Studio 数据根的工具链：{path}）",
     "deps.hint.switcher_bundled_missing": "未找到内置 eff_mod_switcher.dll（请先运行 plugins/eff-mod-switcher/build.bat 编译）",
     "deps.hint.switcher_installed": "已安装（{count} 个角色头像 · 游戏内按 {key} 呼出）",

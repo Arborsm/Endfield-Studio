@@ -15,6 +15,7 @@ from studio.deps.constants import (
     BLENDER_VERSION,
     EFF_ADDON_INI_SCRIPT_VERSION,
     EFF_ADDON_VERSION,
+    EFF_MIN_NATIVE_TOOLS_VERSION,
     EFF_MIN_RUNTIME_VERSION,
 )
 from studio.i18n import tr
@@ -697,7 +698,7 @@ class DetectionMixin:
         }
 
         # EFF_Blender addon: a bare __init__.py is not enough for Format 3 export;
-        # incomplete or pre-0.50.43 copies must not suppress the continuous install.
+        # incomplete or outdated copies must not suppress the pinned release install.
         a_found = None
         a_ver = ''
         a_rev = ''
@@ -774,13 +775,22 @@ class DetectionMixin:
         nt_release = native_tools.installed_release(native.parent) if native else ''
         nt_sv = native_tools.script_version(native) if native else 0
         # Studio can write script_version up to EFF_ADDON_INI_SCRIPT_VERSION
-        # (v2 for material bindings, v3 for surface/dissolve rules), so tools
-        # known to report less cannot run these exports. An unknown
-        # version (None: the DLL cannot be queried on this host) does not block.
+        # (v2 for material bindings, v3 for surface/dissolve rules) and needs
+        # native tools >= EFF_MIN_NATIVE_TOOLS_VERSION (EFFMESH v7 / LZ4 128KiB
+        # / binary controls.effres wire-value fix). An unknown script_version
+        # (None) or missing/'unknown' release receipt does not falsely block.
         addon_needs_v2 = bool(a_found and a_ver)
-        tools_outdated = nt_sv is not None and nt_sv < EFF_ADDON_INI_SCRIPT_VERSION
-        if native and addon_needs_v2 and tools_outdated:
+        sv_outdated = nt_sv is not None and nt_sv < EFF_ADDON_INI_SCRIPT_VERSION
+        rel_outdated = native_tools.release_is_older_than(nt_release, EFF_MIN_NATIVE_TOOLS_VERSION)
+        tools_outdated = (addon_needs_v2 and sv_outdated) or rel_outdated
+        if native and addon_needs_v2 and sv_outdated:
             hint = tr('deps.hint.shared_tools_outdated', required=EFF_ADDON_INI_SCRIPT_VERSION)
+        elif native and rel_outdated:
+            hint = tr(
+                'deps.hint.shared_tools_release_outdated',
+                current=nt_release,
+                required=EFF_MIN_NATIVE_TOOLS_VERSION,
+            )
         elif native and reused:
             hint = tr('deps.hint.shared_tools_reused', path=str(native.parent.parent))
         elif native:
@@ -789,7 +799,7 @@ class DetectionMixin:
             hint = tr('deps.hint.shared_tools_missing')
         out['shared_tools'] = {
             'name': 'EFF Shared Native Tools',
-            'ok': bool(native) and not (addon_needs_v2 and tools_outdated),
+            'ok': bool(native) and not tools_outdated,
             'version': nt_release,
             'script_version': nt_sv,
             'path': str(native) if native else '',
@@ -953,8 +963,8 @@ class DetectionMixin:
                 ver_txt = f' {eff_ver}' if eff_ver else ''
                 proxy_txt = tr('deps.hint.proxy_ok') if has_proxy else tr('deps.hint.proxy_warning')
                 eff_hint = tr('deps.hint.eff_installed', version_text=ver_txt, proxy=proxy_txt)
-                # Studio packages use script_version 2/3 (EFF_Blender v0.50.43+
-                # assembly_version=1) and require EFF v2.0.31 or later.
+                # Studio packages use script_version 2/3 (EFF_Blender v0.50.44+
+                # assembly_version=1, EFFMESH v7 / LZ4) and require EFF v2.0.37 or later.
                 if eff_ver and is_newer_version(eff_ver, EFF_MIN_RUNTIME_VERSION):
                     eff_hint = tr(
                         'deps.hint.eff_too_old',

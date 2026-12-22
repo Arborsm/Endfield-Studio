@@ -290,38 +290,34 @@ class EffAddonIntegrityTests(unittest.TestCase):
     def test_valid_addon_requires_export_nativepack_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp) / 'addons'
-            _write_addon_tree(parent, (0, 50, 43), complete=False)
+            _write_addon_tree(parent, (0, 50, 44), complete=False)
             self.assertFalse(DependencyResolver.valid_addon_parent(parent))
             self.assertIn('nativepack/author_source.py', DependencyResolver.addon_missing_files(parent))
             _write_addon_tree(parent, (0, 50, 43), complete=True)
             self.assertTrue(DependencyResolver.valid_addon_parent(parent))
             self.assertEqual(DependencyResolver.addon_version(parent), '0.50.43')
+            self.assertFalse(DependencyResolver.addon_meets_minimum(parent))
+            _write_addon_tree(parent, (0, 50, 44), complete=True)
+            self.assertTrue(DependencyResolver.valid_addon_parent(parent))
+            self.assertEqual(DependencyResolver.addon_version(parent), '0.50.44')
             self.assertTrue(DependencyResolver.addon_meets_minimum(parent))
 
-    def _pinned_feed(self, **overrides) -> dict:
-        feed = {
-            'format': 'EFF_BLENDER_UPDATE/1',
-            'revision': deps_constants.EFF_ADDON_REVISION,
-            'sha256': deps_constants.EFF_ADDON_SHA256,
-            'version': [0, 50, 43],
-            'url': deps_constants.EFF_ADDON_URL,
-        }
-        feed.update(overrides)
-        return feed
+    def _make_addon_archive(self, archive: Path, version: tuple[int, int, int] = (0, 50, 44)) -> Path:
+        init = ('bl_info = {"version": (%d, %d, %d)}\n' % version).encode('utf-8')
+        _write_zip(archive, {
+            'EFF_Blender/__init__.py': init,
+            'EFF_Blender/eiem_format.py': b'FORMAT = 3\n',
+            'EFF_Blender/eiem_native_export.py': b'# export\n',
+            'EFF_Blender/nativepack/author_source.py': b'# source\n',
+        })
+        return archive
 
-    def test_resolve_replaces_outdated_user_addon_with_continuous_install(self):
+    def test_resolve_replaces_outdated_user_addon_with_pinned_release_install(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             old_parent = base / 'user-addons'
-            _write_addon_tree(old_parent, (0, 50, 41), complete=True)
-            archive = base / 'EFF_Blender_main-new.zip'
-            init = b'bl_info = {"version": (0, 50, 43)}\n'
-            _write_zip(archive, {
-                'EFF_Blender/__init__.py': init,
-                'EFF_Blender/eiem_format.py': b'FORMAT = 3\n',
-                'EFF_Blender/eiem_native_export.py': b'# export\n',
-                'EFF_Blender/nativepack/author_source.py': b'# source\n',
-            })
+            _write_addon_tree(old_parent, (0, 50, 43), complete=True)
+            archive = self._make_addon_archive(base / 'EFF_Blender_v0.50.44.zip')
             data_root = base / 'data'
             resolver = DependencyResolver(
                 data_root,
@@ -329,10 +325,13 @@ class EffAddonIntegrityTests(unittest.TestCase):
                 assume_yes=True,
                 allow_download=True,
             )
-            feed = self._pinned_feed()
             with (
                 mock.patch.dict('os.environ', {'EFMI_EFF_ADDON': str(old_parent)}),
-                mock.patch.object(DependencyResolver, 'fetch_continuous_eff_addon', return_value=feed),
+                mock.patch.object(
+                    DependencyResolver,
+                    'fetch_continuous_eff_addon',
+                    side_effect=AssertionError('pinned install must not query mutable continuous feed'),
+                ),
                 mock.patch.object(DependencyResolver, 'download', return_value=archive) as download,
             ):
                 resolved = resolver.resolve_eff_addon()
@@ -341,33 +340,98 @@ class EffAddonIntegrityTests(unittest.TestCase):
             self.assertEqual(download.call_count, 1)
             installed = expected / 'EFF_Blender'
             self.assertTrue((installed / 'nativepack' / 'author_source.py').is_file())
-            self.assertEqual(DependencyResolver.addon_version(expected), '0.50.43')
-            self.assertEqual(
-                json.loads((installed / '.version.json').read_text(encoding='utf-8'))['revision'],
-                deps_constants.EFF_ADDON_REVISION,
-            )
+            self.assertEqual(DependencyResolver.addon_version(expected), '0.50.44')
+            meta = json.loads((installed / '.version.json').read_text(encoding='utf-8'))
+            self.assertEqual(meta['tag'], 'v0.50.44')
+            self.assertEqual(meta['revision'], deps_constants.EFF_ADDON_REVISION)
+            self.assertEqual(meta['channel'], 'release')
+            self.assertEqual(meta['asset'], 'EFF_Blender_v0.50.44.zip')
             download.assert_called_once_with(
-                'EFF_Blender v0.50.43 (%s)' % deps_constants.EFF_ADDON_REVISION[:8],
+                'EFF_Blender v0.50.44 (%s)' % deps_constants.EFF_ADDON_REVISION[:8],
                 deps_constants.EFF_ADDON_URL,
                 sha256=deps_constants.EFF_ADDON_SHA256,
             )
 
-    def test_pinned_addon_refuses_a_feed_that_is_not_the_pinned_build(self):
-        newer = 'f' * 40
-        for label, overrides, message in (
-            ('revision', {'revision': newer, 'url': deps_constants.EFF_ADDON_URL.replace(deps_constants.EFF_ADDON_REVISION, newer)}, 'pinned to'),
-            ('sha256', {'sha256': 'c' * 64}, 'pinned archive SHA256'),
-        ):
-            with self.subTest(field=label), tempfile.TemporaryDirectory() as tmp:
-                resolver = DependencyResolver(Path(tmp) / 'data', interactive=False, assume_yes=True, allow_download=True)
-                with (
-                    mock.patch.object(DependencyResolver, 'fetch_continuous_eff_addon', return_value=self._pinned_feed(**overrides)),
-                    mock.patch.object(DependencyResolver, 'download') as download,
-                ):
-                    with self.assertRaisesRegex(RuntimeError, message):
-                        resolver.resolve_eff_addon()
-                download.assert_not_called()
-                self.assertFalse((resolver.deps_dir / 'addon-scripts' / 'addons' / 'EFF_Blender').exists())
+    def test_pinned_addon_falls_back_to_continuous_url_when_release_url_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            archive = self._make_addon_archive(base / 'EFF_Blender_main.zip')
+            resolver = DependencyResolver(base / 'data', interactive=False, assume_yes=True, allow_download=True)
+            with (
+                mock.patch.object(
+                    DependencyResolver,
+                    'download',
+                    side_effect=[OSError('HTTP 404 on release URL'), archive],
+                ) as download,
+            ):
+                revision, tag = resolver.download_pinned_eff_addon(
+                    resolver.deps_dir / 'addon-scripts' / 'addons' / 'EFF_Blender'
+                )
+            self.assertEqual(revision, deps_constants.EFF_ADDON_REVISION)
+            self.assertEqual(tag, 'v0.50.44')
+            self.assertEqual(download.call_count, 2)
+            label = 'EFF_Blender v0.50.44 (%s)' % deps_constants.EFF_ADDON_REVISION[:8]
+            self.assertEqual(
+                download.call_args_list[0],
+                mock.call(label, deps_constants.EFF_ADDON_URL, sha256=deps_constants.EFF_ADDON_SHA256),
+            )
+            self.assertEqual(
+                download.call_args_list[1],
+                mock.call(label, deps_constants.EFF_ADDON_CONTINUOUS_URL, sha256=deps_constants.EFF_ADDON_SHA256),
+            )
+            meta = json.loads(
+                (resolver.deps_dir / 'addon-scripts' / 'addons' / 'EFF_Blender' / '.version.json').read_text(encoding='utf-8')
+            )
+            self.assertEqual(meta['tag'], 'v0.50.44')
+            self.assertEqual(meta['revision'], deps_constants.EFF_ADDON_REVISION)
+            self.assertEqual(meta['channel'], 'release')
+
+    def test_pinned_addon_refuses_mismatched_sha256_from_both_urls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            resolver = DependencyResolver(Path(tmp) / 'data', interactive=False, assume_yes=True, allow_download=True)
+            with mock.patch.object(
+                DependencyResolver,
+                'download',
+                side_effect=RuntimeError('download sha256 mismatch'),
+            ) as download:
+                with self.assertRaisesRegex(RuntimeError, 'sha256 mismatch'):
+                    resolver.download_pinned_eff_addon(
+                        resolver.deps_dir / 'addon-scripts' / 'addons' / 'EFF_Blender'
+                    )
+            self.assertEqual(download.call_count, 2)
+            self.assertFalse((resolver.deps_dir / 'addon-scripts' / 'addons' / 'EFF_Blender').exists())
+
+
+class BemToolsIntegrityTests(unittest.TestCase):
+    def test_bem_tools_version_fallback_and_pinned_sha256(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            resolver = DependencyResolver(base / 'data', interactive=False, assume_yes=True, allow_download=True)
+            bem_dir = resolver.bem_tools_dir()
+            (bem_dir / 'catalog').mkdir(parents=True)
+            (bem_dir / 'catalog' / 'chr.json').write_text('{}', encoding='utf-8')
+
+            _exe, cat, ver = resolver.find_bem_tools()
+            self.assertEqual(cat, (bem_dir / 'catalog').resolve())
+            self.assertEqual(ver, deps_constants.BEM_TOOLS_VERSION)
+            self.assertEqual(ver, '1.7.5')
+
+            archive = base / 'BEM-Tools-1.7.5-win-x64.zip'
+            _write_zip(archive, {'BEM-Tools/catalog/chr.json': b'{}'})
+            with (
+                mock.patch.object(
+                    DependencyResolver,
+                    'fetch_latest_bem_tools_release',
+                    return_value=('v4.3.5', 'BEM-Tools-1.7.5-win-x64.zip', 'https://example.invalid/BEM-Tools-1.7.5-win-x64.zip'),
+                ),
+                mock.patch.object(DependencyResolver, 'download', return_value=archive) as download,
+            ):
+                resolver.install_bem_tools()
+            download.assert_called_once_with(
+                'BEM-Tools v4.3.5',
+                'https://example.invalid/BEM-Tools-1.7.5-win-x64.zip',
+                sha256=deps_constants.BEM_TOOLS_WIN64_SHA256,
+            )
 
 
 if __name__ == '__main__':

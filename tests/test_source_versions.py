@@ -5,13 +5,17 @@ import unittest
 from pathlib import Path
 
 from studio.core.source_versions import (
+    MIN_SOURCE_VERSION,
     SOURCE_INFO_NAME,
     read_source_info,
     scan_source_tree,
     source_stale_reason,
     write_source_info,
 )
-from studio.deps.constants import ANIMESTUDIO_VERSION
+from studio.deps.constants import (
+    ANIMESTUDIO_VERSION,
+    MIN_CHARACTER_SOURCE_ANIMESTUDIO_VERSION,
+)
 
 
 def make_pkg(root: Path, name: str) -> Path:
@@ -28,9 +32,22 @@ class SourceVersionsTest(unittest.TestCase):
             write_source_info(eff, 'assets/p.prefab')
             info = read_source_info(eff)
             self.assertEqual(info['animestudio_version'], ANIMESTUDIO_VERSION)
+            self.assertEqual(ANIMESTUDIO_VERSION, '1.9.10')
+            self.assertEqual(MIN_SOURCE_VERSION, MIN_CHARACTER_SOURCE_ANIMESTUDIO_VERSION)
+            self.assertEqual(MIN_SOURCE_VERSION, '1.9.9')
             self.assertEqual(info['prefab'], 'assets/p.prefab')
             self.assertTrue(info['generated_at'])
             self.assertEqual(source_stale_reason(eff), '')
+
+    def test_animestudio_199_sources_stay_current_under_1910(self):
+        with tempfile.TemporaryDirectory() as td:
+            eff_199 = make_pkg(Path(td), 'chr_0001_199_postmodel')
+            write_source_info(eff_199, 'p', animestudio_version='1.9.9')
+            self.assertEqual(source_stale_reason(eff_199), '')
+
+            eff_198 = make_pkg(Path(td), 'chr_0001_198_postmodel')
+            write_source_info(eff_198, 'p', animestudio_version='1.9.8')
+            self.assertEqual(source_stale_reason(eff_198), 'outdated-v1.9.8')
 
     def test_missing_mod_ini(self):
         with tempfile.TemporaryDirectory() as td:
@@ -66,13 +83,16 @@ class SourceVersionsTest(unittest.TestCase):
             root = Path(td)
             fresh = make_pkg(root, 'a_postmodel')
             write_source_info(fresh, 'p')
+            compat_199 = make_pkg(root, 'c_postmodel')
+            write_source_info(compat_199, 'p', animestudio_version='1.9.9')
             make_pkg(root, 'b_postmodel')  # no marker -> stale
             scan = scan_source_tree(root)
-            self.assertEqual(scan['total'], 2)
-            self.assertEqual(scan['current'], 1)
+            self.assertEqual(scan['expected_version'], '1.9.9')
+            self.assertEqual(scan['total'], 3)
+            self.assertEqual(scan['current'], 2)
             self.assertEqual(scan['stale'], 1)
             names = {p['name'] for p in scan['packages']}
-            self.assertEqual(names, {'a_postmodel.eff', 'b_postmodel.eff'})
+            self.assertEqual(names, {'a_postmodel.eff', 'b_postmodel.eff', 'c_postmodel.eff'})
 
 
 if __name__ == '__main__':
