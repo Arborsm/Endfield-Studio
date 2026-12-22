@@ -1,4 +1,5 @@
 /** Shared types and backdrop presets for the Warfarin-style EFF Studio Viewer. */
+import type { ViewerBindings } from '../../viewer/materialBindings';
 import type { MaterialProps } from '../../viewer/materials';
 import { studioBackdrop } from '../../viewer/stageBackdrop';
 
@@ -114,6 +115,7 @@ export interface PackageModel {
   >;
   materialPayloads: Record<string, string>;
   materialProps?: Record<string, MaterialProps>;
+  viewerBindings?: ViewerBindings;
   keySwitches: Array<{
     section: string;
     key: string;

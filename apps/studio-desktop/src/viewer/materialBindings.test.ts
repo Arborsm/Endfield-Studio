@@ -1,0 +1,178 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import type { PackageModel } from '../pages/viewer/types';
+import { createEffToonMaterial, LIINO_LIGHTING } from './effToonMaterial';
+import { bindViewerMaterials } from './materialBindings';
+
+function fixture(silkStockings: boolean, transparent = true) {
+  const props = {
+    silkStockings, specular: 0.25, stockingSpecular: 0.75,
+    baseColor: [0.2, 0.3, 0.4, 0.9] as [number, number, number, number],
+  };
+  const model: PackageModel = {
+    id: 'preview', format: '3', rootId: '', packageDir: '', constants: {}, meshes: {},
+    skeletons: {}, meshMeta: {}, textures: {}, materials: {}, materialPayloads: {},
+    keySwitches: [], shapeControls: [],
+    materialProps: { Cloth: props },
+    parts: {
+      A: { mesh: 'Mesh', materialSlot: '0', material: 'Cloth', visible: '$enabled && $derived > 0' },
+      B: { mesh: 'Mesh', materialSlot: '0', material: 'Cloth', visible: '' },
+    },
+    viewerBindings: {
+      parameters: [['derived', '$mode + 1']],
+      materials: {
+        Cloth: [
+          { property: '_BaseColor', value: '$amount / 2', part: 'A' },
+          { property: '_Specular', value: '$shine', part: '' },
+          { property: '_SilkStockingsSpecularInt', value: '2 * $shine', part: '' },
+        ],
+      },
+    },
+  };
+  const parts = ['A', 'B'].map(name => ({
+    name, materialSlotCount: 1, geometry: new THREE.BufferGeometry(),
+    materials: [createEffToonMaterial({
+      ...props, role: 'cloth', transparent, lighting: LIINO_LIGHTING,
+      diffuse: null, light: null, ramp: null, sdf: null,
+    })],
+  }));
+  const update = bindViewerMaterials(model, parts)!;
+  const [a, b] = parts.map(part => part.materials[0].uniforms);
+  return { model, parts, update, a, b };
+}
+
+describe('EFF material bindings', () => {
+  const input = { enabled: 1, mode: 0, amount: 3, shine: 0.5 };
+
+  it('uses silk intensity and scopes alpha to the selected part, preserving RGB', () => {
+    const { update, a, b } = fixture(true);
+    const original = a.baseColor.value.toArray();
+    update(input);
+    expect(a.baseColor.value.toArray()).toEqual([...original.slice(0, 3), 1.5]);
+    expect(b.baseColor.value.w).toBe(0.9);
+    expect(a.roleOpacity.value).toBe(1.5);
+    expect(a.matSpecular.value).toBe(1);
+    expect(b.matSpecular.value).toBe(1);
+    update({ ...input, amount: 0, shine: 0 });
+    expect(a.baseColor.value.w).toBe(0);
+    expect(a.roleOpacity.value).toBe(0);
+    expect(b.roleOpacity.value).toBe(0.9);
+    expect(a.matSpecular.value).toBe(0);
+  });
+
+  it('updates both silk range endpoints without reloading and restores each source independently', () => {
+    const { model, parts, a, b } = fixture(true);
+    Object.assign(model.materialProps!.Cloth, { stockingMin: 0.15, stockingMax: 0.85 });
+    model.viewerBindings!.materials.Cloth = [
+      { property: '_SilkStockingsMinAffect', value: '$low', part: 'A' },
+      { property: '_SilkStockingsMaxAffect', value: '$high / $scale', part: '' },
+      { property: '_SilkStockingsMinAffect', value: '$white', part: 'B' },
+    ];
+    const update = bindViewerMaterials(model, parts)!;
+    const range = a.stockingRange.value;
+    update({ ...input, low: 0.4, high: 0.8, scale: 1, white: 0.1 });
+    expect(range.toArray()).toEqual([0.4, 0.8]);
+    expect(b.stockingRange.value.toArray()).toEqual([0.1, 0.8]);
+    expect(update({ ...input, low: 0, high: 0.8, scale: 2 }).visibilityChanged).toBe(false);
+    expect(a.stockingRange.value).toBe(range);
+    expect(range.toArray()).toEqual([0, 0.4]);
+    expect(b.stockingRange.value.toArray()).toEqual([0.15, 0.4]);
+    update({ ...input, mode: 1, white: 0.3, high: 1, scale: 0 });
+    expect(range.toArray()).toEqual([0.15, 0.85]);
+    expect(b.stockingRange.value.toArray()).toEqual([0.3, 0.85]);
+  });
+
+  it('changes the silk lobe in place, preserves intensity and restores invalid inputs', () => {
+    const { model, parts, a, b } = fixture(true);
+    Object.assign(model.materialProps!.Cloth, { stockingFalloff: 0.82 });
+    model.viewerBindings!.materials.Cloth.push({
+      property: '_SilkStockingsSpecularFalloff', value: '$width / $scale', part: 'A',
+    });
+    const update = bindViewerMaterials(model, parts)!;
+    const lobe = a.stockingFalloff;
+    const untouched = b.stockingFalloff.value;
+    for (const width of [0.25, 0.5, 0.75, 1]) {
+      update({ ...input, width, scale: 1 });
+      expect(a.stockingFalloff).toBe(lobe);
+      expect(lobe.value).toBe(width);
+      expect(b.stockingFalloff.value).toEqual(untouched);
+      expect(a.matSpecular.value).toBe(1);
+    }
+    update({ ...input, width: 1, scale: 0, shine: 0 });
+    expect(lobe.value).toBe(0.82);
+    expect(a.matSpecular.value).toBe(0);
+  });
+
+  it('ignores silk falloff on ordinary cloth', () => {
+    const { model, parts, a } = fixture(false);
+    const original = a.stockingFalloff.value;
+    model.viewerBindings!.materials.Cloth.push({
+      property: '_SilkStockingsSpecularFalloff', value: '$width', part: '',
+    });
+    bindViewerMaterials(model, parts)!({ ...input, width: 0.26 });
+    expect(a.stockingFalloff.value).toBe(original);
+  });
+
+  it('ignores stocking range rules on ordinary cloth', () => {
+    const { model, parts, a } = fixture(false);
+    model.viewerBindings!.materials.Cloth = [
+      { property: '_SilkStockingsMaxAffect', value: '$amount', part: '' },
+    ];
+    bindViewerMaterials(model, parts)!(input);
+    expect(a.stockingRange.value.toArray()).toEqual([0, 0.9]);
+  });
+
+  it('does not turn lighting masks into transparent pixels on opaque parts', () => {
+    const { update, a } = fixture(false, false);
+    update({ ...input, amount: 0 });
+    expect(a.baseColor.value.w).toBe(0);
+    expect(a.roleOpacity.value).toBe(1);
+  });
+
+  it('selects ordinary specular off silk and restores source values on missing inputs', () => {
+    const { update, a } = fixture(false);
+    update(input);
+    expect(a.matSpecular.value).toBe(0.5);
+    update({});
+    expect(a.matSpecular.value).toBe(0.25);
+    expect(a.baseColor.value.w).toBe(0.9);
+  });
+
+  it('skips visibility work only when all referenced direct and derived values are unchanged', () => {
+    const { update } = fixture(true);
+    expect(update(input).visibilityChanged).toBe(true);
+    expect(update({ ...input, amount: 0 }).visibilityChanged).toBe(false);
+    expect(update({ ...input, shine: 0 }).visibilityChanged).toBe(false);
+    expect(update({ ...input, mode: -1 }).visibilityChanged).toBe(true);
+    expect(update(input).visibilityChanged).toBe(true);
+    expect(update({ ...input, enabled: 0 }).visibilityChanged).toBe(true);
+    expect(input).not.toHaveProperty('derived');
+  });
+
+  it('leaves companions, inherited materials and packages without bindings untouched', () => {
+    const { model, parts, a, b } = fixture(true);
+    model.baseParts = {} as PackageModel;
+    model.inheritedMaterials = { A: 'BaseMaterial' };
+    bindViewerMaterials(model, [parts[0], { ...parts[1], packageIndex: 1 }])!(input);
+    expect(a.matSpecular.value).toBe(0.75);
+    expect(b.matSpecular.value).toBe(0.75);
+    expect(bindViewerMaterials({ ...model, viewerBindings: undefined }, parts)).toBeUndefined();
+  });
+});
+
+describe('rebuilding material bindings', () => {
+  it('rebinds extra passes after a LOD change or reload without mutating the old mesh', () => {
+    const first = fixture(false);
+    const next = fixture(false);
+    const pass = fixture(false).parts[0].materials[0];
+    const update = bindViewerMaterials(next.model, [
+      { ...next.parts[0], extraPassMaterials: [pass] },
+    ])!;
+    for (const shine of [0.3, 0.6, 0.9]) {
+      update({ shine, mode: 0, amount: 1, enabled: 1 });
+      expect(pass.uniforms.matSpecular.value).toBe(shine);
+      expect(next.a.matSpecular.value).toBe(shine);
+      expect(first.a.matSpecular.value).toBe(0.25);
+    }
+  });
+});

@@ -13,6 +13,7 @@ import type { EffMesh } from '../../viewer/effmesh';
 import { disposeSceneParts, type EffSceneHandle, type ScenePart } from '../../viewer/EffScene';
 import { type EffShadingConfig, measureEfmiFaceAxes } from '../../viewer/effToonMaterial';
 import { evaluateVisibility } from '../../viewer/expression';
+import { bindViewerMaterials } from '../../viewer/materialBindings';
 import { MaterialFactory } from '../../viewer/materials';
 import { parseEffSkeleton, rebuildSkeleton, skeletonForMesh } from '../../viewer/skeleton';
 import { mergeLodPartsWithBase } from './diskLod';
@@ -36,6 +37,7 @@ interface DecodedPart {
 
 interface PackageRuntime {
   result: PackageModel;
+  updateBindings: ReturnType<typeof bindViewerMaterials>;
   factory: MaterialFactory;
   baseFactory?: MaterialFactory;
   packageSkeletons: Map<number, RebuiltSkeleton>;
@@ -264,10 +266,17 @@ export function useViewerPackage({
     };
   }, [loading]);
 
-  const evaluateAll = useCallback((vars: Record<string, number>, modelValue: PackageModel | null) => {
+  const evaluateAll = useCallback((
+    vars: Record<string, number>,
+    modelValue: PackageModel | null,
+    preserveVisibility = false,
+  ) => {
     if (!modelValue) {
       return;
     }
+    const update = runtimeRef.current?.updateBindings?.(vars);
+    if (preserveVisibility && update?.visibilityChanged === false) return;
+    const resolved = update?.vars ?? vars;
     const visibility: Record<string, boolean> = {};
     for (const [partName, part] of Object.entries(modelValue.parts)) {
       if (!part.visible) {
@@ -275,7 +284,7 @@ export function useViewerPackage({
         continue;
       }
       try {
-        visibility[partName] = part.defaultVisible !== false && evaluateVisibility(part.visible, vars);
+        visibility[partName] = part.defaultVisible !== false && evaluateVisibility(part.visible, resolved);
       } catch {
         visibility[partName] = part.defaultVisible !== false;
       }
@@ -570,6 +579,7 @@ export function useViewerPackage({
         runtimeRef.current = {
           result,
           factory: factories[0],
+          updateBindings: bindViewerMaterials(result, loaded),
           baseFactory: result.baseParts ? factories[sources.indexOf(result.baseParts)] : undefined,
           packageSkeletons,
           conflictingPackages,
@@ -704,6 +714,7 @@ export function useViewerPackage({
           parts: sourceParts,
           activeLodLevel: lodLevel,
         };
+        runtime.updateBindings = bindViewerMaterials(nextModel, loadedPrimary);
         setModel(nextModel);
         setParts([...preserved, ...loadedPrimary]);
         evaluateAll(variablesRef.current, nextModel);
@@ -735,7 +746,7 @@ export function useViewerPackage({
       const name = variable.replace(/^\$/, '');
       const updated = { ...variables, [name]: value };
       setVariables(updated);
-      evaluateAll(updated, model);
+      evaluateAll(updated, model, true);
     },
     [evaluateAll, model, variables],
   );
@@ -746,11 +757,11 @@ export function useViewerPackage({
         return;
       }
       if (!variable || value === undefined) {
-        evaluateAll(variables, model);
+        evaluateAll(variables, model, true);
         return;
       }
       const name = variable.replace(/^\$/, '');
-      evaluateAll({ ...variables, [name]: value }, model);
+      evaluateAll({ ...variables, [name]: value }, model, true);
     },
     [evaluateAll, model, variables],
   );

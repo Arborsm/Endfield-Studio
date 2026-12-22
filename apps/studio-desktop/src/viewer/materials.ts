@@ -80,6 +80,8 @@ export interface MaterialProps {
   silkStockings?: boolean;
   stockingMin?: number;
   stockingMax?: number;
+  stockingSpecular?: number;
+  stockingFalloff?: number;
   stockingColor?: [number, number, number, number];
   stockingDryColor?: [number, number, number, number];
   eyeMatcapScale?: number;
@@ -554,6 +556,8 @@ export class MaterialFactory {
       silkStockings: props.silkStockings,
       stockingMin: props.stockingMin,
       stockingMax: props.stockingMax,
+      stockingSpecular: props.stockingSpecular,
+      stockingFalloff: props.stockingFalloff,
       stockingColor: props.stockingColor,
       stockingDryColor: props.stockingDryColor,
       eyeMatcapScale: props.eyeMatcapScale,
