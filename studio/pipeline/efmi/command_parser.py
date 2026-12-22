@@ -728,6 +728,30 @@ def _is_secondary_filter_slot(slot_tok: str, current_tex: dict[str, str], kind: 
     return False
 
 
+def _lookup_filter(slot_tok: str, owner: Any) -> Any:
+    """Resolve ``ps-t[<FilterSectionName>]`` against ``owner.filters``."""
+    if not (slot_tok.startswith('ps-t[') and slot_tok.endswith(']')):
+        return None
+    filters = getattr(owner, 'filters', None)
+    if not isinstance(filters, dict) or not filters:
+        return None
+    name = slot_tok[5:-1].strip()
+    if not name:
+        return None
+    if name in filters:
+        return filters[name]
+    name_cf = name.casefold()
+    for key, fdef in filters.items():
+        if key.casefold() == name_cf:
+            return fdef
+    if '\\' in name:
+        tail_cf = ('filter' + name.rsplit('\\', 1)[-1]).casefold()
+        for key, fdef in filters.items():
+            if key.casefold() == tail_cf:
+                return fdef
+    return None
+
+
 def _infer_ps_slot_kind(
     slot_tok: str,
     resource_name: str,
@@ -736,6 +760,29 @@ def _infer_ps_slot_kind(
 ) -> str | None:
     """Infer texture role for ``ps-t*`` via ``infer_texture_kind`` before ``PS_SLOT_TO_KIND``."""
     owner = getattr(infer_texture_kind, '__self__', None)
+    if slot_tok.startswith('ps-t[') and slot_tok.endswith(']'):
+        # EFMI ALPHA-14 ``ps-t[<FilterSectionName>] = ref <ResourceName>``:
+        # classify from resource name / filename hints / actual DDS header /
+        # EFMI-Tools v0.7.1 filename clue first so actual DDS header truth is
+        # never overridden by the filter's ``match_format``; fall back to the
+        # filter section name and finally ``[Filter*].match_format``.
+        kind = infer_texture_kind(resource_name, format_hint=None)
+        if kind is None:
+            kind = infer_texture_kind(slot_tok)
+        if kind is None:
+            fdef = _lookup_filter(slot_tok, owner)
+            if (
+                fdef is not None
+                and getattr(fdef, 'match_format', None)
+                and re.fullmatch(r'filtertexture\d+', str(fdef.name), re.IGNORECASE)
+            ):
+                kind = infer_texture_kind(
+                    resource_name,
+                    format_hint=normalize_dxgi_format_token(fdef.match_format),
+                )
+        if kind in MATERIAL_MAP_KINDS and slot_tok in getattr(owner, 'injected_slots', ()):
+            return None
+        return kind
     hints = extract_slot_format_hints(
         condition_stack, getattr(owner, 'format_variables', None)
     )
@@ -1398,6 +1445,8 @@ class TextureHelperTracer:
                 if records_slot:
                     out_slots[slot_name] = (kind, resolved)
                 if kind in ('Diffuse', 'NormalMap', 'LightMap', 'HighLightMap', 'Emissive'):
+                    if _is_secondary_filter_slot(slot_name, out_textures, kind):
+                        continue
                     if default_condition_visible(h_conds, self.defaults) or kind not in out_textures:
                         out_textures[kind] = resolved
                     cond_str = user_condition_key(h_conds)
@@ -3131,6 +3180,9 @@ def replay_external_draws(
                         kind
                         and res_name in resources
                         and resources[res_name].normalized_filename
+                        and not _is_secondary_filter_slot(
+                            slot_tok, target_texture_refs, kind
+                        )
                     ):
                         target_texture_refs[kind] = res_name
                 continue

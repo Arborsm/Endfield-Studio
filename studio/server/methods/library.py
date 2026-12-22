@@ -287,6 +287,7 @@ def register(registry: dict) -> None:
                 'count8k': 0,
                 'count4k': 0,
                 'mip1Count': 0,
+                'largeSingleMipCount': 0,
                 'uncompressedCount': 0,
                 'estimatedRenderers': 0,
                 'uvOccupancyPct': None,
@@ -308,6 +309,11 @@ def register(registry: dict) -> None:
                 row['count8k'] = sum(1 for x in inventory if max(int(x.get('width') or 0), int(x.get('height') or 0)) >= 8192)
                 row['count4k'] = sum(1 for x in inventory if 4096 <= max(int(x.get('width') or 0), int(x.get('height') or 0)) < 8192)
                 row['mip1Count'] = sum(1 for x in inventory if int(x.get('mips') or 1) <= 1 and max(int(x.get('width') or 0), int(x.get('height') or 0)) >= 32)
+                row['largeSingleMipCount'] = sum(
+                    1 for x in inventory
+                    if int(x.get('mips') or 1) == 1
+                    and max(0, int(x.get('size') or 0) - (148 if int(x.get('dxgi') or 0) else 128)) >= 32 * 1024 * 1024
+                )
                 row['uncompressedCount'] = sum(1 for x in inventory if x.get('is_uncompressed'))
                 row['estimates'] = {
                     'lossless': estimate_direct_resize_mb(inventory, max_dim=0),
@@ -393,7 +399,7 @@ def register(registry: dict) -> None:
             row['hasTextureBackup'] = bool(row['hasTextureBackup'] or legacy_mb > 0)
             if row['count8k'] > 0 or row['textureMb'] >= 600 or row['estimatedRenderers'] >= 1000:
                 row['riskLevel'] = 'high'
-            elif row['textureMb'] >= 300 or row['count4k'] >= 4 or row['mip1Count'] > 0 or row['uncompressedCount'] > 0:
+            elif row['textureMb'] >= 300 or row['count4k'] >= 4 or row['mip1Count'] > 0 or row['largeSingleMipCount'] > 0 or row['uncompressedCount'] > 0:
                 row['riskLevel'] = 'warn'
             return row
 
@@ -414,10 +420,12 @@ def register(registry: dict) -> None:
             'count8k': sum(int(r.get('count8k') or 0) for r in rows),
             'count4k': sum(int(r.get('count4k') or 0) for r in rows),
             'mip1Count': sum(int(r.get('mip1Count') or 0) for r in rows),
+            'largeSingleMipCount': sum(int(r.get('largeSingleMipCount') or 0) for r in rows),
             'uncompressedCount': sum(int(r.get('uncompressedCount') or 0) for r in rows),
             'activeCount8k': sum(int(r.get('count8k') or 0) for r in rows if r.get('active')),
             'activeCount4k': sum(int(r.get('count4k') or 0) for r in rows if r.get('active')),
             'activeMip1Count': sum(int(r.get('mip1Count') or 0) for r in rows if r.get('active')),
+            'activeLargeSingleMipCount': sum(int(r.get('largeSingleMipCount') or 0) for r in rows if r.get('active')),
             'activeUncompressedCount': sum(int(r.get('uncompressedCount') or 0) for r in rows if r.get('active')),
             'sharedLod0Count': sum(1 for r in rows if not r.get('hasRealLods')),
             'activeSharedLod0Count': sum(1 for r in rows if r.get('active') and not r.get('hasRealLods')),

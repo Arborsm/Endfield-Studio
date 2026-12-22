@@ -33,6 +33,7 @@ import hashlib
 import io
 
 import json
+import math
 import os
 import re
 import struct
@@ -1092,17 +1093,29 @@ def check_textures(pkg_dir: Path, export, efmi):
                 cross_kind.append({'material': name, 'texture': value, 'slots': sorted(slots)})
     # EFF v2.0.23+ rejects BC5/BC7 DDS whose base side is below four pixels
     # (``[MOD-DDS-SOURCE-FALLBACK]``); the exporter must write RGBA8 instead.
+    # EFF v2.0.34+ emits ``[MOD-DDS-WARNING]`` when a single-mip DDS carries
+    # >= 32 MiB of encoded pixel data (``WarnLargeSingleMip``).
     narrow_bc = []
+    large_single_mip = []
+    checked_dds_paths: set[str] = set()
+    texture_candidates: list[tuple[str, str]] = []
     for name, kv in sections.items():
-        if not name.startswith('Texture'):
+        if name.startswith('Texture') and kv.get('dds'):
+            texture_candidates.append((name, kv['dds']))
+    for tex in export.get('textures') or ():
+        dds = tex.get('dds')
+        if dds:
+            texture_candidates.append((tex.get('section') or dds, dds))
+    for name, dds in texture_candidates:
+        dds_key = dds.replace('\\', '/').casefold()
+        if dds_key in checked_dds_paths:
             continue
-        dds = kv.get('dds')
-        if not dds:
-            continue
+        checked_dds_paths.add(dds_key)
         path = pkg_dir / dds
         if not path.is_file():
             continue
         try:
+            file_size = path.stat().st_size
             with path.open('rb') as stream:
                 hdr = stream.read(148)
         except OSError:
@@ -1110,9 +1123,26 @@ def check_textures(pkg_dir: Path, export, efmi):
         if len(hdr) < 128 or hdr[:4] != b'DDS ':
             continue
         height, width = struct.unpack_from('<II', hdr, 12)
+        mips = struct.unpack_from('<I', hdr, 28)[0] or 1
+        pf_flags = struct.unpack_from('<I', hdr, 80)[0]
+        fourcc = hdr[84:88]
+        header_bytes = (
+            148 if ((pf_flags & 4) and fourcc == b'DX10' and len(hdr) >= 148)
+            else 128
+        )
+        encoded_bytes = max(0, file_size - header_bytes)
+        if mips == 1 and encoded_bytes >= _LARGE_SINGLE_MIP_DDS_BYTES:
+            large_single_mip.append({
+                'texture': name,
+                'dds': dds,
+                'width': int(width),
+                'height': int(height),
+                'mips': int(mips),
+                'encoded_bytes': int(encoded_bytes),
+                'reason': 'largeSingleMip',
+            })
         if width == 0 or height == 0 or (width >= 4 and height >= 4):
             continue
-        fourcc = hdr[84:88]
         narrow_bc_format = fourcc in (b'ATI2', b'BC5U', b'BC5S')
         if fourcc == b'DX10' and len(hdr) >= 148:
             dxgi_fmt = struct.unpack_from('<I', hdr, 128)[0]
@@ -1156,7 +1186,7 @@ def check_textures(pkg_dir: Path, export, efmi):
         or narrow_bc
     ):
         status = 'fail'
-    elif source_missing and not ships_no_textures:
+    elif (source_missing and not ships_no_textures) or large_single_mip:
         status = 'warn'
     return {
         'status': status,
@@ -1173,6 +1203,7 @@ def check_textures(pkg_dir: Path, export, efmi):
         'cross_kind_bindings': cross_kind[:8],
         'two_channel_colour_bindings': two_channel[:8],
         'narrow_bc_textures': narrow_bc[:8],
+        'large_single_mip_dds': large_single_mip[:8],
         'source_bound_textures': len(source_bound),
         'source_missing_textures': len(source_missing),
         'source_missing_examples': sorted(source_missing)[:8],
@@ -1181,10 +1212,45 @@ def check_textures(pkg_dir: Path, export, efmi):
     }
 
 
+_LARGE_SINGLE_MIP_DDS_BYTES = 32 * 1024 * 1024
 _V3_RULE_SECTION_PREFIXES = ('Spring', 'Interact', 'Audio', 'ChainDriver',
                               'RigProfile', 'Variant', 'Stage', 'ActorSlot',
                               'ActorPrefab', 'ActorPool', 'Contact', 'Anchor')
 _UI_LAYOUT_TYPES = frozenset({'group', 'row', 'tabs', 'tab'})
+_EFF_BOOL_TRUE = frozenset({'true', '1'})
+_EFF_BOOL_FALSE = frozenset({'false', '0'})
+_EFF_BONE_POSE_PHASES = frozenset({'', 'auto', 'pre_cloth', 'pre', 'post_cloth', 'post', 'both'})
+_EFF_EXPR_FUNCTIONS = frozenset({'abs', 'sqrt', 'min', 'max', 'clamp', 'lerp', 'smoothstep'})
+_EFF_RESERVED_LOCALS = frozenset({
+    'true', 'false', 'if', 'else', 'elseif', 'endif', 'let', 'call',
+    'play', 'pause', 'stop', *_EFF_EXPR_FUNCTIONS,
+})
+_EFF_FUNC_CALL_RE = re.compile(r'\b(abs|sqrt|min|max|clamp|lerp|smoothstep)\s*\(')
+
+
+def _is_valid_eff_bone_path(path: str) -> bool:
+    """Mirror ``EiemAuthorBoneAnimation::ValidPath`` from EFF v2.0.37."""
+    if (
+        not path
+        or path.startswith('/')
+        or path.endswith('/')
+        or '\\' in path
+        or '//' in path
+        or '\x00' in path
+        or '\r' in path
+        or '\n' in path
+    ):
+        return False
+    return all(part and part not in ('.', '..') for part in path.split('/'))
+
+
+def _parse_eff_bool(raw: str) -> bool | None:
+    low = str(raw).strip().lower()
+    if low in _EFF_BOOL_TRUE:
+        return True
+    if low in _EFF_BOOL_FALSE:
+        return False
+    return None
 
 
 def _inline_rule_body(lines: list[str]) -> list[str]:
@@ -1215,12 +1281,21 @@ def check_ini_rules(pkg_dir: Path) -> dict:
     _pre, parsed_sections = parse_ini(ini_path)
     sections = {section.name: section for section in parsed_sections}
     rule_like = [
-        name for name in sections
+        name for name, sec in sections.items()
         if name.startswith(('Rule', 'Transition', 'Spring', 'Interact', 'UI',
-                            'Parameter', 'Dissolve', 'CharacterSurface'))
+                            'Parameter', 'Dissolve', 'CharacterSurface',
+                            'ClothProfile'))
+        or (name.startswith('Animation') and any(k.startswith('parent_bone.') for k in sec.kv))
+        or (name.startswith('Skeleton') and 'mount_bone' in sec.kv)
     ]
-    if not any(name.startswith(('Rule', 'Transition', 'Spring', 'Interact', 'UI'))
-               for name in sections):
+    has_checkable_sections = any(
+        name.startswith(('Rule', 'Transition', 'Spring', 'Interact', 'UI',
+                         'ClothProfile', 'Dissolve', 'CharacterSurface'))
+        or (name.startswith('Animation') and any(k.startswith('parent_bone.') for k in sec.kv))
+        or (name.startswith('Skeleton') and 'mount_bone' in sec.kv)
+        for name, sec in sections.items()
+    )
+    if not has_checkable_sections:
         return {'status': 'skip', 'reason': 'no INI rule sections'}
     mod = sections.get('Mod')
     mod_kv = mod.kv if mod else {}
@@ -1272,6 +1347,41 @@ def check_ini_rules(pkg_dir: Path) -> dict:
             failures.append(f'{name}: where= requires script_version >= 3')
         if target.startswith('game.renderers') and script_version < 3:
             failures.append(f'{name}: target=game.renderers requires script_version >= 3')
+        if target == 'game.character.bone_pose':
+            if script_version < 3:
+                failures.append(
+                    f'{name}: target=game.character.bone_pose requires script_version >= 3'
+                )
+            if 'phase' in kv:
+                phase_raw = kv['phase']
+                phase_norm = phase_raw.strip().lower()
+                if phase_norm not in _EFF_BONE_POSE_PHASES:
+                    failures.append(
+                        f'{name}: invalid bone pose phase (expected auto, pre_cloth, '
+                        f'pre, post_cloth, post, or both): {phase_raw}'
+                    )
+                elif (
+                    phase_norm in ('pre_cloth', 'pre')
+                    and _parse_eff_bool(kv.get('chain.post_cloth_clamp', '')) is True
+                ):
+                    failures.append(
+                        f'{name}: phase=pre_cloth conflicts with chain.post_cloth_clamp=true'
+                    )
+        elif 'phase' in kv and target.startswith('Bone'):
+            phase_raw = kv['phase']
+            if phase_raw.strip().lower() not in _EFF_BONE_POSE_PHASES:
+                failures.append(
+                    f'{name}: invalid bone pose phase (expected auto, pre_cloth, '
+                    f'pre, post_cloth, post, or both): {phase_raw}'
+                )
+        if script_version < 2:
+            for fn_match in _EFF_FUNC_CALL_RE.finditer(body):
+                failures.append(
+                    f'{name}: expression function {fn_match.group(1)}() requires script_version >= 2'
+                )
+        for local_name in re.findall(r'\blet\s+([A-Za-z_][A-Za-z0-9_]*)', body):
+            if local_name in _EFF_RESERVED_LOCALS:
+                failures.append(f'{name}: reserved local variable name: {local_name}')
         v3_syntax = any(token in body for token in (
             'target.per_draw.', 'target.material.keyword.',
             'target.material.shader', 'on=interact.',
@@ -1379,20 +1489,142 @@ def check_ini_rules(pkg_dir: Path) -> dict:
             parent = (ui[node].kv.get('parent') or '').strip()
             node = parent if parent in ui else ''
     for name, section in sections.items():
-        if not name.startswith('Transition'):
-            continue
-        seconds = section.kv.get('seconds')
-        if seconds is not None:
-            try:
-                value = float(seconds)
-            except ValueError:
-                failures.append(f'{name}: invalid seconds {seconds}')
-            else:
-                if not (0.05 <= value <= 2.0):
-                    failures.append(f'{name}: seconds out of range 0.05..2.0: {seconds}')
-        for key, value in section.kv.items():
-            if key.startswith('texture.') and value and not value.startswith('game:assets/'):
-                failures.append(f'{name}: {key} must use game:assets/ prefix: {value}')
+        if name.startswith('Animation'):
+            parent_bone_fields = [
+                (k, v) for k, v in section.kv.items() if k.startswith('parent_bone.')
+            ]
+            if parent_bone_fields:
+                if script_version < 3:
+                    failures.append(
+                        f'{name}: Animation parent_bone schedule requires script_version >= 3'
+                    )
+                duration: float | None = None
+                if 'duration' in section.kv:
+                    try:
+                        parsed_dur = float(section.kv['duration'].strip())
+                        if math.isfinite(parsed_dur):
+                            duration = parsed_dur
+                    except ValueError:
+                        duration = None
+                indexed_entries: dict[int, str] = {}
+                key_error = False
+                for key, raw_spec in parent_bone_fields:
+                    idx_str = key[len('parent_bone.'):]
+                    if not re.fullmatch(r'\d+', idx_str):
+                        failures.append(f'{name}: invalid Animation parent_bone key: {key}')
+                        key_error = True
+                        continue
+                    indexed_entries[int(idx_str)] = raw_spec
+                if not key_error and indexed_entries:
+                    sorted_indices = sorted(indexed_entries)
+                    if sorted_indices != list(range(len(sorted_indices))):
+                        failures.append(
+                            f'{name}: Animation parent_bone indices must be contiguous '
+                            f'0..{len(sorted_indices) - 1}'
+                        )
+                    prev_time: float | None = None
+                    for idx in sorted_indices:
+                        raw_spec = indexed_entries[idx]
+                        if ':' not in raw_spec:
+                            failures.append(
+                                f'{name}: invalid Animation parent_bone.{idx} value '
+                                f'(expected <time>:<bone>): {raw_spec}'
+                            )
+                            continue
+                        time_str, bone_raw = raw_spec.split(':', 1)
+                        bone = bone_raw.strip()
+                        try:
+                            ts = float(time_str.strip())
+                        except ValueError:
+                            ts = math.nan
+                        ts_ok = math.isfinite(ts) and ts >= 0.0 and (
+                            duration is None or ts <= duration + 1e-3
+                        )
+                        if not ts_ok or not bone or len(bone) > 256:
+                            failures.append(
+                                f'{name}: invalid Animation parent_bone.{idx} timestamp '
+                                f'or bone name: {raw_spec}'
+                            )
+                            continue
+                        if prev_time is not None and not (ts > prev_time + 1e-6):
+                            failures.append(
+                                f'{name}: Animation parent_bone timestamps must be '
+                                f'strictly increasing'
+                            )
+                        prev_time = ts
+        elif name.startswith('Skeleton') and 'mount_bone' in section.kv:
+            mount_bone = section.kv['mount_bone'].strip()
+            if not _is_valid_eff_bone_path(mount_bone):
+                failures.append(f'{name}: invalid Skeleton mount_bone path: {mount_bone}')
+            if any(k.startswith('retarget.') for k in section.kv):
+                failures.append(
+                    f'{name}: mount_bone is mutually exclusive with retarget.*'
+                )
+            skel_id = name[len('Skeleton'):]
+            skel_refs = {name}
+            if skel_id:
+                skel_refs.add(skel_id)
+            for part_name, part_sec in sections.items():
+                if not part_name.startswith('Part'):
+                    continue
+                mesh_id = (part_sec.kv.get('mesh') or '').strip()
+                mesh_sec = sections.get(mesh_id)
+                mesh_skel = (mesh_sec.kv.get('skeleton') or '').strip() if mesh_sec else ''
+                part_skel = (part_sec.kv.get('skeleton') or '').strip()
+                if mesh_skel in skel_refs or part_skel in skel_refs:
+                    if _parse_eff_bool(part_sec.kv.get('additive', 'false')) is not True:
+                        failures.append(
+                            f'{part_name}: Skeleton {name} mount_bone requires additive=true'
+                        )
+        elif name.startswith('ClothProfile'):
+            if mod_type != 'logic':
+                failures.append(f'{name}: ClothProfile requires type=logic')
+            has_chain = 'chain' in section.kv and bool(section.kv['chain'].strip())
+            chain_val: bool | None = None
+            if has_chain:
+                chain_val = _parse_eff_bool(section.kv['chain'])
+                if chain_val is None:
+                    failures.append(
+                        f'{name}: ClothProfile chain must be a boolean: {section.kv["chain"]}'
+                    )
+            if 'chain_depth' in section.kv and section.kv['chain_depth'].strip():
+                raw_depth = section.kv['chain_depth'].strip()
+                try:
+                    depth_num = float(raw_depth)
+                except ValueError:
+                    depth_num = math.nan
+                if not (
+                    math.isfinite(depth_num)
+                    and depth_num == math.trunc(depth_num)
+                    and 0 <= depth_num <= 32
+                ):
+                    failures.append(
+                        f'{name}: ClothProfile chain_depth must be an integer '
+                        f'between 0 and 32: {raw_depth}'
+                    )
+                elif has_chain and chain_val is False and int(depth_num) > 0:
+                    failures.append(
+                        f'{name}: ClothProfile cannot set chain=false with chain_depth > 0'
+                    )
+            if 'collider_mode' in section.kv and section.kv['collider_mode'].strip():
+                cmode = section.kv['collider_mode'].strip().lower()
+                if cmode not in ('point', 'edge'):
+                    failures.append(
+                        f'{name}: ClothProfile collider_mode must be point or edge: {cmode}'
+                    )
+        elif name.startswith('Transition'):
+            seconds = section.kv.get('seconds')
+            if seconds is not None:
+                try:
+                    value = float(seconds)
+                except ValueError:
+                    failures.append(f'{name}: invalid seconds {seconds}')
+                else:
+                    if not (0.05 <= value <= 2.0):
+                        failures.append(f'{name}: seconds out of range 0.05..2.0: {seconds}')
+            for key, value in section.kv.items():
+                if key.startswith('texture.') and value and not value.startswith('game:assets/'):
+                    failures.append(f'{name}: {key} must use game:assets/ prefix: {value}')
     # Single writer per (target, property, component) across Rule sections.
     writers: dict[tuple[str, str, str], str] = {}
     for name, section in sections.items():

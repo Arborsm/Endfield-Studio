@@ -37,6 +37,7 @@ from studio.pipeline.efmi.material_setters import material_draw_sites
 from studio.pipeline.efmi.model import ComponentDef  # noqa: F401
 from studio.pipeline.efmi.model import ConditionExpr
 from studio.pipeline.efmi.model import DrawRange  # noqa: F401
+from studio.pipeline.efmi.model import FilterDef  # noqa: F401
 from studio.pipeline.efmi.model import IniSection
 from studio.pipeline.efmi.model import ModComponent  # noqa: F401
 from studio.pipeline.efmi.model import ModDraw  # noqa: F401
@@ -460,6 +461,28 @@ def _canonicalize_lockstep_switches(
             if isinstance(alias_val[0], str) and alias_val[0] in remap:
                 alias_val[0] = remap[alias_val[0]]
 
+def collect_filters(sections: list[IniSection]) -> dict[str, FilterDef]:
+    """Collect ``[Filter*]`` sections (EFMI ALPHA-14 dHash / hash texture filters)."""
+    filters: dict[str, FilterDef] = {}
+    for section in sections:
+        if not section.name.casefold().startswith('filter'):
+            continue
+        kv_low = {k.casefold(): v.strip() for k, v in section.kv.items()}
+        extra_kv = {
+            k: v
+            for k, v in section.kv.items()
+            if k.casefold() not in ('match_dhash', 'match_hash', 'match_format')
+        }
+        filters[section.name] = FilterDef(
+            name=section.name,
+            match_dhash=kv_low.get('match_dhash') or None,
+            match_hash=kv_low.get('match_hash') or None,
+            match_format=kv_low.get('match_format') or None,
+            extra_kv=extra_kv,
+        )
+    return filters
+
+
 def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
     """Parse an EFMI / 3DMigoto / XXMI mod directory into a ``ParsedMod``."""
     root = Path(root)
@@ -507,6 +530,7 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
     ]
 
     resources = collect_resources(all_sections)
+    filters = collect_filters(all_sections)
 
     copy_desc_re = re.compile(
         r'^post\s+(\S+)\s*=\s*copy_desc\s+(\S+)', re.IGNORECASE
@@ -645,6 +669,7 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
     )
 
     texture_inference = TextureKindInference(root, resources)
+    texture_inference.filters = filters
     _dds_dims = texture_inference.dds_dims
     _sample_dds_rgb_stats = texture_inference.sample_dds_rgb_stats
     infer_texture_kind = texture_inference.infer_texture_kind
@@ -938,6 +963,7 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         components=components,
         defaults=defaults,
         key_swaps=key_swaps,
+        filters=filters,
         has_merged_skeleton=has_merged_skeleton,
         toggle_aliases=toggle_aliases,
         parse_path=parse_path,

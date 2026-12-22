@@ -61,6 +61,17 @@ class ResourceDef:
 
 
 @dataclass
+class FilterDef:
+    """Parsed ``[Filter*]`` texture filter declaration (EFMI ALPHA-14 dHash/hash)."""
+
+    name: str
+    match_dhash: str | None = None
+    match_hash: str | None = None
+    match_format: str | None = None
+    extra_kv: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class DrawRange:
     """Single indexed draw call and its active resource, texture, and switch state."""
 
@@ -151,6 +162,7 @@ class ParsedMod:
     components: dict[int, ComponentDef]
     defaults: dict[str, int | float]
     key_swaps: dict[str, dict[str, Any]]
+    filters: dict[str, FilterDef] = field(default_factory=dict)
     has_merged_skeleton: bool = False
     # Which parser produced ``components``: ``main`` (EFMI entrypoint
     # components) or ``raw_crossib`` (no entrypoint; raw

@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from typing import Any
 
 import numpy as np
 
@@ -39,6 +40,33 @@ def _run_probe(texconv: Path, path: Path, out_dir: str, size: int = 32) -> None:
 # Official Endfield texture suffix taxonomy, mined from inputs/eff-character-sources .mat files.
 _OFFICIAL_SUFFIX_RE = re.compile(r'_(RD|RS|HN|MRO|SDF|ST|D|N|P|E|M)(?:_\d+)?$')
 _COMPOUND_MASK_RE = re.compile(r'_(cm|hl|sw)_M(?:_\d+)?$')
+# EFMI-Tools v0.7.1 dHash texture collector filename pattern:
+# ``<prefix>c=<comp_ids> f=<dxgi_format> t=<8-hex> d=<16-hex><suffix>``.
+_EFMI_V07_TEXTURE_NAME_RE = re.compile(
+    r'(?P<prefix>.*?)'
+    r'(?<![a-z0-9_])c=(?P<component_ids>\d+(?:-\d+)*)'
+    r'\s+f=(?P<format>[a-z0-9_]+)'
+    r'\s+t=(?P<hash>[0-9a-f]{8})'
+    r'\s+d=(?P<dhash>[0-9a-f]{16})'
+    r'(?P<suffix>.*)',
+    re.IGNORECASE,
+)
+
+
+def parse_efmi_v07_texture_name(name: str) -> dict[str, Any] | None:
+    """Parse EFMI-Tools v0.7.1 ``c=<ids> f=<fmt> t=<8-hex> d=<16-hex>`` filename."""
+    stem = Path(str(name or '').replace('\\', '/')).stem
+    match = _EFMI_V07_TEXTURE_NAME_RE.fullmatch(stem)
+    if match is None:
+        return None
+    return {
+        'components': [int(v) for v in match.group('component_ids').split('-')],
+        'format': match.group('format').upper(),
+        'hash': match.group('hash').lower(),
+        'dhash': match.group('dhash').lower(),
+        'prefix': match.group('prefix').strip(),
+        'suffix': match.group('suffix').strip(),
+    }
 _OFFICIAL_SUFFIX_ROLES = {
     'RD': 'DiffRamp',
     'RS': 'SpecRamp',
@@ -137,6 +165,9 @@ class TextureKindInference:
         # ``ps-tN`` slots the mod's ShaderRegex declarations add; a binding
         # there is never a material map.  Filled by the parser.
         self.injected_slots: frozenset[str] = frozenset()
+        # Parsed ``[Filter*]`` sections (EFMI ALPHA-14 dHash texture overrides),
+        # filled by the parser after construction.
+        self.filters: dict[str, Any] = {}
 
     def dds_dims(self, path: Path) -> tuple[int, int]:
         """Read ``(width, height)`` from DDS, PNG, or JPEG headers without PIL."""
@@ -479,7 +510,9 @@ class TextureKindInference:
                 )
             )
             or stem_low in ('glow', 'glowmap', 'emissive', 'emission')
-            or stem_low.endswith(('_glow', '-glow', '_emissive', '-emissive'))
+            or stem_low.endswith(
+                ('_glow', '-glow', '_emissive', '-emissive', '_emission', '-emission')
+            )
             or bool(re.fullmatch(r'\d+g\d*', stem_low))
         ):
             return 'Emissive'
@@ -538,6 +571,8 @@ class TextureKindInference:
                 return 'NormalMap'
             if 'BC7_UNORM' in fh:
                 return self._classify_linear_dds(fpath)
+            if 'BC4_' in fh:
+                return 'Mask'
         if fname:
             if any(
                 bad in fname
@@ -551,51 +586,63 @@ class TextureKindInference:
                 )
             ):
                 return None
-            if any(
-                tok in fname
-                for tok in ('albedo', '_d.dds', '-d.dds', 'diffuse', 'skin.dds')
-            ):
-                return 'Diffuse'
-            if any(
-                tok in fname
-                for tok in (
-                    'bc7-srgb',
-                    'bc7_srgb',
-                    'bc3-srgb',
-                    'bc3_srgb',
-                    'bc1-srgb',
-                )
-            ):
-                return self._classify_srgb_dds(fpath) if fpath else 'Diffuse'
-            if any(
-                tok in fname
-                for tok in (
-                    'bc5-linear',
-                    'bc5_linear',
-                    'bc5-unorm',
-                    'bc5_unorm',
-                    'normal',
-                    '_n.dds',
-                    '-n.dds',
-                    '_hn.dds',
-                )
-            ):
-                return 'NormalMap'
-            if any(
-                tok in fname
-                for tok in (
-                    'bc7-linear',
-                    'bc7_linear',
-                    'lightmap',
-                    '_mor.dds',
-                    '_p.dds',
-                    '_l.dds',
-                )
-            ):
-                comp_m = re.search(r'components-([\d-]+)', fname)
-                if comp_m and len(comp_m.group(1).split('-')) >= 4:
-                    return None
-                return self._classify_linear_dds(fpath)
+            v07 = parse_efmi_v07_texture_name(fname0)
+            if v07 is not None:
+                affix = f"{v07['prefix']} {v07['suffix']}".lower()
+                if any(tok in affix for tok in ('emissive', 'emission', 'glow')):
+                    return 'Emissive'
+                if any(tok in affix for tok in ('albedo', 'diffuse')):
+                    return 'Diffuse'
+                if 'normal' in affix:
+                    return 'NormalMap'
+                if 'lightmap' in affix:
+                    return 'LightMap'
+            else:
+                if any(
+                    tok in fname
+                    for tok in ('albedo', '_d.dds', '-d.dds', 'diffuse', 'skin.dds')
+                ):
+                    return 'Diffuse'
+                if any(
+                    tok in fname
+                    for tok in (
+                        'bc7-srgb',
+                        'bc7_srgb',
+                        'bc3-srgb',
+                        'bc3_srgb',
+                        'bc1-srgb',
+                    )
+                ):
+                    return self._classify_srgb_dds(fpath) if fpath else 'Diffuse'
+                if any(
+                    tok in fname
+                    for tok in (
+                        'bc5-linear',
+                        'bc5_linear',
+                        'bc5-unorm',
+                        'bc5_unorm',
+                        'normal',
+                        '_n.dds',
+                        '-n.dds',
+                        '_hn.dds',
+                    )
+                ):
+                    return 'NormalMap'
+                if any(
+                    tok in fname
+                    for tok in (
+                        'bc7-linear',
+                        'bc7_linear',
+                        'lightmap',
+                        '_mor.dds',
+                        '_p.dds',
+                        '_l.dds',
+                    )
+                ):
+                    comp_m = re.search(r'components-([\d-]+)', fname)
+                    if comp_m and len(comp_m.group(1).split('-')) >= 4:
+                        return None
+                    return self._classify_linear_dds(fpath)
             if fpath and fpath.is_file() and fpath.suffix.lower() == '.dds':
                 try:
                     with fpath.open('rb') as stream:
@@ -623,6 +670,30 @@ class TextureKindInference:
                                     return self._classify_linear_dds(fpath)
                 except OSError:
                     pass
+            # EFMI-Tools v0.7.1 filename pattern ``c=<ids> f=<fmt> t=<8-hex> d=<16-hex>``:
+            # evaluated AFTER actual DDS header probing so filename clues never
+            # override real on-disk DDS header truth.
+            if v07 is not None:
+                fmt = v07['format']
+                if 'SRGB' in fmt:
+                    return self._classify_srgb_dds(fpath) if fpath else 'Diffuse'
+                if 'BC5_' in fmt or fmt in ('ATI2', 'BC5U', 'BC5S'):
+                    return 'NormalMap'
+                if 'BC7_UNORM' in fmt:
+                    return self._classify_linear_dds(fpath)
+                if 'BC4_' in fmt or fmt in ('ATI1', 'BC4U', 'BC4S'):
+                    return 'Mask'
+                if any(
+                    tok in fmt
+                    for tok in (
+                        'BC1_UNORM',
+                        'BC2_UNORM',
+                        'BC3_UNORM',
+                        'R8G8B8A8_UNORM',
+                        'B8G8R8A8_UNORM',
+                    )
+                ):
+                    return self._classify_srgb_dds(fpath) if fpath else 'Diffuse'
         return None
 
 # ---------------------------------------------------------------------------

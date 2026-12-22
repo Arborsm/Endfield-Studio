@@ -325,6 +325,33 @@ def _box_to_assignment(box: Box) -> list[tuple[str, Any]]:
     ]
 
 
+_MATERIAL_SCOPE_IDPROPS = frozenset({
+    'eiem_material_scope',
+    'eiem_legacy_material_scope',
+})
+
+
+def _sync_material_scope(dst: Any, src: Any) -> None:
+    """Sync ``eiem_material_scope`` via RNA without copying stale raw enum ints.
+
+    EFF_Blender v0.50.44 inserted ``"legacy"`` at index 0 of the
+    ``Object.eiem_material_scope`` EnumProperty (shifting ``"visible"`` from 0
+    to 1) and imports legacy parts with ``obj.eiem_material_scope = "legacy"``.
+    Copying raw IDProperty ints between objects can therefore corrupt the enum
+    when a donor ``.blend`` was saved under <= v0.50.43; assigning the RNA
+    string attribute (falling back cleanly on older addons) avoids the shift.
+    """
+    if not hasattr(dst, 'eiem_material_scope'):
+        return
+    scope = getattr(src, 'eiem_material_scope', None)
+    if not isinstance(scope, str) or not scope:
+        scope = 'legacy'
+    try:
+        setattr(dst, 'eiem_material_scope', scope)
+    except (AttributeError, TypeError, ValueError):
+        pass
+
+
 def _official_material_slot_patch(native_export: Any, objects: list[Any]) -> Any:
     """Return a context manager that makes ``native_export`` keep official submesh slots.
 
@@ -1538,11 +1565,12 @@ def main(argv: list[str] | None = None) -> int:
 
         group_path_map = ef.get('eiem_vertex_group_bone_paths_json')
         for key in list(ef.keys()):
-            if key.startswith('eiem_'):
+            if key.startswith('eiem_') and key not in _MATERIAL_SCOPE_IDPROPS:
                 del ef[key]
         for key in off.keys():
-            if key.startswith('eiem_'):
+            if key.startswith('eiem_') and key not in _MATERIAL_SCOPE_IDPROPS:
                 ef[key] = off[key]
+        _sync_material_scope(ef, off)
         if group_path_map:
             ef['eiem_vertex_group_bone_paths_json'] = group_path_map
 

@@ -60,6 +60,8 @@ def main(argv: list[str] | None = None) -> int:
             ],
             'eiem_section': obj.data.get('eiem_section'),
             'eiem_target_asset': obj.data.get('eiem_target_asset'),
+            'eiem_material_scope': getattr(obj, 'eiem_material_scope', None),
+            'eiem_material_slot': obj.get('eiem_material_slot'),
             'hide_render': bool(obj.hide_render),
         })
     armatures = [
