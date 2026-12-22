@@ -1,8 +1,9 @@
 """BEM (.bem / BEM-ZIP) 3D Viewer backend bridge.
 
-Decodes BEM 1.0–1.5 geometry streams (including stream-2 skinning), BEM 1.1
+Decodes BEM 1.0–1.6 geometry streams (including stream-2 skinning), BEM 1.1
 ``option_groups`` / ``component_rules`` / per-draw ``when`` predicates, BEM 1.3
-``parameters`` / ``mesh_deformations`` (``sparse-position-f32``), and DDS
+``parameters`` / ``mesh_deformations`` (``sparse-position-f32``), BEM 1.6
+``target.skeletons`` / ``bone_paths`` / ``bind_space`` retargeting, and DDS
 textures into cached standard ``EFFMESH\\0`` + DDS files under
 ``work/viewer-cache/bem/<digest>/``.
 
@@ -10,10 +11,12 @@ When the matching official character source
 (``inputs/eff-character-sources/<chr>_postmodel.eff``) is present, inherits its
 ``.skel`` skeleton, exact ``bindposes``/``bone_paths``, toon materials, and
 unreplaced ``baseParts`` so full Warfarin animations and facial expressions
-play directly on BEM mods.
+play directly on BEM mods. When official sources are absent, falls back to
+BEM 1.6 package skeletons or BEM-Tools ``catalog/skeletons/<cid>.json`` sidecars.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -32,6 +35,7 @@ from studio.core.effmesh_io import (
     write_effmesh,
 )
 from studio.core.warfarin_clips import resolve_character_key
+from studio.ecosystems.bem.catalog import load_skeleton_catalog
 from studio.ecosystems.bem.reader import (
     extract_target_character_id,
     read_bem_manifest,
@@ -131,48 +135,293 @@ def _decode_bem_skin_stream(mesh: dict[str, Any], payloads: dict[int, bytes]) ->
     return w.astype('<f4', copy=False), b.astype('<u4', copy=False)
 
 
+def _encode_varint_bytes(n: int) -> bytes:
+    out = bytearray()
+    v = int(n)
+    while True:
+        b = v & 0x7F
+        v >>= 7
+        if v:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            break
+    return bytes(out)
+
+
+def _encode_effskel_v2(nodes: list[tuple[str, int, bytes]]) -> bytes:
+    """Serialize ``[(path, parent_index, trs_40_bytes), ...]`` to viewer ``EFFSKEL\\0`` v2."""
+    out = bytearray(b'EFFSKEL\x00')
+    out.extend(struct.pack('<i', 2))
+    coord = b'unity-y-up-left-handed'
+    out.extend(_encode_varint_bytes(len(coord)))
+    out.extend(coord)
+    out.extend(struct.pack('<i', len(nodes)))
+    for path, parent_idx, trs_raw in nodes:
+        raw_path = str(path).encode('utf-8')
+        out.extend(_encode_varint_bytes(len(raw_path)))
+        out.extend(raw_path)
+        out.extend(struct.pack('<i', int(parent_idx)))
+        out.extend(trs_raw[:40].ljust(40, b'\x00'))
+    return bytes(out)
+
+
+def _reconstruct_skeleton_catalog_paths(skel_entry: dict[str, Any]) -> list[str]:
+    names = list(skel_entry.get('names') or [])
+    parents = list(skel_entry.get('parents') or [])
+    paths: list[str] = []
+    for idx, seg in enumerate(names):
+        pidx = parents[idx] if idx < len(parents) else -1
+        if isinstance(pidx, int) and 0 <= pidx < idx:
+            paths.append(f'{paths[pidx]}/{seg}')
+        else:
+            paths.append(str(seg))
+    return paths
+
+
+def _build_skin_index_from_skeleton_catalog(skel_doc: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Build a viewer skin index (``by_mesh_slot`` / ``by_full_path`` / ``by_leaf``) from a BEM 1.6 skeleton catalog."""
+    if not isinstance(skel_doc, dict):
+        return None
+    skels = skel_doc.get('skeletons')
+    if not isinstance(skels, dict) or not skels:
+        return None
+    preferred_res = str(skel_doc.get('world_resource') or '')
+    if preferred_res not in skels:
+        preferred_res = str(skel_doc.get('ui_resource') or '')
+    if preferred_res not in skels:
+        preferred_res = next(iter(skels))
+
+    skel_entry = skels[preferred_res]
+    full_paths = _reconstruct_skeleton_catalog_paths(skel_entry)
+    if not full_paths:
+        return None
+
+    by_mesh_slot: dict[tuple[str, int], tuple[np.ndarray, str]] = {}
+    by_full_path: dict[str, tuple[np.ndarray, str]] = {}
+    by_leaf: dict[str, tuple[np.ndarray, str]] = {}
+
+    for comp in (skel_doc.get('components') or {}).values():
+        if not isinstance(comp, dict):
+            continue
+        mname = str(comp.get('mesh_name') or '').casefold()
+        bspace = (comp.get('bind_space') or {}).get(preferred_res)
+        if not isinstance(bspace, dict):
+            continue
+        bone_nodes = bspace.get('bone_nodes') or []
+        bp_meta = bspace.get('bindposes') or {}
+        if bp_meta.get('encoding') != 'matrix4x4-f32-colmajor' or not isinstance(bp_meta.get('data'), str):
+            continue
+        try:
+            raw_bp = base64.b64decode(bp_meta['data'])
+        except (ValueError, TypeError):
+            continue
+        count = len(bone_nodes)
+        if count <= 0 or len(raw_bp) < count * 64:
+            continue
+        mats = np.frombuffer(raw_bp[:count * 64], dtype='<f4').reshape((count, 16)).copy()
+        for slot_i, node_idx in enumerate(bone_nodes):
+            if not isinstance(node_idx, int) or not (0 <= node_idx < len(full_paths)):
+                continue
+            fpath = full_paths[node_idx]
+            mat = mats[slot_i]
+            if mname:
+                by_mesh_slot.setdefault((mname, slot_i), (mat, fpath))
+                if mname.endswith('_lod0'):
+                    by_mesh_slot.setdefault((mname[:-5], slot_i), (mat, fpath))
+                else:
+                    by_mesh_slot.setdefault((mname + '_lod0', slot_i), (mat, fpath))
+            by_full_path.setdefault(fpath.casefold(), (mat, fpath))
+            leaf = fpath.rsplit('/', 1)[-1].casefold()
+            if leaf:
+                by_leaf.setdefault(leaf, (mat, fpath))
+
+    # Build EFFSKEL v2 node list from rest_poses
+    effskel_nodes: list[tuple[str, int, bytes]] = []
+    rest_meta = skel_entry.get('rest_poses') or {}
+    if rest_meta.get('encoding') == 'trs-f32-le-v1' and isinstance(rest_meta.get('data'), str):
+        try:
+            raw_trs = base64.b64decode(rest_meta['data'])
+        except (ValueError, TypeError):
+            raw_trs = b''
+        parents = list(skel_entry.get('parents') or [])
+        if len(raw_trs) >= len(full_paths) * 40:
+            for idx, fpath in enumerate(full_paths):
+                pidx = parents[idx] if idx < len(parents) and isinstance(parents[idx], int) else -1
+                effskel_nodes.append((fpath, pidx, raw_trs[idx * 40:(idx + 1) * 40]))
+
+    return {
+        'by_mesh_slot': by_mesh_slot,
+        'by_full_path': by_full_path,
+        'by_leaf': by_leaf,
+        'effskel_nodes': effskel_nodes,
+        'resource': preferred_res,
+    }
+
+
+def _extract_bem16_skeleton_context(
+    manifest: dict[str, Any],
+    payloads: dict[int, bytes],
+) -> dict[str, Any] | None:
+    """Extract BEM 1.6 package skeleton retargeting map, bind_space matrices, and rest nodes."""
+    target = manifest.get('target') or {}
+    skeletons = target.get('skeletons')
+    if not isinstance(skeletons, dict) or not skeletons:
+        return None
+    preferred_res = str(target.get('world_resource') or '')
+    if preferred_res not in skeletons:
+        preferred_res = str(target.get('ui_resource') or '')
+    if preferred_res not in skeletons:
+        preferred_res = next(iter(skeletons))
+
+    node_to_source: dict[str, str] = {}
+    effskel_nodes: list[tuple[str, int, bytes]] = []
+    skel = skeletons.get(preferred_res)
+    if isinstance(skel, dict):
+        nodes = skel.get('nodes') or []
+        path_to_idx: dict[str, int] = {}
+        poses = skel.get('rest_poses') or {}
+        t_pid = poses.get('target_payload')
+        raw_trs = payloads.get(int(t_pid), b'') if isinstance(t_pid, int) else b''
+        for idx, node in enumerate(nodes):
+            if not isinstance(node, dict):
+                continue
+            npath = str(node.get('path') or '')
+            if not npath:
+                continue
+            path_to_idx[npath] = idx
+            src_path = node.get('source_path')
+            if isinstance(src_path, str) and src_path:
+                node_to_source[npath] = src_path
+            else:
+                drv = node.get('driver') or {}
+                if isinstance(drv, dict) and isinstance(drv.get('source_path'), str) and drv['source_path']:
+                    node_to_source[npath] = drv['source_path']
+            parent = node.get('parent')
+            pidx = path_to_idx.get(str(parent), -1) if isinstance(parent, str) else -1
+            if len(raw_trs) >= (idx + 1) * 40:
+                effskel_nodes.append((npath, pidx, raw_trs[idx * 40:(idx + 1) * 40]))
+
+    comp_palettes: dict[int, tuple[list[str], np.ndarray | None]] = {}
+    for comp in target.get('components') or []:
+        if not isinstance(comp, dict) or 'id' not in comp:
+            continue
+        cid = int(comp['id'])
+        bpaths_map = comp.get('bone_paths')
+        bspace_map = comp.get('bind_space')
+        if not isinstance(bpaths_map, dict) or not bpaths_map:
+            continue
+        res_key = preferred_res if preferred_res in bpaths_map else next(iter(bpaths_map))
+        palette = [str(p) for p in (bpaths_map.get(res_key) or [])]
+        mats: np.ndarray | None = None
+        if isinstance(bspace_map, dict) and isinstance(bspace_map.get(res_key), dict):
+            binfo = bspace_map[res_key]
+            pid = binfo.get('poses')
+            if isinstance(pid, int) and pid in payloads and len(payloads[pid]) >= len(palette) * 64:
+                mats = np.frombuffer(payloads[pid][:len(palette) * 64], dtype='<f4').reshape((len(palette), 16)).copy()
+        if palette:
+            comp_palettes[cid] = (palette, mats)
+
+    return {
+        'resource': preferred_res,
+        'node_to_source': node_to_source,
+        'comp_palettes': comp_palettes,
+        'effskel_nodes': effskel_nodes,
+    }
+
+
 def _resolve_bem_mesh_skin(
     mesh: dict[str, Any],
     target_comps: dict[int, dict[str, Any]],
     skin_index: dict[str, Any] | None,
+    *,
+    fallback_skin_index: dict[str, Any] | None = None,
+    bem16_ctx: dict[str, Any] | None = None,
+    prefer_bem16_space: bool = False,
 ) -> tuple[np.ndarray | None, list[str] | None]:
-    """Map BEM ``mesh.bones[]`` entries to official ``(bindposes[B,16], bone_paths[B])``."""
+    """Map BEM ``mesh.bones[]`` entries to ``(bindposes[B,16], bone_paths[B])``.
+
+    Supports official ``_postmodel.eff`` skin indexes, BEM 1.6 ``target.skeletons`` /
+    ``bone_paths`` / ``bind_space`` retargeting, and BEM-Tools ``catalog/skeletons``
+    sidecars as a non-breaking fallback.
+    """
     bones = mesh.get('bones') or []
-    if not bones or not skin_index:
+    if not bones:
         return None, None
-    by_mesh_slot = skin_index['by_mesh_slot']
-    by_full = skin_index['by_full_path']
-    by_leaf = skin_index['by_leaf']
+    indices_to_try = [idx for idx in (skin_index, fallback_skin_index) if idx]
+    if not indices_to_try and not bem16_ctx:
+        return None, None
+
+    node_to_source = (bem16_ctx or {}).get('node_to_source') or {}
+    comp_palettes = (bem16_ctx or {}).get('comp_palettes') or {}
+
+    def _lookup_in_indices(mname: str, slot_idx: int | None, candidate_paths: list[str]) -> tuple[np.ndarray, str] | None:
+        for idx in indices_to_try:
+            by_mesh_slot = idx['by_mesh_slot']
+            by_full = idx['by_full_path']
+            by_leaf = idx['by_leaf']
+            if mname and slot_idx is not None:
+                hit = by_mesh_slot.get((mname, slot_idx))
+                if hit is not None:
+                    return hit
+            for cand in candidate_paths:
+                if not cand:
+                    continue
+                hit = by_full.get(cand.casefold()) or by_leaf.get(cand.rsplit('/', 1)[-1].casefold())
+                if hit is not None:
+                    return hit
+        return None
 
     bindposes: list[np.ndarray] = []
     bone_paths: list[str] = []
     matched = 0
     for entry in bones:
-        hit: tuple[np.ndarray, str] | None = None
+        comp_id: int | None = None
+        slot_idx: int | None = None
+        mname = ''
         if isinstance(entry, dict):
-            comp_id = entry.get('component')
-            slot_idx = entry.get('index')
+            if entry.get('component') is not None:
+                comp_id = int(entry['component'])
+            if entry.get('index') is not None:
+                slot_idx = int(entry['index'])
             name = str(entry.get('name') or '')
-            if comp_id is not None and slot_idx is not None:
-                comp = target_comps.get(int(comp_id)) or {}
+            if comp_id is not None:
+                comp = target_comps.get(comp_id) or {}
                 mname = str(comp.get('mesh_name') or '').casefold()
-                if mname:
-                    hit = by_mesh_slot.get((mname, int(slot_idx)))
-            if hit is None and name:
-                hit = by_full.get(name.casefold()) or by_leaf.get(name.rsplit('/', 1)[-1].casefold())
             fallback_name = name or f'bone_{len(bone_paths)}'
         else:
             name = str(entry)
-            hit = by_full.get(name.casefold()) or by_leaf.get(name.rsplit('/', 1)[-1].casefold())
             fallback_name = name
 
+        pkg_path = ''
+        pkg_mat: np.ndarray | None = None
+        if comp_id is not None and slot_idx is not None and comp_id in comp_palettes:
+            pal_paths, pal_mats = comp_palettes[comp_id]
+            if 0 <= slot_idx < len(pal_paths):
+                pkg_path = pal_paths[slot_idx]
+                if pal_mats is not None and slot_idx < pal_mats.shape[0]:
+                    pkg_mat = pal_mats[slot_idx]
+
+        if prefer_bem16_space and pkg_path and pkg_mat is not None:
+            bindposes.append(pkg_mat)
+            bone_paths.append(pkg_path)
+            matched += 1
+            continue
+
+        retarget_src = node_to_source.get(pkg_path, '') if pkg_path else ''
+        candidates = [p for p in (retarget_src, pkg_path, name) if p]
+        hit = _lookup_in_indices(mname, slot_idx, candidates)
         if hit is not None:
             bindposes.append(hit[0])
             bone_paths.append(hit[1])
             matched += 1
+        elif pkg_path and pkg_mat is not None:
+            bindposes.append(pkg_mat)
+            bone_paths.append(retarget_src or pkg_path)
+            matched += 1
         else:
             bindposes.append(_IDENTITY_4X4)
-            bone_paths.append(fallback_name)
+            bone_paths.append(retarget_src or pkg_path or fallback_name)
 
     if matched == 0:
         return None, None
@@ -219,14 +468,18 @@ def _decode_bem_mesh_streams(mesh: dict[str, Any], payloads: dict[int, bytes]) -
         normals = decode_normals_10_10_10_2(encoded)
         tangents = decode_packed_tangents(encoded, normals)
 
-    s1_raw = payloads[int(streams[1]['payload'])]
-    s1_stride = int(streams[1]['stride'])
-    rows1 = np.frombuffer(s1_raw, dtype=np.uint8).reshape((vcount, s1_stride))
-    uv0 = rows1[:, :8].copy().view('<f4').reshape((vcount, 2)).astype(np.float32)
-    uv0[:, 1] = 1.0 - uv0[:, 1]
-    uv1: np.ndarray | None = None
-    if s1_stride >= 12:
-        uv1 = rows1[:, 8:12].astype(np.int8).astype(np.float32) / 127.0
+    if len(streams) >= 2:
+        s1_raw = payloads[int(streams[1]['payload'])]
+        s1_stride = int(streams[1]['stride'])
+        rows1 = np.frombuffer(s1_raw, dtype=np.uint8).reshape((vcount, s1_stride))
+        uv0 = rows1[:, :8].copy().view('<f4').reshape((vcount, 2)).astype(np.float32)
+        uv0[:, 1] = 1.0 - uv0[:, 1]
+        uv1: np.ndarray | None = None
+        if s1_stride >= 12:
+            uv1 = rows1[:, 8:12].astype(np.int8).astype(np.float32) / 127.0
+    else:
+        uv0 = np.zeros((vcount, 2), dtype=np.float32)
+        uv1 = None
 
     skin = _decode_bem_skin_stream(mesh, payloads)
 
@@ -385,9 +638,15 @@ def describe_bem_for_viewer(ctx: Any, bem_path: Path) -> dict[str, Any]:
         actor = m_actor.group(1).lower()
 
     official_dir = _find_official_source_dir(ctx, actor, char_id)
+    skel_catalog = (
+        load_skeleton_catalog(char_id, ctx.data_root, getattr(ctx, 'resource_root', None))
+        if char_id
+        else None
+    )
+    skel_catalog_src = str((skel_catalog or {}).get('_source_path') or '')
     stat = src.stat()
     digest = hashlib.md5(
-        f'bem-v3|{src}|{stat.st_size}|{int(stat.st_mtime)}|{official_dir or ""}'.encode('utf-8'),
+        f'bem-v4|{src}|{stat.st_size}|{int(stat.st_mtime)}|{official_dir or ""}|{skel_catalog_src}'.encode('utf-8'),
         usedforsecurity=False,
     ).hexdigest()[:16]
     cache_root = (ctx.data_root / 'work' / 'viewer-cache' / 'bem').resolve()
@@ -429,6 +688,23 @@ def describe_bem_for_viewer(ctx: Any, bem_path: Path) -> dict[str, Any]:
     official_model = describe_package(official_dir) if official_dir else None
     skin_index = load_official_skin_index(official_dir) if official_dir else None
     skeletons = mirror_official_skeletons(official_dir, official_model, cache_dir) if official_dir else {}
+    catalog_skin_index = _build_skin_index_from_skeleton_catalog(skel_catalog) if skel_catalog else None
+    bem16_ctx = _extract_bem16_skeleton_context(manifest, payloads)
+    prefer_bem16_space = not bool(skeletons) and bool(bem16_ctx and bem16_ctx.get('effskel_nodes'))
+    if not skeletons:
+        synth_nodes = (
+            bem16_ctx['effskel_nodes']
+            if (bem16_ctx and bem16_ctx.get('effskel_nodes'))
+            else (catalog_skin_index['effskel_nodes'] if (catalog_skin_index and catalog_skin_index.get('effskel_nodes')) else [])
+        )
+        if synth_nodes:
+            (cache_dir / 'skeletons').mkdir(parents=True, exist_ok=True)
+            skel_stem = re.sub(r'[^A-Za-z0-9_.-]+', '_', char_id or src.stem) or 'bem'
+            dst_rel = f'skeletons/{skel_stem}.skeleton'
+            dst_file = cache_dir / dst_rel
+            if not dst_file.is_file():
+                dst_file.write_bytes(_encode_effskel_v2(synth_nodes))
+            skeletons['Skeleton0'] = {'path': dst_rel}
     official_mats_by_name: dict[str, tuple[str, dict[str, Any], str]] = {}
     if official_model:
         for mk, mv in (official_model.get('materials') or {}).items():
@@ -644,7 +920,14 @@ def describe_bem_for_viewer(ctx: Any, bem_path: Path) -> dict[str, Any]:
 
         # Decode vertex streams + skin + morphs once for this BEM mesh
         decoded: dict[str, Any] | None = None
-        bindposes, bone_paths = _resolve_bem_mesh_skin(mesh, target_comps, skin_index)
+        bindposes, bone_paths = _resolve_bem_mesh_skin(
+            mesh,
+            target_comps,
+            skin_index,
+            fallback_skin_index=catalog_skin_index,
+            bem16_ctx=bem16_ctx,
+            prefer_bem16_space=prefer_bem16_space,
+        )
         has_skin_palette = bindposes is not None and bone_paths is not None and len(bone_paths) > 0
         if has_skin_palette:
             any_skinned = True
@@ -653,7 +936,8 @@ def describe_bem_for_viewer(ctx: Any, bem_path: Path) -> dict[str, Any]:
         blend_frames: list[tuple[str, list[tuple[int, float, float, float]]]] = []
         shape_bindings: dict[str, str] = {}
         for deform in deforms_by_mesh.get(midx) or []:
-            for ch_idx, ch in enumerate(deform.get('channels') or []):
+            channels = deform.get('channels') or ([deform] if 'parameter' in deform and 'frames' in deform else [])
+            for ch_idx, ch in enumerate(channels):
                 pid = str(ch.get('parameter') or '')
                 pinfo = param_vars.get(pid)
                 if not pinfo:

@@ -24,6 +24,7 @@ from typing import Any
 
 import numpy as np
 
+from studio.ecosystems.bem.audits import MANIFEST_FLOAT_ALLOWED_KEYS, validate_bem_manifest
 from studio.ecosystems.bem.catalog import load_catalogs, match_efmi_mod_to_catalog
 from studio.ecosystems.bem.reader import BEM_MAGIC, HEADER_STRUCT, PAYLOAD_ENTRY_STRUCT
 from studio.pipeline.blender.export.conditions import (
@@ -293,8 +294,24 @@ def remap_vb2_to_bem(
     return out_buf.tobytes(), 12, palette
 
 
-def write_bem_binary(output_path: Path, manifest: dict[str, Any], payloads: list[bytes], *, minor: int = 0) -> Path:
+def write_bem_binary(
+    output_path: Path,
+    manifest: dict[str, Any],
+    payloads: list[bytes],
+    *,
+    minor: int = 0,
+    validate: bool = False,
+) -> Path:
     """Write a spec-compliant BEM v1.x binary package (with Zstd compression when beneficial)."""
+    if validate:
+        manifest_errors = validate_bem_manifest(
+            manifest,
+            payload_count=len(payloads),
+            payload_lengths=[len(p) for p in payloads],
+            minor=minor,
+        )
+        if manifest_errors:
+            raise ValueError('BEM_MANIFEST_INVALID: ' + '; '.join(manifest_errors[:5]))
     try:
         import zstandard
         cctx = zstandard.ZstdCompressor(level=3)
@@ -622,6 +639,25 @@ def _collapse_candidate_draws(raw_candidates: list[tuple[Any, Any]], efmi_comp: 
     ]
 
 
+def _unsupported_source_layout_reason(catalog: dict[str, Any], native_comp: dict[str, Any]) -> str | None:
+    """Return a skip reason code if a native catalog component cannot be converted automatically."""
+    if native_comp.get('layout_verified') is False:
+        return 'NATIVE_LAYOUT_UNVERIFIED'
+    if native_comp.get('source_layout_supported') is False:
+        return 'UNSUPPORTED_SOURCE_LAYOUT'
+    mesh_name = str(native_comp.get('mesh_name') or '')
+    unsup_list = catalog.get('unsupported_source_layouts') or ()
+    if mesh_name and mesh_name in unsup_list:
+        return 'UNSUPPORTED_SOURCE_LAYOUT'
+    native_strides = native_comp.get('strides') or ()
+    if len(native_strides) >= 1 and int(native_strides[0]) != 16:
+        return 'UNSUPPORTED_SOURCE_LAYOUT'
+    submeshes = native_comp.get('submeshes') or ()
+    if len(submeshes) > 1:
+        return 'UNSUPPORTED_SOURCE_LAYOUT'
+    return None
+
+
 def _split_donor_hide_targets(
     parsed: Any,
     inferred_bone_donors: dict[int, dict[str, Any]],
@@ -686,7 +722,12 @@ def convert_efmi_to_bem(
 
     _emit_stage('remap', f'Remapping streams and bone palettes for {catalog["character_id"]}', 50)
     default_state = _evaluate_default_state(parsed)
-    option_groups, var_meta = _analyze_switch_groups(parsed, matched_by_efmi) if enable_options else ([], {})
+    convertible_matched = {
+        efmi_cid: comp
+        for efmi_cid, comp in matched_by_efmi.items()
+        if _unsupported_source_layout_reason(catalog, comp) is None
+    }
+    option_groups, var_meta = _analyze_switch_groups(parsed, convertible_matched) if enable_options else ([], {})
 
     # Discover optional packed EFMI shape keys keyed by resolved base VB0 path
     shapes_by_vb0: dict[Path, list[tuple[str, str, np.ndarray]]] = {}
@@ -805,6 +846,27 @@ def convert_efmi_to_bem(
                 operations_v10[nid] = {'target': nid, 'operation': 'hide'}
                 component_rules_v11[nid] = {'target': nid, 'candidates': [{'when': True, 'operation': 'hide'}]}
                 hidden_count += 1
+            continue
+
+        unsup_reason = _unsupported_source_layout_reason(catalog, native_comp)
+        if unsup_reason is not None:
+            mesh_name = str(native_comp.get('mesh_name') or f'component_{nid}')
+            strides = list(native_comp.get('strides') or [])
+            skip_entry = {
+                'efmi_cid': efmi_cid,
+                'native_id': nid,
+                'hash': str(native_comp.get('hash') or ''),
+                'mesh_name': mesh_name,
+                'strides': strides,
+                'reason': unsup_reason,
+                'message': (
+                    f'Skipped {mesh_name} (native component {nid}): '
+                    f'unsupported source layout (strides={strides}); keeping native component.'
+                ),
+            }
+            skipped_components.append(skip_entry)
+            warnings.append({'code': unsup_reason, **skip_entry})
+            print(f'[bem] {skip_entry["message"]}', flush=True)
             continue
 
         primary_draw = candidate_draws[0][0]
@@ -1078,7 +1140,7 @@ def convert_efmi_to_bem(
             else:
                 raise RuntimeError(f'BEM_CONVERTER_VALIDATION_FAILED: {(cp.stdout or "").strip()[-600:]}')
     else:
-        write_bem_binary(out_file, manifest, pool.payloads, minor=minor)
+        write_bem_binary(out_file, manifest, pool.payloads, minor=minor, validate=True)
 
     _emit_stage('deploy', 'BEM package created', 100)
     return {
@@ -1093,6 +1155,7 @@ def convert_efmi_to_bem(
         'replaced_components': replaced_count,
         'hidden_components': hidden_count,
         'skipped_components': len(skipped_components),
+        'skipped_component_details': skipped_components,
         'option_group_count': len(option_groups),
         'parameter_count': len(parameters_list),
         'mesh_count': len(meshes_list),

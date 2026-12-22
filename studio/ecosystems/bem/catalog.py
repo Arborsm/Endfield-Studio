@@ -1,27 +1,36 @@
 """BEM character catalog loading and EFMI identity/texture matching.
 
 Merges base ``catalog/*.json`` with newer versioned ``profiles/*/catalog/*.json``
-so characters added in newer game revisions (e.g. 1.6.3) are resolved alongside
-the 1.5.3 baseline.
+so characters added in newer game revisions (e.g. 1.6.3 / 1.7.2) are resolved
+alongside the 1.5.3 baseline. Also discovers and loads BEM 1.6 skeleton sidecars
+under ``catalog/skeletons/<character_id>.json``.
 """
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
+_SAFE_CHARACTER_ID_RE = re.compile(r'^[A-Za-z0-9_.-]+$')
 
-def discover_catalog_dirs(data_root: Path, resource_root: Path | None = None, explicit: Path | None = None) -> list[Path]:
+
+def _explicit_catalog_dirs(explicit: Path | None) -> list[Path]:
     dirs: list[Path] = []
     if explicit:
         p = Path(explicit).expanduser().resolve()
         if (p / 'catalog').is_dir():
-            dirs.append(p / 'catalog')
+            dirs.append((p / 'catalog').resolve())
         elif p.is_dir():
             dirs.append(p)
         for prof in sorted((p / 'profiles').glob('*/catalog')) if (p / 'profiles').is_dir() else []:
             if prof.is_dir():
-                dirs.append(prof)
+                dirs.append(prof.resolve())
+    return dirs
+
+
+def discover_catalog_dirs(data_root: Path, resource_root: Path | None = None, explicit: Path | None = None) -> list[Path]:
+    dirs: list[Path] = _explicit_catalog_dirs(explicit)
 
     roots = [Path(data_root).resolve()]
     if resource_root and Path(resource_root).resolve() != roots[0]:
@@ -48,11 +57,147 @@ def discover_catalog_dirs(data_root: Path, resource_root: Path | None = None, ex
     return dedup
 
 
+def _dir_contains_skeleton_catalog(directory: Path) -> bool:
+    """Return True if ``directory`` directly contains at least one BEM 1.6 skeleton sidecar JSON."""
+    if not directory.is_dir():
+        return False
+    if directory.name.lower() == 'skeletons':
+        return any(directory.glob('*.json'))
+    for p in sorted(directory.glob('*.json'))[:8]:
+        try:
+            doc = json.loads(p.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError, TypeError):
+            continue
+        if isinstance(doc, dict) and doc.get('kind') == 'bem-character-skeleton':
+            return True
+    return False
+
+
+def discover_skeleton_catalog_dirs(
+    data_root: Path | None = None,
+    resource_root: Path | None = None,
+    explicit: Path | None = None,
+) -> list[Path]:
+    """Discover ``catalog/skeletons`` directories containing BEM 1.6 skeleton sidecars."""
+    dirs: list[Path] = []
+    if explicit:
+        p = Path(explicit).expanduser().resolve()
+        if (p / 'catalog' / 'skeletons').is_dir():
+            dirs.append((p / 'catalog' / 'skeletons').resolve())
+        elif (p / 'skeletons').is_dir():
+            dirs.append((p / 'skeletons').resolve())
+        elif _dir_contains_skeleton_catalog(p):
+            dirs.append(p)
+        if (p / 'profiles').is_dir():
+            for prof in sorted((p / 'profiles').glob('*/catalog/skeletons')):
+                if prof.is_dir():
+                    dirs.append(prof.resolve())
+
+    roots: list[Path] = []
+    if data_root is not None:
+        roots.append(Path(data_root).resolve())
+    if resource_root is not None:
+        r_res = Path(resource_root).resolve()
+        if r_res not in roots:
+            roots.append(r_res)
+    for root in roots:
+        for base in (
+            root / 'dependencies' / 'bem-tools',
+            root / 'work' / 'better-endfield' / 'tools' / 'CustomModel',
+        ):
+            if (base / 'catalog' / 'skeletons').is_dir():
+                dirs.append((base / 'catalog' / 'skeletons').resolve())
+            if (base / 'profiles').is_dir():
+                for prof in sorted((base / 'profiles').glob('*/catalog/skeletons')):
+                    if prof.is_dir():
+                        dirs.append(prof.resolve())
+
+    dedup: list[Path] = []
+    seen: set[str] = set()
+    for d in dirs:
+        k = str(d).lower()
+        if k not in seen and any(d.glob('*.json')):
+            seen.add(k)
+            dedup.append(d)
+    return dedup
+
+
+def _is_valid_skeleton_catalog(doc: Any, expected_character_id: str | None = None) -> bool:
+    if not isinstance(doc, dict):
+        return False
+    if doc.get('schema') != 1 or doc.get('kind') != 'bem-character-skeleton':
+        return False
+    if doc.get('platform') != 'windows-x64':
+        return False
+    cid = str(doc.get('character_id') or '').strip()
+    if not cid:
+        return False
+    if expected_character_id and cid.casefold() != expected_character_id.casefold():
+        return False
+    skeletons = doc.get('skeletons')
+    if not isinstance(skeletons, dict) or not skeletons:
+        return False
+    for sk in skeletons.values():
+        if not isinstance(sk, dict):
+            return False
+        names = sk.get('names')
+        parents = sk.get('parents')
+        rest_poses = sk.get('rest_poses')
+        if not isinstance(names, list) or not names or not isinstance(parents, list) or len(parents) != len(names):
+            return False
+        if not isinstance(rest_poses, dict):
+            return False
+        if rest_poses.get('encoding') != 'trs-f32-le-v1':
+            return False
+        if rest_poses.get('count') != len(names) or not isinstance(rest_poses.get('data'), str):
+            return False
+    return True
+
+
+def load_skeleton_catalog(
+    character_id: str,
+    data_root: Path | None = None,
+    resource_root: Path | None = None,
+    explicit: Path | None = None,
+) -> dict[str, Any] | None:
+    """Safely load ``catalog/skeletons/<character_id>.json`` for BEM 1.6 skeleton data."""
+    cid = str(character_id or '').strip()
+    if not cid or '..' in cid or not _SAFE_CHARACTER_ID_RE.fullmatch(cid):
+        return None
+
+    for sdir in discover_skeleton_catalog_dirs(data_root, resource_root, explicit):
+        candidate = sdir / f'{cid}.json'
+        if not candidate.is_file():
+            # Case-insensitive fallback within the single directory (never recursive).
+            target_name = f'{cid.casefold()}.json'
+            candidate_match = next((p for p in sorted(sdir.glob('*.json')) if p.name.casefold() == target_name), None)
+            if candidate_match is None:
+                continue
+            candidate = candidate_match
+        try:
+            doc = json.loads(candidate.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError, TypeError):
+            continue
+        if not _is_valid_skeleton_catalog(doc, expected_character_id=cid):
+            continue
+        doc['_source_path'] = str(candidate)
+        return doc
+    return None
+
+
 def load_catalogs(data_root: Path, resource_root: Path | None = None, explicit: Path | None = None) -> list[dict[str, Any]]:
-    """Load all verified Windows BEM character catalogs, preferring newer profiles per character."""
-    by_char: dict[str, dict[str, Any]] = {}
+    """Load all verified Windows BEM character catalogs, preferring newer profiles per character.
+
+    Reads only direct ``*.json`` files in each catalog directory and never recurses
+    into ``skeletons/`` or other subdirectories.
+    """
+    explicit_keys = {str(d).lower() for d in _explicit_catalog_dirs(explicit)}
+    by_char: dict[str, tuple[tuple[int, int, str], dict[str, Any]]] = {}
     for cdir in discover_catalog_dirs(data_root, resource_root, explicit):
+        is_explicit = 1 if str(cdir).lower() in explicit_keys else 0
         for p in sorted(cdir.glob('*.json')):
+            if not p.is_file():
+                continue
             try:
                 doc = json.loads(p.read_text(encoding='utf-8-sig'))
             except (OSError, ValueError, TypeError):
@@ -67,11 +212,11 @@ def load_catalogs(data_root: Path, resource_root: Path | None = None, explicit: 
             if not cid:
                 continue
             doc['_source_path'] = str(p)
-            # Keep the entry with more mapped entries or newer revision.
+            score = (is_explicit, len(doc.get('entries') or {}), str(doc.get('revision') or ''))
             prev = by_char.get(cid)
-            if prev is None or len(doc.get('entries') or {}) >= len(prev.get('entries') or {}):
-                by_char[cid] = doc
-    return list(by_char.values())
+            if prev is None or score >= prev[0]:
+                by_char[cid] = (score, doc)
+    return [item[1] for item in by_char.values()]
 
 
 def match_efmi_mod_to_catalog(
