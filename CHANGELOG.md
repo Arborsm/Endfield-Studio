@@ -5,67 +5,26 @@
 ## [Unreleased]
 
 ### 新增与优化
-- **M24 全上游升级与新特性全栈接入**：
-  - **EFFMESH v7 全栈编解码**：透明支持 `EFF_Blender v0.50.44+` 引入的 zlib 封装 `EFFMESH v7` 快照（Python 公共层 `effmesh_io.unwrap_effmesh_bytes` / `wrap_effmesh_v7`、Auto-LOD、UV 合图重排、骨骼槽读取、资源去重、角色/NPC 扫描，以及前端 3D 查看器 `effmesh.ts` 原生 `DecompressionStream('deflate')` 零新增依赖解码），并在旧版 `eff_author_assets.dll` 拒收 v7 时自动降级 v6 重试。
-  - **全量依赖升级与抗断流加固**：`EFF_MIN_RUNTIME_VERSION` 与 `EFF_MIN_NATIVE_TOOLS_VERSION` 升至 **`v2.0.37`**、`EFF_ADDON_VERSION` 升至 **`v0.50.44`**（`30ca8c49`，直接校验不可变 release URL + SHA256，根治上游 `continuous` 前移导致新装失败的问题）、`ANIMESTUDIO_VERSION` 升至 **`v1.9.10`**（`MIN_CHARACTER_SOURCE_ANIMESTUDIO_VERSION` 保持 `1.9.9` 不强迫重解旧源包）、`BEM_TOOLS_VERSION` 升至 **`1.7.5`**（同步更新 `reference/upstream/*` 子模块指针）。
-  - **EFF v2.0.32–v2.0.37 规则/诊断与 EFMI ALPHA-14 贴图过滤器**：`analyze.check_ini_rules` 新增 `[Animation*] parent_bone.N`、`[Skeleton*] mount_bone`、`[ClothProfile*] chain/chain_depth`、`bone_pose phase=` 与 `abs()`/`sqrt()` 校验；`check_textures` 与模组库显存诊断同步 EFF v2.0.34 的 `≥32 MiB` 单 Mip DDS 告警；EFMI 解析器新增 ALPHA-14 `[Filter*]`（`match_dhash`）+ `ps-t[FilterTextureN]` + `c=... f=... t=... d=...` 文件名格式解析（真实 DDS 头优先，零老语料回归）。
-  - **3D 查看器实时预览打通 M23 `[Rule*]` 与 `[UI*]`（对接 PR #10）**：后端描述器与前端 `expression.ts` / `materialBindings.ts` 新增解析与实时求值 mod-local `[Rule*]`（单行赋值与 `if/elif/else/endif` 条件块）、`clamp`/`abs`/`sqrt`/`min`/`max`/`lerp` 及三元表达式、`[UI*]` 滑块/开关控件与 `_EmissionBrightness` 发光强度绑定（严格受 `_UseEmission` 门控）。
-  - **BEM-Tools 1.7.5 / BEM 1.6 生态接入**：支持读取全 37 角色 `catalog/skeletons/*.json`（含 `chr_0039_mimino` 与 1.7.2 更新后的 `chr_0015_lifeng`/`chr_0026_lastrite`）、`prop_offsets` 小数四元数清单校验、1.7.2 `unsupported_source_layouts` 平滑跳过与 BEM 1.6 骨架查看器预览。
-- **EFF v2.0.31 适配（M23）**：最低运行时提升为 **EFF v2.0.31**（覆盖 v2.0.27–v2.0.29 的 INI v3 / `RendererCompositor` 与 v2.0.30–v2.0.31 的 #19/#26 冲刺材质控制同步及 #24/#27 崩溃修复），共享工具链要求支持 INI script v3；按包输出 `script_version=2/3`（纯材质规则保持 2，表面/弹簧规则升级 3）。
-- **RabbitFX/EFMITTL 材质数值与贴图语义**：`DiscardMap → _HairBrowMask`（保留官方阈值）、`DissolveMap → _DissolveTex`、`RainMap` 降级与 mod-local 雨雪/湿润 `per_draw` 规则；RabbitFX `$\RabbitFX\brightness` 开关/滑块/静态与 HSV 捕获；EFMITTL 连续透明度滑块生成 `_BaseColor.a` 规则；新增 `[Parameter*]`/`[Rule*]`/`[UI*]` 折叠组生成，变量复用与单写入者去重。
-- **导出与诊断**：窄边（`<4px`）BC5/BC7 DDS 自动转 RGBA8（避免 v2.0.23+ 回退原皮）；`analyze` 新增 `check_ini_rules` 与窄边贴图检查；`conversion-report.json` 新增 `interactions`（3D 鼠标软体拖拽检测降级）与 `ini_rules`；CLI 新增 `--dissolve-transitions`、`--synthesize-rain-controls`、`--emit-dissolve-logic-pack`。
-- **转换报告记录资源去重结果**：`conversion-report.json` 新增 `resource_dedupe`，列出导出收尾时合并掉的重复 mesh、材质和 Part；原先只打印在日志里。
-- **Nightly rolling 自动构建**：`dev` 每次推送后自动构建最新提交，rolling prerelease 使用固定文件名覆盖更新并清理旧版 nightly 资产/日期标签，发布页始终只保留当前 nightly 与正式 `v*` 版本。
-- **输出目录保护与 `--force-out`**：导出器在写出前检查输出目录（`studio/pipeline/blender/export/outguard.py`）。文件系统根、用户主目录、源 mod 根目录、仓库根目录或其上级，以及已存在但不是目录的路径一律拒绝，`--force-out` 也不解除；已存在的空目录或不存在的目录直接放行。已存在的非空目录只有带导出标记（包内的导出清单，或上次导出中断时留下的部分导出标记）时才会被替换，否则需要 `--force-out`。位于游戏 `plugin/mods`、`plugin/mod_library` 之下的已安装包即使带导出清单也需要 `--force-out`，因为包里的开关设置和预览图是用户数据；`--install` 的安装目标已存在且非空时同样需要。桌面端队列项对应 `forceOut` 开关。
-
-### 修复（批次 M22）
-- **分析器能读 M20 之前导出的剪裁变体了**：此前读这类旧包时，`switch_alignment` 会把复制出来的剪裁变体当成认不出的 Part 而判为 fail（M19 导出的庄方宜墨韵有 7 个这样的 Part）。现在按当时的命名规则连同 Blender 的 `.001` 重命名一起还原，这个包的判定回到 ok。用新命名导出的包不受影响。
-- **EFF v2.0.28 适配核对**：Studio 导出的包（`script_version=2`）在 v2.0.28 上照常加载，不需要为它改动导出或校验；最低运行时版本仍是 v2.0.26（v2.0.26、v2.0.27、v2.0.28 都支持）。v2.0.28 的渲染合成改动在游戏里的表现没有验证，逐条依据见 `docs/converter-architecture-roadmap.md`“批次 M22”。
-
-### 修复（批次 M21）
-- **已知缺口：分析器读不了 M20 之前导出的、带复制剪裁变体的包**。用当前分析器读 M19 导出的庄方宜墨韵时，`switch_alignment` 误判为 fail（7 个 Part 认不出；M20 的分析器认不出 22 个，同样误判）。这类旧包需要重新导出后再分析。（批次 M22 已修复。）
-- **所有导出副本的名字不再随创建顺序变化（Part id 有变化）**：导出阶段复制的 Blender 对象（`__altN` 析取盒、`__mpassN` 材质通道、`__diffuse_N`、`__cvarN` 颜色格、`__cutN` 剪裁组、`__ctex_N`、官方回退对象）现在统一由 `export/naming.py` 的 `derived_name` 命名：前缀与后缀完整保留，超过 60 个字符时源名截短并补 `_<sha256(源名)[:10]>`。旧写法把源名截到 46–60 个字符再加后缀，长名或前缀相同的源会撞名，Blender 把后建的改成 `.001`，Part id 随之变化。19 个带贴图样例包共 313 个副本，其中 127 个需要截短并补摘要；旧写法会让 18 个副本被 Blender 改名。两份语料 37 个包里有 11 个包的 187 个 Part id 因此改变（Arcane Libertas、Endmin、Liino Velmora、Serena Gilberta、Si-Dragon、Typhoeus Nya Tech、庄方宜墨韵、Velvet Reverie、Yvonne Dreamweaver 的新旧两份语料导出），新旧对照在 `work/m21/compare-r2/*.rename.json`。
-- **Material 段 id 只取决于内容（材质段名有变化）**：同一组共享 `eiem_section` 的材质（颜色格、剪裁、条件贴图、`_EFMI_C` 覆盖）原先由写出器按 `sha256(源 | 名字)` 与遍历顺序编号，名字里的 `.001` 会让编号随创建顺序变化。转换器现在给这类材质写入 `eiem_native_id = <共享 id>_<内容摘要>`，内容由 `eiem_*`/`eff_*` 属性和它们指向的文件字节决定；官方包缓存的绝对路径只按目录名参与，同一份源在不同机器上导出得到同样的 id。
-- **作者贴图的来源模板不取决于材质遍历顺序**：一张作者贴图被多个官方材质绑定时，写出器用的 `sourcePath`/`sourceAsset` 模板原先取决于最后处理的材质（Typhoeus Nya Tech 的 `Texture…DiffuseMap`/`NormalMap` 在 M19→M21 之间因此变过）；现在每次绑定后保留最小的 `(path, asset)`。**这是一条只保证结果固定的规则，不保证选到的是更合适的官方贴图**：Typhoeus Nya Tech 有 3 张贴图因此多出 `wrap=1`（Repeat 变 Clamp），是否正确需要进游戏确认。
-- **开关变量 id 每次导出相同（`$switch_…` 有变化）**：EFF 的开关变量原先由插件每次导出随机生成；转换器现在按 `sha256(源 mod 目录名 \0 EFMI 变量名)[:16]` 写入，同一源、同一开关每次导出得到同一个变量名，不同 mod 的同名开关仍然分开。游戏是否按这个变量名保存开关设置、改名后旧设置是否失效，没有核实。
-
-### 修复（批次 M20）
-- **剪裁变体的 Part id 不再随 Blender 的创建顺序变化（Part id 有变化）**：UV 剪裁遮罩把一个部件按开关状态拆成几个对象时，第 2 个起的对象原先叫 `源名前 46 个字符 + __cutN`。前 46 个字符相同的两个源（庄方宜墨韵的 `…_peishi1` 与 `…_peishi_s` 两条 draw；C4 的 draw 与它的析取盒）给出同名对象，Blender 把后建的改成 `….001`，导出的 Part id 因此取决于创建顺序。现在名字是完整源名加 `__cutN`，超过 60 个字符时用源名的摘要代替截掉的部分，只取决于源对象和状态组序号。**受影响的包重新转换后这些 Part 的 id 会变**：两份语料里只有庄方宜墨韵（带贴图版，22 个 Part）和伊冯 银莲织梦（12 个 Part）；几何、可见性与材质逐 Part 不变。`mod.ini` 里的 `[Material*]` 段编号与 Part 的先后顺序可能随之变化，内容不变。
-- **资源去重不再留下无人使用的材质段**：两个材质段内容相同时，保留的段名若以被删段名开头（`…_body_01_0_2` 与 `…_body_01_0`），被删的段原先会被当成仍有引用而留下，包里多一个没有 Part 使用的材质段和文件。现在按完整 id 判断。
-- **`analyze`**：按导出器的新规则认剪裁变体——从包里的 Part（每个剪裁源以第 0 组保留自己的名字）重新生成变体名；同一 draw 的析取盒都给颜色格副本起同名时，`.001` 重命名按对象数而不是 draw 数计。用 M20 之前的代码导出、带剪裁变体的包（M19 的庄方宜墨韵）因此认不出这些 Part、`switch_alignment` 判 fail，重新导出即可。
-- **Si-Dragon 补齐逐 Part 几何比较（离线，未进游戏）**：M19 的 Si-Dragon 导出与 M18 逐 Part 比较，211 个 Part 的几何（位置、法线、切线、UV、索引、蒙皮、bindpose、骨骼调色板）与 `material_slot` 全部相同，9 个 Part 只少了 M19 去掉的重述官方贴图的材质。两份语料其余 36 个包用同一流式比较补齐了同样的逐 Part 证据，除了同一代码导出两次也会出现的 1 ulp 级切线差，没有几何变化；新的比较脚本单包最大常驻内存 334 MB，不会再像 M19 那样被 OOM 杀掉。
-
-### 修复（批次 M19）
-- **素体底板不再因开关状态被抽样而误加**：`body_base` 判断“每个开关状态下都有作者绘制盖住官方身体下沿”时，原先把全包所有开关的乘积都枚举一遍，超过 4096 个状态就只能抽样，抽样证明不了全覆盖，于是照加一块整身底板。现在只枚举那些伸到身体下沿以下的绘制用到的开关：两份语料 36 个身体判定里 14 个由抽样变成穷尽，13 个因此确认全覆盖。Kay Sugar Rush（带贴图）的导出不再带 `PartBodyBase_0`——它是整块身体的副本，在穿袜子的状态下会从袜子里露出来；庄方宜墨韵的未覆盖状态从“抽样中 104 个”变成“穷尽 40 个中的 1 个”。
-- **DrawPlan 枚举派生开关背后的真实开关**：作者在任意命令列表里每帧重算的派生变量（Si Ink Mist 的 `$v101 = ($v086 == 1)`）原先只被导出求解器展开，DrawPlan 没有把 `$v086` 这类源开关列入状态，所有状态都停在它的默认值。Si Ink Mist 的计划只有 4 个状态，3 条 draw 被判为永不显示；Tangtang 8 个状态、5 条。现在两包分别是 24576、138240 个状态，没有 draw 被误判为隐藏。导出几何不变（导出器一直是对的），受影响的是 `analyze`、`body_base` 与报告里的 `guard_variants`。
-- **官方包缓存不再改变导出结果**：首次导入官方包时导入器为每个 `[Texture*]` 建一张图，多数没有使用者；Blender 存 `.blend` 时丢掉零使用者的数据块，于是从缓存加载的场景里这些图都不在了，导出器把官方材质当成改过的写出。同一个包、同一份代码，冷缓存导出 0 个材质段，热缓存导出 3 个（Typhoeus Luxuria 的 `cloth_01/02/05`，带 `texture._VertexAnimationNoise`）。缓存现在保留这些图，缓存文件名带版本号，旧缓存会自动重建。两份语料 37 个包用新缓存重导出后，14 个包少了这类重述官方贴图的材质段与 Texture 段（`common_deco_white`、`T_pipe_water_noise_01`、`T_fx_trail_*` 等，转成 DDS 后还带着不一定对的 `linear=`），作者贴图一张不变；Kay Champagne Tide 的 3 张作者渐变贴图拿回了被替换官方贴图的 `wrap=1`（Clamp），以前缺了官方图像只能写默认的 Repeat。
-- **一个目录里放了多个独立 mod 时给出明确提示**：`EF-Sign-10Chars` 这类包里 10 个 INI 各自声明不同的 `$object_guid`，原先只报“无法自动选择主 INI”。现在报错写明这是 N 个独立 mod、列出每个 INI 的 `$object_guid`，并提示把每个 INI 放进单独的目录分别转换；能自动选择的情况不变。
-- **`analyze`**：`switch_alignment` 的导出侧与计划侧上限提高到 262144 个状态（Si Ink Mist、Tangtang 由抽样 warn 变为穷尽比较）；判断源 draw 是否原样官方网格时容忍 `1e-5` 以内的位置噪声（Si Ink Mist 的虹膜是官方网格加 `3e-7` 噪声，28 个三角形跨过量化格被认成改过的网格，导出器把它当原样网格跳过，分析器又报它缺失）；源包整份不带贴图文件时，`textures` 改为一条说明而不是每包一个 warn，只缺部分文件时仍 warn；指定的 EFMI 源解析失败时新增 `efmi_source` fail，不再因依赖源的检查都跳过而判 ok；认得导出器给剪裁变体起的 `name[:46]__cutN` 名字及其 `.001` 重命名（庄方宜墨韵 22 个剪裁 Part 原先认不出，状态穷尽后表现为 fail，现在 ok）。
+- **统一着色器数据流分析、能力规划与离线烘焙（M25）**：
+  - 以 HLSL 优先 + DXBC 补充的统一 IR 与逐通道（`.x/.y/.z/.w`）数据流分析（`studio/pipeline/efmi/shader_ir/`）、跨 Pass 资源依赖图（`pass_graph.py`）、官方 `.mat` 能力/EFFMAT 白名单校验（`official_mat_caps.py`）、遮罩直方图门禁 + 可选 `d3dcompiler_47` / 非循环离屏 D3D11 UV 评估探针（`shader_probe.py`）与四级能力规划器（`effect_planner.py`），全面替代旧版 9 桶正则分类器 `shader_classify.py`；新增内置适配器 `effect_diagnostics` 输出结构化非静默降级诊断，新增纯 NumPy 离线烘焙与壳体原语（`export/effect_bake.py`）及 CrossIB 骨架分类/缺骨权重回退（`raw_crossib.py`）。
+  - **运行时 UAV 材质分支折叠、无效果开关剪枝与 CS 连续材质滑条**：解析期折叠仅在磁盘贴图与无文件 `mode = uav` 运行时目标之间切换的重复分支（`postprocess.py::collapse_uav_only_material_variants`），导出收尾精确剪枝对任意状态均无可见性影响的死开关与冗余 Part（`resource_dedupe.py::prune_noop_switches`），并将识别到的均匀染色/光影 2D `RWTexture2D` 计算着色器经新适配器 `cs_material_controls` 导出为 EFF Format 3 原生连续滑条（`[ParameterEfmi_*]` / `[UIEfmiParam_*]` / `[RuleEfmiParam_*]` 绑定 `_BaseColor.{r,g,b}`、`_Metallic`、`_Smoothness`）并支持离线预设烘焙。
+- **Linux 原生 `.NET 10` 离线本地动画解码与一键 `.NET 10` 运行时安装**：
+  - `studio/core/animestudio_runtime.py` 支持探测本机/托管 Linux `.NET 10` CoreCLR 与原生 `libAnimeStudio.ACL.DB.so`（新增编译脚本 `scripts/build_acl_db_linux.sh`，并接入 `packaging/build_tauri_release.sh`），离线加载本地游戏 VFS 的 ACL 动画；缺失运行时时自动回退在线源并防止将本地动画 ID 误发至 Warfarin。
+  - 新增 `studio/deps/dotnet.py` 与「设置 → 生态」一键安装入口（`deps.installDotnet` / `hostDotnet`），支持一键拉取并校验 Microsoft `.NET 10` Wine 桌面运行时（供 AnimeStudio 使用）与 Linux 本机 CoreCLR 运行时。
+- **全上游升级与 EFFMESH v7 全栈打通（M24）**：
+  - **EFFMESH v7 全栈编解码**：透明支持 `EFF_Blender v0.50.44+` 引入的 zlib 封装 `EFFMESH v7`（Python 公共层 `effmesh_io.py`、Auto-LOD、UV 合图重排、骨骼槽读取、资源去重、角色/NPC 扫描与前端 3D 查看器 `DecompressionStream('deflate')` 解码，实测网格体积下降 46%–58%），旧版 `eff_author_assets.dll` 拒收 v7 时自动降级 v6 重试。
+  - **工具链升级与抗断流加固**：最低 EFF 运行时与共享工具链升至 **`v2.0.37`**、`EFF_Blender` 升级为不可变 release URL + SHA256 校验的 **`v0.50.44`**、`AnimeStudio` 升至 **`v1.9.10`**、`BEM-Tools` 升至 **`v1.7.5`**；同步支持 EFF v2.0.32–v2.0.37 新 INI 规则、`≥32 MiB` 单 Mip DDS 告警、EFMI ALPHA-14 `[Filter*]`（`match_dhash`）及 BEM 1.6 骨架与 `prop_offsets` 浮点清单。
+  - **3D 查看器实时预览 `[Rule*]` 与 `[UI*]`**：后端描述器与前端 `expression.ts` / `materialBindings.ts` 支持实时求值 mod-local `[Rule*]`（含 `if/elif/else/endif`、`clamp/abs/sqrt/min/max/lerp` 及三元运算）、`[UI*]` 控件与 `_EmissionBrightness` 绑定（严格受 `_UseEmission` 门控）。
+- **EFF v2.0.31+ 材质数值、遮罩与溶解规则（M23）**：支持 `DiscardMap → _HairBrowMask`、`DissolveMap → _DissolveTex`、`RainMap` 降级与可选雨雪规则、RabbitFX `brightness`/HSV 与 EFMITTL 连续透明度滑块（`_BaseColor.a`）、窄边（`<4px`）BC5/BC7 自动转 RGBA8、`analyze.check_ini_rules` 及 3D 鼠标软体拖拽降级诊断；按包输出 `script_version=2/3`。
+- **输出目录保护、覆盖前备份与转换报告增强**：导出前通过 `outguard.py` 拦截系统/仓库/已安装包目录（已安装于 `plugin/mods` 或 `plugin/mod_library` 的包必须显式传 `--force-out` 且覆盖前自动整体备份至 `<plugin>/_studio_backups/`）；`conversion-report.json` 补全 `resource_dedupe`、`interactions`、`ini_rules` 与 `texture_colorspace`。
 
 ### 修复
-- **作者用命名空间别名换装的贴图不再丢失**：`Resource\Ns\CurrentD = ref Resource\Ns\Outfit_0_D` 先指向部件贴图、再由共用命令列表绑到 `ps-tN` 的写法，原先解不出任何贴图，整包退回官方材质。Perlica Velvet Nocturne 修复前导出 0 张作者贴图，现在 8 个材质、21 张作者贴图全部进包并被引用。
-- **Linux 上贴图像素探针经 Wine 运行**：`texconv.exe` 原先被直接执行，在 Linux 上每次失败且被静默吞掉，依赖像素的贴图分类（法线/光照/渐变/发光判定）全部退回按名字和槽号，结果与 Windows 不同；现在统一经 `platform_compat` 调用。
-- **`[Texture*]` 的 `linear=` 跟随 DDS 自己声明的颜色空间**：导出器原先抄被替换官方贴图的 `linear=`，作者存成 `BC7_UNORM_SRGB` 的贴图（Void Raider Camille 两张文件名写着 `BC7-Linear` 的图）会被 EFF 当线性读、存成 `BC7_UNORM` 的漫反射（伊冯 比基尼的白丝袜）会被多做一次 sRGB 解码。新语料 19 个导出里 5 个包共 6 个 Texture 段因此改变。转换报告新增 `texture_colorspace` 记录改动；旧式 FourCC 文件头不声明颜色空间，不改。
-- **贴图语义判定修正（带作者贴图的包）**：存进变量的槽位格式守卫（`$X = ps-tN->Format`）按该槽位的守卫处理；mod 用 ShaderRegex 自己声明的寄存器上的贴图不再当作材质贴图（Perlica 丝袜织纹不再顶替底色）；标准槽位只有全包投票格式时以绑定文件自己的格式头为准；512×1 这类查找条不再成为 `_BaseMap`；几乎全黑且大半透明的图不再当作底色（作者用来关掉发光的图现在落在 `_EmissionMap`）。Kay Champagne Tide 的 `cloth_02` 不再把渐变条当底色、把发光图当法线。
-- **INI 与磁盘文件名只差大小写时按同一文件处理**：`_n.dds` 对 `_N.dds`（Last Rite Gratia）不再报缺文件；日志写明只差大小写。
-- **`analyze` 的贴图、法线与重叠检查**：`textures` 新增 `linear=` 与 DDS 颜色空间不符、同一贴图同时在颜色槽与数据槽、双通道贴图在颜色槽三项（均判 fail），全黑底色只列出不判；新增 `normals`，把导出法线与官方帧迁移重放后的期望值比较，覆盖率达到迁移门槛的 Part 上有顶点法线偏离即 fail，低于门槛的只统计；`switch_alignment` 认得 Blender 因重名改成 `….001` 的颜色变体副本（Endministrator Chromium 两条 draw 的白/黑底色副本同名，第二个此前不被认出、判 fail）；`overlap` 新增原因 `shared_index_range`：两条 draw 读同一索引缓冲的相交区间，源 mod 自己也画两遍（庄方宜 Shu）。
-- **导出保留 VB1 里 UV0 之外的 UV 通道**：转换器原先只认 stride 12 的 VB1（UV0 + 4 分量 UV2），stride 16、stride 20 的 VB1 只读出 UV0，其余通道在导出里整条丢失。现在 stride 16 的第二个 float2 写成被替换官方网格对应的通道（有 UV1 的特效网格写 UV1，只有 2D UV2 的衣服网格写 UV2，报告 `texcoord_channel_moves`），stride 20 写 UV1 + 4 分量 UV2，与官方网格逐顶点核对一致。用当前代码导出的 21 个样例包里 15 个受影响（Arcane 38 个 mesh、Kay Champagne Tide 67 个、Kay Sugar Rush 36 个、Si-Dragon 23 个等）；重新导出后这些 mesh 只多出 UV 通道，位置、索引、UV0、法线、切线与 `mod.ini` 都不变。
-- **没有写法线的 draw 改用几何法线**：VB0 帧字整条为 0 的 draw（官方 hairshadow/eyeshadow 叠加层，10 个样例包、18 条 draw）原先每个顶点都解成 `(0,0,1)`，与真实法线差约 100°；官方帧迁移认不出的顶点会把这个值带进游戏。现在这种 draw 用几何顶点法线，日志打印 `MISSING_NORMAL_FRAMES`。Si Ink Mist 的 hairshadow 有 52 个顶点因此改变，与几何法线的偏差从 92° 降到 0.6°。
-- **`--adapter NAME=off` 在默认管线里对导出阶段生效**：默认的单会话管线原先只把适配器开关交给重建阶段，导出阶段的 `efmittl_translucency`、`rabbitfx_textures`、`zenkashiki_overlay` 无论开关都会运行并写进报告。
-- **颜色变体的缺贴图告警写明原因**：原先资源未定义和文件不存在都报成 `missing colour texture resource X`，现在分别写明“没有 [Resource] 段”“段里没有 filename”或“文件不存在: 路径”。
-- **`analyze` 新增 `uv_channels`，`textures` 不再永远告警**：`uv_channels` 在导出 mesh 缺少源 draw 带有的 UV 通道时判 fail，上面那个通道丢失就是它查出来的。`textures` 原先比较“源包 `.dds` 资源数”和“导出 Texture 段数”，导出的 Texture 段多半是官方 donor 贴图，两者不可比，所有样例包都报 warn；现在检查材质的 `texture.*` 是否指向存在的贴图文件（悬空引用判 fail），并列出源 draw 绑定了、源包里却没有文件的贴图（判 warn）。
-- **`--install` 重装不再无保护地删除目标目录**：安装目标已存在且非空时必须给 `--force-out`，否则以 `OutputDirError` 退出，安装目标和导出产物都保持原样；检查在导出开始前执行一次，不会先跑完整条导出再报错。安装目标是文件、等于导出目录或其上级、等于安装目录本身时，`--force-out` 也不替换。
-- **`mod_library` 已安装包不再被无 `--force-out` 删除**：导出或安装目标覆盖一个带 `mod.ini.off` 的已安装包时，包内的导出清单不再算作“上一次导出”的标记，只有 `--force-out` 才会替换。
-- **不带 `--install` 也保护游戏里的已安装包**：输出目录保护原先只在给了 `--install` 时才知道 `plugin/mods`、`plugin/mod_library` 在哪。现在无论有没有 `--install`，都会从游戏目录推导这两个目录（`--game`、`EFMI_GAME`、配置或自动检测，不弹询问），把 `--out` 指向游戏里已安装的包同样需要 `--force-out`；找不到游戏目录时行为与之前一致。
-- **强制替换安装目标前先备份旧包**：带 `--force-out` 覆盖已存在的安装目标时，旧包整体移到 `<plugin>/_studio_backups/<包名>.backup-<时间戳>` 并打印 `BACKUP` 路径，用户的开关设置和预览图可以取回。备份放在 mod 目录之外，不会被当成第二个 mod 加载；备份失败则中止安装，旧包与导出产物都保持原样。安装目标是符号链接时只备份链接本身，不会移动它指向的目录；跨磁盘备份复制失败时不留残缺备份。
-- **导出不再按角改写 UV0、拆分顶点**：重建阶段原先把 UV 面积很小（`< 1e-10`）的三角形的两个角替换成第一个角的 UV，导出前又对 `|det| < 1e-8` 的三角形逐角偏移 UV；EFF 导出按角属性拆顶点，这些三角形的顶点因此被拆成多份，细长条带/渐变贴图三角形的真实 UV 也被替换成一个点。19 个样例包里 18 个受影响（255/751 条 draw），导出顶点总数多出 10.6%，单个 draw 最多多出 188%（陈千语 C5），Ardelia、Si-Dragon 的 `analyze` 因此 `inflation` 失败。现在 UV0 按源缓冲区原样写入，导出前只修上游 EFF_Blender 确实无法生成切线的三角形（MikkTSpace 没给出切线帧，且该三角形的 UV 行列式或位置叉积恰为 0）；Ardelia、Si-Dragon、Liino Moonlit 重新导出后每个 Part 的顶点数与源 draw 相同，UV 与源缓冲区逐顶点一致，mesh 体积分别减少 9% 和 12%。
-- **`analyze` 的 `mirror_sanity` 识别前缀/后缀式左右骨名**：`L_breast_01_jnt`、`hair_L` 这类骨名原先换不出对侧名，左右完全对称的网格也被计为不一致（Si-Dragon 61%、Ardelia 77% 的 warn 全部来自这里）。修复后两包分别为 97.2%、96.9%，剩下的不一致才是骨骼本身的左右差异。
-- **`analyze` 的 `switch_alignment` 报告不再随运行变化**：抽样比较里“最接近的状态”遇到距离相同的候选时按集合迭代顺序取第一个，结果随 `PYTHONHASHSEED` 变化，同一个包连跑两次给出不同的 mismatch 示例。现在按内容排序取值，判定结果本身不变。
-- **编译器生成的双 LOD 入口不再让 LOD1 覆盖 LOD0**：同一组件由两个同层级编号段（`[TextureOverride001]`/`[TextureOverride002]`，各自赋值 `$\EFMIv1\component_id`，LOD 只经不透明变量传入）分别挂 LOD0 与 LOD1 hash 时，转换器原先取文件里后出现的段，Kay Champagne Tide 的 13 个组件全部按 LOD1 网格匹配；身体、`cloth_03`、脸三族的 LOD0 与 LOD1 骨骼集合不同，蒙皮按 LOD1 调色板解读，`analyze` 的 `mirror_sanity` 只有 48%。现在保留索引数更多的 LOD0 段：重导出后 16 个组件全部匹配 LOD0 网格，`bone_roundtrip` 99.65%、`mirror_sanity` 99.5%。
-- **降级 LOD 索引数同时命中两个网格族时按已替换的族匹配**：Typhoeus Nya Tech 每个 LOD 各有一组组件，C12 的 8961 个索引同时等于 `cloth_04_lod1` 与 `vfxpart_01_lod1`，原先按包内顺序配到 `vfxpart_01`，导出多出一个用衣服 LOD1 几何替换 `S_actor_Typhoea_vfxpart_01` 的 Replace。现在取另一个组件已无歧义匹配到的 `cloth_04` 族，C12 作为它的 LOD1 重复层丢掉（Part 42 → 41，`bone_roundtrip` 99.97%）。
-- **析取拆出的副本对象名保留 `__altN` 后缀**：60 字符以上的对象名原先被截掉后缀，几个盒同名，Part id 取决于 Blender 的 `.001` 重命名顺序；现在后缀完整保留，id 可复现（几何与可见性不变）。
-- **`analyze` 不再因认错官方源、认不出 Part 而误判**：官方源按导出 `target.asset` 选（庄方宜原先读成 `chr_0030_zhuangfy_ult`，四项误判 fail）；入口段组件号以段内赋值为准，只比较挂在导出所用官方源上的入口（Si-Dragon 的 boss 形态入口不再算作候选）；Part 也认导出器做的 `__altN`/`__mpassN`/`__cvarN` 副本（Estella、Serena 的 `switch_alignment` 误判），副本名有歧义时不猜（Si-Dragon 两个 C5 Part 的 `inflation` 误判）；同面双生 draw 只在同一状态集合里互相代表。所有规则都有本该失败仍失败的测试。
-- **调用点参数决定的分支按调用点求值**：共享的绘制命令列表按调用方写入的值选择分支时（Si-Dragon 丝袜的 `$draw_count == 816`、Ardelia 混合透明的 `$part_id`、Kay Champagne Tide 的 `$v007`），转换器现在按每个调用点自己写入的值选分支，不再按声明默认值一律走同一支。Si-Dragon 的 C2 丝袜着色分支此前在任何开关状态下都不显示，现在在对应调用点显示；champagne 一组 30 个 draw 改走作者在该渲染通道下实际执行的分支。同范围的其他着色器分支合并后记入转换报告的 `shader_variants`，不再被静默丢弃。
+- **可复现命名与稳定资源 ID**：导出阶段副本对象统一由 `export/naming.py::derived_name` 命名并保留完整后缀，材质段写内容摘要 `eiem_native_id`，贴图按内容摘要命名，开关变量按 `sha256(源目录 \0 变量名)[:16]` 确定性生成；资源去重改为按完整段 ID 检查引用，不再遗留无人使用的材质段。
+- **贴图语义与色彩空间修复**：修复 `null`/条件贴图绑定向默认态串色并优先使用显式 EFFMAT 编辑；支持命名空间别名换装贴图（`ref Resource\Ns\...`）；Linux 上 `texconv.exe` 像素探针统一经 Wine 运行；导出收尾使 `[Texture*]` 的 `linear=` 与 DDS 头声明的色彩空间一致；支持 INI 与磁盘文件名大小写差异匹配；缺失贴图告警细分具体原因。
+- **几何、UV 通道、法线与骨骼匹配修复**：
+  - 导出不再按角改写 UV0 导致顶点膨胀，仅在 MikkTSpace 与 UV 导数均失败时做最小修补；保留 VB1 stride 16/20 的 UV1/UV2 通道并按官方网格对齐；VB0 帧字全零的叠层（如 hairshadow/eyeshadow）改用几何顶点法线而非 `(0,0,1)`。
+  - 修复编译器生成双 LOD 入口让 LOD1 覆盖 LOD0、以及降级 LOD 索引数命中双族时错配的问题；多 `$object_guid` 同目录冲突改为明确提示拆目录；官方 `.blend` 缓存改为保留零使用者官方贴图块，消除冷热缓存导出差异。
+- **开关求值、调用点分支与 `analyze` 校验修复**：调用点参数决定的共享绘制分支按调用点值求值；`DrawPlan` 展开派生变量背后的真实开关；`body_base` 仅枚举伸至身体下沿的绘制所用开关，消除超状态抽样误加素体底板；修复 `--adapter NAME=off` 在默认快速管线导出阶段未生效的问题；`analyze` 补齐 `uv_channels`、`normals`、`ini_rules` 与新旧剪裁变体命名兼容，并消除 `switch_alignment` 抽样非确定性与 `mirror_sanity` 左右骨名误报。
 
 ## [1.3.2] - 2026-12-16
 
@@ -194,7 +153,7 @@
 ## [1.1.3] - 2026-12-05
 
 ### 修复
-- **三模转换修复（阴影剪枝/组件丢失根因，`docs/issues-three-mods-root-cause.md`）**：剪除 `rt_width==rt_height`/D16 阴影 pass 分支，身体皮肤子网格不再在 Component 0/5 双渲染 z-fighting；解码 native VB0 stride 40 / VB2 stride 32 混合布局，裙摆组件不再按不支持丢弃；tracked 变量跨命名空间传播、常量代入间接 `drawindexedinstanced`、`ps-t112` 混合透明遮罩跟随；同目录不同 `$object_guid` 的 INI 与主组件入口发现隔离；`handling=skip` 空回调按 `ib_skip_only` 隐藏目标处理；persist 变量、浮点循环热键与派生开关别名不再被默认值折叠，绘制处仅剥纯 pass 守护条件（vs== 与 $var 条件保留）。
+- **三模转换修复（阴影剪枝/组件丢失根因）**：剪除 `rt_width==rt_height`/D16 阴影 pass 分支，身体皮肤子网格不再在 Component 0/5 双渲染 z-fighting；解码 native VB0 stride 40 / VB2 stride 32 混合布局，裙摆组件不再按不支持丢弃；tracked 变量跨命名空间传播、常量代入间接 `drawindexedinstanced`、`ps-t112` 混合透明遮罩跟随；同目录不同 `$object_guid` 的 INI 与主组件入口发现隔离；`handling=skip` 空回调按 `ib_skip_only` 隐藏目标处理；persist 变量、浮点循环热键与派生开关别名不再被默认值折叠，绘制处仅剥纯 pass 守护条件（vs== 与 $var 条件保留）。
 
 - **非标准顶点流 stride 解码（大件服装整体丢失根因）**：部分 Mod（Chen Qianyu Salt Line 裙摆、个别武器）的 position 顶点流使用 24 字节（float3 位置 + float3 法线打包）或 44 字节（位置 + 法线 + 切线 + 附加尾字节）stride，解码器此前仅支持 16/40 字节布局，整个组件在重建阶段静默失败——Chen 单组件丢失 79,624 三角形。解码器现在对 stride 24 校验法线单位长度后按 packed position+normal 读取，stride 44 按 stride 40 布局扩展读取前 40 字节；新增 `tests/test_efmi_stride24.py` 回归测试。
 - **GUI 菜单驱动与手动编辑开关部件被误删（泳装/外衣丢失根因）**：作者把换装变量放在 GUI 菜单 CommandList 中以命名空间全名写入（如 `$\gujun\luoxischoolmizugi\swapkey3`），或仅声明 `global persist` 供用户手动编辑，两者都没有 `[Key*]` 热键绑定；导出端构建 switch 值域时只认热键变量，组件绘制条件里的局部变量提取为空，几何被当作「永久隐藏」整体丢弃（Rossi 泳装本体 7,151 三角形、Chromium 外衣 6,859 三角形）。导出端现在为命名空间 keyswap 注册去前缀局部名别名，并为「persist 声明 + 非运行时计算 + 被绘制条件引用」的变量按条件比较值合成布尔/整数 switch 值域，框架守护变量与机器生成的 `$draw_component_*` 管道变量除外。受影响部件恢复为正常 EFF 开关（默认状态与 `persist` 初始值一致）。

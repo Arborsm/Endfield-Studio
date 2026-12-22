@@ -447,4 +447,12 @@ The SiBoss compute pass reads each mapping row as one global author joint follow
 - **新贴图命名约定**：`c=<component_ids> f=<dxgi_format> t=<8-hex-hash> d=<16-hex-dhash>.dds`（例如 `c=0-1 f=bc7_unorm_srgb t=1234abcd d=0123456789abcdef.dds`）。
 - **解析规则（`model.py` / `parser.py` / `command_parser.py` / `texture_heuristics.py`）**：
   - `ParsedMod.filters` 收集全部 `[Filter*]` 段元数据（`FilterDef`）；
-  - `ps-t[<FilterSection>] = ref <Resource>` 穿透到对应贴图资源与 `[Filter*]` 元数据，按「显式语义名/官方后缀 → 磁盘 DDS 真实文件头 → ALPHA-14 `f=<dxgi_format>` 线索 → `[FilterTexture*]` `match_format`」顺序推断语义槽，真实 DDS 文件头永远优先，保留既有 `MaxPot` 防误覆盖与条件分支语义，对老 ALPHA-13 语料零回归。
+  - `ps-t[<FilterTextureN>] = ref <Resource>` 穿透到对应贴图资源与 `[Filter*]` 元数据，按「显式语义名/官方后缀 → 磁盘 DDS 真实文件头 → ALPHA-14 `f=<dxgi_format>` 线索 → `[FilterTexture*]` `match_format`」顺序推断语义槽，真实 DDS 文件头永远优先，保留既有 `MaxPot` 防误覆盖与条件分支语义，对老 ALPHA-13 语料零回归。
+
+## 着色器源码、DXBC 与跨 Pass 输入假设（`shader_ir/` + `pass_graph.py`）
+
+- **主路径与补充路径**：mod 目录下的 `.hlsl`/`.hlsli`（支持安全同目录 `#include "..."` 内联）作为主输入；编译后的 DXBC `.bin` 与汇编文本 `.asm` 仅在同 stem 无 `.hlsl` 或被 INI 显式引用时解析。两套前端统一降低为 `IRProgram` 并运行逐通道 `.x/.y/.z/.w` 数据流分析，不依赖外部 `d3dcompiler_47` 或离屏 GPU。
+- **坐标空间判据**：通过 `GetDimensions`/`resinfo` 把 `TEXCOORD0` 缩放到纹素坐标后执行的 `Load`（如 EFMITTL `alpha.hlsl`）判为 `CoordSpace.UV` 而非 `SCREEN`；仅 `SV_Position`、屏幕尺寸缩放或 `clipPos.xy / clipPos.w` 采样判为 `SCREEN`；`dot(N, L)` 等标量查表判为 `LUT`；同时依赖 UV 与深度/屏幕的采样判为 `MIXED`。
+- **双模阈值与遮罩门禁**：`ge`/`movc` 或三元 `mask >= 0.995 ? 1.0 : mask` 配合 `lt` + `discard_nz` / `clip(a - thresh)` 会分别提取 `clamp_threshold`、精确 `discard.threshold` 与 `mode_gate_var`。涉及透明降级时通过 `shader_probe.analyze_mask_histogram` 检测中间值占比，渐变遮罩（≥ 1%）硬拦截 `alpha_test` 回退。
+- **跨 Pass 与 `[ShaderRegex*]`**：`pass_graph.py` 跨活跃 `*.ini` 展开 `ref`/`res`/`reference` 资源别名，将 `mask[0] = 8` 的仅 alpha 通道 pass 与同资源/同深度的主颜色 pass 合并为同一逻辑层；`[ShaderRegex*]` 按 `.Pattern` / `.Pattern.replace` / `.InsertDeclarations` 做净增指令 diff，识别静态 `material_input` 烘焙 patch、视角/光照依赖及 `post_lighting` 重写。
+- **非静默诊断**：`rabbitfx_textures` 对纯贴图替换不产生损失诊断，而 `RainMap`、`CommandList\RabbitFX\Run` 与时间/数学函数驱动的动态亮度/HSV 均输出结构化 `EffectDiagnostic`；所有自定义 shader、`[ShaderRegex*]` 与 `MultiLayerGroup` 由 `effect_diagnostics` 适配器统一写入报告。

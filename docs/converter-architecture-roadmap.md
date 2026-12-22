@@ -797,6 +797,11 @@ D 里的网格克隆、TTL/剪裁执行需要 Blender；"游戏内确认"只能 
 - **模块 D（查看器实时预览 M23 规则）**：`package_descriptor.py` 解析 mod-local `[Rule*]`（单行赋值与 `if/elif/else/endif` 条件块）及 `[Parameter*]`/`[UI*]` 控件元数据；前端 `expression.ts` 补齐 `clamp/abs/sqrt/min/max/lerp` 与三元运算，`materialBindings.ts` + `effToonMaterial.ts` 接入 `_EmissionBrightness`（严格受 `_UseEmission` 门控）。
 - **模块 E（BEM-Tools 1.7.5 / BEM 1.6）**：`studio/ecosystems/bem/catalog.py` 新增 `load_skeleton_catalog()` 读取全 37 角色 `catalog/skeletons/*.json`；`audits.py` / `converter.py` 放行 `prop_offsets` 浮点四元数并平滑跳过 1.7.2 `unsupported_source_layouts`；`viewer.py` 支持 BEM 1.6 骨架预览。
 
+**批次 M25（2026-12-23，统一 Shader 数据流、跨 Pass 能力规划、UAV 分支折叠与 CS 连续滑条）**
+
+- 旧版正则分类器 `studio/pipeline/efmi/shader_classify.py` 已由 `studio/pipeline/efmi/shader_ir/`（HLSL 优先 + DXBC 补充统一 IR、逐通道数据流、可选 `d3dcompiler_47` 编译后端、`ShaderRegex` 净增 diff）、`studio/pipeline/efmi/pass_graph.py`（跨 Pass 资源依赖图与 `mask[0]=8` 同层合并）、`studio/pipeline/efmi/official_mat_caps.py`（官方 `.mat` 能力与 EFFMAT 白名单校验）、`studio/pipeline/efmi/shader_probe.py`（遮罩直方图硬门禁 + 非循环离屏 D3D11 UV 评估/探针）与 `studio/pipeline/efmi/effect_planner.py`（四级能力规划与非静默 `EffectDiagnostic`）全面替代。
+- 新增第 5 个内置适配器 `effect_diagnostics`（`studio/pipeline/adapters/effect_diagnostics.py`）与第 6 个内置适配器 `cs_material_controls`（`studio/pipeline/adapters/cs_material_controls.py`），并将 CrossIB 骨架分类/缺骨回退（`raw_crossib.py`）、纯 NumPy 离线烘焙/壳体几何原语（`studio/pipeline/blender/export/effect_bake.py`）、解析期 UAV 材质分支折叠（`postprocess.py::collapse_uav_only_material_variants`）及导出收尾无效果开关精确剪枝（`resource_dedupe.py::prune_noop_switches`）纳入回归测试：`tests/test_shader_dataflow.py`、`tests/test_effect_planner.py`、`tests/test_effect_bake.py`、`tests/test_cs_material_controls.py`、`tests/test_resource_dedupe.py`。历史 19 份语料快照保留冻结基线（4 个历史适配器），`tests/test_analyze_invariants.py` 同时兼容冻结基线与全量适配器列表。
+
 ### 4.1 导出器的别名展开（2026-12-12 修复，不属于任何批次）
 
 导出器读的不是解析结果，而是重建阶段写进场景的自定义属性。`efmi_conditions` 由

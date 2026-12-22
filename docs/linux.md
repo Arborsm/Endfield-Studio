@@ -212,8 +212,26 @@ already set:
   found. The game prefix usually already carries it (this machine:
   `~/Games/endfield` → `.NET 10.0.15` under
   `drive_c/Program Files/dotnet/shared/Microsoft.WindowsDesktop.App`); otherwise
-  install `windowsdesktop-runtime-10.0` inside the prefix (winetricks or the
-  official installer) and press "重新检测".
+  click the one-click **Install .NET 10** button in **Settings → Ecosystems**
+  (or run `python -m studio.deps.cli --action install-wine-dotnet`), which
+  downloads Microsoft's official `.NET 10` Core + Desktop zips with SHA-512
+  verification directly into the prefix.
+* **Offline local ACL animation decoding on Linux** uses in-process host
+  `.NET 10` CoreCLR (`pythonnet`) together with the native Linux shared library
+  `studio/native/libAnimeStudio.ACL.DB.so`. Install the host `.NET 10` runtime
+  from **Settings → Ecosystems** (`python -m studio.deps.cli --action
+  install-host-dotnet`, unpacked into `<data-root>/dependencies/dotnet`) and
+  build the native ACL library once from the `reference/upstream/AnimeStudio`
+  submodule:
+
+  ```bash
+  bash scripts/build_acl_db_linux.sh
+  ```
+
+  `packaging/build_tauri_release.sh` automatically builds
+  `studio/native/libAnimeStudio.ACL.DB.so` if missing before freezing the
+  backend. When either host `.NET 10` or `libAnimeStudio.ACL.DB.so` is absent,
+  the 3D Viewer cleanly falls back to online Warfarin clips without failing.
 
 * The shared native-tools install is handled **on the host** by
   `studio/deps/native_tools.py`: it fetches the release manifest, downloads the

@@ -639,3 +639,14 @@ outputs/exports/gilberta-formal-fixed2
   - `m24-zhuang-fangyi-shu`（163 s，`rc=0`）：`53/53` mesh 为 EFFMESH v7，`meshes/` 体积 **`71.21 MB → 30.11 MB`（-57.7%）**；与 `m23-zhuang-fangyi-shu` 逐 Part 对比 **111/111 完全一致（0 diff）**；`check_ini_rules=skip`。
   - 实测 `effmesh_io.unwrap_effmesh_bytes`、`bone_slots.read_effmesh_slot_metadata`、`atlas_repacker._read_mesh_uv0_indices`、`work/m20/compare_parts.py` 在全部真实 v7 `.effres` 上零错误解码。
 - **未验证**：游戏内实机表现（含 EFF v2.0.37 运行时加载 EFFMESH v7 / LZ4 128 KiB 块压缩 / ACL 形态键压缩、`DiscardMap` 头发阴影与 M23 材质规则）。
+
+## 2026-12-23 批次 M25：统一着色器数据流分析、UAV 分支折叠、死开关剪枝与 CS 连续滑条（Linux + Wine，Blender 5.2.5）
+
+全部为离线实包验证，未进游戏。
+
+- **20 包真实 HLSL 语料静态/数据流核对**（`inputs/efmi-mods/` 11 包 + 9 个未测真实 HLSL Mod 压缩包）：逐项修复了 `#define` 宏遮蔽 `IniParams`、`KayToesLit.hlsl` `0.995` 阈值提取、`RWTexture2D` 计算着色器误判顶点位移、match-only `ShaderRegex` 误判烘焙、`.asm`/`.bin` 双计与 VS `dcl_input` 分类、纯 VS 误报逐像素透明、原版 `t3.Load(v0.xy)` 阴影误报屏幕空间、`#ifdef VERTEX_SHADER ... #else` 阶段翻转、单行 `\n` 转义 `ShaderRegex` 及结构化 `BLENDWEIGHTS0` 蒙皮着色器识别。
+- **`m25-kay-sugar-rush-test`**（`Kay_Sugar_Rush`）：导出成功（`rc=0`，46 meshes、17 textures、25 switches、`check_material_edits=ok` 0 违禁键、`effect_diagnostics` 输出 35 条结构化诊断，无静默丢弃）。
+- **`m25-ardelia-campus-jk-test`**（`DISABLED xiaoyang-campus-jk`，原版含 24 组 `CommandListSuperSet_*` 运行时 UAV 调色/光影分支与 4 个 `RWTexture2D` CS 着色器）：
+  - **修复前**：重建 102 个对象、导出耗时 ~17 分钟、生成 49 个开关（含 32 个无视觉变化的 `est_color_use*` / `est_lightmap_use*` / `color` / `lightmap` 死开关）、`rabbitfx_textures` 报告 48 条未映射 UAV 绑定、无连续调色滑条。
+  - **修复后**：解析期 `collapse_uav_only_material_variants` 折叠 76 条冗余 UAV 分支（`102 → 26` draws），单会话总耗时降至 **169.55 s**；导出 26 meshes、35 textures、**17 个真实换装开关**（0 个死开关）、`rabbitfx_textures` 未映射降为 **0**；`cs_material_controls` 自动为头发与服装生成 **10 个 EFF Format-3 原生连续滑条**（`[UIEfmiMaterialControls]`：`C0 Hair Tint R/G/B`、`C0 Hair Metallic/Smoothness`、`C1 Body Tint R/G/B`、`C1 Body Metallic/Smoothness`，驱动 110 条 `[RuleEfmiParam_*]`，`script_version=2`）；`check_ini_rules=ok`（148/148 段 0 失败）、`check_material_edits=ok`（29/29 材质 0 违禁键）。
+- **未验证**：游戏内实机表现（含 CS 连续滑条在游戏内实时调节 `_BaseColor`/`_Metallic`/`_Smoothness` 的表现，以及高阈值 `0.995` alpha-test 在 BC7 压缩下的边界观感）。

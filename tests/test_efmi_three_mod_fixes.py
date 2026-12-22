@@ -1,6 +1,6 @@
-"""Unit tests for the three-mod root-cause fixes.
+"""Unit tests for the three-mod root-cause fixes (v1.1.3).
 
-Covers docs/issues-three-mods-root-cause.md:
+Covers:
 - 1A: shadow/depth-only pass guards (``rt_width == rt_height``,
   ``*->Format == DXGI_FORMAT_D16_UNORM``) prune shadow-pass draws.
 - 1B: native VB0 stride=40 / VB2 stride=32 buffer decoding.

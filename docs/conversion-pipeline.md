@@ -571,3 +571,29 @@ submesh numeric suffixes (`fur_01_lod0_20` / `fur_01_lod1_8`) — plain `_lodN$`
 silently skips those meshes and mislabels merged slots in donor components
 (T-pose looks perfect because rest skinning is self-cancelling; animation
 exposes the mismatch as rigid spikes). Regression: `tests/test_lod_family_regex.py`.
+
+## 13. 统一着色器数据流分析、能力规划与离线烘焙
+
+旧版 9 桶正则分类器 `shader_classify.py` 已由以下纯 Python / NumPy 管线替代，并经第 5 个内置适配器 `effect_diagnostics`（`studio/pipeline/adapters/effect_diagnostics.py`）接入导出报告：
+
+- **HLSL 优先 + DXBC 补充的统一 IR 与逐通道数据流（`studio/pipeline/efmi/shader_ir/`）**：
+  - `hlsl_frontend.py` 解析 `.hlsl`/`.hlsli`（主路径，跨平台无外部编译器依赖；同 stem 存在 `.hlsl` 时跳过兄弟 `.bin`），`dxbc_frontend.py` 解析 SM4/SM5 DXBC 二进制 `.bin` 与汇编文本 `.asm`（仅作补充）。
+  - `dataflow.py` 按 `.x/.y/.z/.w` 四通道独立做污点传播，避免 RGB 光照/视角污染 alpha UV 遮罩；准确区分 `CoordSpace.UV`（含 `GetDimensions`/`resinfo` + `TEXCOORD0 * dims` 的手动双线性 `Load`）、`SCREEN`（`SV_Position`/`clipPos.xy/w`）、`LUT`（`dot(N, L)` 标量查表）与 `MIXED`。
+  - 精确提取 `clip(a - thresh)`、`mask >= 0.995 ? 1.0 : mask`、`discard_nz` 与双模门控变量 `mode_gate_var`；`shader_regex.py` 对 `[ShaderRegex*]` 做净增指令 diff 分析（区分静态 `material_input`、视角相关与 `post_lighting` 重写）。
+- **跨 Pass 资源依赖图（`studio/pipeline/efmi/pass_graph.py`）**：解析全部活跃 `*.ini`，展开 `ref`/`res`/`reference` 资源别名链，追踪 RT/深度/UAV/SRV 读写、混合状态、`mask[0]=8` 同层 colour+alpha 分离 pass 合并（避免双计层数）、`IniParams` 时间行、`run =` 相位传播、`[ShaderRegex*]` 与 N-to-1 `MultiLayerGroup` 合成组。
+- **官方 `.mat` 能力与运行时白名单校验（`studio/pipeline/efmi/official_mat_caps.py`）**：解析已解包 `materials/*.mat`，`validate_effmat_edits` 按 EFF 运行时白名单校验（拒绝 `linear._BaseMap`、未知前缀及越界 `render_queue`）；`find_transparent_donor` 选择真实官方透明 donor 材质。
+- **遮罩直方图硬门禁与离线 D3D11 UV 着色器评估/探针（`studio/pipeline/efmi/shader_probe.py` + `_d3d11_eval_worker.py`）**：
+  - `analyze_mask_histogram`（纯 NumPy，支持可选三角形 UV 覆盖光栅化）识别二值遮罩与连续渐变遮罩；`cutouts.py` 提供 `threshold_to_uint8_cutoff`（`0.995 -> 254`）与 `should_block_cutout_for_gradient`（渐变像素 ≥ 1% 时硬拦截）。
+  - `evaluate_uv_shader_d3d11` / `probe_shader_d3d11` 提供**非循环的独立 UV/遮罩着色器离屏 D3D11 评估与探针**（仅执行独立全屏三角/计算着色器，非全游戏画面 SSIM 对比），带 SHA-256 磁盘缓存与不可用平滑回退。设备创建按 `D3D_DRIVER_TYPE_HARDWARE` → `D3D_DRIVER_TYPE_WARP` 顺序：Windows 优先 GPU、无头回退 WARP；Linux 经 Wine 调用 Windows Python + `d3d11.dll` 走 `HARDWARE`（WineD3D / DXVK，不受缺失 `d3d10warp.dll` 阻塞）。探针通过 32×32 常量 UV 与线性 UV 双帧方差区分 `screen`/`uv`/`constant`，并在 256×1 哨兵清屏 `(-1,-1,-1,-1)` 线性渐变上实测 `discard_threshold` 与 `alpha_is_continuous`。
+- **能力规划器与非静默诊断（`studio/pipeline/efmi/effect_planner.py`）**：
+  - 按 `exact` / `bake` / `approximate` / `unsupported` 四级输出 `EffectCapability`、`TransparencyDecision`、`BakeRecipe`、`GeometryOp` 与结构化 `EffectDiagnostic`（无任何非 `exact` 能力静默丢弃）。
+  - 双模透明着色器保留精确裁剪阈值（不回退硬编码 `0.5`；`> 0.9` 标注待实机验证），平滑半透明分支绝不静默退化为 `alpha_test(0.5)`，且从不写入 `tag.RenderType=Transparent`。
+  - 未验证的推测映射（加法 `1/1`、动态时间变色、视角 `_SilkStockings`/`_EnableStylizedFresnel`、雨雪湿润、时间顶点动画等）在默认 `allow_experimental_approximations=False` 下保持 `unsupported`，不自动写入实验性材质覆盖，并在诊断中说明待实机验证的候选方案。
+- **CrossIB 骨架分类与离线烘焙原语**：
+  - `raw_crossib.py` 新增 `classify_crossib_skeleton`（`exact`/`approximate`/`unsupported`/`has_runtime_dual_rig`）与 `collapse_missing_bone_weights`（带环保护的祖先回退与权重归一化）；
+  - `studio/pipeline/blender/export/effect_bake.py` 提供无 `bpy` 依赖的纯 NumPy 原语：`blend_normals_rnm`、`bake_diffuse_with_mask`（支持 `clamp_threshold`、分辨率缩放与 HSV 调整）、`apply_static_vertex_displacement`、`build_shell_mesh_data`、`build_inverted_hull_mesh_data`。
+  - 回归测试：`tests/test_shader_dataflow.py`、`tests/test_effect_planner.py`、`tests/test_effect_bake.py`。
+- **运行时 UAV 材质分支折叠、无效果开关剪枝与 CS 连续材质滑条**：
+  - **UAV 材质分支折叠（`postprocess.py::collapse_uav_only_material_variants`）**：当 `CommandListSuperSet_*` 等分支只在“磁盘贴图”与无文件 `mode = uav` 运行时计算目标（如 `ResourceSuperColor*` / `ResourceSuperLightmap*`）之间切换、且几何范围一致时，解析期直接折叠这些无法离线的运行时 UAV 分支并剥离仅由此引入的无效变量（如 `$color`/`$lightmap`/`$est_color_use*`/`$est_lightmap_use*`），大幅减少重建对象数与导出耗时（Ardelia Campus JK：`102 -> 26` draws，清零 32 个无效开关）。
+  - **导出后无效果开关剪枝（`resource_dedupe.py::prune_noop_switches`）**：在 `dedupe_resource_package` 阶段精确求值每个 `[KeySwitchN]` / `[ControlN]` 的布尔表达式语义；若某个开关对任意其他变量取值组合下所有 Part 的最终可见集合完全无影响，则自动移除该开关、折叠等价冗余 Part 并简化剩余条件表达式。
+  - **CS 调色/高光连续滑条映射（`studio/pipeline/adapters/cs_material_controls.py`）**：对识别到的均匀染色/光影 2D `RWTexture2D` 计算着色器（如 `component_color.hlsl`、`component_lightmap.hlsl`），通过 `MaterialDecision.param_rules` 经 `ini_rules.py` 导出为 EFF Format 3 `script_version=2` 原生连续滑条（`[ParameterEfmi_*]` / `[UIEfmiParam_*]` `type=slider` / `[RuleEfmiParam_*]` 绑定 `target.color._BaseColor.{r,g,b}` 与 `target.float._Metallic` / `_Smoothness`），并提供离散预设贴图烘焙原语 `bake_discrete_cs_presets`（回归测试：`tests/test_cs_material_controls.py`、`tests/test_resource_dedupe.py`）。
