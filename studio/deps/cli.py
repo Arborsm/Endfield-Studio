@@ -34,12 +34,14 @@ def cli_main(argv: list[str] | None = None) -> int:
         'install-bem-tools', 'update-bem-tools',
         'install-xxmi', 'uninstall-xxmi',
         'install-be-runtime',
+        'install-wine-dotnet', 'install-host-dotnet',
     ])
     ap.add_argument('--components', help='Comma-separated sequential actions for --action install-all')
     ap.add_argument('--game', help='Arknights Endfield game directory')
     ap.add_argument('--blender', help='Explicit Blender 5.2 path')
     ap.add_argument('--eff-addon', help='Explicit EFF_Blender addon path')
     ap.add_argument('--animestudio', help='Explicit AnimeStudio path')
+    ap.add_argument('--wine-prefix', help='Explicit Wine prefix path for install-wine-dotnet')
     ap.add_argument('--index-file', help='Local .effindex.gz archive path for import-index')
     ap.add_argument('--prefab', help=argparse.SUPPRESS)
     ap.add_argument('--target', help=argparse.SUPPRESS)
@@ -334,6 +336,15 @@ def cli_main(argv: list[str] | None = None) -> int:
     if args.action == 'install-be-runtime':
         dst, tag = resolver.install_be_runtime()
         print('READY be_runtime', tag, dst, flush=True)
+        return 0
+    if args.action == 'install-wine-dotnet':
+        wine_prefix_arg = args.wine_prefix or saved_path('wine_prefix')
+        dst, version = resolver.install_wine_dotnet10(wine_prefix_arg)
+        print('READY wine_dotnet', version, dst, flush=True)
+        return 0
+    if args.action == 'install-host-dotnet':
+        dst, version = resolver.install_host_dotnet10()
+        print('READY host_dotnet', version, dst, flush=True)
         return 0
     return 0
 

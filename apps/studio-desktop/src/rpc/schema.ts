@@ -131,6 +131,13 @@ export interface WineStatusInfo {
   dotnetExe?: string;
   hasDotnet?: boolean;
   dotnetRecommended?: boolean;
+  hostDotnet10?: boolean;
+  hostDotnet10Version?: string;
+  hostDotnetRoot?: string;
+  hostDotnetSource?: string;
+  hostDotnetVersions?: string[];
+  nativeAclReady?: boolean;
+  localAnimReady?: boolean;
   configured?: string;
   configuredBinary?: string;
   summary?: string;
@@ -842,7 +849,7 @@ export interface RpcMethodMap {
   // Dependencies
   'deps.list': RpcEndpoint<void, { deps: Record<string, DepProbeEntry> }>;
   'deps.install': RpcEndpoint<
-    { component: string; components?: string[]; indexFile?: string },
+    { component: string; components?: string[]; indexFile?: string; winePrefix?: string },
     { jobId?: string }
   >;
   'deps.cancel': RpcEndpoint<{ jobId: string }, { ok?: boolean }>;

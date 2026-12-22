@@ -5,11 +5,12 @@ import {
   Button,
   Input,
   makeStyles,
+  ProgressBar,
   Spinner,
   Switch,
   Text,
 } from '@fluentui/react-components';
-import { FolderIcon, RefreshIcon, TrashIcon } from '../../components/Icons';
+import { DownloadIcon, FolderIcon, RefreshIcon, TrashIcon } from '../../components/Icons';
 import {
   StatusPill,
   StudioCard,
@@ -17,6 +18,7 @@ import {
 import { pickDirectory } from '../../native/pickers';
 import { call } from '../../rpc/client';
 import type { CacheSummary, WineStatusInfo } from '../../rpc/schema';
+import type { JobEntry } from '../../stores/jobStore';
 import { CACHE_BUCKET_LABELS, formatCacheSize } from './depsSpecs';
 
 const useStyles = makeStyles({
@@ -38,6 +40,8 @@ const useStyles = makeStyles({
 export function WineRuntimeCard({
   wine,
   settings,
+  wineDotnetJob,
+  hostDotnetJob,
   isEditing,
   pathDraft,
   onChangePathDraft,
@@ -47,9 +51,14 @@ export function WineRuntimeCard({
   onSavePrefix,
   onUseAuto,
   onRefresh,
+  onInstallWineDotnet,
+  onInstallHostDotnet,
+  onCancelJob,
 }: {
   wine: WineStatusInfo | null;
   settings: Record<string, unknown>;
+  wineDotnetJob?: JobEntry;
+  hostDotnetJob?: JobEntry;
   isEditing: boolean;
   pathDraft: string;
   onChangePathDraft: (next: string) => void;
@@ -59,9 +68,39 @@ export function WineRuntimeCard({
   onSavePrefix: (value: string) => void;
   onUseAuto: () => void;
   onRefresh: () => void;
+  onInstallWineDotnet: () => void;
+  onInstallHostDotnet: () => void;
+  onCancelJob: (cardKey: string) => void;
 }) {
   const styles = useStyles();
   const { t } = useTranslation();
+
+  const wineDotnetRunning = wineDotnetJob?.status === 'running';
+  const hostDotnetRunning = hostDotnetJob?.status === 'running';
+  const renderJobBar = (job: JobEntry | undefined) => {
+    if (!job || (job.status !== 'running' && job.status !== 'error')) {
+      return null;
+    }
+    const pct =
+      typeof job.progress?.percent === 'number' && job.progress.percent >= 0
+        ? Math.min(1, Math.max(0, job.progress.percent / 100))
+        : undefined;
+    return (
+      <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <Text
+          size={200}
+          style={{
+            color: job.status === 'error' ? 'var(--studio-danger-text, #f87171)' : 'var(--studio-text-muted)',
+          }}
+        >
+          {job.status === 'error'
+            ? job.error || t('deps.wine.installFailed', '.NET 10 安装失败')
+            : job.progress?.name || t('deps.wine.installingDotnet10', '正在下载并安装 .NET 10…')}
+        </Text>
+        {job.status === 'running' ? <ProgressBar value={pct} /> : null}
+      </div>
+    );
+  };
 
   return (
     <StudioCard padding="14px 16px" style={{ marginTop: 4 }}>
@@ -81,6 +120,22 @@ export function WineRuntimeCard({
           </StatusPill>
         )}
         <div style={{ flex: 1 }} />
+        {wine && wine.valid && !wine.dotnet10 ? (
+          wineDotnetRunning ? (
+            <Button size="small" onClick={() => onCancelJob('wine_dotnet')}>
+              {t('common.cancel', '取消')}
+            </Button>
+          ) : (
+            <Button
+              size="small"
+              appearance="primary"
+              icon={<DownloadIcon size={13} />}
+              onClick={onInstallWineDotnet}
+            >
+              {t('deps.wine.installDotnet10', '一键安装 .NET 10')}
+            </Button>
+          )
+        ) : null}
         <Button
           size="small"
           appearance="subtle"
@@ -161,10 +216,11 @@ export function WineRuntimeCard({
         >
           {t(
             'deps.wine.hint10',
-            'AnimeStudio 基于 net10.0-windows，需要 .NET 10 桌面运行时：请选择已安装 .NET 10 的前缀（游戏前缀通常已带），或在当前前缀安装 windowsdesktop-runtime 10.0 后重新检测。',
+            'AnimeStudio 基于 net10.0-windows，需要 .NET 10 桌面运行时：可直接点击“一键安装 .NET 10”部署到当前前缀，或切换到已安装 .NET 10 的游戏前缀。',
           )}
         </Text>
       ) : null}
+      {renderJobBar(wineDotnetJob)}
       {wine?.wine ? (
         <Text
           size={200}
@@ -178,6 +234,81 @@ export function WineRuntimeCard({
           {t('deps.wine.binary', 'Wine 命令')}: {wine.wine}
         </Text>
       ) : null}
+
+      {wine ? (
+        <div
+          style={{
+            marginTop: 10,
+            paddingTop: 10,
+            borderTop: '1px solid var(--studio-border)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+          }}
+        >
+          <div className={styles.cardTop}>
+            <Text weight="semibold" size={300}>
+              {t('deps.wine.hostDotnetTitle', '本机 .NET 10 运行时（3D 预览离线动画）')}
+            </Text>
+            {wine.localAnimReady ? (
+              <StatusPill tone="success">
+                {t('deps.wine.badge.localAnimReady', '本地动画就绪')}
+              </StatusPill>
+            ) : !wine.hostDotnet10 ? (
+              <StatusPill tone="warning">
+                {t('deps.wine.badge.noHostDotnet10', '缺少本机 .NET 10')}
+              </StatusPill>
+            ) : (
+              <StatusPill tone="warning">
+                {t('deps.wine.badge.noNativeAcl', '缺少本机 ACL 库')}
+              </StatusPill>
+            )}
+            <div style={{ flex: 1 }} />
+            {!wine.hostDotnet10 ? (
+              hostDotnetRunning ? (
+                <Button size="small" onClick={() => onCancelJob('host_dotnet')}>
+                  {t('common.cancel', '取消')}
+                </Button>
+              ) : (
+                <Button
+                  size="small"
+                  appearance="primary"
+                  icon={<DownloadIcon size={13} />}
+                  onClick={onInstallHostDotnet}
+                >
+                  {t('deps.wine.installHostDotnet10', '一键安装本机 .NET 10')}
+                </Button>
+              )
+            ) : null}
+          </div>
+          <Text
+            size={200}
+            style={{ color: 'var(--studio-text-muted)', wordBreak: 'break-all' }}
+          >
+            {wine.localAnimReady
+              ? t(
+                  'deps.wine.hostDotnetReady',
+                  '已检测到本机 .NET {{version}}（{{root}}）· 离线动画本地解码已就绪',
+                  {
+                    version: wine.hostDotnet10Version,
+                    root: wine.hostDotnetRoot,
+                  },
+                )
+              : !wine.hostDotnet10
+                ? t(
+                    'deps.wine.hostDotnetMissing',
+                    '未检测到 Linux 本机 .NET 10 运行时 — 安装后 3D 预览可直接全本地解析角色动画与面部绑定，无需在线下载',
+                  )
+                : t(
+                    'deps.wine.nativeAclMissing',
+                    '已检测到本机 .NET {{version}}，但缺少 Linux 本机 ACL 解码库 (studio/native/libAnimeStudio.ACL.DB.so)',
+                    { version: wine.hostDotnet10Version },
+                  )}
+          </Text>
+          {renderJobBar(hostDotnetJob)}
+        </div>
+      ) : null}
+
       {isEditing ? (
         <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center' }}>
           <Input

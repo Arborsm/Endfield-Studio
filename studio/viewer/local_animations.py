@@ -16,6 +16,7 @@ import re
 import threading
 from typing import Any
 
+from studio.core.animestudio_runtime import is_animestudio_runtime_ready
 from studio.paths import resolve_deps_dir
 from studio.paths import resource_root as default_resource_root
 from studio.viewer.local_anim_glb import (
@@ -23,6 +24,7 @@ from studio.viewer.local_anim_glb import (
     ensure_clip_cache_version,
     ensure_local_clip_glb,
     get_bundle,
+    is_local_clip_filename,
     parse_ui_controller_menu,
 )
 from studio.viewer.local_anim_index import (
@@ -66,7 +68,8 @@ def _resolve_game_and_tools(data_root: Path, game_dir: str | Path | None = None,
     if not eidx.is_file():
         return None
     tool_dir = base_deps / 'animestudio'
-    if not (tool_dir / 'bin' / 'AnimeStudio.ACL.DB.dll').is_file():
+    ready, _reason = is_animestudio_runtime_ready(tool_dir, deps_dir=base_deps)
+    if not ready:
         return None
 
     gpath: Path | None = None

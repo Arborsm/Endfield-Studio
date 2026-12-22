@@ -36,6 +36,8 @@ release/
 
 # C++ plugin build intermediates and locally built binaries
 plugins/eff-mod-switcher/bin/eff_mod_switcher.dll
+studio/native/libAnimeStudio.ACL.DB.so
+studio/native/libAnimeStudio.ACL.DB.dylib
 plugins/eff-mod-switcher/bin/*.o
 plugins/eff-mod-switcher/bin/*.obj
 plugins/eff-meshopt/obj/

@@ -39,6 +39,10 @@ INSTALL_ACTIONS = {
     'uninstall-xxmi': 'uninstall-xxmi',
     'be-runtime': 'install-be-runtime',
     'install-be-runtime': 'install-be-runtime',
+    'wine-dotnet': 'install-wine-dotnet',
+    'install-wine-dotnet': 'install-wine-dotnet',
+    'host-dotnet': 'install-host-dotnet',
+    'install-host-dotnet': 'install-host-dotnet',
 }
 
 # Resource lock groups: actions touching the same directory/archive share a single-flight key.
@@ -63,6 +67,8 @@ ACTION_RESOURCES: dict[str, tuple[str, ...]] = {
     'install-xxmi': ('xxmi_launcher',),
     'uninstall-xxmi': ('xxmi_launcher',),
     'install-be-runtime': ('be_runtime',),
+    'install-wine-dotnet': ('wine_dotnet',),
+    'install-host-dotnet': ('host_dotnet',),
 }
 
 # Sensible sequential installation order for "install everything missing".
@@ -172,12 +178,16 @@ def register(registry: dict) -> None:
         return {'cancelled': ctx.jobs.cancel(job_id)}
 
     def deps_wine_status(ctx: ServerContext, params):
-        """Report the effective Wine prefix and the .NET runtimes inside it."""
+        """Report the effective Wine prefix, Wine .NET runtimes, and host .NET 10."""
+        from studio.paths import resolve_deps_dir
         prefix = None
         if isinstance(params, dict):
             prefix = params.get('prefix') or None
         settings = ctx.settings()
-        status = wine_status_module.wine_status(prefix or settings.get('wine_prefix') or None)
+        status = wine_status_module.wine_status(
+            prefix or settings.get('wine_prefix') or None,
+            deps_dir=resolve_deps_dir(ctx.data_root),
+        )
         status['configured'] = str(settings.get('wine_prefix') or '')
         status['configuredBinary'] = str(settings.get('wine_binary') or '')
         status['summary'] = wine_status_module.describe(status)
@@ -211,4 +221,7 @@ def _start_cli_job(ctx: ServerContext, action: str, params: dict, *, extra_args:
         cmd += ['--eff-addon', str(eff_addon)]
     if index_file:
         cmd += ['--index-file', str(index_file)]
+    wine_prefix = params.get('winePrefix') or params.get('wine_prefix') or settings.get('wine_prefix')
+    if wine_prefix and action == 'install-wine-dotnet':
+        cmd += ['--wine-prefix', str(wine_prefix)]
     return ctx.jobs.start('deps', cmd, cwd=ctx.resource_root, label=action)

@@ -136,7 +136,10 @@
         "ready": "Prefix ready",
         "noDotnet": "Missing .NET",
         "invalid": "Invalid prefix",
-        "noDotnet10": "Missing .NET 10"
+        "noDotnet10": "Missing .NET 10",
+        "localAnimReady": "Local anim ready",
+        "noHostDotnet10": "Missing host .NET 10",
+        "noNativeAcl": "Missing native ACL lib"
       },
       "source": {
         "settings": "from settings",
@@ -145,6 +148,14 @@
       },
       "useAuto": "Auto detect",
       "refresh": "Re-check",
+      "installDotnet10": "Install .NET 10",
+      "installHostDotnet10": "Install host .NET 10",
+      "installingDotnet10": "Downloading and installing .NET 10…",
+      "installFailed": ".NET 10 installation failed",
+      "hostDotnetTitle": "Host .NET 10 runtime (3D Viewer offline animations)",
+      "hostDotnetReady": "Host .NET {{version}} detected ({{root}}) · offline local animation decoding is ready",
+      "hostDotnetMissing": "No Linux host .NET 10 runtime detected — install it to decode 3D Viewer animations and facial rigs locally without online downloads",
+      "nativeAclMissing": "Host .NET {{version}} detected, but native Linux ACL library (studio/native/libAnimeStudio.ACL.DB.so) is missing",
       "dotnetReady": ".NET Framework {{version}} detected",
       "dotnetCore": ".NET Runtime detected",
       "dotnetMono": "Only Wine Mono detected (may be insufficient for .NET apps)",
@@ -156,7 +167,7 @@
       "dotnetFrameworkOnly": "No .NET 10 detected (only .NET Framework {{version}})",
       "dotnetMono10": "Only Wine Mono detected, no .NET 10",
       "dotnet10Missing": "No .NET 10 detected — AnimeStudio needs the .NET 10 desktop runtime",
-      "hint10": "AnimeStudio targets net10.0-windows and needs the .NET 10 desktop runtime: pick a prefix that already has it (the game prefix usually does), or install windowsdesktop-runtime 10.0 into this prefix and re-check."
+      "hint10": "AnimeStudio targets net10.0-windows and needs the .NET 10 desktop runtime: click \"Install .NET 10\" to deploy it into this prefix, or switch to a game prefix that already has it."
     },
     "pickIndexTitle": "Select local .effindex / .gz index package",
     "prefsTitle": "Preferences",

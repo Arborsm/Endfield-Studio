@@ -444,5 +444,86 @@ class TestLocalCompanionSheepResolution(unittest.TestCase):
                 self.assertIsNotNone(deco_res['clip']['rootId'])
 
 
+class TestLocalRuntimeGatingAndFallback(unittest.TestCase):
+    def test_is_local_clip_filename(self):
+        from studio.viewer.local_anim_glb import is_local_clip_filename
+
+        self.assertTrue(is_local_clip_filename('A_actor_whiten_ui_overview_loop_01_8b2bb296887d.glb'))
+        self.assertTrue(is_local_clip_filename(clip_file_id('A_actor_whiten_ui_overview_loop_01', 42)))
+        self.assertFalse(is_local_clip_filename('A_actor_whiten_ui_overview_loop_01.glb'))
+        self.assertFalse(is_local_clip_filename('deadbeefcafebabe.bin'))
+
+    def test_viewer_fetch_clip_never_sends_local_id_to_warfarin(self):
+        from studio.server.rpc import JsonRpcError
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ctx = ServerContext(stdout=io.BytesIO(), data_root=root, resource_root=root)
+            reg = {}
+            viewer_mod.register(reg)
+            local_clip = 'A_actor_whiten_ui_overview_loop_01_8b2bb296887d.glb'
+
+            with (
+                mock.patch(
+                    'studio.viewer.local_animations.ensure_local_character_clip',
+                    side_effect=RuntimeError('host .NET 10 runtime not found'),
+                ),
+                mock.patch(
+                    'studio.server.methods.viewer.ensure_clip_downloaded',
+                    side_effect=AssertionError('must not fall back local clip id to Warfarin'),
+                ),
+            ):
+                with self.assertRaises(JsonRpcError) as exc_ctx:
+                    reg['viewer.fetchClip'](ctx, {'character': 'chr_0021_whiten', 'file': local_clip})
+                self.assertIn('host .NET 10 runtime not found', str(exc_ctx.exception))
+
+            with (
+                mock.patch(
+                    'studio.viewer.local_animations.ensure_local_character_clip',
+                    return_value=None,
+                ),
+                mock.patch(
+                    'studio.server.methods.viewer.ensure_clip_downloaded',
+                    side_effect=AssertionError('must not fall back local clip id to Warfarin'),
+                ),
+            ):
+                with self.assertRaises(JsonRpcError) as exc_ctx:
+                    reg['viewer.fetchClip'](ctx, {'character': 'chr_0021_whiten', 'file': local_clip})
+                self.assertIn('local clip unavailable', str(exc_ctx.exception))
+
+    def test_host_dotnet_discovery_and_runtime_readiness(self):
+        from studio.core import animestudio_runtime as rt_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            deps = root / 'dependencies'
+            tool_dir = deps / 'animestudio'
+            (tool_dir / 'bin').mkdir(parents=True)
+            (tool_dir / 'bin' / 'AnimeStudio.CLI.runtimeconfig.json').write_text('{}', encoding='utf-8')
+
+            managed_dotnet = deps / 'dotnet'
+            fxr_dir = managed_dotnet / 'host' / 'fxr' / '10.0.9'
+            fxr_dir.mkdir(parents=True)
+            (fxr_dir / rt_mod._hostfxr_name()).write_bytes(b'\x7fELF')
+            netcore_dir = managed_dotnet / 'shared' / 'Microsoft.NETCore.App' / '10.0.9'
+            netcore_dir.mkdir(parents=True)
+            (netcore_dir / 'Microsoft.NETCore.App.deps.json').write_text('{}', encoding='utf-8')
+
+            with (
+                mock.patch.dict('os.environ', {'DOTNET_ROOT': ''}, clear=False),
+                mock.patch('studio.core.animestudio_runtime.shutil.which', return_value=None),
+            ):
+                status = rt_mod.host_dotnet_status(deps_dir=deps)
+                self.assertTrue(status['available'])
+                self.assertEqual(status['version'], '10.0.9')
+                self.assertEqual(status['source'], 'managed')
+                self.assertEqual(Path(status['root']), managed_dotnet.resolve())
+
+            with mock.patch('studio.core.animestudio_runtime.find_native_acl_library', return_value=None):
+                ready, reason = rt_mod.is_animestudio_runtime_ready(tool_dir, deps_dir=deps)
+                self.assertFalse(ready)
+                self.assertIn('ACL', reason)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -24,6 +24,7 @@ from studio.deps.constants import (
     EFF_ADDON_VERSION,
 )
 from studio.deps.detection import DetectionMixin
+from studio.deps.dotnet import DotnetMixin
 from studio.deps.downloads import DownloadMixin
 from studio.deps.eco_installers import EcoInstallersMixin
 from studio.deps.index import INDEX_PROGRESS_RE, IndexMixin, run_index_update_streamed
@@ -37,6 +38,7 @@ _ensure_utf8_stdio = ensure_utf8_stdio
 class DependencyResolver(
     DownloadMixin,
     DetectionMixin,
+    DotnetMixin,
     BlenderMixin,
     AddonMixin,
     AnimeStudioMixin,

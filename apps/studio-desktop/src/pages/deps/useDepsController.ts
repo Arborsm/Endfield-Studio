@@ -217,6 +217,7 @@ export function useDepsController() {
     }
     const timer = setTimeout(() => {
       probe();
+      refreshWine();
       checkUpdates(true);
       setInstallJobs((current) => {
         const next = { ...current };
@@ -230,9 +231,9 @@ export function useDepsController() {
       });
     }, 600);
     return () => clearTimeout(timer);
-  }, [terminalSignature, installJobs, jobs, probe, checkUpdates]);
+  }, [terminalSignature, installJobs, jobs, probe, refreshWine, checkUpdates]);
 
-  const runAction = async (cardKey: string, action: string) => {
+  const runAction = async (cardKey: string, action: string, extra?: { winePrefix?: string }) => {
     try {
       let indexFile: string | undefined;
       if (action === 'import-index') {
@@ -249,6 +250,7 @@ export function useDepsController() {
       const result = await call('deps.install', {
         component: action,
         indexFile,
+        winePrefix: extra?.winePrefix,
       });
       const startedJobId = result.jobId;
       if (startedJobId) {

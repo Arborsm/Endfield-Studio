@@ -15,6 +15,11 @@ import re
 from pathlib import Path
 
 from studio import platform_compat as pc
+from studio.core.animestudio_runtime import (
+    find_native_acl_library,
+    host_dotnet_status,
+)
+from studio.paths import resolve_deps_dir
 
 PREFIX_ENV_KEYS = ('EFMI_WINE_PREFIX', 'WINEPREFIX')
 BINARY_ENV_KEYS = ('EFMI_WINE',)
@@ -110,8 +115,11 @@ def _dotnet_exe(prefix: Path) -> str:
     return ''
 
 
-def wine_status(prefix: Path | str | None = None) -> dict:
-    """Describe the effective Wine prefix and the runtimes installed in it."""
+def wine_status(
+    prefix: Path | str | None = None,
+    deps_dir: Path | str | None = None,
+) -> dict:
+    """Describe the effective Wine prefix, Wine .NET runtimes, and Linux host .NET 10 status."""
     resolved = Path(prefix).expanduser() if prefix else pc.wine_prefix()
     try:
         resolved = resolved.resolve()
@@ -127,6 +135,11 @@ def wine_status(prefix: Path | str | None = None) -> dict:
     dotnet10_desktop = [version for version in dotnet['desktop']
                         if _version_key(version) and _version_key(version)[0] == REQUIRED_DOTNET_MAJOR]
     newest_framework = framework_versions[0] if framework_versions else ''
+
+    base_deps = Path(deps_dir) if deps_dir else resolve_deps_dir()
+    host_dotnet = host_dotnet_status(deps_dir=base_deps, required_major=REQUIRED_DOTNET_MAJOR)
+    native_acl_ready = find_native_acl_library(base_deps / 'animestudio') is not None
+
     return {
         'prefix': str(resolved),
         'source': prefix_source(),
@@ -147,6 +160,13 @@ def wine_status(prefix: Path | str | None = None) -> dict:
         'dotnetExe': _dotnet_exe(resolved) if valid else '',
         'hasDotnet': bool(newest_framework or mono or dotnet['all']),
         'dotnetRecommended': bool(dotnet10),
+        'hostDotnet10': bool(host_dotnet['available']),
+        'hostDotnet10Version': str(host_dotnet['version'] or ''),
+        'hostDotnetRoot': str(host_dotnet['root'] or ''),
+        'hostDotnetSource': str(host_dotnet['source'] or ''),
+        'hostDotnetVersions': list(host_dotnet['versions'] or []),
+        'nativeAclReady': native_acl_ready,
+        'localAnimReady': bool(host_dotnet['available'] and native_acl_ready),
         'driveC': str(resolved / 'drive_c') if valid else '',
         'configurable': True,
         'defaultPrefix': str(pc.wine_prefix()),

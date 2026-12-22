@@ -136,7 +136,10 @@
         "ready": "前缀就绪",
         "noDotnet": "缺少 .NET",
         "invalid": "前缀无效",
-        "noDotnet10": "缺少 .NET 10"
+        "noDotnet10": "缺少 .NET 10",
+        "localAnimReady": "本地动画就绪",
+        "noHostDotnet10": "缺少本机 .NET 10",
+        "noNativeAcl": "缺少本机 ACL 库"
       },
       "source": {
         "settings": "来自设置",
@@ -145,6 +148,14 @@
       },
       "useAuto": "自动检测",
       "refresh": "重新检测",
+      "installDotnet10": "一键安装 .NET 10",
+      "installHostDotnet10": "一键安装本机 .NET 10",
+      "installingDotnet10": "正在下载并安装 .NET 10…",
+      "installFailed": ".NET 10 安装失败",
+      "hostDotnetTitle": "本机 .NET 10 运行时（3D 预览离线动画）",
+      "hostDotnetReady": "已检测到本机 .NET {{version}}（{{root}}）· 离线动画本地解码已就绪",
+      "hostDotnetMissing": "未检测到 Linux 本机 .NET 10 运行时 — 安装后 3D 预览可直接全本地解析角色动画与面部绑定，无需在线下载",
+      "nativeAclMissing": "已检测到本机 .NET {{version}}，但缺少 Linux 本机 ACL 解码库 (studio/native/libAnimeStudio.ACL.DB.so)",
       "dotnetReady": "已检测到 .NET Framework {{version}}",
       "dotnetCore": "已检测到 .NET Runtime",
       "dotnetMono": "仅检测到 Wine Mono（可能不足以运行 .NET 程序）",
@@ -156,7 +167,7 @@
       "dotnetFrameworkOnly": "未检测到 .NET 10（仅有 .NET Framework {{version}}）",
       "dotnetMono10": "仅检测到 Wine Mono，未检测到 .NET 10",
       "dotnet10Missing": "未检测到 .NET 10 — AnimeStudio 需要 .NET 10 桌面运行时",
-      "hint10": "AnimeStudio 基于 net10.0-windows，需要 .NET 10 桌面运行时：请选择已安装 .NET 10 的前缀（游戏前缀通常已带），或在当前前缀安装 windowsdesktop-runtime 10.0 后重新检测。"
+      "hint10": "AnimeStudio 基于 net10.0-windows，需要 .NET 10 桌面运行时：可直接点击“一键安装 .NET 10”部署到当前前缀，或切换到已安装 .NET 10 的游戏前缀。"
     },
     "pickIndexTitle": "选择离线 .effindex / .gz 索引包",
     "prefsTitle": "界面与偏好设置",

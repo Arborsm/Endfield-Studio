@@ -116,11 +116,23 @@ def _typetree_tools(exporter: EndfieldExporter):
     return tools
 
 
+_LOCAL_CLIP_FILE_RE = None
+
+
 def clip_file_id(name: str, path_id: int) -> str:
     """Stable short filename for a locally synthesized GLB clip."""
     digest = hashlib.sha1(f'{name}|{path_id}'.encode('utf-8'), usedforsecurity=False).hexdigest()[:12]
     safe = ''.join(ch if (ch.isalnum() or ch in '_-') else '_' for ch in name)[:64]
     return f'{safe}_{digest}.glb'
+
+
+def is_local_clip_filename(clip_file: str) -> bool:
+    """Return True when *clip_file* matches the local ``<name>_<12-hex>.glb`` schema."""
+    global _LOCAL_CLIP_FILE_RE
+    if _LOCAL_CLIP_FILE_RE is None:
+        import re
+        _LOCAL_CLIP_FILE_RE = re.compile(r'^[A-Za-z0-9_-]+_[0-9a-f]{12}\.glb$')
+    return bool(_LOCAL_CLIP_FILE_RE.match(Path(clip_file or '').name))
 
 
 def load_postmodel_skeleton(

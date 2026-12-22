@@ -393,8 +393,14 @@ def register(registry: dict) -> None:
         if not character or not clip_file:
             raise invalid_params('viewer.fetchClip requires "character" and "file"')
         game_dir = ctx.settings().get('game_dir')
+        local_error: Exception | None = None
+        is_local_id = False
         try:
-            from studio.viewer.local_animations import ensure_local_character_clip
+            from studio.viewer.local_animations import (
+                ensure_local_character_clip,
+                is_local_clip_filename,
+            )
+            is_local_id = is_local_clip_filename(clip_file)
             local_hit = ensure_local_character_clip(
                 ctx.data_root,
                 game_dir,
@@ -411,12 +417,29 @@ def register(registry: dict) -> None:
                     'character': chr_key,
                     'offline': True,
                 }
-        except Exception as exc:  # noqa: BLE001 - Broad catch: fall back to Warfarin clip
+        except Exception as exc:  # noqa: BLE001 - Broad catch: capture local decode error
+            local_error = exc
             ctx.log_warning(
                 'viewer.fetchClip',
-                f'local clip decode failed for {character!r}/{clip_file!r}, '
-                f'falling back to Warfarin: {exc}',
+                f'local clip decode failed for {character!r}/{clip_file!r}: {exc}',
             )
+        if is_local_id:
+            # Never send a locally synthesized ``<name>_<sha1>.glb`` id to
+            # Warfarin CDN (which would always return a misleading HTTP 404).
+            if local_error is not None:
+                raise invalid_params(
+                    f'local clip decode failed for {clip_file}: {str(local_error)[:180]}'
+                ) from local_error
+            from studio.core.animestudio_runtime import is_animestudio_runtime_ready
+            from studio.paths import resolve_deps_dir
+            deps_dir = resolve_deps_dir(ctx.data_root)
+            ready, reason = is_animestudio_runtime_ready(
+                deps_dir / 'animestudio',
+                deps_dir=deps_dir,
+                resource_root=ctx.resource_root,
+            )
+            detail = reason or 'local game directory or clip record unavailable'
+            raise invalid_params(f'local clip unavailable for {clip_file}: {detail}')
         chr_key = resolve_character_key(character) or character
         try:
             dest = ensure_clip_downloaded(

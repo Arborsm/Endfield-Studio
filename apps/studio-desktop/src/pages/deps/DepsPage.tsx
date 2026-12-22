@@ -534,6 +534,8 @@ export function DepsPage() {
             <WineRuntimeCard
               wine={ctl.wine}
               settings={ctl.settings}
+              wineDotnetJob={ctl.installJobs.wine_dotnet ? ctl.jobs[ctl.installJobs.wine_dotnet] : undefined}
+              hostDotnetJob={ctl.installJobs.host_dotnet ? ctl.jobs[ctl.installJobs.host_dotnet] : undefined}
               isEditing={ctl.editingKey === 'wine_prefix'}
               pathDraft={ctl.pathDraft}
               onChangePathDraft={ctl.setPathDraft}
@@ -546,6 +548,13 @@ export function DepsPage() {
               onSavePrefix={(val) => void ctl.saveWinePrefix(val)}
               onUseAuto={() => void ctl.patchSetting({ wine_prefix: null })}
               onRefresh={ctl.refreshWine}
+              onInstallWineDotnet={() =>
+                void ctl.runAction('wine_dotnet', 'install-wine-dotnet', {
+                  winePrefix: ctl.wine?.prefix || undefined,
+                })
+              }
+              onInstallHostDotnet={() => void ctl.runAction('host_dotnet', 'install-host-dotnet')}
+              onCancelJob={(cardKey) => void ctl.cancel(cardKey)}
             />
           ) : null}
         </div>

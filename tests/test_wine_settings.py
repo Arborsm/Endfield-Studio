@@ -215,5 +215,132 @@ class SettingsRpcTests(unittest.TestCase):
         self.assertEqual(result['wine']['configured'], '')
 
 
+class DotnetInstallerTests(unittest.TestCase):
+    def test_resolve_dotnet10_asset_picks_latest_matching_rid(self) -> None:
+        from studio.deps.dotnet import resolve_dotnet10_asset
+
+        meta = {
+            'latest-release': '10.0.9',
+            'releases': [
+                {
+                    'release-version': '10.0.8',
+                    'runtime': {
+                        'version': '10.0.8',
+                        'files': [{'name': 'dotnet-runtime-10.0.8-linux-x64.tar.gz', 'rid': 'linux-x64', 'url': 'https://example/old.tar.gz', 'hash': 'aa'}],
+                    },
+                },
+                {
+                    'release-version': '10.0.9',
+                    'runtime': {
+                        'version': '10.0.9',
+                        'files': [
+                            {'name': 'dotnet-runtime-10.0.9-linux-x64.tar.gz', 'rid': 'linux-x64', 'url': 'https://example/linux.tar.gz', 'hash': 'bb'},
+                            {'name': 'dotnet-runtime-10.0.9-win-x64.zip', 'rid': 'win-x64', 'url': 'https://example/win.zip', 'hash': 'cc'},
+                        ],
+                    },
+                    'windowsdesktop': {
+                        'version': '10.0.9',
+                        'files': [
+                            {'name': 'windowsdesktop-runtime-10.0.9-win-x64.exe', 'rid': 'win-x64', 'url': 'https://example/desk.exe', 'hash': 'dd'},
+                            {'name': 'windowsdesktop-runtime-10.0.9-win-x64.zip', 'rid': 'win-x64', 'url': 'https://example/desk.zip', 'hash': 'ee'},
+                        ],
+                    },
+                },
+            ],
+        }
+        self.assertEqual(
+            resolve_dotnet10_asset(meta, component='runtime', rid='linux-x64', ext='.tar.gz'),
+            ('10.0.9', 'dotnet-runtime-10.0.9-linux-x64.tar.gz', 'https://example/linux.tar.gz', 'bb'),
+        )
+        self.assertEqual(
+            resolve_dotnet10_asset(meta, component='windowsdesktop', rid='win-x64', ext='.zip'),
+            ('10.0.9', 'windowsdesktop-runtime-10.0.9-win-x64.zip', 'https://example/desk.zip', 'ee'),
+        )
+
+    def test_install_wine_dotnet10_merges_core_and_desktop_zips(self) -> None:
+        import hashlib
+        import zipfile
+        from studio.deps.resolver import DependencyResolver
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            prefix = root / 'wineprefix'
+            (prefix / 'drive_c').mkdir(parents=True)
+
+            core_zip = root / 'core.zip'
+            with zipfile.ZipFile(core_zip, 'w') as zf:
+                zf.writestr('dotnet.exe', b'MZ')
+                zf.writestr('shared/Microsoft.NETCore.App/10.0.9/Microsoft.NETCore.App.deps.json', '{}')
+            desk_zip = root / 'desk.zip'
+            with zipfile.ZipFile(desk_zip, 'w') as zf:
+                zf.writestr('shared/Microsoft.WindowsDesktop.App/10.0.9/Microsoft.WindowsDesktop.App.deps.json', '{}')
+
+            core_sha = hashlib.sha512(core_zip.read_bytes()).hexdigest()
+            desk_sha = hashlib.sha512(desk_zip.read_bytes()).hexdigest()
+            fake_meta = {
+                'latest-release': '10.0.9',
+                'releases': [{
+                    'release-version': '10.0.9',
+                    'runtime': {'version': '10.0.9', 'files': [{'name': 'core.zip', 'rid': 'win-x64', 'url': 'https://example/core.zip', 'hash': core_sha}]},
+                    'windowsdesktop': {'version': '10.0.9', 'files': [{'name': 'desk.zip', 'rid': 'win-x64', 'url': 'https://example/desk.zip', 'hash': desk_sha}]},
+                }],
+            }
+
+            resolver = DependencyResolver(root, interactive=False, assume_yes=True, allow_download=True)
+            with (
+                mock.patch.object(resolver, 'fetch_dotnet10_metadata', return_value=fake_meta),
+                mock.patch.object(resolver, 'download', side_effect=[core_zip, desk_zip]),
+            ):
+                target, ver = resolver.install_wine_dotnet10(prefix)
+
+            self.assertEqual(ver, '10.0.9')
+            self.assertEqual(target, (prefix / 'drive_c' / 'Program Files' / 'dotnet').resolve())
+            st = wine_module.wine_status(prefix, deps_dir=resolver.deps_dir)
+            self.assertTrue(st['dotnet10'])
+            self.assertEqual(st['dotnet10DesktopVersion'], '10.0.9')
+            self.assertTrue(st['dotnetExe'].endswith('dotnet.exe'))
+
+    def test_install_host_dotnet10_extracts_tar_gz_into_deps(self) -> None:
+        import hashlib
+        import tarfile
+        from studio.core import animestudio_runtime as rt_mod
+        from studio.deps.resolver import DependencyResolver
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tar_path = root / 'dotnet-linux.tar.gz'
+            fxr_name = rt_mod._hostfxr_name()
+            with tarfile.open(tar_path, 'w:gz') as tf:
+                for rel, payload in (
+                    ('dotnet', b'#!/bin/sh\n'),
+                    (f'host/fxr/10.0.9/{fxr_name}', b'\x7fELF'),
+                    ('shared/Microsoft.NETCore.App/10.0.9/Microsoft.NETCore.App.deps.json', b'{}'),
+                ):
+                    info = tarfile.TarInfo(rel)
+                    info.size = len(payload)
+                    tf.addfile(info, io.BytesIO(payload))
+
+            tar_sha = hashlib.sha512(tar_path.read_bytes()).hexdigest()
+            fake_meta = {
+                'latest-release': '10.0.9',
+                'releases': [{
+                    'release-version': '10.0.9',
+                    'runtime': {'version': '10.0.9', 'files': [{'name': 'dotnet-runtime-10.0.9-linux-x64.tar.gz', 'rid': 'linux-x64', 'url': 'https://example/dotnet-linux.tar.gz', 'hash': tar_sha}]},
+                }],
+            }
+
+            resolver = DependencyResolver(root, interactive=False, assume_yes=True, allow_download=True)
+            with (
+                mock.patch('studio.deps.dotnet._host_dotnet_rid_and_ext', return_value=('linux-x64', '.tar.gz')),
+                mock.patch.object(resolver, 'fetch_dotnet10_metadata', return_value=fake_meta),
+                mock.patch.object(resolver, 'download', return_value=tar_path),
+            ):
+                target, ver = resolver.install_host_dotnet10()
+
+            self.assertEqual(ver, '10.0.9')
+            self.assertEqual(target, (resolver.deps_dir / 'dotnet').resolve())
+            self.assertIsNotNone(rt_mod.find_host_dotnet_root(deps_dir=resolver.deps_dir))
+
+
 if __name__ == '__main__':
     unittest.main()

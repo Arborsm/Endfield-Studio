@@ -190,6 +190,11 @@ main() {
     exit 1
   fi
 
+  if [[ ! -f "studio/native/libAnimeStudio.ACL.DB.so" && -x "scripts/build_acl_db_linux.sh" ]]; then
+    echo "=== Building native Linux libAnimeStudio.ACL.DB.so ==="
+    bash scripts/build_acl_db_linux.sh
+  fi
+
   if [[ "${skip_freeze}" -eq 0 ]]; then
     echo "=== Freezing studio_backend ==="
     "${py}" -m PyInstaller --noconfirm --clean "${BACKEND_SPEC}"
