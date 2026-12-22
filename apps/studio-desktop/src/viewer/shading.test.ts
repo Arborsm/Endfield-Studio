@@ -158,6 +158,17 @@ describe('Warfarin/Nahida EFMI viewer shading & outline materials', () => {
     const dye: [number, number, number, number] = [0.22352937, 0.19424832, 0.19215682, 1];
     const material = createEffToonMaterial({ ...inputs, role: 'cloth', silkStockings: true, stockingColor: dye, stockingMax: 0.9 });
     expect(material.defines.SILK_STOCKINGS).toBe(1);
+    expect(material.uniforms.stockingFalloff.value).toBe(1);
+    expect(createEffToonMaterial({ ...inputs, role: 'cloth', silkStockings: true, stockingFalloff: 0 }).uniforms.stockingFalloff.value).toBe(1);
+    const knit = createEffToonMaterial({ ...inputs, role: 'cloth', silkStockings: true, stockingFalloff: 0.8 });
+    expect(knit.uniforms.stockingFalloff.value).toBe(0.8);
+    // Keep base cloth specular calibrated on load even when official silk assets ship
+    // _SilkStockingsSpecularInt=0 (Ardelia) or 4 (Liino).
+    const spec = { ...inputs, specular: 0.3, stockingSpecular: 0, silkStockings: true };
+    expect(createEffToonMaterial({ ...spec, role: 'cloth' }).uniforms.matSpecular.value).toBe(0.3);
+    expect(createEffToonMaterial({ ...spec, role: 'cloth', stockingSpecular: 4 }).uniforms.matSpecular.value).toBe(0.3);
+    expect(createEffToonMaterial({ ...spec, role: 'skin' }).uniforms.matSpecular.value).toBe(0.3);
+    expect(createEffToonMaterial({ ...spec, role: 'cloth', stockingSpecular: undefined }).uniforms.matSpecular.value).toBe(0.3);
     expect(material.uniforms.stockingRange.value.toArray()).toEqual([0, 0.9]);
     expect(material.uniforms.stockingColor.value.x).toBeCloseTo(new THREE.Color().setRGB(dye[0], dye[1], dye[2], THREE.SRGBColorSpace).r);
     expect(createEffToonMaterial({ ...inputs, role: 'cloth' }).defines.SILK_STOCKINGS).toBeUndefined();

@@ -9,6 +9,7 @@ import base64
 import json
 import re
 import zlib
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Any
 
@@ -143,6 +144,72 @@ def _parse_parameter_constants(sections: dict[str, dict[str, str]]) -> dict[str,
         persist = fields.get('persist', 'false').strip().lower() in ('1', 'true', 'yes')
         params[var] = {'value': _parse_scalar(fields['default']), 'persist': persist}
     return params
+
+
+def _parse_script_version(sections: dict[str, dict[str, str]]) -> int:
+    raw = (sections.get('Mod', {}).get('script_version') or '').strip()
+    try:
+        return int(raw)
+    except ValueError:
+        return 0
+
+
+def _viewer_bindings(sections: dict[str, dict[str, str]]) -> dict[str, Any]:
+    """Expose scalar INI script expressions only. No command, animation or script execution."""
+    if _parse_script_version(sections) < 1:
+        return {}
+    derived = {}
+    bindings: dict[str, list[dict[str, str]]] = {}
+    for name, fields in sections.items():
+        value = fields.get('value')
+        if not value:
+            continue
+        if name.startswith('Parameter'):
+            var = fields.get('variable', '')
+            if re.fullmatch(r'\$[A-Za-z_]\w*', var, re.ASCII):
+                derived[var[1:]] = value
+        elif name.startswith('Binding'):
+            material = fields.get('material', '')
+            target = fields.get('target')
+            prop = fields.get('property', '')
+            channel = fields.get('channel', '')
+            if (
+                not material.startswith('Material')
+                or material.startswith(('MaterialTrack', 'MaterialAnimation'))
+                or material not in sections
+                or not (
+                    (target == 'material.color' and prop == '_BaseColor' and channel == 'a')
+                    or (target == 'material.float' and not channel and prop in (
+                        '_Specular', '_SilkStockingsSpecularInt',
+                        '_SilkStockingsMinAffect', '_SilkStockingsMaxAffect',
+                        '_SilkStockingsSpecularFalloff',
+                    ))
+                )
+            ):
+                continue
+            raw_part = fields.get('part', '').strip()
+            part_name = raw_part[4:] if raw_part.startswith('Part') and len(raw_part) > 4 else raw_part
+            bindings.setdefault(material, []).append({
+                'property': prop, 'value': value, 'part': part_name,
+            })
+
+    if not derived and not bindings:
+        return {}
+    # References can precede their declarations. Leave unresolved cycles unbound.
+    order = TopologicalSorter({
+        key: set(_VAR_RE.findall(expr)).intersection(derived) for key, expr in derived.items()
+    })
+    try:
+        order.prepare()
+    except CycleError:
+        pass
+    parameters = []
+    while order.is_active():
+        ready = order.get_ready()
+        parameters.extend((key, derived[key]) for key in ready)
+        order.done(*ready)
+    return {'viewerBindings': {'parameters': parameters, 'materials': bindings}}
+
 
 
 def _csv_ints(raw: str) -> list[int]:
@@ -466,6 +533,8 @@ def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[
             ('_MatcapNormalScale', 'eyeMatcapScale'),
             ('_SilkStockingsMinAffect', 'stockingMin'),
             ('_SilkStockingsMaxAffect', 'stockingMax'),
+            ('_SilkStockingsSpecularInt', 'stockingSpecular'),
+            ('_SilkStockingsSpecularFalloff', 'stockingFalloff'),
             ('_Metallic', 'metallic'),
             ('_BumpScale', 'bumpScale'),
             ('_Anisotropy', 'anisotropy'),
@@ -1020,6 +1089,7 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
         'officialInternal': official_internal,
         'keySwitchEnabled': mod.get('key_switch_enabled', '1').lower() not in ('0', 'false'),
         'constants': constants,
+        **_viewer_bindings(sections),
         'textures': textures,
         'materials': materials,
         'materialPayloads': material_payloads,
