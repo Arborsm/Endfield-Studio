@@ -1611,8 +1611,12 @@ class StaticWeaponAndComponentIsolationTests(unittest.TestCase):
             efmi_conditional_passthrough=True,
         )
         ctex1 = DummyObj('MeshS_actor_endminf_hair_01_lod0_9__ctex_1')
+        cvar1 = DummyObj(
+            naming.colour_cell_name('MeshS_actor_endminf_hair_01_lod0_9', 1),
+            efmi_conditional_passthrough=True,
+        )
         fake_bpy = SimpleNamespace(
-            data=SimpleNamespace(objects=[off, ctex0, ctex1])
+            data=SimpleNamespace(objects=[off, ctex0, ctex1, cvar1])
         )
         self.assertIs(
             _find_official(fake_bpy, 'S_actor_endminf_hair_01_lod0'),

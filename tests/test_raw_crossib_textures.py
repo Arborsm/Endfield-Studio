@@ -257,6 +257,144 @@ class RawCrossibHandoffTests(unittest.TestCase):
         self.assertEqual(draw.handoffs, ())
         self.assertEqual(draw.texture_refs, {'Diffuse': 'Resource-Skin_D'})
 
+    def test_non_standard_ps_slots_do_not_clobber_rabbitfx_with_polluted_or_opaque_dds(self) -> None:
+        # Arcane-style body & ink-sleeve passes: RabbitFX sets Diffuse/NormalMap,
+        # then ps-t14/15 bind vanilla_t14/15 dumps or opaque ink-effect textures.
+        # Neither must overwrite the explicit RabbitFX bindings even when
+        # infer_texture_kind would guess Diffuse/LightMap from the DDS header.
+        section = _section(
+            'TextureOverride_8acb2466_4002_0',
+            [
+                'ib = Resource_Component1_IB',
+                'vb0 = Resource_Component1_VB0',
+                r'Resource\RabbitFx\Diffuse = ref Resource_DiffuseMap_Body',
+                r'Resource\RabbitFx\NormalMap = ref Resource_NormalMap_Body',
+                r'run = CommandList\RabbitFX\SetTextures',
+                'ps-t14 = Resource_ModC_Vanilla_T14',
+                'ps-t15 = Resource_ModC_Vanilla_T15',
+                'drawindexed = 36, 0, 0',
+                r'Resource\RabbitFx\Diffuse = ref Resource_RightSleeve_Diffuse',
+                r'Resource\RabbitFx\NormalMap = ref Resource_RightSleeve_NormalMap',
+                'ps-t14 = Resource_RightSleeve_Effect_T14',
+                'ps-t15 = Resource_RightSleeve_Effect_T15',
+                'drawindexed = 36, 36, 0',
+            ],
+        )
+        resources = {
+            'Resource_Component1_IB': ResourceDef(name='Resource_Component1_IB', filename='ib.buf'),
+            'Resource_Component1_VB0': ResourceDef(name='Resource_Component1_VB0', filename='vb0.buf'),
+            'Resource_DiffuseMap_Body': ResourceDef(name='Resource_DiffuseMap_Body', filename='Textures/DiffuseMap_Body.dds'),
+            'Resource_NormalMap_Body': ResourceDef(name='Resource_NormalMap_Body', filename='Textures/NormalMap_Body.dds'),
+            'Resource_ModC_Vanilla_T14': ResourceDef(name='Resource_ModC_Vanilla_T14', filename='Textures/vanilla_t14_9f20bd71.dds'),
+            'Resource_ModC_Vanilla_T15': ResourceDef(name='Resource_ModC_Vanilla_T15', filename='Textures/vanilla_t15_bd0ceafb.dds'),
+            'Resource_RightSleeve_Diffuse': ResourceDef(name='Resource_RightSleeve_Diffuse', filename='Textures/5ad69c82-DiffuseMap.dds'),
+            'Resource_RightSleeve_NormalMap': ResourceDef(name='Resource_RightSleeve_NormalMap', filename='Textures/5ad69c82-NormalMap.dds'),
+            'Resource_RightSleeve_Effect_T14': ResourceDef(name='Resource_RightSleeve_Effect_T14', filename='Textures/ps-t14.body.dds'),
+            'Resource_RightSleeve_Effect_T15': ResourceDef(name='Resource_RightSleeve_Effect_T15', filename='Textures/ps-t15.yinwen.dds'),
+        }
+        components: dict[int, ComponentDef] = {}
+        # Simulate DDS-format heuristic guessing Diffuse/LightMap for opaque names.
+        def fake_infer(name: str) -> str | None:
+            if 'T14' in name:
+                return 'Diffuse'
+            if 'T15' in name:
+                return 'LightMap'
+            return None
+
+        parse_raw_crossib_components(
+            [section],
+            resources,
+            components,
+            {section.name: section},
+            {},
+            {},
+            fake_infer,
+        )
+        body_draw, sleeve_draw = components[0].draws
+        self.assertEqual(body_draw.texture_refs['Diffuse'], 'Resource_DiffuseMap_Body')
+        self.assertEqual(body_draw.texture_refs['NormalMap'], 'Resource_NormalMap_Body')
+        self.assertNotIn('LightMap', body_draw.texture_refs)
+        self.assertEqual(sleeve_draw.texture_refs['Diffuse'], 'Resource_RightSleeve_Diffuse')
+        self.assertEqual(sleeve_draw.texture_refs['NormalMap'], 'Resource_RightSleeve_NormalMap')
+        self.assertNotIn('LightMap', sleeve_draw.texture_refs)
+
+    def test_nested_glow_toggle_survives_off_outer_branch_and_does_not_bleed_after_null_cleanup(self) -> None:
+        from studio.pipeline.adapters import AdapterContext
+        from studio.pipeline.adapters.rabbitfx_textures import (
+            decide_rabbitfx_draws,
+            decide_rabbitfx_handoffs,
+            scan_rabbitfx_bindings,
+        )
+        from studio.pipeline.efmi.model import ParsedMod
+
+        section = _section(
+            'TextureOverride_LOD0.1f3a085f_59172_0',
+            [
+                'ib = Resource_Component1_IB',
+                'vb0 = Resource_Component1_VB0',
+                r'Resource\RabbitFx\Diffuse = ref Resource_Base_D',
+                'if $swapkey2 == 0',
+                r'  Resource\RabbitFx\Diffuse = ref Resource_Helmet_D',
+                '  if $glowkey == 0',
+                r'    $\RabbitFX\brightness = 10',
+                r'    Resource\RabbitFX\Glowmap = ref Resource_Glow_Clothing1',
+                '  else',
+                r'    $\RabbitFX\brightness = 0',
+                r'    Resource\RabbitFX\Glowmap = ref null',
+                '  endif',
+                r'  run = CommandList\RabbitFX\Run',
+                '  drawindexed = 36, 0, 0',
+                'endif',
+                r'Resource\RabbitFX\Glowmap = ref null',
+                r'$\RabbitFX\brightness = 0',
+                r'run = CommandList\RabbitFX\Run',
+                'if $swapkey0 == 0',
+                r'  Resource\RabbitFx\Diffuse = ref Resource_Coat_D',
+                '  drawindexed = 36, 36, 0',
+                'endif',
+            ],
+        )
+        resources = {
+            name: ResourceDef(name=name, filename=f'Textures/{name}.dds')
+            for name in (
+                'Resource_Component1_IB',
+                'Resource_Component1_VB0',
+                'Resource_Base_D',
+                'Resource_Helmet_D',
+                'Resource_Coat_D',
+                'Resource_Glow_Clothing1',
+            )
+        }
+        components: dict[int, ComponentDef] = {}
+        parse_raw_crossib_components(
+            [section],
+            resources,
+            components,
+            {section.name: section},
+            {},
+            {'$swapkey2': 1, '$swapkey0': 0, '$glowkey': 0},
+            None,
+        )
+        helmet_draw, coat_draw = components[0].draws
+        self.assertEqual(helmet_draw.texture_refs.get('Emissive'), 'Resource_Glow_Clothing1')
+        self.assertNotIn('Emissive', coat_draw.texture_refs)
+
+        from types import SimpleNamespace
+
+        parsed = SimpleNamespace(
+            all_sections=[section],
+            resources=resources,
+            components=components,
+        )
+        ctx = AdapterContext(mod_root=Path('.'), package=None, official_package=None, parsed=parsed)
+        evidence = scan_rabbitfx_bindings(ctx)
+        verdicts = decide_rabbitfx_handoffs(evidence, lambda r: resources[r].filename if r in resources else None)
+        decisions = {d.source_index: d for d in decide_rabbitfx_draws(parsed, verdicts, evidence)}
+        self.assertEqual(decisions[0].textures.get('Emissive'), 'Resource_Glow_Clothing1')
+        self.assertIsNotNone(decisions[0].emission)
+        self.assertNotIn('Emissive', decisions[1].textures)
+        self.assertIsNone(decisions[1].emission)
+
     def test_a_raw_ttl_draw_is_the_library_s(self) -> None:
         # The raw path plans a TTL draw for the library call it saw, so it
         # says so: an unsourced TTL draw would be of unknown origin.

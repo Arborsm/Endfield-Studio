@@ -94,6 +94,43 @@ class ViewerMaterialPropsTest(unittest.TestCase):
         self.assertEqual(props['decal']['cutoff'], 0.5)
         self.assertFalse(props['skin']['alphaClip'])
 
+    def test_effmat_explicit_edits_override_embedded_unity_json_dump(self):
+        from studio.server.methods.viewer import _extract_material_props
+
+        vanilla_on = json.dumps({
+            'value': {
+                'm_ValidKeywords': ['_EMISSION', '_NORMALMAP'],
+                'm_SavedProperties': {
+                    'm_Floats': [{'first': '_UseEmission', 'second': 1.0}],
+                    'm_Colors': [{'first': '_EmissionColor', 'second': {'r': 1, 'g': 1, 'b': 1, 'a': 1}}],
+                },
+            }
+        })
+        vanilla_off = json.dumps({
+            'value': {
+                'm_ValidKeywords': ['_NORMALMAP'],
+                'm_SavedProperties': {
+                    'm_Floats': [{'first': '_UseEmission', 'second': 0.0}],
+                    'm_Colors': [{'first': '_EmissionColor', 'second': {'r': 0, 'g': 0, 'b': 0, 'a': 1}}],
+                },
+            }
+        })
+        props = _extract_material_props({
+            'glow_on': (
+                f'format=EFFMAT\nfloat._UseEmission=1\nvalue4._EmissionColor=1,1,1,1\n'
+                f'keyword._EMISSION=1\n# EFF_MATERIAL_IMPORT {vanilla_off}\n'
+            ),
+            'glow_off': (
+                f'format=EFFMAT\nfloat._UseEmission=0\nkeyword._EMISSION=0\n'
+                f'# EFF_MATERIAL_IMPORT {vanilla_on}\n'
+            ),
+        })
+        self.assertTrue(props['glow_on']['useEmission'])
+        self.assertEqual(props['glow_on']['emissionColor'], [1.0, 1.0, 1.0, 1.0])
+        self.assertIn('_EMISSION', props['glow_on']['keywords'])
+        self.assertFalse(props['glow_off']['useEmission'])
+        self.assertNotIn('_EMISSION', props['glow_off']['keywords'])
+
 
 class ConvertCommandTest(unittest.TestCase):
     """The command builder must mirror the legacy GUI flag mapping."""

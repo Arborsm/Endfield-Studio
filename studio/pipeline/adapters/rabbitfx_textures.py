@@ -552,17 +552,36 @@ def decide_rabbitfx_draws(
                 continue
             textures: dict[str, str] = {}
             downgrade: list[str] = []
+            # Track which kinds this draw itself bound to a real (non-null)
+            # resource so a post-draw cleanup ``GlowMap = null`` from an earlier
+            # draw in the same section never inherits that earlier draw's
+            # section-level verdict or emission rule.
+            real_kinds_on_draw: set[str] = set()
+            draw_glow_resource = ''
+            for _f, _s, _l, kind, resource in handoffs:
+                if kind not in _DECIDABLE_KINDS:
+                    continue
+                if resource.casefold() != 'null':
+                    real_kinds_on_draw.add(kind)
+                    if kind in ('Emissive', 'GlowMap'):
+                        draw_glow_resource = resource
             for source_file, section, line, kind, resource in handoffs:
                 if kind not in _DECIDABLE_KINDS:
                     continue
                 verdict = by_section_kind.get((source_file, section, kind))
+                if resource.casefold() == 'null':
+                    if kind in real_kinds_on_draw and verdict is not None and verdict.decided:
+                        # Conditional real binding + null arm on this same draw:
+                        # handled by the non-null handoff and the emission rule.
+                        continue
+                    where = f'{source_file}:{section}:{line}: {kind}'
+                    downgrade.append(f'{where}: cleared (bound to null); nothing to map')
+                    continue
                 if verdict is not None and verdict.decided:
                     textures[verdict.material_kind] = verdict.bound
                     continue
                 where = f'{source_file}:{section}:{line}: {kind}'
-                if resource.casefold() == 'null':
-                    downgrade.append(f'{where}: cleared (bound to null); nothing to map')
-                elif verdict is None:
+                if verdict is None:
                     downgrade.append(f'{where}: {resource} not mapped')
                 else:
                     reason = verdict.reason or ''
@@ -571,11 +590,7 @@ def decide_rabbitfx_draws(
                     else:
                         downgrade.append(f'{where}: {resource} not mapped ({reason})')
             emission = None
-            has_glow = bool(textures.get('Emissive')) or any(
-                kind in ('Emissive', 'GlowMap')
-                and resource.casefold() != 'null'
-                for _f, _s, _l, kind, resource in handoffs
-            )
+            has_glow = bool(textures.get('Emissive')) or bool(draw_glow_resource)
             if evidence is not None:
                 rules = evidence.get('emission_rules') or {}
                 for source_file, section, _line, _kind, _resource in handoffs:
@@ -592,7 +607,7 @@ def decide_rabbitfx_draws(
                         off_brightness=rule.get('off_brightness'),
                         min_value=rule.get('min_value'),
                         max_value=rule.get('max_value'),
-                        glow_resource=rule.get('glow_resource', ''),
+                        glow_resource=draw_glow_resource or rule.get('glow_resource', ''),
                         key_binding=rule.get('key_binding', ''),
                         hue=rule.get('hue', 0.0),
                         saturation=rule.get('saturation', 1.0),

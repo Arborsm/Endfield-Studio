@@ -637,44 +637,11 @@ def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[
         tex_offsets: dict[str, list[float]] = {}
         effmat_textures: dict[str, str] = {}
 
-        # 1. Plain-text EFFMAT key=value baseline
-        for raw_line in payload.splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith((';', '#')) or '=' not in line:
-                continue
-            k, v = line.split('=', 1)
-            k = k.strip()
-            v = v.strip()
-            if k == 'name':
-                props['name'] = v
-            elif k == 'source':
-                props['source'] = v
-            elif k == 'render_queue':
-                try:
-                    props['renderQueue'] = int(v)
-                except ValueError:
-                    pass
-            elif k.startswith('float.'):
-                try:
-                    floats[k[6:]] = float(v)
-                except ValueError:
-                    pass
-            elif k.startswith('value4.'):
-                vec = _parse_vec_csv(v, 4)
-                if vec is not None:
-                    colors[k[7:]] = vec
-            elif k.startswith('texture_scale.'):
-                vec = _parse_vec_csv(v, 2)
-                if vec is not None:
-                    tex_scales[k[14:]] = vec
-            elif k.startswith('texture_offset.'):
-                vec = _parse_vec_csv(v, 2)
-                if vec is not None:
-                    tex_offsets[k[15:]] = vec
-            elif k.startswith('texture.'):
-                effmat_textures[k[8:]] = v
-
-        # 2. Embedded Unity JSON dump (author-exported .eff packages)
+        # 1. Embedded Unity JSON dump (vanilla pre-edit baseline in author .effres
+        #    and official .mat files) — loaded first so explicit EFFMAT mod edits
+        #    below (e.g. float._UseEmission=1/0, value4._EmissionColor,
+        #    keyword._EMISSION=0/1) override the vanilla snapshot rather than
+        #    getting clobbered by it.
         doc = parse_eff_material_import(payload)
         if doc:
             try:
@@ -702,6 +669,56 @@ def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[
                         ]
             except (ValueError, TypeError):
                 pass
+
+        # 2. Plain-text EFFMAT explicit key=value edits override the JSON baseline.
+        for raw_line in payload.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith((';', '#')) or '=' not in line:
+                continue
+            k, v = line.split('=', 1)
+            k = k.strip()
+            v = v.strip()
+            if k == 'name':
+                props['name'] = v
+            elif k == 'source':
+                props['source'] = v
+            elif k == 'render_queue':
+                try:
+                    props['renderQueue'] = int(v)
+                except ValueError:
+                    pass
+            elif k.startswith('float.'):
+                try:
+                    floats[k[6:]] = float(v)
+                except ValueError:
+                    pass
+            elif k.startswith('value4.'):
+                vec = _parse_vec_csv(v, 4)
+                if vec is not None:
+                    colors[k[7:]] = vec
+            elif k.startswith('color.'):
+                vec = _parse_vec_csv(v, 4)
+                if vec is not None:
+                    colors[k[6:]] = vec
+            elif k.startswith('keyword.'):
+                kw_name = k[8:].strip()
+                if kw_name:
+                    enabled = v.lower() not in ('0', 'false', 'off', 'no')
+                    if enabled:
+                        if kw_name not in keywords:
+                            keywords.append(kw_name)
+                    else:
+                        keywords = [kw for kw in keywords if kw != kw_name]
+            elif k.startswith('texture_scale.'):
+                vec = _parse_vec_csv(v, 2)
+                if vec is not None:
+                    tex_scales[k[14:]] = vec
+            elif k.startswith('texture_offset.'):
+                vec = _parse_vec_csv(v, 2)
+                if vec is not None:
+                    tex_offsets[k[15:]] = vec
+            elif k.startswith('texture.'):
+                effmat_textures[k[8:]] = v
 
         if keywords:
             props['keywords'] = keywords

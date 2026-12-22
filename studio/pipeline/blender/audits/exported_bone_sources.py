@@ -102,6 +102,37 @@ def _find_official(bpy: Any, token: str) -> Any:
     return matches[0]
 
 
+def _part_ids(mesh_part_id: Any, name: str) -> list[str]:
+    """Return every Part id the add-on can give object ``name``.
+
+    ``mesh_part_id(name, slot, split)`` yields ``Mesh<id>``, ``Mesh<id>_mat``
+    and ``Mesh<id>_matN`` (a further renderer material slot), shortening a
+    long id to a 14-character stem plus a digest of the whole name.
+    """
+    seen: dict[str, None] = {}
+    for slot, split in ((0, 1), (0, 2), (1, 2), (2, 3), (3, 4)):
+        part_id = mesh_part_id(name, slot, split)
+        seen[part_id] = None
+        seen['Mesh_Part' + part_id.removeprefix('Mesh')] = None
+    return list(seen)
+
+
+def _section_by_part_id(
+    mesh_part_id: Any, name: str, mesh_of_part: dict[str, str]
+) -> str | None:
+    """Find the exported Mesh section of object ``name`` by its Part id.
+
+    The exporter derives the Part id with ``eiem_native_export.mesh_part_id``
+    (one Part per object, or per renderer material slot); asking the add-on for
+    that id keeps this lookup in step with the export.
+    """
+    for part_id in _part_ids(mesh_part_id, name):
+        section = mesh_of_part.get(part_id.casefold())
+        if section:
+            return section
+    return None
+
+
 def slot_donor(off: Any, local_index: int) -> tuple[str, str, int] | None:
     """Resolve the canonical donor tuple for ``local_index`` on official mesh ``off``."""
     candidates = json_prop(off, 'eiem_bone_source_candidates_json', [])
@@ -180,9 +211,21 @@ def main(argv: list[str] | None = None) -> int:
             stem = Path(cp[sec]['path']).stem
             mesh_sections_by_key[sec.casefold()] = sec
             mesh_sections_by_key[stem.casefold()] = sec
+    mesh_of_part: dict[str, str] = {}
+    for sec in cp.sections():
+        mesh = cp[sec].get('mesh') if sec.startswith('Part') else None
+        if mesh and cp.has_section(mesh):
+            mesh_of_part[('Mesh' + sec[4:]).casefold()] = mesh
+            mesh_of_part[('Mesh_Part' + sec[4:]).casefold()] = mesh
+
+    try:
+        from EFF_Blender.eiem_native_export import mesh_part_id
+    except ImportError:
+        mesh_part_id = None
 
     rows: list[dict[str, Any]] = []
     mismatches: list[dict[str, Any]] = []
+    unmatched: list[str] = []
     recon_objects = sorted(
         (
             o
@@ -200,7 +243,10 @@ def main(argv: list[str] | None = None) -> int:
             or mesh_sections_by_key.get(norm_alnum.casefold())
             or mesh_sections_by_key.get(('Part' + norm_alnum).casefold())
         )
+        if (not section or not cp[section].get('path')) and mesh_part_id:
+            section = _section_by_part_id(mesh_part_id, obj.name, mesh_of_part)
         if not section or not cp.has_section(section) or not cp[section].get('path'):
+            unmatched.append(obj.name)
             continue
         payload = eiem_format.read_format3_mesh_resource(
             package / cp[section]['path']
@@ -249,6 +295,7 @@ def main(argv: list[str] | None = None) -> int:
         'slot_map': str(slot_map_path),
         'slot_collisions': slot_collisions[:20],
         'objects': rows,
+        'unmatched_objects': unmatched,
         'mismatch_objects': mismatches,
         'counts': {
             'objects': len(rows),
@@ -260,6 +307,7 @@ def main(argv: list[str] | None = None) -> int:
                 len(mismatches) + (1 if slot_collisions else 0)
             ),
             'slot_collisions': len(slot_collisions),
+            'unmatched_objects': len(unmatched),
         },
     }
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -267,6 +315,8 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8'
     )
     print('BONE_SOURCE_AUDIT', report['counts'])
+    if unmatched:
+        print('BONE_SOURCE_AUDIT_UNMATCHED', unmatched[:20])
     print('WROTE', out)
     return 0
 

@@ -22,6 +22,7 @@ from studio.pipeline.efmi.model import ComponentDef
 from studio.pipeline.efmi.model import ConditionExpr
 from studio.pipeline.efmi.model import DrawRange
 from studio.pipeline.efmi.model import IniSection
+from studio.pipeline.efmi.postprocess import is_polluted_binding
 from studio.pipeline.efmi.rabbitfx_slots import HANDOFF_KEYS, LIBRARY_SLOT_KINDS, handoff_kind
 from studio.pipeline.efmi.rabbitfx_slots import is_library_slot
 from studio.pipeline.efmi.visibility import default_condition_visible
@@ -305,7 +306,18 @@ def parse_raw_crossib_components(
         return None
 
     def raw_texture_kind(resource_name: str, slot_tok: str = '') -> str | None:
-        if infer_texture_kind is not None:
+        slot_low = slot_tok.lower()
+        non_standard_ps_slot = (
+            slot_low.startswith('ps-t')
+            and not slot_low.startswith('ps-t[')
+            and slot_low not in PS_SLOT_TO_KIND
+        )
+        # Non-standard ps-tN slots (outside PS_SLOT_TO_KIND, e.g. ps-t14/15)
+        # have no fixed semantic role and are often used for shader-private
+        # effect/ink masks or vanilla slot restores.  Never classify them via
+        # DDS pixel/format probing (infer_texture_kind); only trust explicit
+        # name-driven cues below.
+        if infer_texture_kind is not None and not non_standard_ps_slot:
             k = infer_texture_kind(resource_name)
             if k is not None:
                 return k
@@ -343,7 +355,7 @@ def parse_raw_crossib_components(
                 return 'Mask'
             if 'fxmap' in lowered:
                 return 'FXMap'
-        return PS_SLOT_TO_KIND.get(slot_tok.lower())
+        return PS_SLOT_TO_KIND.get(slot_low)
 
     resources_by_cf = {}
     for resource_key in resources:
@@ -416,6 +428,19 @@ def parse_raw_crossib_components(
         ) -> None:
             if is_non_lod0_branch(conditions) or any(
                 _is_shadow_only_guard(c) for c in conditions
+            ):
+                return
+            # A conditional ``else`` arm clearing a kind to ``null`` (e.g.
+            # ``if $glowkey == 0: Glowmap = X; else: Glowmap = null; endif``)
+            # belongs to the same draw as the real binding and must not erase
+            # that real handoff from ``pending_handoffs``.
+            if (
+                resource.casefold() == 'null'
+                and conditions
+                and any(
+                    item[3] == kind and item[4].casefold() != 'null'
+                    for item in pending_handoffs
+                )
             ):
                 return
             kept = [item for item in pending_handoffs if item[3] != kind]
@@ -700,8 +725,13 @@ def parse_raw_crossib_components(
                                     full_arm = [*outer_c, arm_cond]
                                     if is_non_lod0_branch(full_arm):
                                         continue
+                                    # This texture-only if/elif/else block runs
+                                    # inside ``outer_c``; any draw following it
+                                    # in that enclosing block only executes when
+                                    # ``outer_c`` is already true, so judge the
+                                    # default arm by ``arm_cond`` alone.
                                     if default_condition_visible(
-                                        full_arm, defaults, dynamic_set
+                                        [arm_cond], defaults, dynamic_set
                                     ):
                                         for dk, dv in delta.items():
                                             if dv:
@@ -1074,6 +1104,8 @@ def parse_raw_crossib_components(
                                         resource_name, resource_name
                                     )
                                 )
+                            if is_polluted_binding(resource_name, resources):
+                                continue
                             kind = raw_texture_kind(resource_name, slot_tok)
                             if (
                                 kind is None
@@ -1082,9 +1114,10 @@ def parse_raw_crossib_components(
                                 alias_target = default_resource_aliases[
                                     resource_name
                                 ]
-                                kind = raw_texture_kind(alias_target, slot_tok)
-                                if kind:
-                                    resource_name = alias_target
+                                if not is_polluted_binding(alias_target, resources):
+                                    kind = raw_texture_kind(alias_target, slot_tok)
+                                    if kind:
+                                        resource_name = alias_target
                             _record_texture(kind, resource_name, slot_tok)
                             continue
 

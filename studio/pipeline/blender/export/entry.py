@@ -3194,6 +3194,7 @@ def main(argv: list[str] | None = None) -> int:
                             'kind': 'cvar', 'source': off.name, 'index': index,
                             'object': target.name,
                         })
+                        target['efmi_conditional_passthrough'] = True
                         link_col = (
                             off.users_collection[0]
                             if off.users_collection

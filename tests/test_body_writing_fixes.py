@@ -143,6 +143,40 @@ class CommandListTextureTests(unittest.TestCase):
         self.assertEqual(self._harvest(section, resources, component), 1)
         self.assertEqual(component.texture_refs['Diffuse'], 'Resource_Dress_D')
 
+    def test_texture_override_null_cleanup_does_not_bleed_glowmap_to_component(self):
+        # A GlowMap bound inside a draw branch and cleared via ``= ref null``
+        # afterward must never stick onto ``component.texture_refs``.
+        override = _Section('TextureOverride_LOD0.1f3a085f_59172_0', [
+            r'Resource\RabbitFx\Diffuse = ref Resource_Base_D',
+            'if $swapkey2 == 0',
+            '  if $glowkey == 0',
+            r'    Resource\RabbitFX\Glowmap = ref Resource_Glow_Clothing1',
+            '  else',
+            r'    Resource\RabbitFX\Glowmap = ref null',
+            '  endif',
+            '  drawindexed = 100, 0, 0',
+            'endif',
+            r'Resource\RabbitFX\Glowmap = ref null',
+            'drawindexed = 100, 100, 0',
+        ])
+        resources = {
+            'Resource_Base_D': ResourceDef(name='Resource_Base_D', filename='base.dds'),
+            'Resource_Glow_Clothing1': ResourceDef(name='Resource_Glow_Clothing1', filename='glow.dds'),
+        }
+        component = ComponentDef(
+            1,
+            hash='1f3a085f',
+            draws=[
+                DrawRange(component_id=1, count=100, first=0, conditions=[], mesh_name='a', commented_vertex_count=None),
+                DrawRange(component_id=1, count=100, first=100, conditions=[], mesh_name='b', commented_vertex_count=None),
+            ],
+        )
+        harvest_command_list_default_textures(
+            [override], resources, {1: component}, {'$swapkey2': 0, '$glowkey': 0}
+        )
+        self.assertEqual(component.texture_refs.get('Diffuse'), 'Resource_Base_D')
+        self.assertNotIn('Emissive', component.texture_refs)
+
 
 class ShapeKeySliderTests(unittest.TestCase):
     def _buffers(self, root: Path, component: int, shapes: list[list[tuple[int, tuple[float, float, float]]]]) -> None:
