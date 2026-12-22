@@ -82,6 +82,8 @@ export interface RebuiltSkeleton {
   indexByPath: Map<string, number>;
   /** Inverse bind matrices indexed like `bones`. */
   inverseBinds: THREE.Matrix4[];
+  /** Converted meshes already share model-space positions. */
+  useSharedRest?: boolean;
 }
 
 export interface EffSkeletonRestNode {
@@ -386,8 +388,52 @@ export function skeletonForMesh(
       continue;
     }
     meshBones.push(shared.bones[index]);
-    const own = bindposes?.[i];
+    const own = shared.useSharedRest ? undefined : bindposes?.[i];
     meshInverses.push(own && own.length === 16 ? convertBindMatrix(own, conversionMode) : shared.inverseBinds[index].clone());
   }
   return new THREE.Skeleton(meshBones, meshInverses);
+}
+
+/** Only split incompatible mesh spaces when no complete character rig exists.
+ * The animator drives one root. Splitting an animated package freezes every
+ * mesh except the first to finish loading. Keep its authored rest positions
+ * by pairing the shared bones with their matching rest inverses.
+ */
+export function buildPackageRig(
+  palettes: Parameters<typeof rebuildSkeleton>[0],
+  nodes: EffSkeletonRestNode[],
+  mode: MeshConversionMode,
+) {
+  const first = new Map<string, ArrayLike<number>>();
+  let conflict = false;
+  for (const { bonePaths, bindposes } of palettes) {
+    bonePaths.forEach((path, i) => {
+      const bind = bindposes[i];
+      if (bind?.length !== 16) return;
+      const previous = first.get(path);
+      if (!previous) {
+        first.set(path, bind);
+        return;
+      }
+      // Float32 export noise is typically below 3e-4.
+      for (let j = 0; j < 16; j++) {
+        if (Math.abs(bind[j] - previous[j]) > 0.005) {
+          conflict = true;
+          break;
+        }
+      }
+    });
+  }
+  const paths = new Set(nodes.map(node => node.path));
+  const sharedRest = conflict && mode === 'legacy-z-up' &&
+    palettes.every(p => p.bonePaths.every(path => paths.has(path)));
+  // Async mesh completion order must not choose the reference pose.
+  const ordered = sharedRest ? [...palettes].sort((a, b) =>
+    b.bonePaths.length - a.bonePaths.length ||
+    a.bonePaths.join('|').localeCompare(b.bonePaths.join('|')) ||
+    a.bindposes.join('|').localeCompare(b.bindposes.join('|'))
+  ) : palettes;
+  const rig = rebuildSkeleton(ordered, nodes, mode);
+  rig.useSharedRest = sharedRest;
+  return { rig, split: conflict && !sharedRest };
 }

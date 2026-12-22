@@ -14,7 +14,7 @@ import { disposeSceneParts, type EffSceneHandle, type ScenePart } from '../../vi
 import { type EffShadingConfig, measureEfmiFaceAxes } from '../../viewer/effToonMaterial';
 import { evaluateVisibility } from '../../viewer/expression';
 import { MaterialFactory } from '../../viewer/materials';
-import { parseEffSkeleton, rebuildSkeleton, skeletonForMesh } from '../../viewer/skeleton';
+import { buildPackageRig, parseEffSkeleton, rebuildSkeleton, skeletonForMesh } from '../../viewer/skeleton';
 import { mergeLodPartsWithBase } from './diskLod';
 import type {
   DescribePackageParams,
@@ -515,45 +515,14 @@ export function useViewerPackage({
               bonePaths: entry.mesh.bonePaths,
               bindposes: entry.mesh.bindposes,
             }));
-          // NPC part meshes can use different authored mesh spaces even
-          // when they reference the same bone path (notably Bip001_Head).
-          // Sharing one rest bone across those incompatible inverse
-          // bindings rotates facial/ear geometry into the face. Detect
-          // the conflict and give such packages per-mesh skeletons.
-          const firstBind = new Map<string, ArrayLike<number>>();
-          for (const palette of palettes) {
-            for (let i = 0; i < palette.bonePaths.length; i++) {
-              const path = palette.bonePaths[i];
-              const bind = palette.bindposes[i];
-              const previous = firstBind.get(path);
-              if (!previous) {
-                if (bind?.length === 16) {
-                  firstBind.set(path, bind);
-                }
-                continue;
-              }
-              if (bind?.length === 16) {
-                let delta = 0;
-                for (let j = 0; j < 16; j++) {
-                  delta = Math.max(delta, Math.abs(Number(bind[j]) - Number(previous[j])));
-                }
-                // float32 inverse-bind exports carry ~3e-4 noise across meshes;
-                // real NPC mesh-space conflicts are structural (>0.01).
-                if (delta > 0.005) {
-                  conflictingPackages.add(packageIndex);
-                }
-              }
-            }
-          }
-          const rebuilt = palettes.length
-            ? rebuildSkeleton(
+          if (palettes.length) {
+            const { rig, split } = buildPackageRig(
               palettes,
               skeletonRestGroups[packageIndex] ?? [],
               packageIndex > 0 ? 'mirror-x' : 'legacy-z-up',
-            )
-            : null;
-          if (rebuilt) {
-            packageSkeletons.set(packageIndex, rebuilt);
+            );
+            if (split) conflictingPackages.add(packageIndex);
+            packageSkeletons.set(packageIndex, rig);
           }
         }
 

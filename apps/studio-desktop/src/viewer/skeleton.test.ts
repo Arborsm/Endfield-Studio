@@ -1,5 +1,6 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { parseEffSkeleton, rebuildSkeleton } from './skeleton';
+import { buildPackageRig, parseEffSkeleton, rebuildSkeleton, skeletonForMesh } from './skeleton';
 
 function pushBytes(out: number[], values: number[] | Uint8Array): void {
   for (const value of values) {
@@ -118,5 +119,50 @@ describe('rebuildSkeleton rest hierarchy', () => {
     expect(scaleJoint.position.y).toBeCloseTo(0.2, 6);
     expect(scaleJoint.position.z).toBeCloseTo(0.3, 6);
     expect(shared.indexByPath.get('Root/Bip001/scale_jnt')).toBeDefined();
+  });
+});
+
+describe('conflicting mesh binds', () => {
+  const nodes = ['Root', 'Root/arm'].map((path, i) => ({
+    path, parentIndex: i - 1, position: new THREE.Vector3(),
+    quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(1, 1, 1),
+  }));
+  const palettes = [0, 0.05].map(x => ({
+    bonePaths: ['Root/arm'], bindposes: [new THREE.Matrix4().makeTranslation(x, 0, 0).toArray()],
+  }));
+
+  it('keeps both parts at rest and drives both from the same arm in either load order', () => {
+    for (const order of [palettes, [...palettes].reverse()]) {
+      const { rig, split } = buildPackageRig(order, nodes, 'legacy-z-up');
+      expect(split).toBe(false);
+      const meshes = order.map(p => skeletonForMesh(rig, p.bonePaths, p.bindposes));
+      expect(meshes[0].bones[0]).toBe(meshes[1].bones[0]);
+      for (const y of [0, 1]) {
+        meshes[0].bones[0].position.y = y;
+        rig.root.updateMatrixWorld(true);
+        for (const mesh of meshes) {
+          mesh.update();
+          expect(mesh.boneMatrices![12]).toBeCloseTo(0);
+          expect(mesh.boneMatrices![13]).toBeCloseTo(y);
+        }
+      }
+    }
+  });
+
+  it('retains isolated NPC and companion spaces and leaves compatible binds alone', () => {
+    expect(buildPackageRig(palettes, nodes.slice(0, 1), 'legacy-z-up').split).toBe(true);
+    expect(buildPackageRig(palettes, nodes, 'mirror-x').split).toBe(true);
+    expect(buildPackageRig([palettes[0]], nodes, 'legacy-z-up').rig.useSharedRest).toBe(false);
+  });
+
+  it('shares the rest transform with a newly loaded lower-detail palette', () => {
+    const { rig } = buildPackageRig(palettes, nodes, 'legacy-z-up');
+    const lod = skeletonForMesh(rig, ['Root/arm'], [new THREE.Matrix4().makeTranslation(3, 0, 0).toArray()]);
+    const base = skeletonForMesh(rig, palettes[0].bonePaths, palettes[0].bindposes);
+    base.bones[0].position.y = 2;
+    rig.root.updateMatrixWorld(true);
+    lod.update();
+    expect(lod.boneMatrices![12]).toBeCloseTo(0);
+    expect(lod.boneMatrices![13]).toBeCloseTo(2);
   });
 });
