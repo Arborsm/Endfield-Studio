@@ -11,6 +11,27 @@ export interface ViewerBindings {
   materials: Record<string, { property: string; value: string; part: string }[]>;
 }
 
+type BindingRule = ViewerBindings['materials'][string][number];
+
+function normalizePartTarget(raw: string): string {
+  return raw.startsWith('Part') && raw.length > 4 ? raw.slice(4) : raw;
+}
+
+function pickRule(
+  rules: BindingRule[],
+  property: string,
+  partName: string,
+): BindingRule | undefined {
+  let fallback: BindingRule | undefined;
+  for (const rule of rules) {
+    if (rule.property !== property) continue;
+    const target = normalizePartTarget(rule.part);
+    if (target === partName) return rule;
+    if (!target && !fallback) fallback = rule;
+  }
+  return fallback;
+}
+
 // Resolve the actual shader instances once on package / LOD load. A material can
 // occur on several parts, and many bindings can share one expression.
 export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
@@ -37,8 +58,7 @@ export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
       if (!shader.isShaderMaterial) continue;
       const { baseColor, matSpecular, roleOpacity, blendDiffuseAlpha } = shader.uniforms;
       const props = model.materialProps?.[key];
-      const active = rules.filter(rule => !rule.part || rule.part === part.name);
-      const alpha = active.find(rule => rule.property === '_BaseColor');
+      const alpha = pickRule(rules, '_BaseColor', part.name);
       if (alpha && baseColor?.value?.isVector4) {
         const original = props?.baseColor?.[3] ?? 1;
         register(alpha.value, value => {
@@ -51,7 +71,6 @@ export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
           }
         });
       }
-      // Match createEffToonMaterial: silk has a dedicated specular multiplier.
       const silk = shader.defines.SILK_STOCKINGS === 1;
       const range = shader.uniforms.stockingRange?.value;
       if (silk && range?.isVector2) {
@@ -59,23 +78,24 @@ export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
           ['_SilkStockingsMinAffect', 'x', props?.stockingMin ?? 0],
           ['_SilkStockingsMaxAffect', 'y', props?.stockingMax ?? 0.9],
         ] as const) {
-          const rule = active.find(rule => rule.property === property);
+          const rule = pickRule(rules, property, part.name);
           if (rule) register(rule.value, value => { range[axis] = value ?? original; });
         }
       }
       const width = shader.uniforms.stockingFalloff;
       if (silk && width) {
-        const falloff = active.find(rule => rule.property === '_SilkStockingsSpecularFalloff');
+        const falloff = pickRule(rules, '_SilkStockingsSpecularFalloff', part.name);
         if (falloff) {
-          const initial = props?.stockingFalloff ?? width.value;
+          const initial = props?.stockingFalloff !== undefined && props.stockingFalloff > 0
+            ? props.stockingFalloff
+            : 1;
           register(falloff.value, value => { width.value = value ?? initial; });
         }
       }
-      const silkRule = active.find(rule => rule.property === '_SilkStockingsSpecularInt');
-      const spec = silk && (silkRule || props?.stockingSpecular !== undefined)
-        ? silkRule : active.find(rule => rule.property === '_Specular');
+      const silkRule = silk ? pickRule(rules, '_SilkStockingsSpecularInt', part.name) : undefined;
+      const spec = silkRule ?? pickRule(rules, '_Specular', part.name);
       if (spec && matSpecular) {
-        const original = (silk ? props?.stockingSpecular : undefined) ?? props?.specular ?? 1;
+        const original = props?.specular ?? 1;
         register(spec.value, value => {
           const next = value ?? original;
           if (matSpecular.value !== next) matSpecular.value = next;

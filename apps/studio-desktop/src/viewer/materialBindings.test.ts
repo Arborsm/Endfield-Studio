@@ -154,9 +154,45 @@ describe('EFF material bindings', () => {
     model.baseParts = {} as PackageModel;
     model.inheritedMaterials = { A: 'BaseMaterial' };
     bindViewerMaterials(model, [parts[0], { ...parts[1], packageIndex: 1 }])!(input);
-    expect(a.matSpecular.value).toBe(0.75);
-    expect(b.matSpecular.value).toBe(0.75);
+    expect(a.matSpecular.value).toBe(0.25);
+    expect(b.matSpecular.value).toBe(0.25);
     expect(bindViewerMaterials({ ...model, viewerBindings: undefined }, parts)).toBeUndefined();
+  });
+
+  it('prefers part-scoped rules over global rules and accepts Part-prefixed targets', () => {
+    const { model, parts, a, b } = fixture(false);
+    model.viewerBindings!.materials.Cloth = [
+      { property: '_Specular', value: '$shine', part: '' },
+      { property: '_Specular', value: '$shine * 3', part: 'PartA' },
+    ];
+    bindViewerMaterials(model, parts)!(input);
+    expect(a.matSpecular.value).toBe(1.5);
+    expect(b.matSpecular.value).toBe(0.5);
+  });
+
+  it('still previews _Specular on silk cloth when no silk intensity rule is bound', () => {
+    const { model, parts, a } = fixture(true);
+    model.viewerBindings!.materials.Cloth = [
+      { property: '_Specular', value: '$shine', part: '' },
+    ];
+    const update = bindViewerMaterials(model, parts)!;
+    update(input);
+    expect(a.matSpecular.value).toBe(0.5);
+    update({});
+    expect(a.matSpecular.value).toBe(0.25);
+  });
+
+  it('restores neutral falloff when source _SilkStockingsSpecularFalloff is 0', () => {
+    const { model, parts, a } = fixture(true);
+    Object.assign(model.materialProps!.Cloth, { stockingFalloff: 0 });
+    model.viewerBindings!.materials.Cloth = [
+      { property: '_SilkStockingsSpecularFalloff', value: '$width / $scale', part: 'A' },
+    ];
+    const update = bindViewerMaterials(model, parts)!;
+    update({ ...input, width: 0.4, scale: 1 });
+    expect(a.stockingFalloff.value).toBe(0.4);
+    update({ ...input, width: 0.4, scale: 0 });
+    expect(a.stockingFalloff.value).toBe(1);
   });
 });
 

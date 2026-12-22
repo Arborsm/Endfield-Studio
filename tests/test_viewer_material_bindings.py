@@ -66,3 +66,39 @@ class ViewerMaterialBindingTests(unittest.TestCase):
         })
         sections['Mod'] = {}
         self.assertEqual(_viewer_bindings(sections), {})
+
+    def test_accepts_script_version_2_and_3_and_normalizes_part_prefix(self):
+        for version in ('1', '2', '3'):
+            sections = {
+                'Mod': {'script_version': version},
+                'MaterialCloth': {},
+                'MaterialTrackFoo': {},
+                'PartClothA': {},
+                'BindingAlpha': {
+                    'target': 'material.color',
+                    'material': 'MaterialCloth',
+                    'property': '_BaseColor',
+                    'channel': 'a',
+                    'value': '$alpha',
+                    'part': 'PartClothA',
+                },
+                'BindingBadMaterialSection': {
+                    'target': 'material.float',
+                    'material': 'Mod',
+                    'property': '_Specular',
+                    'value': '$shine',
+                },
+                'BindingTrackSection': {
+                    'target': 'material.float',
+                    'material': 'MaterialTrackFoo',
+                    'property': '_Specular',
+                    'value': '$shine',
+                },
+            }
+            self.assertEqual(
+                _viewer_bindings(sections)['viewerBindings']['materials'],
+                {'MaterialCloth': [{'property': '_BaseColor', 'value': '$alpha', 'part': 'ClothA'}]},
+            )
+
+        for invalid in ('', '0', '-1', 'yes'):
+            self.assertEqual(_viewer_bindings({'Mod': {'script_version': invalid}}), {})

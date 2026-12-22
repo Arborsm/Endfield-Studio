@@ -146,9 +146,17 @@ def _parse_parameter_constants(sections: dict[str, dict[str, str]]) -> dict[str,
     return params
 
 
+def _parse_script_version(sections: dict[str, dict[str, str]]) -> int:
+    raw = (sections.get('Mod', {}).get('script_version') or '').strip()
+    try:
+        return int(raw)
+    except ValueError:
+        return 0
+
+
 def _viewer_bindings(sections: dict[str, dict[str, str]]) -> dict[str, Any]:
-    """Expose scalar INI v1 expressions only. No command, animation or script execution."""
-    if sections.get('Mod', {}).get('script_version') != '1':
+    """Expose scalar INI script expressions only. No command, animation or script execution."""
+    if _parse_script_version(sections) < 1:
         return {}
     derived = {}
     bindings: dict[str, list[dict[str, str]]] = {}
@@ -165,17 +173,24 @@ def _viewer_bindings(sections: dict[str, dict[str, str]]) -> dict[str, Any]:
             target = fields.get('target')
             prop = fields.get('property', '')
             channel = fields.get('channel', '')
-            if material not in sections or not (
-                (target == 'material.color' and prop == '_BaseColor' and channel == 'a')
-                or (target == 'material.float' and not channel and prop in (
-                    '_Specular', '_SilkStockingsSpecularInt',
-                    '_SilkStockingsMinAffect', '_SilkStockingsMaxAffect',
-                    '_SilkStockingsSpecularFalloff',
-                ))
+            if (
+                not material.startswith('Material')
+                or material.startswith(('MaterialTrack', 'MaterialAnimation'))
+                or material not in sections
+                or not (
+                    (target == 'material.color' and prop == '_BaseColor' and channel == 'a')
+                    or (target == 'material.float' and not channel and prop in (
+                        '_Specular', '_SilkStockingsSpecularInt',
+                        '_SilkStockingsMinAffect', '_SilkStockingsMaxAffect',
+                        '_SilkStockingsSpecularFalloff',
+                    ))
+                )
             ):
                 continue
+            raw_part = fields.get('part', '').strip()
+            part_name = raw_part[4:] if raw_part.startswith('Part') and len(raw_part) > 4 else raw_part
             bindings.setdefault(material, []).append({
-                'property': prop, 'value': value, 'part': fields.get('part', ''),
+                'property': prop, 'value': value, 'part': part_name,
             })
 
     if not derived and not bindings:

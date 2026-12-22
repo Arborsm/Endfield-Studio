@@ -686,8 +686,12 @@ void main() {
     } else {
         float roughness = 1.0 - packedMap.a;
         #ifdef SILK_STOCKINGS
-            // Preview width independently of specular intensity. Missing falloff is neutral.
-            roughness *= clamp(stockingFalloff, 0.05, 1.0);
+            // Preview width independently of specular intensity. Non-positive falloff
+            // (all official silk materials ship with _SilkStockingsSpecularFalloff=0)
+            // stays neutral instead of collapsing roughness to 0.05.
+            if (stockingFalloff > 0.0) {
+                roughness *= clamp(stockingFalloff, 0.05, 1.0);
+            }
         #endif
         float alpha = max(roughness * roughness, 0.007812);
         float alphaSquared = alpha * alpha;
@@ -1055,7 +1059,11 @@ export function createEffToonMaterial(opts: EffToonMaterialOptions): THREE.Shade
       blendDiffuseAlpha: { value: isTransparent },
       stockingColor: { value: new THREE.Vector4(...unityColor4ToLinear(opts.stockingColor ?? [0, 0, 0, 1])) },
       stockingDryColor: { value: new THREE.Vector3().fromArray(unityColor4ToLinear(opts.stockingDryColor ?? [1, 1, 1, 1])) },
-      stockingFalloff: { value: opts.stockingFalloff ?? 1.0 },
+      stockingFalloff: {
+        value: opts.stockingFalloff !== undefined && opts.stockingFalloff > 0
+          ? opts.stockingFalloff
+          : 1.0,
+      },
       stockingRange: { value: new THREE.Vector2(opts.stockingMin ?? 0, opts.stockingMax ?? 0.9) },
       baseColor: { value: new THREE.Vector4(bc[0], bc[1], bc[2], bc[3]) },
       useAvatarCustomize: { value: opts.avatarCustomize ? 1 : 0 },
@@ -1067,11 +1075,7 @@ export function createEffToonMaterial(opts: EffToonMaterialOptions): THREE.Shade
       bumpScale: { value: opts.bumpScale ?? 1.0 },
       matShadowBrightness: { value: opts.shadowBrightness ?? 1.0 },
       matShadowSaturation: { value: opts.shadowSaturation ?? 1.0 },
-      matSpecular: {
-        value: opts.role === 'cloth' && opts.silkStockings
-          ? opts.stockingSpecular ?? opts.specular ?? 1.0
-          : opts.specular ?? 1.0,
-      },
+      matSpecular: { value: opts.specular ?? 1.0 },
       specRampIridescence: { value: opts.specRampIridescence ?? 0.0 },
       matMetallic: { value: opts.metallic ?? 0.0 },
       sdfRimColor: { value: new THREE.Vector3(sdfRim[0], sdfRim[1], sdfRim[2]) },
