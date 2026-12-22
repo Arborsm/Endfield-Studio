@@ -19,7 +19,7 @@ nothing.
 An overlay is recognised by its shape, not its name: a ``[CustomShader*]``
 section whose blend adds to the frame (``ADD ... ONE``) and that draws an
 index range some component also draws.  The shader, when the mod ships it, is
-graded by ``shader_classify`` (``overlay_additive``) and the IniParams rows
+graded by ``effect_planner`` (``overlay_additive``) and the IniParams rows
 it reads are reported with the values the section binds to them.
 """
 from __future__ import annotations
@@ -31,7 +31,7 @@ from typing import Any
 from studio.pipeline.adapters import Adapter, AdapterContext, register_adapter
 from studio.pipeline.adapters.ini_lines import code, section_line_offsets, section_source
 from studio.pipeline.efmi.expressions import eval_default_expression
-from studio.pipeline.efmi.shader_classify import classify_mod
+from studio.pipeline.efmi.effect_planner import ShaderEffectPlan, analyze_mod_effects
 
 __all__ = ['decide_zenkashiki_overlay', 'scan_additive_overlays']
 
@@ -97,11 +97,29 @@ def _param_kind(value: str, defaults: dict[str, Any]) -> tuple[str, Any]:
     return 'variable', eval_default_expression(value, defaults)
 
 
+def _shader_category(shader_plan: ShaderEffectPlan) -> str:
+    """Map capability plan onto the legacy overlay evidence label."""
+    cap_kinds = {cap.kind for cap in shader_plan.capabilities}
+    if 'additive_overlay' in cap_kinds:
+        return 'overlay_additive'
+    if 'ui_panel' in cap_kinds:
+        return 'ui_panel'
+    if 'screen_space_effect' in cap_kinds:
+        return 'screen_space_postprocess'
+    if 'vertex_displacement' in cap_kinds:
+        return 'vertex_deform_compute'
+    if 'dynamic_time_color' in cap_kinds:
+        return 'time_param_anim'
+    if 'static_color_tex_op' in cap_kinds or 'alpha_test' in cap_kinds:
+        return 'static_texture'
+    return shader_plan.capabilities[0].kind if shader_plan.capabilities else 'unknown'
+
+
 def scan_additive_overlays(context: AdapterContext) -> dict[str, Any]:
     """Return every additive redraw in the mod.
 
     Each overlay carries its file, section and line, the blend line, the
-    shader it binds and what ``shader_classify`` makes of it (``None`` when
+    shader it binds and what ``effect_planner`` makes of it (``None`` when
     the mod does not ship the file), the index range it redraws, the
     components whose planned draws cover that range, the sections that run
     it and under which ``if`` guards, and the IniParams rows it feeds.
@@ -114,9 +132,27 @@ def scan_additive_overlays(context: AdapterContext) -> dict[str, Any]:
     for section in sections:
         by_name.setdefault(section.name.casefold(), []).append(section)
 
+    effect_plan = analyze_mod_effects(mod_root)
+    file_time_rows = set(effect_plan.pass_graph.file_time_rows)
     graded: dict[str, dict[str, Any]] = {}
-    for entry in classify_mod(mod_root)['files']:
-        graded[entry['filename'].casefold()] = entry
+    for shader_plan in effect_plan.shaders:
+        analysis = shader_plan.analysis
+        ini_reads = list(analysis.ini_params_reads)
+        time_indices = sorted(
+            (file_time_rows & set(ini_reads)) | set(analysis.text_time_indices)
+        )
+        graded[shader_plan.filename.casefold()] = {
+            'filename': shader_plan.filename,
+            'category': _shader_category(shader_plan),
+            'downgrade': '; '.join(d.why_not_exact for d in shader_plan.diagnostics),
+            'reasons': [d.effect_summary for d in shader_plan.diagnostics],
+            'ini_params_reads': ini_reads,
+            'time_indices': time_indices,
+            'text_time_indices': list(analysis.text_time_indices),
+            'render_targets': analysis.render_targets,
+            'uav_writes': analysis.uav_writes,
+            'ini_sections': list(shader_plan.ini_sections),
+        }
 
     overlays: list[dict[str, Any]] = []
     for section in sections:
@@ -154,11 +190,12 @@ def scan_additive_overlays(context: AdapterContext) -> dict[str, Any]:
                 }
                 break
         if shader['value']:
-            # ``classify_mod`` lists each user of a shader as ``<ini>:<section>``,
+            # ``analyze_mod_effects`` records each user of a shader as ``<rel_ini>:<section>``,
             # which tells this section's binding from another section's.
-            ref = f"{Path(section.source_ini).name}:{section.name}"
+            rel_ref = f"{section_source(mod_root, section)}:{section.name}"
+            base_ref = f"{Path(section.source_ini).name}:{section.name}"
             for entry in graded.values():
-                if ref in entry['ini_sections']:
+                if rel_ref in entry['ini_sections'] or base_ref in entry['ini_sections']:
                     shader.update({
                         key: entry[key] for key in (
                             'filename', 'category', 'downgrade', 'reasons',

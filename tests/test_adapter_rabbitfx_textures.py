@@ -141,7 +141,10 @@ class RabbitFxTexturesTests(unittest.TestCase):
             reports, _ = _apply(_write_mod(Path(td) / 'mod', _NO_RABBITFX))
         self.assertEqual(
             [r['name'] for r in reports],
-            ['body_base', 'efmittl_translucency', 'rabbitfx_textures', 'zenkashiki_overlay'],
+            [
+                'body_base', 'cs_material_controls', 'effect_diagnostics',
+                'efmittl_translucency', 'rabbitfx_textures', 'zenkashiki_overlay',
+            ],
         )
 
     def test_without_a_binding_the_precondition_fails_and_nothing_is_decided(self):

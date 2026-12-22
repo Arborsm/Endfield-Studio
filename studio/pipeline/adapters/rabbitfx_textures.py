@@ -37,6 +37,8 @@ from typing import Any
 from studio.pipeline.adapters import Adapter, AdapterContext, register_adapter
 from studio.pipeline.adapters.ini_lines import code, section_line_offsets, section_source
 from studio.pipeline.efmi.material_decisions import (
+    EffectDiagnostic,
+    EffectTier,
     EmissionDecision,
     MaterialDecision,
     MaterialParamRule,
@@ -121,6 +123,11 @@ _SLOT_RE = re.compile(
 _RUN_RE = re.compile(r'^\s*run\s*=\s*CommandList\\RabbitFX\\Run\b', re.IGNORECASE)
 _BRIGHTNESS_RE = re.compile(r'^\s*\$\\RabbitFX\\brightness\s*=\s*(\S.*?)\s*$', re.IGNORECASE)
 _HSV_RE = re.compile(r'^\s*\$\\RabbitFX\\([hsv])\s*=\s*(-?[\d.]+)', re.IGNORECASE)
+_HSV_ANY_RE = re.compile(r'^\s*\$\\RabbitFX\\([hsv])\s*=\s*(\S.*?)\s*$', re.IGNORECASE)
+_DYNAMIC_EXPR_RE = re.compile(
+    r'\b(?:time|frame_number|sin|cos|tan|abs|fmod|frac|lerp|smoothstep)\b',
+    re.IGNORECASE,
+)
 _IF_RE = re.compile(r'^if\s+(.+)$', re.IGNORECASE)
 _ELIF_RE = re.compile(r'^elif\s+(.+)$', re.IGNORECASE)
 _NUM_RE = re.compile(r'^-?\d+(?:\.\d+)?$')
@@ -146,12 +153,17 @@ def scan_rabbitfx_bindings(context: AdapterContext) -> dict[str, Any]:
     runs: list[dict[str, Any]] = []
     brightness: list[float] = []
     emission_rules: dict[str, dict[str, Any]] = {}
+    dynamic_effects: dict[str, dict[str, list[str]]] = {}
     sections = context.parse().all_sections
     offsets = section_line_offsets(context.mod_root, sections)
     for section in sections:
+        sec_key = section_source(context.mod_root, section) + '::' + section.name
         section_emission = _scan_section_emission(section, context.mod_root)
         if section_emission is not None:
-            emission_rules[section_source(context.mod_root, section) + '::' + section.name] = section_emission
+            emission_rules[sec_key] = section_emission
+        dyn = _scan_section_dynamic_effects(section)
+        if dyn is not None:
+            dynamic_effects[sec_key] = dyn
         draws = [index for index, raw in enumerate(section.lines, start=1)
                  if _DRAW_RE.match(code(raw))]
         offset = offsets.get(id(section), 0)
@@ -198,6 +210,34 @@ def scan_rabbitfx_bindings(context: AdapterContext) -> dict[str, Any]:
         'runs': runs,
         'brightness_values': sorted(set(brightness)),
         'emission_rules': emission_rules,
+        'dynamic_effects': dynamic_effects,
+    }
+
+
+def _scan_section_dynamic_effects(section: Any) -> dict[str, list[str]] | None:
+    """Detect dynamic time-/math-driven RabbitFX brightness or HSV expressions."""
+    brightness_exprs: list[str] = []
+    hsv_exprs: list[str] = []
+    for raw in section.lines:
+        line = code(raw).strip()
+        if not line:
+            continue
+        bright = _BRIGHTNESS_RE.match(line)
+        if bright:
+            expr = bright.group(1).strip()
+            if not _NUM_RE.match(expr) and _DYNAMIC_EXPR_RE.search(expr):
+                brightness_exprs.append(expr)
+            continue
+        hsv_any = _HSV_ANY_RE.match(line)
+        if hsv_any:
+            expr = hsv_any.group(2).strip()
+            if not _NUM_RE.match(expr) and _DYNAMIC_EXPR_RE.search(expr):
+                hsv_exprs.append(f'{hsv_any.group(1).lower()} = {expr}')
+    if not brightness_exprs and not hsv_exprs:
+        return None
+    return {
+        'brightness_exprs': brightness_exprs,
+        'hsv_exprs': hsv_exprs,
     }
 
 
@@ -518,6 +558,184 @@ def decide_rabbitfx_textures(
     return applied, downgrade, warnings
 
 
+def _rabbitfx_binding_diagnostic(
+    *,
+    draw_name: str,
+    layer: str,
+    kind: str,
+    resource: str,
+    source_file: str,
+    section: str,
+    line: int,
+    verdict: HandoffDecision | None,
+) -> EffectDiagnostic | None:
+    """Build a structured diagnostic for a non-exact RabbitFX texture hand-off."""
+    evidence_line = f'{source_file}:{section}:{line}: {kind} = {resource}'
+    # Pure texture replacements that settled cleanly are exact mappings.
+    if kind in ('Diffuse', 'NormalMap', 'LightMap', 'GlowMap', 'Emissive'):
+        if verdict is not None and verdict.decided:
+            return None
+        reason = (verdict.reason or '') if verdict is not None else 'no matching verdict'
+        if reason.startswith(_PLAIN_REASON_PREFIX):
+            return EffectDiagnostic(
+                draw_name=draw_name,
+                layer=layer,
+                capability='rabbitfx_effect',
+                tier=EffectTier.APPROXIMATE.value,
+                effect_summary=(
+                    f'RabbitFX {kind} bound across multiple switch branches / '
+                    f'RabbitFX {kind} 在同一段内存在多分支绑定'
+                ),
+                why_not_exact=(
+                    f'{reason}; EFF Part holds a single material per Part / '
+                    f'EFF 单个 Part 仅支持一套材质'
+                ),
+                what_is_lost=(
+                    f'Per-branch {kind} texture switching inside one section / '
+                    f'同段内按分支切换的 {kind} 贴图变体'
+                ),
+                applied_fallback=(
+                    'Left to parser fallback; split variants into separate Parts / '
+                    '保留解析器回退结果；需拆分为独立 Part 才能完整呈现'
+                ),
+                evidence=(evidence_line,),
+            )
+        return EffectDiagnostic(
+            draw_name=draw_name,
+            layer=layer,
+            capability='rabbitfx_effect',
+            tier=EffectTier.UNSUPPORTED.value,
+            effect_summary=(
+                f'RabbitFX {kind} hand-off could not be mapped / '
+                f'RabbitFX {kind} 贴图交接无法映射'
+            ),
+            why_not_exact=reason or 'texture binding could not be resolved',
+            what_is_lost=(
+                f'RabbitFX {kind} texture ({resource}) / '
+                f'RabbitFX {kind} 贴图（{resource}）'
+            ),
+            applied_fallback=(
+                'Left to parser fallback / 保留解析器回退结果'
+            ),
+            evidence=(evidence_line,),
+        )
+
+    if kind == 'RainMap':
+        return EffectDiagnostic(
+            draw_name=draw_name,
+            layer=layer,
+            capability='rabbitfx_effect',
+            tier=EffectTier.UNSUPPORTED.value,
+            effect_summary=(
+                'RabbitFX RainMap (ps-t74) dynamic rain/wetness / '
+                'RabbitFX RainMap（ps-t74）动态雨滴/湿身效果'
+            ),
+            why_not_exact=(
+                'EFF HGRP/CharacterNPR has no texture slot or shader channel for '
+                'ps-t74 rain streaks / EFF 材质没有 ps-t74 雨痕贴图槽位或对应着色通道'
+            ),
+            what_is_lost=(
+                'Dynamic rain streaks and wetness response driven by ps-t74 / '
+                'ps-t74 驱动的动态雨痕与湿润反光效果'
+            ),
+            applied_fallback='Skipped (not mapped to any EFF slot) / 已跳过（未映射到任何 EFF 槽位）',
+            evidence=(evidence_line,),
+        )
+
+    if kind == 'FXMap':
+        return EffectDiagnostic(
+            draw_name=draw_name,
+            layer=layer,
+            capability='rabbitfx_effect',
+            tier=EffectTier.APPROXIMATE.value,
+            effect_summary=(
+                'RabbitFX FXMap (ps-t61) effect/cutout mask / '
+                'RabbitFX FXMap（ps-t61）特效/裁切遮罩'
+            ),
+            why_not_exact=(
+                'EFF has no RabbitFX FX shader pass; ps-t61 is approximated through '
+                'the cutout pipeline / EFF 无 RabbitFX FX 着色通道，仅能通过裁切管线近似'
+            ),
+            what_is_lost=(
+                'RabbitFX custom FX modulation driven by ps-t61 / '
+                'ps-t61 驱动的 RabbitFX 自定义特效调制'
+            ),
+            applied_fallback=(
+                'Handled by the cutout pipeline when applicable; otherwise skipped / '
+                '适用时交由裁切管线近似处理，否则跳过'
+            ),
+            evidence=(evidence_line,),
+        )
+
+    if kind in ('DiscardMap', 'HairBrowMask'):
+        decided = verdict is not None and verdict.decided
+        reason = (verdict.reason or '') if verdict is not None else ''
+        return EffectDiagnostic(
+            draw_name=draw_name,
+            layer=layer,
+            capability='rabbitfx_effect',
+            tier=EffectTier.APPROXIMATE.value,
+            effect_summary=(
+                'RabbitFX DiscardMap (ps-t73) pixel discard mask / '
+                'RabbitFX DiscardMap（ps-t73）像素丢弃遮罩'
+            ),
+            why_not_exact=(
+                'EFF maps DiscardMap conditionally to texture._HairBrowMask only if '
+                'the source material declares that slot, without RabbitFX pixel-discard '
+                'shader logic / 仅当源材质声明 _HairBrowMask 时条件性映射，不含 RabbitFX 像素丢弃着色逻辑'
+                if decided else
+                f'DiscardMap could not be mapped directly ({reason or "unsettled"}) / '
+                f'DiscardMap 无法直接映射（{reason or "未确定"}）'
+            ),
+            what_is_lost=(
+                'Per-pixel RabbitFX discard modulation on ps-t73 / '
+                'ps-t73 驱动的 RabbitFX 逐像素丢弃效果'
+            ),
+            applied_fallback=(
+                f'Conditionally mapped {resource} -> texture._HairBrowMask / '
+                f'条件性映射 {resource} -> texture._HairBrowMask'
+                if decided else
+                'Skipped / 已跳过'
+            ),
+            evidence=(evidence_line,),
+        )
+
+    if kind == 'DissolveMap':
+        decided = verdict is not None and verdict.decided
+        reason = (verdict.reason or '') if verdict is not None else ''
+        return EffectDiagnostic(
+            draw_name=draw_name,
+            layer=layer,
+            capability='rabbitfx_effect',
+            tier=EffectTier.APPROXIMATE.value,
+            effect_summary=(
+                'RabbitFX DissolveMap dissolve effect / '
+                'RabbitFX DissolveMap 溶解特效贴图'
+            ),
+            why_not_exact=(
+                'EFF binds texture._DissolveTex only when the source material declares '
+                'that slot and lacks RabbitFX dynamic dissolve control / '
+                '仅当源材质声明 _DissolveTex 时绑定，且缺乏 RabbitFX 动态溶解控制'
+                if decided else
+                f'DissolveMap could not be mapped directly ({reason or "unsettled"}) / '
+                f'DissolveMap 无法直接映射（{reason or "未确定"}）'
+            ),
+            what_is_lost=(
+                'Dynamic dissolve threshold/progress transition / '
+                '动态溶解阈值与进度过渡动画'
+            ),
+            applied_fallback=(
+                f'Conditionally mapped {resource} -> texture._DissolveTex / '
+                f'条件性映射 {resource} -> texture._DissolveTex'
+                if decided else
+                'Skipped / 已跳过'
+            ),
+            evidence=(evidence_line,),
+        )
+
+    return None
+
+
 def decide_rabbitfx_draws(
     parsed: Any,
     decisions: list[HandoffDecision],
@@ -543,6 +761,12 @@ def decide_rabbitfx_draws(
             by_section_kind.setdefault(
                 (decision.source_file, decision.section, decision.material_kind), decision
             )
+    runs_by_section: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    dynamic_by_section: dict[str, dict[str, list[str]]] = {}
+    if evidence is not None:
+        for run in evidence.get('runs') or ():
+            runs_by_section.setdefault((run['file'], run['section']), []).append(run)
+        dynamic_by_section = dict(evidence.get('dynamic_effects') or {})
 
     decided: list[MaterialDecision] = []
     for component in getattr(parsed, 'components', {}).values():
@@ -550,17 +774,32 @@ def decide_rabbitfx_draws(
             handoffs = getattr(draw, 'handoffs', ()) or ()
             if not handoffs:
                 continue
+            draw_name = getattr(draw, 'mesh_name', '') or (
+                f'component{component.component_id}_draw{index}'
+            )
             textures: dict[str, str] = {}
             downgrade: list[str] = []
+            diagnostics: list[EffectDiagnostic] = []
+            seen_diags: set[EffectDiagnostic] = set()
+
+            def _add_diag(diag: EffectDiagnostic | None) -> None:
+                if diag is not None and diag not in seen_diags:
+                    seen_diags.add(diag)
+                    diagnostics.append(diag)
+
             # Track which kinds this draw itself bound to a real (non-null)
             # resource so a post-draw cleanup ``GlowMap = null`` from an earlier
             # draw in the same section never inherits that earlier draw's
             # section-level verdict or emission rule.
             real_kinds_on_draw: set[str] = set()
             draw_glow_resource = ''
-            for _f, _s, _l, kind, resource in handoffs:
+            draw_sections: list[tuple[str, str]] = []
+            for source_file, section, _l, kind, resource in handoffs:
                 if kind not in _DECIDABLE_KINDS:
                     continue
+                sec_pair = (source_file, section)
+                if sec_pair not in draw_sections:
+                    draw_sections.append(sec_pair)
                 if resource.casefold() != 'null':
                     real_kinds_on_draw.add(kind)
                     if kind in ('Emissive', 'GlowMap'):
@@ -568,6 +807,7 @@ def decide_rabbitfx_draws(
             for source_file, section, line, kind, resource in handoffs:
                 if kind not in _DECIDABLE_KINDS:
                     continue
+                layer = f'{source_file}:{section}' if source_file else section
                 verdict = by_section_kind.get((source_file, section, kind))
                 if resource.casefold() == 'null':
                     if kind in real_kinds_on_draw and verdict is not None and verdict.decided:
@@ -579,6 +819,16 @@ def decide_rabbitfx_draws(
                     continue
                 if verdict is not None and verdict.decided:
                     textures[verdict.material_kind] = verdict.bound
+                    _add_diag(_rabbitfx_binding_diagnostic(
+                        draw_name=draw_name,
+                        layer=layer,
+                        kind=kind,
+                        resource=resource,
+                        source_file=source_file,
+                        section=section,
+                        line=line,
+                        verdict=verdict,
+                    ))
                     continue
                 where = f'{source_file}:{section}:{line}: {kind}'
                 if verdict is None:
@@ -589,6 +839,16 @@ def decide_rabbitfx_draws(
                         downgrade.append(f'{where}: {reason}')
                     else:
                         downgrade.append(f'{where}: {resource} not mapped ({reason})')
+                _add_diag(_rabbitfx_binding_diagnostic(
+                    draw_name=draw_name,
+                    layer=layer,
+                    kind=kind,
+                    resource=resource,
+                    source_file=source_file,
+                    section=section,
+                    line=line,
+                    verdict=verdict,
+                ))
             emission = None
             has_glow = bool(textures.get('Emissive')) or bool(draw_glow_resource)
             if evidence is not None:
@@ -615,7 +875,129 @@ def decide_rabbitfx_draws(
                         has_hsv=bool(rule.get('has_hsv')),
                     )
                     break
-            if not textures and not downgrade and emission is None:
+                for source_file, section in draw_sections:
+                    layer = f'{source_file}:{section}' if source_file else section
+                    sec_runs = runs_by_section.get((source_file, section)) or ()
+                    if sec_runs:
+                        run_lines = ','.join(str(r['line']) for r in sec_runs)
+                        _add_diag(EffectDiagnostic(
+                            draw_name=draw_name,
+                            layer=layer,
+                            capability='rabbitfx_effect',
+                            tier=(
+                                EffectTier.APPROXIMATE.value
+                                if has_glow
+                                else EffectTier.UNSUPPORTED.value
+                            ),
+                            effect_summary=(
+                                'CommandList\\RabbitFX\\Run custom VFX/glow pass / '
+                                'CommandList\\RabbitFX\\Run 自定义 VFX/发光通道'
+                            ),
+                            why_not_exact=(
+                                'EFF has no RabbitFX shader pass to execute '
+                                'CommandList\\RabbitFX\\Run / '
+                                'EFF 没有可执行 CommandList\\RabbitFX\\Run 的着色通道'
+                            ),
+                            what_is_lost=(
+                                f'RabbitFX custom glow/VFX pass{_brightness_text(evidence)} / '
+                                f'RabbitFX 自定义发光/VFX 通道{_brightness_text(evidence)}'
+                            ),
+                            applied_fallback=(
+                                'Kept static GlowMap texture only / 仅保留静态 GlowMap 贴图'
+                                if has_glow
+                                else 'Skipped custom VFX pass / 已跳过自定义 VFX 通道'
+                            ),
+                            evidence=(
+                                f'{source_file}:{section}:{run_lines}: run = CommandList\\RabbitFX\\Run',
+                            ),
+                        ))
+                    dyn = dynamic_by_section.get(f'{source_file}::{section}')
+                    if dyn:
+                        if dyn['brightness_exprs']:
+                            expr_text = '; '.join(dyn['brightness_exprs'])
+                            _add_diag(EffectDiagnostic(
+                                draw_name=draw_name,
+                                layer=layer,
+                                capability='rabbitfx_effect',
+                                tier=EffectTier.UNSUPPORTED.value,
+                                effect_summary=(
+                                    'Time-/math-driven RabbitFX brightness animation / '
+                                    '基于时间/数学表达式的 RabbitFX 发光亮度动画'
+                                ),
+                                why_not_exact=(
+                                    'EFF material properties are static or toggle-driven; '
+                                    'time/math expressions cannot run in shader / '
+                                    'EFF 材质属性无法执行时间或数学函数表达式'
+                                ),
+                                what_is_lost=(
+                                    f'Animated brightness expression ({expr_text}) / '
+                                    f'动态亮度表达式（{expr_text}）'
+                                ),
+                                applied_fallback=(
+                                    'Kept static GlowMap texture without animation / '
+                                    '仅保留静态 GlowMap 贴图（无动画）'
+                                    if has_glow
+                                    else 'Dropped dynamic brightness animation / 已丢弃动态亮度动画'
+                                ),
+                                evidence=(
+                                    f'{source_file}:{section}: $\\RabbitFX\\brightness = {expr_text}',
+                                ),
+                            ))
+                        if dyn['hsv_exprs']:
+                            hsv_text = '; '.join(dyn['hsv_exprs'])
+                            _add_diag(EffectDiagnostic(
+                                draw_name=draw_name,
+                                layer=layer,
+                                capability='rabbitfx_effect',
+                                tier=EffectTier.UNSUPPORTED.value,
+                                effect_summary=(
+                                    'Time-/math-driven RabbitFX HSV color shift / '
+                                    '基于时间/数学表达式的 RabbitFX HSV 变色动画'
+                                ),
+                                why_not_exact=(
+                                    'EFF has no per-draw RabbitFX HSV shader channel for '
+                                    'animated expressions / EFF 无可执行动态 HSV 表达式的着色通道'
+                                ),
+                                what_is_lost=(
+                                    f'Animated HSV shift ({hsv_text}) / '
+                                    f'动态 HSV 色相/饱和度/明度变化（{hsv_text}）'
+                                ),
+                                applied_fallback='Skipped dynamic HSV shift / 已跳过动态 HSV 变换',
+                                evidence=(
+                                    f'{source_file}:{section}: $\\RabbitFX\\hsv ({hsv_text})',
+                                ),
+                            ))
+            if emission is not None and emission.has_hsv:
+                _add_diag(EffectDiagnostic(
+                    draw_name=draw_name,
+                    layer=draw_sections[0][0] + ':' + draw_sections[0][1]
+                    if draw_sections and draw_sections[0][0]
+                    else (draw_sections[0][1] if draw_sections else ''),
+                    capability='rabbitfx_effect',
+                    tier=EffectTier.APPROXIMATE.value,
+                    effect_summary=(
+                        'RabbitFX static HSV adjustment / RabbitFX 静态 HSV 调色参数'
+                    ),
+                    why_not_exact=(
+                        'EFF materials have no native RabbitFX HSV shader channel / '
+                        'EFF 材质没有原生 RabbitFX HSV 着色通道'
+                    ),
+                    what_is_lost=(
+                        f'Exact RabbitFX HSV transform (H={emission.hue:g}, '
+                        f'S={emission.saturation:g}, V={emission.value:g}) / '
+                        f'精确的 RabbitFX HSV 变换（H={emission.hue:g}, '
+                        f'S={emission.saturation:g}, V={emission.value:g}）'
+                    ),
+                    applied_fallback=(
+                        'Preserved in MaterialDecision.emission for approximate/offline '
+                        'baking; no live shader HSV / 已记录于 MaterialDecision.emission，'
+                        '运行时无实时 HSV 着色'
+                    ),
+                    evidence=(
+                        f'H={emission.hue:g}, S={emission.saturation:g}, V={emission.value:g}',
+                    ),
+                ))
+            if not textures and not downgrade and emission is None and not diagnostics:
                 continue
             decided.append(MaterialDecision(
                 component_id=component.component_id,
@@ -624,6 +1006,7 @@ def decide_rabbitfx_draws(
                 textures=textures,
                 downgrade=downgrade,
                 emission=emission,
+                diagnostics=tuple(diagnostics),
             ))
     return decided
 
@@ -645,6 +1028,7 @@ def _evidence(context: AdapterContext) -> dict[str, Any]:
         'run_count': len(found['runs']),
         'brightness_values': found['brightness_values'],
         'emission_rules': found.get('emission_rules', {}),
+        'dynamic_effects': found.get('dynamic_effects', {}),
         'bindings': bindings,
         'runs': found['runs'],
     }
