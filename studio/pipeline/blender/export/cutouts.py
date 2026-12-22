@@ -31,6 +31,7 @@ from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,44 @@ from studio.pipeline.blender.export.conditions import or_condition_boxes
 from studio.pipeline.blender.export.conditions import subtract_condition_boxes
 from studio.pipeline.blender.export.textures import _decode_rgba
 from studio.pipeline.blender.export.transfer import record_normal_baseline
+
+
+def threshold_to_uint8_cutoff(
+    threshold: float | None,
+    default: int = 128,
+) -> int:
+    """Convert a normalized alpha-test threshold in ``[0, 1]`` to uint8 ``[1, 255]``.
+
+    Examples:
+        ``0.995`` -> ``254``, ``0.5`` -> ``128``, ``None`` -> ``default``.
+    """
+    fallback = max(1, min(255, int(default)))
+    if threshold is None:
+        return fallback
+    value = float(threshold)
+    if not math.isfinite(value):
+        return fallback
+    return max(1, min(255, int(round(value * 255.0))))
+
+
+def should_block_cutout_for_gradient(
+    mask_plane: np.ndarray,
+    tri_uv: np.ndarray | None = None,
+    *,
+    gradient_ratio_limit: float = 0.01,
+) -> tuple[bool, float]:
+    """Return ``(is_blocked, intermediate_ratio)`` for a cutout mask plane.
+
+    Uses :func:`studio.pipeline.efmi.shader_probe.analyze_mask_histogram` so
+    continuous/gradient masks (e.g. >= 1% intermediate pixels such as 9%
+    translucent stockings) are never silently flattened into hard-edge ``0.5``
+    cutouts.
+    """
+    from studio.pipeline.efmi.shader_probe import analyze_mask_histogram
+
+    hist = analyze_mask_histogram(mask_plane, tri_uv)
+    ratio = float(hist.intermediate_ratio)
+    return (bool(ratio >= float(gradient_ratio_limit)), ratio)
 
 
 def extract_cutout_plane(mask_rgba: np.ndarray) -> np.ndarray:

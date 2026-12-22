@@ -1,8 +1,10 @@
 """Raw XXMI/CrossIB texture-override component parsing."""
 from __future__ import annotations
 
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from itertools import product
+import math
 import re
 from typing import Any
 
@@ -1286,3 +1288,139 @@ def parse_raw_crossib_components(
             f'CROSSIB_CHAIN_DUPLICATES_DROPPED {dropped_chain} '
             f'IDENTITY_MARKERS_DROPPED {dropped_identity}'
         )
+
+
+def classify_crossib_skeleton(
+    source_bones: Sequence[str],
+    target_bones: Sequence[str],
+    *,
+    same_character: bool = False,
+    has_runtime_dual_rig: bool = False,
+) -> dict[str, Any]:
+    """Classify CrossIB skeleton compatibility against a target bone palette.
+
+    Returns a dictionary containing ``tier`` (``'exact'`` / ``'approximate'`` /
+    ``'unsupported'``), ``matched_bones``, ``missing_bones``, ``match_ratio``,
+    and an optional :class:`EffectDiagnostic`.
+    """
+    from studio.pipeline.efmi.material_decisions import EffectDiagnostic, EffectTier
+
+    unique_source = list(dict.fromkeys(source_bones))
+    target_set = set(target_bones)
+    matched = [bone for bone in unique_source if bone in target_set]
+    missing = [bone for bone in unique_source if bone not in target_set]
+    match_ratio = (len(matched) / len(unique_source)) if unique_source else 1.0
+
+    if has_runtime_dual_rig:
+        tier = EffectTier.UNSUPPORTED.value
+        diagnostic: EffectDiagnostic | None = EffectDiagnostic(
+            draw_name='crossib',
+            layer='skeleton',
+            capability='crossib_dual_rig',
+            tier=tier,
+            effect_summary='Runtime dual-rig matrix copy across CrossIB skeletons',
+            why_not_exact='EFF cannot copy external rig bone matrices at runtime',
+            what_is_lost='Secondary rig animation and live bone matrix redirection',
+            applied_fallback='none',
+            evidence=(
+                f'matched={len(matched)}/{len(unique_source)}',
+                f'same_character={same_character}',
+            ),
+        )
+    elif not missing:
+        tier = EffectTier.EXACT.value
+        diagnostic = None
+    elif match_ratio >= 0.5:
+        tier = EffectTier.APPROXIMATE.value
+        missing_preview = ', '.join(missing[:12])
+        if len(missing) > 12:
+            missing_preview += f', ... (+{len(missing) - 12} more)'
+        scope = 'same-character cross-component' if same_character else 'cross-character'
+        diagnostic = EffectDiagnostic(
+            draw_name='crossib',
+            layer='skeleton',
+            capability='crossib_skeleton_remap',
+            tier=tier,
+            effect_summary=(
+                f'{scope} CrossIB skinning ({len(matched)}/{len(unique_source)} '
+                f'bones matched, ratio={match_ratio:.2f})'
+            ),
+            why_not_exact=f'{len(missing)} source bones are absent from the target skeleton',
+            what_is_lost=(
+                f'Independent articulation on missing bones collapsed to parents: '
+                f'{missing_preview}'
+            ),
+            applied_fallback='collapse_missing_bones_to_parent',
+            evidence=tuple(missing[:24]),
+        )
+    else:
+        tier = EffectTier.UNSUPPORTED.value
+        diagnostic = EffectDiagnostic(
+            draw_name='crossib',
+            layer='skeleton',
+            capability='crossib_skeleton_remap',
+            tier=tier,
+            effect_summary=(
+                f'Incompatible CrossIB rig topology '
+                f'({len(matched)}/{len(unique_source)} bones matched, '
+                f'ratio={match_ratio:.2f})'
+            ),
+            why_not_exact='Less than 50% of source bones exist in the target skeleton',
+            what_is_lost='Skinning cannot be preserved safely across incompatible rigs',
+            applied_fallback='none',
+            evidence=tuple(missing[:24]),
+        )
+
+    return {
+        'tier': tier,
+        'matched_bones': matched,
+        'missing_bones': missing,
+        'match_ratio': match_ratio,
+        'diagnostic': diagnostic,
+    }
+
+
+def collapse_missing_bone_weights(
+    weights: Mapping[str, float],
+    missing_bones: Collection[str],
+    parent_map: Mapping[str, str | None],
+) -> tuple[dict[str, float], list[str]]:
+    """Collapse weights on missing bones upward to surviving parent bones.
+
+    Walks ``parent_map`` with cycle protection, drops unresolvable orphan
+    weights, and renormalizes the remaining positive weights to sum to ``1.0``.
+    Returns ``(collapsed_weights, collapsed_log)``.
+    """
+    missing_set = set(missing_bones)
+    collapsed: dict[str, float] = {}
+    collapsed_log: list[str] = []
+
+    for bone, raw_weight in weights.items():
+        weight = float(raw_weight)
+        if not math.isfinite(weight) or weight <= 0.0:
+            continue
+        if bone not in missing_set:
+            collapsed[bone] = collapsed.get(bone, 0.0) + weight
+            continue
+
+        visited = {bone}
+        current = parent_map.get(bone)
+        target: str | None = None
+        while current is not None and current not in visited:
+            if current not in missing_set:
+                target = current
+                break
+            visited.add(current)
+            current = parent_map.get(current)
+
+        if target is not None:
+            collapsed[target] = collapsed.get(target, 0.0) + weight
+            collapsed_log.append(f'{bone} ({weight:.4f}) -> {target}')
+        else:
+            collapsed_log.append(f'{bone} ({weight:.4f}) -> dropped (unresolvable orphan)')
+
+    total = sum(collapsed.values())
+    if total > 0.0:
+        collapsed = {bone: w / total for bone, w in collapsed.items() if w > 0.0}
+
+    return collapsed, collapsed_log

@@ -68,7 +68,8 @@ def _context(package: _Package, **extras) -> AdapterContext:
 #: registry's sorted order).  Written out, not read back from the registry:
 #: an adapter that is dropped or added must fail the tests below.
 ADAPTER_NAMES = [
-    'body_base', 'efmittl_translucency', 'rabbitfx_textures', 'zenkashiki_overlay',
+    'body_base', 'cs_material_controls', 'effect_diagnostics',
+    'efmittl_translucency', 'rabbitfx_textures', 'zenkashiki_overlay',
 ]
 
 

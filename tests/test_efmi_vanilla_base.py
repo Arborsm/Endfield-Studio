@@ -187,7 +187,10 @@ class BodyBaseTests(unittest.TestCase):
         ))
         self.assertEqual(
             [report['name'] for report in reports],
-            ['body_base', 'efmittl_translucency', 'rabbitfx_textures', 'zenkashiki_overlay'],
+            [
+                'body_base', 'cs_material_controls', 'effect_diagnostics',
+                'efmittl_translucency', 'rabbitfx_textures', 'zenkashiki_overlay',
+            ],
         )
         return reports[0]
 

@@ -79,24 +79,31 @@ class AdapterReport:
     removed_parts: list[str] = field(default_factory=list)
     downgrade: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    #: Structured effect diagnostics emitted by the adapter (only serialised
+    #: when non-empty, matching ``failed``).
+    diagnostics: list[dict[str, Any]] = field(default_factory=list)
     #: Set when one of the adapter's hooks raised: ``{stage, type, message}``
     #: with ``stage`` the hook that failed (``evidence``, ``preconditions`` or
     #: ``apply``).  Absent from the report otherwise.
     failed: dict[str, str] | None = None
 
     def to_json(self) -> dict[str, Any]:
-        return {
-            'name': self.name,
-            'enabled': self.enabled,
-            'reason': self.reason,
-            'evidence': self.evidence,
-            'preconditions': self.preconditions,
-            'applied': list(self.applied),
-            'added_parts': list(self.added_parts),
-            'removed_parts': list(self.removed_parts),
-            'downgrade': list(self.downgrade),
-            'warnings': list(self.warnings),
-        } | ({'failed': dict(self.failed)} if self.failed else {})
+        return (
+            {
+                'name': self.name,
+                'enabled': self.enabled,
+                'reason': self.reason,
+                'evidence': self.evidence,
+                'preconditions': self.preconditions,
+                'applied': list(self.applied),
+                'added_parts': list(self.added_parts),
+                'removed_parts': list(self.removed_parts),
+                'downgrade': list(self.downgrade),
+                'warnings': list(self.warnings),
+            }
+            | ({'diagnostics': list(self.diagnostics)} if self.diagnostics else {})
+            | ({'failed': dict(self.failed)} if self.failed else {})
+        )
 
 
 @dataclass(frozen=True)
@@ -148,6 +155,8 @@ def adapter_names() -> list[str]:
 def load_adapters() -> None:
     """Import every built-in adapter module so the registry is complete."""
     from studio.pipeline.adapters import body_base  # noqa: F401
+    from studio.pipeline.adapters import cs_material_controls  # noqa: F401
+    from studio.pipeline.adapters import effect_diagnostics  # noqa: F401
     from studio.pipeline.adapters import efmittl_translucency  # noqa: F401
     from studio.pipeline.adapters import rabbitfx_textures  # noqa: F401
     from studio.pipeline.adapters import zenkashiki_overlay  # noqa: F401
@@ -277,7 +286,13 @@ def apply_adapters(
                 reports.append(report.to_json())
                 continue
             stage = 'apply'
+            context.extras.pop('adapter_diagnostics', None)
             applied, added, removed, downgrade, warnings = adapter.apply(context)
+            emitted_diagnostics = context.extras.pop('adapter_diagnostics', None)
+            if emitted_diagnostics:
+                report.diagnostics = [
+                    dict(item) for item in emitted_diagnostics if isinstance(item, Mapping)
+                ]
             report.applied = list(applied)
             report.added_parts = list(added)
             report.removed_parts = list(removed)
@@ -287,6 +302,7 @@ def apply_adapters(
             # One adapter's bug must not stop the adapters after it.  The
             # failed one is reported with a ``failed`` key; whatever its hooks
             # wrote before raising is dropped from the report.
+            context.extras.pop('adapter_diagnostics', None)
             report.failed = {
                 'stage': stage, 'type': type(exc).__name__, 'message': str(exc),
             }
@@ -298,5 +314,6 @@ def apply_adapters(
             report.removed_parts = []
             report.downgrade = []
             report.warnings = []
+            report.diagnostics = []
         reports.append(report.to_json())
     return reports

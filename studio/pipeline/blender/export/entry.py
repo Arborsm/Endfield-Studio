@@ -50,6 +50,8 @@ from studio.pipeline.blender.export.cutouts import load_cutout_plane_from_resour
 from studio.pipeline.blender.export.cutouts import parse_object_cutout_refs  # noqa: E402
 from studio.pipeline.blender.export.cutouts import partition_cutout_states  # noqa: E402
 from studio.pipeline.blender.export.cutouts import partition_pixel_cutout_states  # noqa: E402
+from studio.pipeline.blender.export.cutouts import should_block_cutout_for_gradient  # noqa: E402
+from studio.pipeline.blender.export.cutouts import threshold_to_uint8_cutoff  # noqa: E402
 from studio.pipeline.blender.export.naming import colour_cell_name  # noqa: E402
 from studio.pipeline.blender.export.naming import conditional_texture_name  # noqa: E402
 from studio.pipeline.blender.export.naming import cutout_variant_name  # noqa: E402
@@ -83,6 +85,7 @@ from studio.pipeline.blender.export.textures import ttl_variants_are_stepped  # 
 from studio.pipeline.blender.export.textures import decided_texture_overrides  # noqa: E402
 from studio.pipeline.blender.export.textures import decided_ttl_bake_plan  # noqa: E402
 from studio.pipeline.efmi.material_decisions import decode_material_decision  # noqa: E402
+from studio.pipeline.efmi.official_mat_caps import validate_effmat_edits  # noqa: E402
 from studio.pipeline.blender.export.textures import emissive_texture_is_nonblack  # noqa: E402
 from studio.pipeline.blender.export.textures import ensure_eff_supported_texture  # noqa: E402
 from studio.pipeline.blender.export.textures import file_sha256  # noqa: E402
@@ -1350,6 +1353,8 @@ def main(argv: list[str] | None = None) -> int:
     bindings: list[dict[str, Any]] = []
     bound: list[Any] = []
     material_reports: list[dict[str, Any]] = []
+    effect_diagnostics: list[dict[str, Any]] = []
+    seen_effect_diagnostics: set[tuple[Any, ...]] = set()
     mod_root = Path(slot_map.get('mod_root', ''))
     if not mod_root.is_absolute():
         mod_root = (ROOT / mod_root).resolve()
@@ -1593,6 +1598,36 @@ def main(argv: list[str] | None = None) -> int:
             if ttl_transparent and ttl_source_mat is not None
             else source_mat
         )
+        decoded_decision = decode_material_decision(
+            ef.get('efmi_material_decision_json')
+        )
+        if decoded_decision is not None and decoded_decision.diagnostics:
+            for diag in decoded_decision.diagnostics:
+                diag_key = (
+                    diag.draw_name,
+                    diag.layer,
+                    diag.capability,
+                    diag.tier,
+                    diag.effect_summary,
+                    diag.why_not_exact,
+                    diag.what_is_lost,
+                    diag.applied_fallback,
+                    diag.evidence,
+                )
+                if diag_key in seen_effect_diagnostics:
+                    continue
+                seen_effect_diagnostics.add(diag_key)
+                effect_diagnostics.append({
+                    'draw_name': diag.draw_name,
+                    'layer': diag.layer,
+                    'capability': diag.capability,
+                    'tier': diag.tier,
+                    'effect_summary': diag.effect_summary,
+                    'why_not_exact': diag.why_not_exact,
+                    'what_is_lost': diag.what_is_lost,
+                    'applied_fallback': diag.applied_fallback,
+                    'evidence': list(diag.evidence),
+                })
         if use_efmi_materials and base_mat is not None:
             material_entry = dict(entry)
             draw_textures_json = ef.get('efmi_texture_overrides_json')
@@ -1608,9 +1643,6 @@ def main(argv: list[str] | None = None) -> int:
             # the parser's table stays in force for every other kind, and for
             # the whole draw when no adapter decided anything.
             decision_warnings: list[str] = []
-            decoded_decision = decode_material_decision(
-                ef.get('efmi_material_decision_json')
-            )
             if ef.get('efmi_material_decision_json'):
                 decided_textures, decision_warnings = decided_texture_overrides(
                     material_entry.get('textures'),
@@ -1640,7 +1672,7 @@ def main(argv: list[str] | None = None) -> int:
             # A draw it did not decide, or a payload it cannot read, takes the
             # fallback path below, unchanged.
             ttl_plan = decided_ttl_bake_plan(
-                decode_material_decision(ef.get('efmi_material_decision_json')),
+                decoded_decision,
                 use_efmi_color_switches and not ef.get('efmi_baked_diffuse_variants_json'),
                 float_switch_domains,
                 efmi_defaults_int,
@@ -1844,10 +1876,25 @@ def main(argv: list[str] | None = None) -> int:
                     base_mat, material_spec, uv_layout_matches_official
                 )
             )
+            has_v4_transparency = (
+                decoded_decision is not None
+                and decoded_decision.transparency is not None
+            )
+            has_v4_mat_props = (
+                decoded_decision is not None
+                and bool(decoded_decision.material_props)
+            )
+            has_v4_emission = (
+                decoded_decision is not None
+                and decoded_decision.emission is not None
+            )
             if (
                 material_spec
                 or ttl_transparent
                 or neutralize_inherited_hair_brow_mask
+                or has_v4_transparency
+                or has_v4_mat_props
+                or has_v4_emission
             ):
                 clone = base_mat.copy()
                 clone.name = (
@@ -1907,6 +1954,79 @@ def main(argv: list[str] | None = None) -> int:
                         clone['eiem_float._VFXColorAlpha'] = str(
                             max(0.0, min(1.0, float(resolved_ttl_alpha)))
                         )
+                if has_v4_transparency:
+                    t = decoded_decision.transparency
+                    assert t is not None
+                    if t.mode == 'alpha_test':
+                        clone['eiem_float._EnableAlphaTest'] = '1'
+                        clone['eiem_keyword._ALPHATEST_ON'] = '1'
+                        if t.threshold is not None:
+                            clone['eiem_float._AlphaClipThreshold'] = (
+                                f'{t.threshold:g}'
+                            )
+                            if t.threshold > 0.9:
+                                material_warnings.append(
+                                    f'extreme _AlphaClipThreshold={t.threshold:g} '
+                                    'requires in-game verification under BC7 compression'
+                                )
+                        clone['eiem_render_queue'] = '2450'
+                    elif t.mode in ('alpha_blend', 'layered_blend'):
+                        blend_edits = {
+                            'float._SurfaceType': '1',
+                            'float._BlendMode': '0',
+                            'float._SrcBlend': str(
+                                t.src_blend if t.src_blend is not None else 5
+                            ),
+                            'float._DstBlend': str(
+                                t.dst_blend if t.dst_blend is not None else 10
+                            ),
+                            'float._AlphaSrcBlend': str(
+                                t.alpha_src_blend
+                                if t.alpha_src_blend is not None
+                                else 1
+                            ),
+                            'float._AlphaDstBlend': str(
+                                t.alpha_dst_blend
+                                if t.alpha_dst_blend is not None
+                                else 10
+                            ),
+                            'float._AlphaPremultiply': '0',
+                            'float._ZWrite': str(
+                                t.zwrite if t.zwrite is not None else 0
+                            ),
+                            'float._TransparentDepthWrite': str(
+                                t.zwrite if t.zwrite is not None else 0
+                            ),
+                            'float._EnableAlphaTest': '0',
+                            'float._EnableOutline': '0',
+                            'keyword._ALPHABLEND_ON': '1',
+                            'keyword._ALPHATEST_ON': '0',
+                            'keyword._ALPHAPREMULTIPLY_ON': '0',
+                            'render_queue': str(
+                                t.render_queue
+                                if t.render_queue is not None
+                                else (3000 + (t.layer_index or 1))
+                            ),
+                        }
+                        safe_blend, rejected_blend = validate_effmat_edits(
+                            blend_edits
+                        )
+                        for rejected_reason in rejected_blend:
+                            material_warnings.append(
+                                f'rejected transparency edit: {rejected_reason}'
+                            )
+                        for prop_key, prop_val in safe_blend.items():
+                            clone['eiem_' + prop_key] = prop_val
+                        if not t.donor_material and ttl_source_mat is None:
+                            material_warnings.append(
+                                f'{t.mode} transparency synthesized without '
+                                'an official transparent donor material'
+                            )
+                    elif t.mode == 'unsupported':
+                        material_warnings.append(
+                            'unsupported transparency mode; skipped forcing '
+                            'alpha_test cutout'
+                        )
                 # Snapshot pre-override donor state so empty-string `color_bindings`
                 # resets (e.g. `$glowToggle == 1 -> {'Emissive': ''}`) can cleanly
                 # revert overridden slots and disable emission on non-glow variants.
@@ -1914,6 +2034,16 @@ def main(argv: list[str] | None = None) -> int:
                 # Apply texture overrides AFTER TTL base properties so custom
                 # emissive overrides on TTL draws still activate `_UseEmission`.
                 apply_overrides_to_material_clone(clone, material_spec)
+                if has_v4_mat_props:
+                    safe_props, rejected_props = validate_effmat_edits(
+                        decoded_decision.material_props
+                    )
+                    for rejected_reason in rejected_props:
+                        material_warnings.append(
+                            f'rejected material_prop edit: {rejected_reason}'
+                        )
+                    for prop_key, prop_val in safe_props.items():
+                        clone['eiem_' + prop_key] = prop_val
                 if decoded_decision is not None and decoded_decision.emission is not None:
                     emission = decoded_decision.emission
                     if emission.kind == 'static' and emission.brightness is not None:
@@ -2414,6 +2544,27 @@ def main(argv: list[str] | None = None) -> int:
                     next_bound.append(obj)
                     continue
 
+            obj_decision = decode_material_decision(
+                obj.get('efmi_material_decision_json')
+            )
+            obj_transparency = (
+                obj_decision.transparency if obj_decision is not None else None
+            )
+            if (
+                obj_transparency is not None
+                and obj_transparency.mode
+                in ('alpha_blend', 'layered_blend', 'unsupported')
+            ):
+                cutout_reports.append({
+                    'source_object': obj.name,
+                    'mode': 'skipped_by_decision',
+                    'transparency_mode': obj_transparency.mode,
+                    'all_culled': False,
+                    'variants': [],
+                })
+                next_bound.append(obj)
+                continue
+
             cid = int(obj['efmi_component'])
             material_slot = material_slot_for_object(obj, components[cid])
             active_mat = (
@@ -2431,6 +2582,41 @@ def main(argv: list[str] | None = None) -> int:
             use_pixel_cutout = (
                 active_mat is not None and base_tex_path is not None
             )
+            pixel_cutoff = (
+                threshold_to_uint8_cutoff(obj_transparency.threshold)
+                if obj_transparency is not None
+                and obj_transparency.mode == 'alpha_test'
+                and obj_transparency.threshold is not None
+                else 128
+            )
+            gradient_blocked = False
+            if use_pixel_cutout and obj_transparency is None:
+                for _raw_cond, rname in cutout_refs:
+                    res_clean = str(rname or '').strip()
+                    if not res_clean or res_clean.lower() == 'null':
+                        continue
+                    plane = load_cutout_plane_from_resource(
+                        res_clean, efmi_resources, mod_root, cutout_plane_cache
+                    )
+                    if plane is None:
+                        continue
+                    blocked, inter_ratio = should_block_cutout_for_gradient(
+                        plane, tri_uv
+                    )
+                    if blocked:
+                        cutout_reports.append({
+                            'source_object': obj.name,
+                            'mode': 'blocked_gradient_cutout',
+                            'resource': res_clean,
+                            'intermediate_ratio': inter_ratio,
+                            'all_culled': False,
+                            'variants': [],
+                        })
+                        gradient_blocked = True
+                        break
+            if gradient_blocked:
+                next_bound.append(obj)
+                continue
 
             if use_pixel_cutout:
                 assert active_mat is not None and base_tex_path is not None
@@ -2448,6 +2634,7 @@ def main(argv: list[str] | None = None) -> int:
                     persist_variables=persist_variables,
                     time_variables=time_variables,
                     float_switch_domains=cutout_float_domains,
+                    cutoff=pixel_cutoff,
                     sat_cache=cutout_sat_cache,
                 )
                 if not pixel_groups:
@@ -2542,7 +2729,10 @@ def main(argv: list[str] | None = None) -> int:
                                 preserve_base_alpha=preserve_alpha,
                             )
                             baked_path_str = str(baked_dds)
-                            mat_key = (active_mat.name, baked_path_str)
+                            mat_key = (
+                                active_mat.name,
+                                f'{baked_path_str}@{pixel_cutoff}',
+                            )
                             cut_mat = cutout_mat_cache.get(mat_key)
                             if cut_mat is None:
                                 cut_mat = active_mat.copy()
@@ -2552,6 +2742,14 @@ def main(argv: list[str] | None = None) -> int:
                                 activate_material_alpha_cutout(
                                     cut_mat, baked_dds, addon=addon
                                 )
+                                if (
+                                    obj_transparency is not None
+                                    and obj_transparency.mode == 'alpha_test'
+                                    and obj_transparency.threshold is not None
+                                ):
+                                    cut_mat['eiem_float._AlphaClipThreshold'] = (
+                                        f'{obj_transparency.threshold:g}'
+                                    )
                                 cutout_mat_cache[mat_key] = cut_mat
                             variant_obj.data.materials[material_slot] = cut_mat
                             variant_obj['efmi_cutout_applied'] = True
@@ -3674,6 +3872,7 @@ def main(argv: list[str] | None = None) -> int:
         'ini_rules': ini_rules_report,
         'bindings': bindings,
         'material_assignments': material_reports,
+        'effect_diagnostics': effect_diagnostics,
         'transcoded_dds': _TRANSCODED_REPORT,
         'texture_colorspace': texture_colorspace_report,
         'channel_transfers': channel_transfer_reports,
