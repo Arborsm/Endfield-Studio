@@ -5,12 +5,17 @@ import json
 from pathlib import Path
 import re
 from collections.abc import Mapping
+from dataclasses import replace
+from typing import Any
 from typing import Callable
 
 from studio.paths import data_root
 from studio.pipeline.efmi.expressions import eval_condition_default
 from studio.pipeline.efmi.ini_parser import parse_ini
+from studio.pipeline.efmi.material_setters import _split_conjunction
+from studio.pipeline.efmi.material_setters import _strip_outer_parens
 from studio.pipeline.efmi.model import ComponentDef
+from studio.pipeline.efmi.model import DrawRange
 from studio.pipeline.efmi.model import IniSection
 from studio.pipeline.efmi.model import ResourceDef
 from studio.pipeline.efmi.rabbitfx_slots import handoff_kind
@@ -624,3 +629,383 @@ def filter_non_color_pass_draws(components: dict[int, ComponentDef]) -> None:
                     _is_non_color_pass_condition(c) for c in d.conditions
                 )
             ]
+
+
+_VAR_REF_RE = re.compile(r'\$[\\\w]+')
+_VAR_EQ_01_RE = re.compile(r'^(\$[\\\w]+)\s*==\s*([01])$')
+
+
+def _effective_file_textures(
+    draw: DrawRange, resources: Mapping[str, ResourceDef]
+) -> dict[str, str]:
+    """Return ``{kind: res_name}`` keeping only file-backed texture bindings."""
+    out: dict[str, str] = {}
+    for kind, res_name in (draw.texture_refs or {}).items():
+        res = resources.get(res_name)
+        if res is not None and res.normalized_filename:
+            out[kind] = res_name
+    return out
+
+
+def _effective_material_signature(
+    draw: DrawRange, resources: Mapping[str, ResourceDef]
+) -> tuple[Any, ...]:
+    """Return the file-backed material signature of ``draw``."""
+    eff_tex = tuple(sorted(_effective_file_textures(draw, resources).items()))
+    eff_cutout = tuple(sorted((tuple(c), r) for c, r in draw.cutout_refs))
+    eff_cb = tuple(
+        sorted(
+            (str(k), tuple(sorted(v.items())))
+            for k, v in draw.color_bindings.items()
+        )
+    )
+    return (eff_tex, eff_cutout, eff_cb)
+
+
+def _normalized_conjuncts(predicates: list[str]) -> frozenset[str]:
+    items: list[str] = []
+    stack = list(predicates)
+    while stack:
+        raw = stack.pop()
+        for tok in _split_conjunction(raw):
+            inner = _strip_outer_parens(tok)
+            if not inner:
+                continue
+            sub = _split_conjunction(inner)
+            if len(sub) > 1:
+                stack.extend(sub)
+            else:
+                items.append(inner)
+    return frozenset(items)
+
+
+def _unwrap_negation(expr: str) -> str | None:
+    inner = _strip_outer_parens(expr)
+    if inner.startswith('!') and not inner.startswith('!='):
+        atom = _strip_outer_parens(inner[1:])
+        return atom or None
+    return None
+
+
+def _are_complementary_conditions(
+    a: str, b: str, binary_auto_vars: set[str]
+) -> bool:
+    na = _unwrap_negation(a)
+    if na is not None and _strip_outer_parens(b) == na:
+        return True
+    nb = _unwrap_negation(b)
+    if nb is not None and _strip_outer_parens(a) == nb:
+        return True
+    ma = _VAR_EQ_01_RE.match(_strip_outer_parens(a))
+    mb = _VAR_EQ_01_RE.match(_strip_outer_parens(b))
+    if ma and mb and ma.group(1).casefold() == mb.group(1).casefold():
+        if (
+            ma.group(1).casefold() in binary_auto_vars
+            and {ma.group(2), mb.group(2)} == {'0', '1'}
+        ):
+            return True
+    return False
+
+
+def _collect_draw_referenced_vars(
+    components: Mapping[int, ComponentDef]
+) -> set[str]:
+    vars_found: set[str] = set()
+    for comp in components.values():
+        for draw in comp.draws:
+            for cond in draw.conditions:
+                vars_found.update(_VAR_REF_RE.findall(cond))
+            for cb_cond in draw.color_bindings:
+                vars_found.update(_VAR_REF_RE.findall(str(cb_cond)))
+            for cutout_conds, _res in draw.cutout_refs:
+                for cc in cutout_conds:
+                    vars_found.update(_VAR_REF_RE.findall(cc))
+            if draw.ttl_alpha_expr:
+                vars_found.update(_VAR_REF_RE.findall(draw.ttl_alpha_expr))
+    return vars_found
+
+
+def _collapse_material_variant_subgroup(
+    subgroup: list[DrawRange],
+    resources: Mapping[str, ResourceDef],
+) -> DrawRange | None:
+    """Fold a complete ``material_variant`` subgroup back to its geometry draw if equivalent."""
+    if len(subgroup) < 2:
+        return None
+    geom_conds = list(subgroup[0].geometry_conditions or ())
+    if any(
+        d.conditions[: len(geom_conds)] != geom_conds for d in subgroup
+    ):
+        return None
+
+    sigs = [_effective_material_signature(d, resources) for d in subgroup]
+    # All draws must share identical cutout_refs and color_bindings.
+    if any(s[1:] != sigs[0][1:] for s in sigs[1:]):
+        return None
+
+    # Find a unique !(guard) fallback branch when present.
+    fallbacks = [
+        d
+        for d in subgroup
+        if len(d.conditions[len(geom_conds) :]) == 1
+        and _unwrap_negation(d.conditions[len(geom_conds)]) is not None
+    ]
+
+    # Case A: identical effective material signature across the entire subgroup.
+    if all(s[0] == sigs[0][0] for s in sigs[1:]):
+        if len(fallbacks) == 1:
+            fb_guard = _unwrap_negation(fallbacks[0].conditions[len(geom_conds)])
+            fb_guard_conj = _normalized_conjuncts([fb_guard]) if fb_guard else frozenset()
+            has_narrowed_branch = any(
+                _normalized_conjuncts(d.conditions[len(geom_conds) :]) != fb_guard_conj
+                for d in subgroup
+                if d is not fallbacks[0]
+            )
+        else:
+            has_narrowed_branch = False
+        if not has_narrowed_branch:
+            rep = fallbacks[0] if fallbacks else subgroup[0]
+            return replace(
+                rep,
+                conditions=list(geom_conds),
+                material_variant=False,
+                geometry_conditions=None,
+                texture_refs=_effective_file_textures(rep, resources),
+            )
+
+    # Case A2: every differing branch under `guard` matches `color_bindings`
+    # overlaid onto the `!(guard)` fallback's file-backed textures.
+    color_bindings = subgroup[0].color_bindings
+    if not color_bindings or len(fallbacks) != 1:
+        return None
+
+    fb = fallbacks[0]
+    guard = _unwrap_negation(fb.conditions[len(geom_conds)])
+    if not guard:
+        return None
+    guard_conjuncts = _normalized_conjuncts([guard])
+    if not guard_conjuncts:
+        return None
+    base_tex = _effective_file_textures(fb, resources)
+
+    cb_arms: list[tuple[frozenset[str], dict[str, str], dict[str, str]]] = []
+    for arm_cond, arm_tex in color_bindings.items():
+        arm_conj = _normalized_conjuncts([str(arm_cond)])
+        if not arm_conj:
+            return None
+        arm_eff = {
+            k: v
+            for k, v in arm_tex.items()
+            if (r := resources.get(v)) is not None and r.normalized_filename
+        }
+        cb_arms.append((arm_conj, arm_eff, dict(arm_tex)))
+
+    covered_arms: set[int] = set()
+    for d in subgroup:
+        if d is fb:
+            continue
+        extra = d.conditions[len(geom_conds) :]
+        conj = _normalized_conjuncts(extra)
+        if not guard_conjuncts.issubset(conj):
+            return None
+        d_tex = _effective_file_textures(d, resources)
+        implied = [
+            idx
+            for idx, (arm_conj, _arm_eff, _raw) in enumerate(cb_arms)
+            if arm_conj.issubset(conj)
+        ]
+        if not implied:
+            if d_tex != base_tex:
+                return None
+        else:
+            merged = dict(base_tex)
+            for idx in implied:
+                _arm_conj, arm_eff, raw_arm = cb_arms[idx]
+                if len(arm_eff) != len(raw_arm):
+                    return None
+                merged.update(arm_eff)
+                covered_arms.add(idx)
+            if d_tex != merged:
+                return None
+
+    if covered_arms != set(range(len(cb_arms))):
+        return None
+
+    return replace(
+        fb,
+        conditions=list(geom_conds),
+        material_variant=False,
+        geometry_conditions=None,
+        texture_refs=base_tex,
+    )
+
+
+def _collapse_complementary_pair(
+    a: DrawRange,
+    b: DrawRange,
+    resources: Mapping[str, ResourceDef],
+    binary_auto_vars: set[str],
+) -> DrawRange | None:
+    """Fold two draws sharing effective material signature and differing by a complementary guard."""
+    if _effective_material_signature(a, resources) != _effective_material_signature(b, resources):
+        return None
+    if len(a.conditions) != len(b.conditions) or not a.conditions:
+        return None
+    diff_indices = [
+        idx
+        for idx, (ca, cb) in enumerate(zip(a.conditions, b.conditions))
+        if ca != cb
+    ]
+    if len(diff_indices) == 1:
+        diff_idx = diff_indices[0]
+        ca, cb = a.conditions[diff_idx], b.conditions[diff_idx]
+        common = [c for idx, c in enumerate(a.conditions) if idx != diff_idx]
+    else:
+        # Handle identical condition sets in different order.
+        rem_a = list(a.conditions)
+        rem_b = list(b.conditions)
+        common = []
+        for cond in list(rem_a):
+            if cond in rem_b:
+                common.append(cond)
+                rem_a.remove(cond)
+                rem_b.remove(cond)
+        if len(rem_a) != 1 or len(rem_b) != 1:
+            return None
+        ca, cb = rem_a[0], rem_b[0]
+
+    if not _are_complementary_conditions(ca, cb, binary_auto_vars):
+        return None
+
+    clear_mv = a.material_variant and b.material_variant and not common
+    return replace(
+        a,
+        conditions=common,
+        material_variant=False if clear_mv else a.material_variant,
+        geometry_conditions=None if clear_mv else a.geometry_conditions,
+        texture_refs=_effective_file_textures(a, resources),
+    )
+
+
+def collapse_uav_only_material_variants(
+    components: dict[int, ComponentDef],
+    resources: Mapping[str, ResourceDef],
+    key_swaps: dict[str, dict[str, Any]] | None = None,
+    defaults: dict[str, int | float] | None = None,
+) -> dict[str, Any]:
+    """Fold material-variant draw splits whose only difference is runtime UAV state.
+
+    Preserves every draw with distinct file-backed textures, cutouts,
+    ``color_bindings``, TTL opacity, or geometry visibility.  After collapsing,
+    removes any auto-synthesized ``key_swaps`` entry (no ``key`` and no
+    ``section``) that was referenced before collapsing and is no longer
+    referenced by any remaining draw.
+    """
+    del defaults  # reserved for callers passing full parse state
+    before_vars_cf = {v.casefold() for v in _collect_draw_referenced_vars(components)}
+
+    binary_auto_vars: set[str] = set()
+    if key_swaps:
+        for var_name, info in key_swaps.items():
+            if info.get('key') or info.get('source_key'):
+                continue
+            vals = info.get('values')
+            if vals and set(vals) == {0, 1}:
+                binary_auto_vars.add(var_name.casefold())
+
+    collapsed_draws = 0
+    for comp in components.values():
+        if len(comp.draws) < 2:
+            continue
+
+        # Preserve original relative ordering by grouping indices.
+        groups: dict[tuple[Any, ...], list[int]] = {}
+        for idx, draw in enumerate(comp.draws):
+            gkey = (
+                draw.first,
+                draw.count,
+                draw.mesh_name,
+                draw.ttl,
+                draw.ttl_alpha,
+                draw.ttl_alpha_expr,
+            )
+            groups.setdefault(gkey, []).append(idx)
+
+        replacements: dict[int, DrawRange] = {}
+        removed: set[int] = set()
+
+        for indices in groups.values():
+            if len(indices) < 2:
+                continue
+
+            # Phase 1: collapse complete material_variant=True subgroups
+            # sharing identical geometry_conditions.
+            mv_by_gcond: dict[tuple[str, ...], list[int]] = {}
+            for idx in indices:
+                d = comp.draws[idx]
+                if d.material_variant and d.geometry_conditions is not None:
+                    mv_by_gcond.setdefault(
+                        tuple(d.geometry_conditions), []
+                    ).append(idx)
+
+            for mv_indices in mv_by_gcond.values():
+                if len(mv_indices) < 2:
+                    continue
+                subgroup = [comp.draws[idx] for idx in mv_indices]
+                collapsed = _collapse_material_variant_subgroup(
+                    subgroup, resources
+                )
+                if collapsed is not None:
+                    replacements[mv_indices[0]] = collapsed
+                    for idx in mv_indices[1:]:
+                        removed.add(idx)
+                    collapsed_draws += len(mv_indices) - 1
+
+            # Phase 2: fold complementary pairs among remaining draws in group.
+            active = [idx for idx in indices if idx not in removed]
+            changed = True
+            while changed and len(active) >= 2:
+                changed = False
+                for pos_i in range(len(active)):
+                    idx_i = active[pos_i]
+                    di = replacements.get(idx_i, comp.draws[idx_i])
+                    for pos_j in range(pos_i + 1, len(active)):
+                        idx_j = active[pos_j]
+                        dj = replacements.get(idx_j, comp.draws[idx_j])
+                        merged = _collapse_complementary_pair(
+                            di, dj, resources, binary_auto_vars
+                        )
+                        if merged is not None:
+                            replacements[idx_i] = merged
+                            removed.add(idx_j)
+                            replacements.pop(idx_j, None)
+                            active.pop(pos_j)
+                            collapsed_draws += 1
+                            changed = True
+                            break
+                    if changed:
+                        break
+
+        if removed:
+            comp.draws = [
+                replacements.get(idx, draw)
+                for idx, draw in enumerate(comp.draws)
+                if idx not in removed
+            ]
+
+    after_vars_cf = {v.casefold() for v in _collect_draw_referenced_vars(components)}
+    dropped_variables: list[str] = []
+    if key_swaps is not None:
+        for var_name in sorted(list(key_swaps)):
+            info = key_swaps[var_name]
+            if info.get('key') or info.get('section'):
+                continue
+            low = var_name.casefold()
+            if low in before_vars_cf and low not in after_vars_cf:
+                del key_swaps[var_name]
+                dropped_variables.append(var_name)
+
+    return {
+        'collapsed_draws': collapsed_draws,
+        'dropped_variables': dropped_variables,
+    }

@@ -49,6 +49,7 @@ from studio.pipeline.efmi.panel_cycles import panel_cycle_domains
 from studio.pipeline.efmi.panel_cycles import panel_float_domains
 from studio.pipeline.efmi.panel_cycles import panel_row_labels_and_couplings
 from studio.pipeline.efmi.postprocess import apply_ib_skip_components
+from studio.pipeline.efmi.postprocess import collapse_uav_only_material_variants
 from studio.pipeline.efmi.postprocess import filter_non_color_pass_draws
 from studio.pipeline.efmi.postprocess import harvest_command_list_default_textures
 from studio.pipeline.efmi.postprocess import harvest_fallback_component_textures
@@ -888,6 +889,17 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         all_sections, resources, all_known_switches, dynamic_variables
     )
 
+    uav_variants_collapsed = collapse_uav_only_material_variants(
+        components, resources, key_swaps=key_swaps, defaults=defaults
+    )
+    if uav_variants_collapsed['collapsed_draws']:
+        print(
+            'UAV_VARIANTS_COLLAPSED',
+            uav_variants_collapsed['collapsed_draws'],
+            'dropped_vars=',
+            len(uav_variants_collapsed['dropped_variables']),
+        )
+
     referenced_vars: set[str] = set()
     for component in components.values():
         for draw in component.draws:
@@ -975,7 +987,11 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         float_key_swaps=float_key_swaps,
         conditional_texture_overrides=conditional_texture_overrides,
         shape_controls=shape_controls,
-        shader_variants={'collapsed': collapsed_variants, 'dropped': dropped_variants},
+        shader_variants={
+            'collapsed': collapsed_variants,
+            'dropped': dropped_variants,
+            'uav_variants_collapsed': uav_variants_collapsed,
+        },
     )
     assign_inverse_atlas_uv(parsed)
     return parsed
