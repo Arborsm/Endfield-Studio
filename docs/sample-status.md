@@ -627,3 +627,15 @@ outputs/exports/gilberta-formal-fixed2
   - 37+2 包全量 `check_ini_rules` 0 失败：`m23-arcane-libertas-fix2`（14 规则/3 UI，`sv=2`，`ini_rules=ok`）、`m23-old-arcane-libertas-fix2`（3 规则/3 UI，`sv=2`，`ini_rules=ok`）、`m23-old-serena-gilberta-fix2`（1 规则/2 UI，`sv=2`，`ini_rules=ok`）、`m23-extra-nom-si-inkproxy`（3 规则/2 UI，`sv=2`，`ini_rules=ok`），其余 35 包 `ini_rules=skip`。
   - 6 个正例/变化包完整 `studio.cli.analyze`（`work/m23/analyze/*.json`）：`m23-old-serena-gilberta-fix2` 整包 `ok`；`m23-arcane-libertas-fix2`、`m23-old-arcane-libertas-fix2`、`m23-extra-nom-si-inkproxy` 均为 `warn`（仅超大状态积 `switch_alignment=warn`，`ini_rules`/`textures`/`material_edits` 全 `ok`）；`m23-zhuang-fangyi-shu` 与 M21 基线一致（`textures=ok`、`material_edits=ok`、`overlap=fail`、`switch_alignment=warn`）；`m23-extra-magical-bunny` `textures=ok`、`material_edits=ok`、`ini_rules=skip`（未开 `--enable-weather-surface` 默认降级，几何/开关项为该源包既有特征）。
 - **撤回验证**：`work/m23/mutation_check.py` 10 项撤回全部被对应测试检出，恢复后基线通过（`work/m23/mutation-check.tsv`）。
+
+## 2026-12-22 批次 M24：全上游升级、EFFMESH v7 全栈打通与新特性接入（Linux + Wine，Blender 5.2.5 + EFF_Blender v0.50.44 + EFF Native Tools v2.0.37）
+
+全部为离线实现与验证，未进游戏。`dev` 先变基至最新 `main`（`8910dbc`，含 PR #9/#10），并同步更新 4 个上游子模块指针（`EFF v2.0.37`、`EFF-blender v0.50.44`、`AnimeStudio v1.9.10`、`Better-Endfield v4.3.6`）。
+
+- **真实安装器升级验证**：运行 `DependencyResolver.update_eff_addon()` 成功从不可变 release 链接直下并 SHA256 校验 `EFF_Blender v0.50.44`，并因已装共享工具链 `v2.0.27 < v2.0.37` 自动拉取并校验 `EFF_Shared_Native_Tools_v2.0.37.zip`（93.0 MB，`sha256=6228af2f...`）。
+- **EFFMESH v7 实包离线导出与回归对比**（`outputs/exports/m24-*`，`work/m24/compare-*.json`）：
+  - `m24-old-serena-gilberta`（48 s，`rc=0`）：`16/16` mesh 为 EFFMESH v7，`meshes/` 体积 **`35.75 MB → 19.23 MB`（-46.2%）**；与 `m23-old-serena-gilberta-fix2` 逐 Part 对比 **27/27 完全一致（0 diff）**；`check_ini_rules=ok`；`describe_package` 实时提取 `viewerBindings`（1 材质发光开关 + 1 UI 控件）。
+  - `m24-arcane-libertas`（194 s，`rc=0`）：`28/28` mesh 为 EFFMESH v7，`meshes/` 体积 **`66.43 MB → 32.92 MB`（-50.4%）**；与 `m23-arcane-libertas-fix2` 对比 59/59 Part 几何/法线/切线/UV/蒙皮/材质 0 变化，32 个形态键 Part 仅 `blend_vertices`/`blend_frames` 按 `v0.50.44` 向量化 `0.01 mm` 微尘过滤精简；`check_ini_rules=ok`（14 规则/3 UI，0 失败）；`describe_package` 实时提取 `viewerBindings`（14 材质透明度/发光绑定、1 派生参数、2 UI 控件、13 参数元数据）。
+  - `m24-zhuang-fangyi-shu`（163 s，`rc=0`）：`53/53` mesh 为 EFFMESH v7，`meshes/` 体积 **`71.21 MB → 30.11 MB`（-57.7%）**；与 `m23-zhuang-fangyi-shu` 逐 Part 对比 **111/111 完全一致（0 diff）**；`check_ini_rules=skip`。
+  - 实测 `effmesh_io.unwrap_effmesh_bytes`、`bone_slots.read_effmesh_slot_metadata`、`atlas_repacker._read_mesh_uv0_indices`、`work/m20/compare_parts.py` 在全部真实 v7 `.effres` 上零错误解码。
+- **未验证**：游戏内实机表现（含 EFF v2.0.37 运行时加载 EFFMESH v7 / LZ4 128 KiB 块压缩 / ACL 形态键压缩、`DiscardMap` 头发阴影与 M23 材质规则）。

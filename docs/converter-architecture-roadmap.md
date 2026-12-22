@@ -788,6 +788,15 @@ D 里的网格克隆、TTL/剪裁执行需要 Blender；"游戏内确认"只能 
 - **测试与撤回**：新增 `tests/test_m23_{surface_and_discard,dissolve_rules,material_value_rules,interactions_and_analyze}.py`；`work/m23/mutation_check.py` 的 10 项撤回（解析器丢弃、映射移除、v3 升级、Spring 规则、brightness 决策、EFMITTL 滑块、A3 规则、窄边防护、analyzer logic 检查、常量退回）全部被对应测试检出（`work/m23/mutation-check.tsv`），恢复后基线通过；语料快照按新 `kind_sources`/decision rows 刷新。
 - **回归与遗留**：见 `docs/sample-status.md`“批次 M23”。未做项：Mip 链补全默认关闭；Typhoeus/Typhoeus Nya Tech 的连续滑块保持默认 5 档结构；B6 Level 2 形态键合成未启用；游戏内观感（`DiscardMap` 头发阴影、`_EmissionBrightness` 10/50/滑块、`_BaseColor.a` 滑块、`per_draw` 与 Spring 消融）待实机确认。
 
+**批次 M24（2026-12-22，全上游升级、EFFMESH v7 全栈打通与新特性接入）**
+
+- **分支与上游对齐**：`dev` 变基至最新 `main`（`8910dbc`，含 PR #9 骨架逆绑定共享与 PR #10 查看器实时材质绑定预览），同步推进上游只读子模块指针至 `EFF v2.0.37`、`EFF-blender v0.50.44`（`30ca8c49`）、`AnimeStudio v1.9.10`、`Better-Endfield v4.3.6`（`EFMI-Package v1.5.1`/`EFMI-Tools v0.7.1`/`XXMITools v1.8.2` 已为最新）。
+- **模块 A（EFFMESH v7 全栈编解码）**：`studio/core/effmesh_io.py` 提供 `unwrap_effmesh_bytes` / `wrap_effmesh_v7`（严格校验 `512 MiB` 上限、无尾随字节、内层 `version == 6`），覆盖 `atlas_repacker.py`、`lod_generator.py`（含旧 DLL 报 `snapshot signature/version` 自动降级 v6 重试）、`bone_slots.py`、`resource_dedupe.py`（基于 `read_mesh_resource_meta` 切片解压后哈希，v6/v7 摘要等价）、`characters.py`、`npcs.py`、`vanilla_base.py` 与 `work/m20/compare_parts.py`；前端 `apps/studio-desktop/src/viewer/effmesh.ts` + `EffLoader.ts` 通过标准 Web `DecompressionStream('deflate')` 零新增依赖解码 v7。
+- **模块 B（依赖版本全量升级与抗断流）**：`studio/deps/constants.py` 升级 `EFF_MIN_RUNTIME_VERSION = 'v2.0.37'`、`EFF_MIN_NATIVE_TOOLS_VERSION = 'v2.0.37'`、`EFF_ADDON_VERSION = '0.50.44'`（`30ca8c49`）、`ANIMESTUDIO_VERSION = '1.9.10'`（`MIN_CHARACTER_SOURCE_ANIMESTUDIO_VERSION = '1.9.9'` 避免强制重解既有角色源包）、`BEM_TOOLS_VERSION = '1.7.5'`；`addon.py` 直接校验不可变 release URL + SHA256，不再因远端 `continuous` feed 前移而阻塞新装；`native_tools.py`/`detection.py`/`update_checker.py`/`cli.py` 增加 release 版本双门槛校验。
+- **模块 C + F（EFF v2.0.32–v2.0.37 规则/诊断与 EFMI ALPHA-14 过滤语法）**：`analyze.py` 补齐 `[Animation*] parent_bone.N`、`[Skeleton*] mount_bone`、`[ClothProfile*] chain/chain_depth`、`bone_pose phase=`、`abs()`/`sqrt()` 与 `≥32 MiB` 单 Mip DDS 告警（同步至 `library.textureDiagnostics`）；`entry.py` + `verify_import.py` 适配 `EFF_Blender v0.50.44` 的 `eiem_material_scope="legacy"`；EFMI 解析器新增 `FilterDef`、`ps-t[FilterTexture*]` 与 `c=... f=... t=... d=...` 命名格式（19 包语料快照 0 差异）。
+- **模块 D（查看器实时预览 M23 规则）**：`package_descriptor.py` 解析 mod-local `[Rule*]`（单行赋值与 `if/elif/else/endif` 条件块）及 `[Parameter*]`/`[UI*]` 控件元数据；前端 `expression.ts` 补齐 `clamp/abs/sqrt/min/max/lerp` 与三元运算，`materialBindings.ts` + `effToonMaterial.ts` 接入 `_EmissionBrightness`（严格受 `_UseEmission` 门控）。
+- **模块 E（BEM-Tools 1.7.5 / BEM 1.6）**：`studio/ecosystems/bem/catalog.py` 新增 `load_skeleton_catalog()` 读取全 37 角色 `catalog/skeletons/*.json`；`audits.py` / `converter.py` 放行 `prop_offsets` 浮点四元数并平滑跳过 1.7.2 `unsupported_source_layouts`；`viewer.py` 支持 BEM 1.6 骨架预览。
+
 ### 4.1 导出器的别名展开（2026-12-12 修复，不属于任何批次）
 
 导出器读的不是解析结果，而是重建阶段写进场景的自定义属性。`efmi_conditions` 由

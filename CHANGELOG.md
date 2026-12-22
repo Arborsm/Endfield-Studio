@@ -5,6 +5,12 @@
 ## [Unreleased]
 
 ### 新增与优化
+- **M24 全上游升级与新特性全栈接入**：
+  - **EFFMESH v7 全栈编解码**：透明支持 `EFF_Blender v0.50.44+` 引入的 zlib 封装 `EFFMESH v7` 快照（Python 公共层 `effmesh_io.unwrap_effmesh_bytes` / `wrap_effmesh_v7`、Auto-LOD、UV 合图重排、骨骼槽读取、资源去重、角色/NPC 扫描，以及前端 3D 查看器 `effmesh.ts` 原生 `DecompressionStream('deflate')` 零新增依赖解码），并在旧版 `eff_author_assets.dll` 拒收 v7 时自动降级 v6 重试。
+  - **全量依赖升级与抗断流加固**：`EFF_MIN_RUNTIME_VERSION` 与 `EFF_MIN_NATIVE_TOOLS_VERSION` 升至 **`v2.0.37`**、`EFF_ADDON_VERSION` 升至 **`v0.50.44`**（`30ca8c49`，直接校验不可变 release URL + SHA256，根治上游 `continuous` 前移导致新装失败的问题）、`ANIMESTUDIO_VERSION` 升至 **`v1.9.10`**（`MIN_CHARACTER_SOURCE_ANIMESTUDIO_VERSION` 保持 `1.9.9` 不强迫重解旧源包）、`BEM_TOOLS_VERSION` 升至 **`1.7.5`**（同步更新 `reference/upstream/*` 子模块指针）。
+  - **EFF v2.0.32–v2.0.37 规则/诊断与 EFMI ALPHA-14 贴图过滤器**：`analyze.check_ini_rules` 新增 `[Animation*] parent_bone.N`、`[Skeleton*] mount_bone`、`[ClothProfile*] chain/chain_depth`、`bone_pose phase=` 与 `abs()`/`sqrt()` 校验；`check_textures` 与模组库显存诊断同步 EFF v2.0.34 的 `≥32 MiB` 单 Mip DDS 告警；EFMI 解析器新增 ALPHA-14 `[Filter*]`（`match_dhash`）+ `ps-t[FilterTextureN]` + `c=... f=... t=... d=...` 文件名格式解析（真实 DDS 头优先，零老语料回归）。
+  - **3D 查看器实时预览打通 M23 `[Rule*]` 与 `[UI*]`（对接 PR #10）**：后端描述器与前端 `expression.ts` / `materialBindings.ts` 新增解析与实时求值 mod-local `[Rule*]`（单行赋值与 `if/elif/else/endif` 条件块）、`clamp`/`abs`/`sqrt`/`min`/`max`/`lerp` 及三元表达式、`[UI*]` 滑块/开关控件与 `_EmissionBrightness` 发光强度绑定（严格受 `_UseEmission` 门控）。
+  - **BEM-Tools 1.7.5 / BEM 1.6 生态接入**：支持读取全 37 角色 `catalog/skeletons/*.json`（含 `chr_0039_mimino` 与 1.7.2 更新后的 `chr_0015_lifeng`/`chr_0026_lastrite`）、`prop_offsets` 小数四元数清单校验、1.7.2 `unsupported_source_layouts` 平滑跳过与 BEM 1.6 骨架查看器预览。
 - **EFF v2.0.31 适配（M23）**：最低运行时提升为 **EFF v2.0.31**（覆盖 v2.0.27–v2.0.29 的 INI v3 / `RendererCompositor` 与 v2.0.30–v2.0.31 的 #19/#26 冲刺材质控制同步及 #24/#27 崩溃修复），共享工具链要求支持 INI script v3；按包输出 `script_version=2/3`（纯材质规则保持 2，表面/弹簧规则升级 3）。
 - **RabbitFX/EFMITTL 材质数值与贴图语义**：`DiscardMap → _HairBrowMask`（保留官方阈值）、`DissolveMap → _DissolveTex`、`RainMap` 降级与 mod-local 雨雪/湿润 `per_draw` 规则；RabbitFX `$\RabbitFX\brightness` 开关/滑块/静态与 HSV 捕获；EFMITTL 连续透明度滑块生成 `_BaseColor.a` 规则；新增 `[Parameter*]`/`[Rule*]`/`[UI*]` 折叠组生成，变量复用与单写入者去重。
 - **导出与诊断**：窄边（`<4px`）BC5/BC7 DDS 自动转 RGBA8（避免 v2.0.23+ 回退原皮）；`analyze` 新增 `check_ini_rules` 与窄边贴图检查；`conversion-report.json` 新增 `interactions`（3D 鼠标软体拖拽检测降级）与 `ini_rules`；CLI 新增 `--dissolve-transitions`、`--synthesize-rain-controls`、`--emit-dissolve-logic-pack`。
