@@ -43,6 +43,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from studio import platform_compat as pc
+from studio.core.effmesh_io import unwrap_effmesh_bytes
 from studio.core.effres import EffresError, read_mesh_resource_meta
 from studio.core.texture_optimizer import (
     DXGI_BC5_SNORM,
@@ -55,11 +56,13 @@ from studio.core.texture_optimizer import (
     read_dds_info,
 )
 from studio.ecosystems.eff.lod_generator import (
+    _encode_effmesh_v7,
     _export_typed_meshes_chunked,
     _kv,
     _load_assets_dll,
     _load_eff_authoring_runtime,
     _package_ini_path,
+    _read_format3_mesh_snapshot,
     resolve_official_source_for_package,
     validate_package_manifest,
 )
@@ -444,8 +447,7 @@ def _discover_texture_groups(
 
 
 def _parse_effmesh_uv0_indices(data: bytes) -> tuple[np.ndarray, np.ndarray, int, int]:
-    if data[:8] != b'EFFMESH\x00':
-        raise ValueError('not an EFF mesh')
+    data = unwrap_effmesh_bytes(data)
     pos = 8
 
     def require(size: int) -> None:
@@ -551,7 +553,7 @@ def _extract_uv_clusters_from_meshes(
         try:
             uv0, idx_raw = _read_mesh_uv0_indices(mpath)
         except (EffresError, OSError, ValueError, struct.error):
-            m = eiem_format.read_format3_mesh_resource(mpath)
+            m = _read_format3_mesh_snapshot(eiem_format, mpath)
             uv0 = np.asarray(m['uvs'][0], dtype=np.float32).reshape(-1, 2)
             idx_raw = np.asarray(m['indices'], dtype=np.int64)
         if len(uv0) == 0:
@@ -1192,7 +1194,7 @@ def _rewrite_meshes_format3(
         key = ('Mesh', item['targetPath'], item['targetAsset'])
         template_tree = template_trees[key]
         author_dict = item['author']
-        author_bytes = eiem_format.encode_mesh(author_dict)
+        author_bytes = _encode_effmesh_v7(eiem_format, author_dict)
         native_tree, _precision = np_mods['mesh'].native_mesh(
             template_tree, author_dict, item['targetAsset']
         )
@@ -1665,7 +1667,7 @@ def optimize_package_textures(
                     if _save_backup_file(root, mrel):
                         newly_created_backups.append(root / TEX_BACKUP_DIR / mrel)
                 src_mp = _backup_source_path(root, mrel)
-                author = eiem_format.read_format3_mesh_resource(src_mp)
+                author = _read_format3_mesh_snapshot(eiem_format, src_mp)
                 uv0 = np.asarray(author['uvs'][0], dtype=np.float32).reshape(-1, 2)
                 idx_arr = np.asarray(author['indices'], dtype=np.int64)
                 new_uv0 = _remap_uv0_array(uv0, idx_arr, placements, w, h, tw, th, scale)

@@ -7,6 +7,7 @@ module combines those runtime data tables into one ordinary viewer package.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import mmap
 import os
@@ -17,6 +18,7 @@ import sys
 from tempfile import TemporaryDirectory
 import zlib
 
+from studio.core.effmesh_io import unwrap_effmesh_bytes
 from studio.viewer.facilities import resolve_renderer_asset, write_facility_package
 from studio.viewer.npc_order import GENERIC_NPC_ORDER
 from studio.paths import resolve_deps_dir
@@ -229,46 +231,48 @@ def _extract(entries: list[dict], destination: Path, tool: Path, game: Path, wor
 
 
 def _effmesh_bone_table(path: Path) -> dict[str, str]:
-    """Read the hash→renderer-path palette from an EFFMESH v6 payload."""
-    with path.open('rb') as stream:
-        def varint() -> int:
-            shift = 0
-            value = 0
-            while True:
-                raw = stream.read(1)
-                if not raw:
-                    raise EOFError('truncated EFFMESH varint')
-                byte = raw[0]
-                value |= (byte & 0x7f) << shift
-                if byte < 0x80:
-                    return value
-                shift += 7
+    """Read the hash→renderer-path palette from an EFFMESH v6/v7 payload."""
+    raw = path.read_bytes()
+    if not raw.startswith(b'EFFMESH\0'):
+        raise ValueError(f'not an EFFMESH payload: {path}')
+    stream = io.BytesIO(unwrap_effmesh_bytes(raw))
 
-        def text() -> str:
-            return stream.read(varint()).decode('utf-8', 'replace')
+    def varint() -> int:
+        shift = 0
+        value = 0
+        while True:
+            chunk = stream.read(1)
+            if not chunk:
+                raise EOFError('truncated EFFMESH varint')
+            byte = chunk[0]
+            value |= (byte & 0x7f) << shift
+            if byte < 0x80:
+                return value
+            shift += 7
 
-        if stream.read(8) != b'EFFMESH\0':
-            raise ValueError(f'not an EFFMESH payload: {path}')
-        stream.read(4)
-        text()
-        text()
-        text()
-        stream.read(4)  # vertex count
-        for _ in range(12):
-            count = struct.unpack('<i', stream.read(4))[0]
-            stream.seek(count * 4, 1)
+    def text() -> str:
+        return stream.read(varint()).decode('utf-8', 'replace')
+
+    stream.seek(12)  # magic + version
+    text()
+    text()
+    text()
+    stream.read(4)  # vertex count
+    for _ in range(12):
         count = struct.unpack('<i', stream.read(4))[0]
         stream.seek(count * 4, 1)
-        count = struct.unpack('<i', stream.read(4))[0]
-        stream.seek(count * 24, 1)
-        count = struct.unpack('<i', stream.read(4))[0]
-        stream.seek(count * 32, 1)
-        count = struct.unpack('<i', stream.read(4))[0]
-        stream.seek(count * 64, 1)
-        hash_count = struct.unpack('<i', stream.read(4))[0]
-        hashes = [struct.unpack('<I', stream.read(4))[0] for _ in range(hash_count)]
-        path_count = struct.unpack('<i', stream.read(4))[0]
-        paths = [text() for _ in range(path_count)]
+    count = struct.unpack('<i', stream.read(4))[0]
+    stream.seek(count * 4, 1)
+    count = struct.unpack('<i', stream.read(4))[0]
+    stream.seek(count * 24, 1)
+    count = struct.unpack('<i', stream.read(4))[0]
+    stream.seek(count * 32, 1)
+    count = struct.unpack('<i', stream.read(4))[0]
+    stream.seek(count * 64, 1)
+    hash_count = struct.unpack('<i', stream.read(4))[0]
+    hashes = [struct.unpack('<I', stream.read(4))[0] for _ in range(hash_count)]
+    path_count = struct.unpack('<i', stream.read(4))[0]
+    paths = [text() for _ in range(path_count)]
     return {str(hashes[i]): paths[i] for i in range(min(len(hashes), len(paths))) if paths[i]}
 
 

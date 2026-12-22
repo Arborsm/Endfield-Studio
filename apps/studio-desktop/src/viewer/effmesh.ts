@@ -166,6 +166,105 @@ export interface EffMesh {
 }
 
 const MAGIC_MESH = 'EFFMESH\0';
+const MAGIC_BYTES = [0x45, 0x46, 0x46, 0x4d, 0x45, 0x53, 0x48, 0x00] as const;
+
+export const EFFMESH_MAX_UNCOMPRESSED = 512 * 1024 * 1024;
+
+function hasEffMeshMagic(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < MAGIC_BYTES.length) {
+    return false;
+  }
+  for (let i = 0; i < MAGIC_BYTES.length; i++) {
+    if (bytes[i] !== MAGIC_BYTES[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function isEffMeshV7(buffer: ArrayBuffer): boolean {
+  if (buffer.byteLength < 12) {
+    return false;
+  }
+  if (!hasEffMeshMagic(new Uint8Array(buffer, 0, 8))) {
+    return false;
+  }
+  return new DataView(buffer).getInt32(8, true) === 7;
+}
+
+export async function unwrapEffMeshBuffer(buffer: ArrayBuffer): Promise<ArrayBuffer> {
+  if (buffer.byteLength < 12 || !hasEffMeshMagic(new Uint8Array(buffer, 0, 8))) {
+    throw new Error('not an EFF mesh');
+  }
+  const view = new DataView(buffer);
+  const version = view.getInt32(8, true);
+  if (version !== 7) {
+    return buffer;
+  }
+  if (buffer.byteLength < 16) {
+    throw new Error('truncated EFF mesh');
+  }
+  const rawLen = view.getUint32(12, true);
+  if (rawLen < 12 || rawLen > EFFMESH_MAX_UNCOMPRESSED) {
+    throw new Error('invalid compressed EFF mesh extent');
+  }
+  const compressed = new Uint8Array(buffer, 16);
+  if (compressed.byteLength === 0) {
+    throw new Error('truncated EFF mesh');
+  }
+
+  const ds = new DecompressionStream('deflate');
+  const writer = ds.writable.getWriter();
+  const reader = ds.readable.getReader();
+
+  const writePromise = (async () => {
+    await writer.write(compressed);
+    await writer.close();
+  })();
+  writePromise.catch(() => {});
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      total += value.byteLength;
+      if (total > rawLen) {
+        await reader.cancel().catch(() => {});
+        throw new Error('compressed EFF mesh payload mismatch');
+      }
+      chunks.push(value);
+    }
+    await writePromise;
+  } catch (err) {
+    if (err instanceof Error && err.message === 'compressed EFF mesh payload mismatch') {
+      throw err;
+    }
+    throw new Error(`corrupted compressed EFF mesh: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  if (total !== rawLen) {
+    throw new Error('compressed EFF mesh payload mismatch');
+  }
+  const out = new Uint8Array(rawLen);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  if (!hasEffMeshMagic(out) || new DataView(out.buffer).getInt32(8, true) !== 6) {
+    throw new Error('compressed EFF mesh payload mismatch');
+  }
+  return out.buffer;
+}
+
+export async function decodeEffMeshAsync(buffer: ArrayBuffer): Promise<EffMesh> {
+  const unwrapped = await unwrapEffMeshBuffer(buffer);
+  return decodeEffMesh(unwrapped);
+}
 
 export function decodeEffMesh(buffer: ArrayBuffer): EffMesh {
   const reader = new BinaryReader(buffer);
@@ -176,6 +275,9 @@ export function decodeEffMesh(buffer: ArrayBuffer): EffMesh {
   }
 
   const version = reader.i32();
+  if (version === 7) {
+    throw new Error('compressed EFFMESH v7 requires decodeEffMeshAsync');
+  }
   const coordinate = reader.string();
   const source = reader.string();
   const name = reader.string();

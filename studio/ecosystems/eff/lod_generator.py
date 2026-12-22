@@ -34,6 +34,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from studio import platform_compat as pc
+from studio.core.effmesh_io import (
+    MAGIC_EFFMESH,
+    is_effmesh_v7,
+    unwrap_effmesh_bytes,
+    wrap_effmesh_v7,
+)
 from studio.core.effres import EffresError, read_mesh_resource_meta
 from studio.core.export_manifest import read_export_manifest
 from studio.core.official_sources import (
@@ -336,6 +342,53 @@ def _chunk_typed_meshes(
     return chunks
 
 
+def _read_format3_mesh_snapshot(eiem_format: Any, path: Path) -> dict[str, Any]:
+    """Read a Format-3 ``.effres`` editable snapshot, supporting EFFMESH v7 even on older add-ons."""
+    path = Path(path)
+    if hasattr(eiem_format, '_unwrap_mesh_snapshot'):
+        return eiem_format.read_format3_mesh_resource(path)
+    if hasattr(eiem_format, 'decode_mesh'):
+        try:
+            meta = read_mesh_resource_meta(path)
+        except (EffresError, OSError):
+            return eiem_format.read_format3_mesh_resource(path)
+        with path.open('rb') as stream:
+            stream.seek(meta.author_offset)
+            author_data = stream.read(meta.author_bytes)
+        if len(author_data) != meta.author_bytes:
+            raise ValueError('truncated format-3 editable Mesh snapshot')
+        if meta.author_hash and hashlib.sha256(author_data).hexdigest().upper() != meta.author_hash:
+            raise ValueError('format-3 editable Mesh snapshot checksum differs')
+        unwrapped = unwrap_effmesh_bytes(author_data)
+        payload = eiem_format.decode_mesh(unwrapped)
+        if meta.vertex_count and payload.get('vertex_count') != meta.vertex_count:
+            raise ValueError('format-3 editable Mesh geometry counts differ from native Mesh metadata')
+        if meta.index_count and len(payload.get('indices') or ()) != meta.index_count:
+            raise ValueError('format-3 editable Mesh geometry counts differ from native Mesh metadata')
+        if meta.part:
+            payload['part'] = meta.part
+        if meta.author_hash:
+            payload['author_hash'] = meta.author_hash
+        return payload
+    return eiem_format.read_format3_mesh_resource(path)
+
+
+def _encode_effmesh_v7(eiem_format: Any, author_dict: dict[str, Any]) -> bytes:
+    """Encode an editable mesh snapshot, wrapping v6 payloads into EFFMESH v7 when smaller."""
+    raw = eiem_format.encode_mesh(author_dict)
+    if is_effmesh_v7(raw):
+        return raw
+    if (
+        len(raw) >= 512
+        and raw[:8] == MAGIC_EFFMESH
+        and struct.unpack_from('<i', raw, 8)[0] == 6
+    ):
+        wrapped = wrap_effmesh_v7(raw)
+        if len(wrapped) < len(raw):
+            return wrapped
+    return raw
+
+
 def _export_typed_meshes_chunked(
     assets_dll: Any,
     mod_id: str,
@@ -345,12 +398,25 @@ def _export_typed_meshes_chunked(
     *,
     max_chunk_bytes: int = _TYPED_EXPORT_MAX_CHUNK_BYTES,
 ) -> list[str]:
-    """Invoke ``EFF_AuthorAssets_ExportTypedW`` in <=512 MiB batches to avoid the 2 GiB DLL cap."""
+    """Invoke ``EFF_AuthorAssets_ExportTypedW`` in <=512 MiB batches to avoid the 2 GiB DLL cap.
+
+    Automatically falls back from EFFMESH v7 to uncompressed v6 if an older
+    ``eff_author_assets.dll`` rejects the v7 header with ``snapshot signature/version``.
+    """
     if assets_dll.EFF_AuthorAssetsAbi() != 3:
         raise RuntimeError('Unsupported eff_author_assets.dll ABI')
     template_by_key = {(t['kind'], t['path'], t['asset']): t for t in templates}
     written_paths: list[str] = []
-    resp = ctypes.create_string_buffer(65536)
+    legacy_v6_fallback = False
+
+    def _unwrap_chunk(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            dict(row, authorData=unwrap_effmesh_bytes(row['authorData']))
+            if is_effmesh_v7(row.get('authorData') or b'')
+            else row
+            for row in rows
+        ]
+
     for chunk in _chunk_typed_meshes(typed_meshes, max_chunk_bytes=max_chunk_bytes):
         chunk_templates: list[dict[str, Any]] = []
         seen_tpl: set[tuple[str, str, str]] = set()
@@ -359,8 +425,10 @@ def _export_typed_meshes_chunked(
             if key not in seen_tpl and key in template_by_key:
                 seen_tpl.add(key)
                 chunk_templates.append(template_by_key[key])
-        payload = _build_typed_author_input(mod_id, chunk_templates, chunk)
+        active_chunk = _unwrap_chunk(chunk) if legacy_v6_fallback else chunk
+        payload = _build_typed_author_input(mod_id, chunk_templates, active_chunk)
         payload_buf = ctypes.create_string_buffer(payload, len(payload))
+        resp = ctypes.create_string_buffer(65536)
         status = assets_dll.EFF_AuthorAssets_ExportTypedW(
             ctypes.cast(payload_buf, ctypes.POINTER(ctypes.c_ubyte)),
             len(payload),
@@ -369,6 +437,25 @@ def _export_typed_meshes_chunked(
             len(resp),
         )
         dll_msg = resp.value.decode('utf-8', 'replace')
+        if (
+            status != 0
+            and not legacy_v6_fallback
+            and 'snapshot signature/version' in dll_msg
+            and any(is_effmesh_v7(m.get('authorData') or b'') for m in chunk)
+        ):
+            legacy_v6_fallback = True
+            legacy_chunk = _unwrap_chunk(chunk)
+            payload = _build_typed_author_input(mod_id, chunk_templates, legacy_chunk)
+            payload_buf = ctypes.create_string_buffer(payload, len(payload))
+            resp = ctypes.create_string_buffer(65536)
+            status = assets_dll.EFF_AuthorAssets_ExportTypedW(
+                ctypes.cast(payload_buf, ctypes.POINTER(ctypes.c_ubyte)),
+                len(payload),
+                str(root),
+                resp,
+                len(resp),
+            )
+            dll_msg = resp.value.decode('utf-8', 'replace')
         if status != 0:
             raise RuntimeError(dll_msg or 'eff_author_assets.dll failed')
         written_paths.extend(str(m['path']) for m in chunk)
@@ -953,7 +1040,7 @@ def generate_package_lods(
             raise KeyError(f'Mesh section missing: {mesh_id}')
         rel = _kv(msec, 'path')
         if rel not in loaded_meshes:
-            loaded_meshes[rel] = eiem_format.read_format3_mesh_resource(root / rel)
+            loaded_meshes[rel] = _read_format3_mesh_snapshot(eiem_format, root / rel)
         return rel, loaded_meshes[rel]
 
     # Collect eligible LOD0 Replace rules
@@ -1166,8 +1253,8 @@ def generate_package_lods(
                 new_mesh_id = _unique_section(f'Mesh_{new_part_id}')
                 new_rel = _unique_mesh_rel(f'{pid}_autolod{lvl}')
 
-                # Encode editable EFFMESH v6 snapshot & Unity native fields
-                author_bytes = eiem_format.encode_mesh(sim_author)
+                # Encode editable EFFMESH v7 snapshot (with automatic v6 DLL fallback) & Unity native fields
+                author_bytes = _encode_effmesh_v7(eiem_format, sim_author)
                 native_tree, _precision = np_mods['mesh'].native_mesh(
                     template_tree, sim_author, lod_asset
                 )

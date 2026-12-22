@@ -19,12 +19,14 @@ Layer 3 (Per-Mod Profile):
 """
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 import re
 import struct
 from typing import Any
 
+from studio.core.effmesh_io import unwrap_effmesh_bytes
 from studio.core.official_sources import canonical_package_path
 from studio.core.official_sources import find_official_character_source
 from studio.core.official_sources import iter_official_source_dirs
@@ -625,10 +627,15 @@ def _official_lod0_index_counts(eff_dir: Path) -> set[int]:
         if is_weapon and '_lod3' in low_name:
             continue
         try:
-            with mp.open('rb') as f:
-                if f.read(8) != b'EFFMESH\x00':
+            with mp.open('rb') as raw_f:
+                head = raw_f.read(12)
+                if len(head) < 12 or head[:8] != b'EFFMESH\x00':
                     continue
-                f.seek(4, 1)  # version
+                if struct.unpack_from('<i', head, 8)[0] == 7:
+                    f: Any = io.BytesIO(unwrap_effmesh_bytes(head + raw_f.read()))
+                    f.seek(12)
+                else:
+                    f = raw_f
                 _read_varint_str(f)  # coordinate
                 _read_varint_str(f)  # source
                 _read_varint_str(f)  # name
@@ -679,10 +686,15 @@ def _official_live_ib_hashes(eff_dir: Path) -> set[str]:
         if 'shadow' in mp.name.lower():
             continue
         try:
-            with mp.open('rb') as f:
-                if f.read(8) != b'EFFMESH\x00':
+            with mp.open('rb') as raw_f:
+                head = raw_f.read(12)
+                if len(head) < 12 or head[:8] != b'EFFMESH\x00':
                     continue
-                f.seek(4, 1)
+                if struct.unpack_from('<i', head, 8)[0] == 7:
+                    f: Any = io.BytesIO(unwrap_effmesh_bytes(head + raw_f.read()))
+                    f.seek(12)
+                else:
+                    f = raw_f
                 for _ in range(3):
                     _read_varint_str(f)
                 f.seek(4, 1)

@@ -21,6 +21,9 @@ import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from studio.core.effmesh_io import unwrap_effmesh_bytes
+from studio.core.effres import EffresError, read_mesh_resource_meta
+
 _SECTION_RE = re.compile(r'^\[([^\]]+)\]$')
 _DEFAULT_ASSET_MARKERS = ('_body_01_lod0',)
 _EFFMESH_MAGIC = b'EFFMESH\x00'
@@ -283,10 +286,8 @@ def _read_varint(buf: bytes, position: int) -> tuple[int, int]:
 def _native_mesh_bounds(path: Path) -> tuple[float, float] | None:
     """Return the ``z`` range of a raw ``EFFMESH`` file (official source package)."""
     try:
-        raw = path.read_bytes()
-    except OSError:
-        return None
-    if not raw.startswith(_EFFMESH_MAGIC):
+        raw = unwrap_effmesh_bytes(path.read_bytes())
+    except (OSError, ValueError):
         return None
     position = len(_EFFMESH_MAGIC) + 4
     for _ in range(3):
@@ -304,6 +305,43 @@ def _native_mesh_bounds(path: Path) -> tuple[float, float] | None:
     return min(heights), max(heights)
 
 
+def _authored_mesh_info_from_effres(path: Path) -> tuple[float, float, int] | None:
+    """Pure-Python ``(z_min, z_max, triangles)`` reader for v6/v7 ``.effres`` snapshots."""
+    try:
+        meta = read_mesh_resource_meta(path)
+        with path.open('rb') as stream:
+            stream.seek(meta.author_offset)
+            author_data = stream.read(meta.author_bytes)
+        if len(author_data) != meta.author_bytes:
+            return None
+        raw = unwrap_effmesh_bytes(author_data)
+    except (EffresError, OSError, ValueError):
+        return None
+    try:
+        position = len(_EFFMESH_MAGIC) + 4
+        for _ in range(3):
+            size, position = _read_varint(raw, position)
+            position += size
+        position += 4  # vertex count
+        v_floats = struct.unpack_from('<i', raw, position)[0]
+        position += 4
+        if v_floats <= 0 or position + v_floats * 4 > len(raw):
+            return None
+        values = struct.unpack_from(f'<{v_floats}f', raw, position)
+        heights = values[2::3]
+        if not heights:
+            return None
+        position += v_floats * 4
+        # Skip remaining 11 float arrays (normals, tangents, colors, uv0..uv7)
+        for _ in range(11):
+            cnt = struct.unpack_from('<i', raw, position)[0]
+            position += 4 + max(0, cnt) * 4
+        icnt = struct.unpack_from('<i', raw, position)[0]
+    except (IndexError, struct.error):
+        return None
+    return min(heights), max(heights), max(0, icnt) // 3
+
+
 def _authored_mesh_info(path: Path, mesh_reader) -> tuple[float, float, int] | None:
     """Return ``(z_min, z_max, triangles)`` for an authored ``.effres`` mesh."""
     if mesh_reader is None:
@@ -312,11 +350,11 @@ def _authored_mesh_info(path: Path, mesh_reader) -> tuple[float, float, int] | N
 
             mesh_reader = _module.read_format3_mesh_resource
         except Exception:  # noqa: BLE001 - Blender add-on unavailable (host tests)
-            return None
+            return _authored_mesh_info_from_effres(path)
     try:
         payload = mesh_reader(path)
     except Exception:  # noqa: BLE001 - any unreadable resource is simply skipped
-        return None
+        return _authored_mesh_info_from_effres(path)
     heights = (payload.get('vertices') or [])[2::3]
     if not heights:
         return None

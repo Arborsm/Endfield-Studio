@@ -17,6 +17,8 @@ import re
 import struct
 from pathlib import Path
 
+from studio.core.effmesh_io import unwrap_effmesh_bytes
+from studio.core.effres import EffresError, read_mesh_resource_meta
 from studio.pipeline.efmi.vanilla_base import _kv, _read_ini, _Section, _set_kv, _write_ini
 
 __all__ = [
@@ -41,34 +43,54 @@ def _package_ini(root: Path) -> Path | None:
 
 
 def _author_digest(path: Path) -> bytes | None:
-    """Hash the EFFMESH author snapshot of one mesh envelope.
+    """Hash the unwrapped EFFMESH author snapshot of one mesh envelope.
 
     Only the author snapshot is hashed: the native (Unity) buffer can contain a
     few bytes of per-resource padding that differ between two exports of the
-    same geometry, while the editable snapshot is byte-identical.  The viewer
-    and the authoring tools read that snapshot; the game's native buffer is
-    produced from the same Blender mesh.
+    same geometry, while the editable snapshot is byte-identical.  Unwrapping
+    v7 zlib-compressed snapshots ensures v6 and v7 encodings of identical
+    geometry produce the same digest.
     """
+    snapshot: bytes | None = None
     try:
-        raw = path.read_bytes()
-    except OSError:
+        meta = read_mesh_resource_meta(path)
+    except (EffresError, OSError):
+        meta = None
+    if meta is not None and meta.author_bytes > 0:
+        try:
+            with path.open('rb') as stream:
+                stream.seek(meta.author_offset)
+                candidate = stream.read(meta.author_bytes)
+        except OSError:
+            return None
+        if len(candidate) == meta.author_bytes:
+            snapshot = candidate
+    if snapshot is None:
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            return None
+        if len(raw) <= _HEADER.size:
+            return None
+        magic, _version, kind, metadata_bytes, payload_bytes, _digest = (
+            _HEADER.unpack(raw[: _HEADER.size])
+        )
+        if magic != _ENVELOPE_MAGIC or kind != 1:
+            return None
+        start = _HEADER.size + metadata_bytes
+        end = start + payload_bytes
+        if start < 0 or end > len(raw):
+            return None
+        payload = raw[start:end]
+        index = payload.find(_EFFMESH_MAGIC)
+        if index < 0:
+            return None
+        snapshot = payload[index:]
+    try:
+        unwrapped = unwrap_effmesh_bytes(snapshot)
+    except ValueError:
         return None
-    if len(raw) <= _HEADER.size:
-        return None
-    magic, _version, kind, metadata_bytes, payload_bytes, _digest = (
-        _HEADER.unpack(raw[: _HEADER.size])
-    )
-    if magic != _ENVELOPE_MAGIC or kind != 1:
-        return None
-    start = _HEADER.size + metadata_bytes
-    end = start + payload_bytes
-    if start < 0 or end > len(raw):
-        return None
-    payload = raw[start:end]
-    index = payload.find(_EFFMESH_MAGIC)
-    if index < 0:
-        return None
-    return hashlib.sha256(payload[index:]).digest()
+    return hashlib.sha256(unwrapped).digest()
 
 
 def dedupe_mesh_resources(package: Path | str) -> list[dict[str, object]]:

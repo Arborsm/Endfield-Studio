@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { studioFileUrl } from '../files/studioFileUrl';
-import { decodeEffMesh, type EffMesh } from './effmesh';
+import { decodeEffMeshAsync, type EffMesh } from './effmesh';
 import { convertVec3Attribute, reverseWinding, type MeshConversionMode } from './coords';
 
 export interface MeshRef {
@@ -32,7 +32,7 @@ async function rangeRead(url: string, offset: number, length: number): Promise<A
 export async function loadEffMesh(ref: MeshRef): Promise<EffMesh> {
   const url = studioFileUrl(ref.rootId, ref.relativePath);
   const buffer = await rangeRead(url, ref.authorOffset, ref.authorLength);
-  return decodeEffMesh(buffer);
+  return decodeEffMeshAsync(buffer);
 }
 
 /**

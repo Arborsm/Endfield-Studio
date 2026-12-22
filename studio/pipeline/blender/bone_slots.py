@@ -10,6 +10,8 @@ export, and audit stages.
 from __future__ import annotations
 
 import array
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -23,7 +25,8 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from studio.core.effmesh_io import MAGIC_EFFMESH  # noqa: E402
+from studio.core.effmesh_io import MAGIC_EFFMESH, unwrap_effmesh_bytes  # noqa: E402
+from studio.core.effres import EffresError, read_mesh_resource_meta  # noqa: E402
 from studio.paths import data_root as _data_root  # noqa: E402
 from studio.pipeline.efmi.boss_palettes import boss_palette_plan  # noqa: E402
 from studio.pipeline.efmi.boss_palettes import index_hash  # noqa: E402
@@ -99,13 +102,91 @@ def _read_varint_str(stream: BinaryIO) -> str:
     return stream.read(value).decode('utf-8', 'replace')
 
 
+def read_effmesh_slot_metadata(
+    path: Path,
+    *,
+    need_indices: bool = False,
+) -> dict[str, Any]:
+    """Read slot metadata from a raw ``EFFMESH`` (v1/v6/v7) or Format-3 ``.effres``."""
+    path = Path(path)
+    meta = read_mesh_resource_meta(path)
+    with path.open('rb') as raw_stream:
+        raw_stream.seek(meta.author_offset)
+        author_data = raw_stream.read(meta.author_bytes)
+    if len(author_data) != meta.author_bytes:
+        raise ValueError('truncated EFF mesh author snapshot')
+    if meta.author_hash and hashlib.sha256(author_data).hexdigest().upper() != meta.author_hash:
+        raise ValueError('format-3 editable Mesh snapshot checksum differs')
+    raw = unwrap_effmesh_bytes(author_data)
+    stream = io.BytesIO(raw)
+    if stream.read(8) != MAGIC_EFFMESH:
+        raise ValueError('not an EFF mesh')
+    stream.seek(4, 1)  # version
+    _read_varint_str(stream)  # coordinate
+    _read_varint_str(stream)  # source
+    name = _read_varint_str(stream)
+    vertex_count = struct.unpack('<i', stream.read(4))[0]
+    # Skip 12 float arrays: vertices, normals, tangents, colors, uv0..uv7.
+    for _ in range(12):
+        count = struct.unpack('<i', stream.read(4))[0]
+        if count > 0:
+            stream.seek(count * 4, 1)
+    index_count = struct.unpack('<i', stream.read(4))[0]
+    indices: list[int] = []
+    if index_count > 0:
+        if need_indices:
+            idx_raw = stream.read(index_count * 4)
+            if len(idx_raw) != index_count * 4:
+                raise ValueError('truncated EFFMESH index buffer')
+            indices = list(struct.unpack(f'<{index_count}I', idx_raw))
+        else:
+            stream.seek(index_count * 4, 1)
+    submesh_count = struct.unpack('<i', stream.read(4))[0]
+    submeshes = [
+        struct.unpack('<i5I', stream.read(24))
+        for _ in range(max(0, submesh_count))
+    ]
+    skin_count = struct.unpack('<i', stream.read(4))[0]
+    if skin_count > 0:
+        stream.seek(skin_count * 32, 1)
+    bind_count = struct.unpack('<i', stream.read(4))[0]
+    if bind_count > 0:
+        stream.seek(bind_count * 64, 1)
+    bone_hash_count = struct.unpack('<i', stream.read(4))[0]
+    if bone_hash_count > 0:
+        stream.seek(bone_hash_count * 4, 1)
+    bone_path_count = struct.unpack('<i', stream.read(4))[0]
+    bone_paths = [
+        _read_varint_str(stream) for _ in range(max(0, bone_path_count))
+    ]
+    bone_index_path_count = struct.unpack('<i', stream.read(4))[0]
+    bone_index_paths = [
+        _read_varint_str(stream)
+        for _ in range(max(0, bone_index_path_count))
+    ]
+    return {
+        'name': name or path.stem,
+        'vertex_count': vertex_count,
+        'index_count': index_count,
+        'indices': indices,
+        'submeshes': submeshes,
+        'bone_paths': bone_paths,
+        'bone_index_paths': bone_index_paths,
+    }
+
+
 def _read_mesh_slot_meta(
     path: Path,
-    eiem_format: Any,
+    eiem_format: Any = None,
     *,
     need_indices: bool = False,
 ) -> dict[str, Any]:
     """Read EFFMESH or Format-3 ``.effres`` slot metadata."""
+    try:
+        return read_effmesh_slot_metadata(path, need_indices=need_indices)
+    except (EffresError, OSError, ValueError, struct.error):
+        if eiem_format is None:
+            raise
     if path.suffix.lower() == '.effres':
         meta = eiem_format.read_format3_mesh_resource(path)
         indices = meta.get('indices') or []
@@ -119,58 +200,7 @@ def _read_mesh_slot_meta(
             'bone_paths': list(meta.get('bone_paths') or []),
             'bone_index_paths': list(meta.get('bone_index_paths') or []),
         }
-    if need_indices:
-        return eiem_format.read_mesh(path)
-    try:
-        with path.open('rb') as stream:
-            if stream.read(8) != MAGIC_EFFMESH:
-                return eiem_format.read_mesh(path)
-            stream.seek(4, 1)  # version
-            _read_varint_str(stream)  # coordinate
-            _read_varint_str(stream)  # source
-            name = _read_varint_str(stream)
-            vertex_count = struct.unpack('<i', stream.read(4))[0]
-            # Skip 12 float arrays: vertices, normals, tangents, colors, uv0..uv7.
-            for _ in range(12):
-                count = struct.unpack('<i', stream.read(4))[0]
-                if count > 0:
-                    stream.seek(count * 4, 1)
-            index_count = struct.unpack('<i', stream.read(4))[0]
-            if index_count > 0:
-                stream.seek(index_count * 4, 1)
-            submesh_count = struct.unpack('<i', stream.read(4))[0]
-            submeshes = [
-                struct.unpack('<i5I', stream.read(24))
-                for _ in range(max(0, submesh_count))
-            ]
-            skin_count = struct.unpack('<i', stream.read(4))[0]
-            if skin_count > 0:
-                stream.seek(skin_count * 32, 1)
-            bind_count = struct.unpack('<i', stream.read(4))[0]
-            if bind_count > 0:
-                stream.seek(bind_count * 64, 1)
-            bone_hash_count = struct.unpack('<i', stream.read(4))[0]
-            if bone_hash_count > 0:
-                stream.seek(bone_hash_count * 4, 1)
-            bone_path_count = struct.unpack('<i', stream.read(4))[0]
-            bone_paths = [
-                _read_varint_str(stream) for _ in range(max(0, bone_path_count))
-            ]
-            bone_index_path_count = struct.unpack('<i', stream.read(4))[0]
-            bone_index_paths = [
-                _read_varint_str(stream)
-                for _ in range(max(0, bone_index_path_count))
-            ]
-            return {
-                'name': name,
-                'vertex_count': vertex_count,
-                'index_count': index_count,
-                'submeshes': submeshes,
-                'bone_paths': bone_paths,
-                'bone_index_paths': bone_index_paths,
-            }
-    except (OSError, ValueError, struct.error):
-        return eiem_format.read_mesh(path)
+    return eiem_format.read_mesh(path)
 
 
 def _discover_package_meshes(pkg_dir: Path) -> list[Path]:

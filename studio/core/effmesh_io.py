@@ -7,12 +7,77 @@ including optional skinning (``skinWeights`` + ``skinBones``), ``bindposes``,
 from __future__ import annotations
 
 import struct
+import zlib
 from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
 
 MAGIC_EFFMESH = b'EFFMESH\x00'
+EFFMESH_MAX_UNCOMPRESSED = 512 * 1024 * 1024
+
+
+def is_effmesh_v7(data: bytes | bytearray | memoryview) -> bool:
+    """Return True if ``data`` starts with an EFFMESH v7 compressed header."""
+    if len(data) < 12:
+        return False
+    view = memoryview(data)
+    return bytes(view[:8]) == MAGIC_EFFMESH and struct.unpack_from('<i', view, 8)[0] == 7
+
+
+def unwrap_effmesh_bytes(data: bytes) -> bytes:
+    """Transparently decompress EFFMESH v7 (zlib-wrapped v6) snapshots.
+
+    Wire format: ``b'EFFMESH\\x00'`` (8B) + ``version=7`` (``<i``) +
+    ``raw_len`` (``<I``, ``12 <= raw_len <= EFFMESH_MAX_UNCOMPRESSED``) +
+    RFC 1950 zlib stream (no unused trailing bytes) decompressing to exact
+    ``raw_len`` bytes starting with ``b'EFFMESH\\x00'`` + ``version=6`` (``<i``).
+    Non-v7 EFFMESH buffers (e.g. v1/v6) pass through unchanged.
+    """
+    raw_in = bytes(data) if not isinstance(data, bytes) else data
+    if len(raw_in) < 12 or raw_in[:8] != MAGIC_EFFMESH:
+        raise ValueError('not an EFF mesh')
+    version, = struct.unpack_from('<i', raw_in, 8)
+    if version != 7:
+        return raw_in
+    if len(raw_in) < 16:
+        raise ValueError('truncated EFF mesh')
+    raw_len, = struct.unpack_from('<I', raw_in, 12)
+    if raw_len < 12 or raw_len > EFFMESH_MAX_UNCOMPRESSED:
+        raise ValueError('invalid compressed EFF mesh extent')
+    decomp = zlib.decompressobj()
+    try:
+        raw = decomp.decompress(raw_in[16:], raw_len + 1)
+        if len(raw) <= raw_len:
+            raw += decomp.flush()
+    except zlib.error as exc:
+        raise ValueError(f'corrupted compressed EFF mesh: {exc}') from exc
+    if decomp.unused_data:
+        raise ValueError('unexpected trailing EFF mesh data')
+    if not decomp.eof:
+        raise ValueError('truncated compressed EFF mesh')
+    if (
+        len(raw) != raw_len
+        or raw[:8] != MAGIC_EFFMESH
+        or struct.unpack_from('<i', raw, 8)[0] != 6
+    ):
+        raise ValueError('compressed EFF mesh payload mismatch')
+    return raw
+
+
+def wrap_effmesh_v7(v6_data: bytes, level: int = 6) -> bytes:
+    """Wrap an uncompressed EFFMESH v6 snapshot into EFFMESH v7 (zlib) format."""
+    raw = bytes(v6_data) if not isinstance(v6_data, bytes) else v6_data
+    if (
+        len(raw) < 12
+        or raw[:8] != MAGIC_EFFMESH
+        or struct.unpack_from('<i', raw, 8)[0] != 6
+    ):
+        raise ValueError('EFFMESH v7 wrapper requires an EFFMESH v6 payload')
+    if len(raw) > EFFMESH_MAX_UNCOMPRESSED:
+        raise ValueError('EFFMESH payload exceeds maximum uncompressed extent')
+    compressed = zlib.compress(raw, level)
+    return MAGIC_EFFMESH + struct.pack('<iI', 7, len(raw)) + compressed
 
 
 def _encode_varint(n: int) -> bytes:
@@ -56,6 +121,7 @@ def read_effmesh_skin_metadata(path: Path) -> dict[str, Any]:
     data = Path(path).read_bytes()
     if not data.startswith(MAGIC_EFFMESH):
         raise ValueError(f'not a raw EFFMESH file: {path}')
+    data = unwrap_effmesh_bytes(data)
     pos = 8
     _ver = struct.unpack_from('<i', data, pos)[0]
     pos += 4
