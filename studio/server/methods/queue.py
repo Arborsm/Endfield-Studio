@@ -16,14 +16,16 @@ import time
 from pathlib import Path
 
 from studio.core.characters import auto_detect_character
+from studio.core.conversion_summary import build_conversion_summary
 from studio.core.mod_library.drop import STAGED_MARKER, classify_and_prepare_drop
 from studio.server.context import ServerContext
 from studio.server.methods.efmi import build_convert_command
 from studio.server.rpc import invalid_params
 
 _METADATA_KEYS = {
-    'queueId', 'name', 'status', 'addedAt', 'jobId', 'error',
-    'enabled', 'detectedCharacter', 'detectionReason', 'artifacts',
+    'queueId', 'name', 'status', 'addedAt', 'finishedAt', 'durationSec',
+    'jobId', 'error', 'enabled', 'detectedCharacter', 'detectionReason',
+    'artifacts', 'summary',
 }
 _EDITABLE_KEYS = {
     'enabled', 'character', 'eff', 'installDir', 'out', 'lods',
@@ -222,6 +224,9 @@ class SessionQueue:
                     item.pop('error', None)
                     item.pop('jobId', None)
                     item.pop('artifacts', None)
+                    item.pop('summary', None)
+                    item.pop('durationSec', None)
+                    item.pop('finishedAt', None)
                     retried += 1
         if retried:
             self._changed()
@@ -247,6 +252,9 @@ class SessionQueue:
                     found.pop('error', None)
                     found.pop('jobId', None)
                     found.pop('artifacts', None)
+                    found.pop('summary', None)
+                    found.pop('durationSec', None)
+                    found.pop('finishedAt', None)
                 self._single_queue_id = target_qid
             else:
                 if not any(i['status'] == 'pending' and i.get('enabled', True) is not False for i in self._items):
@@ -294,9 +302,10 @@ class SessionQueue:
                 break
             self._set_item(item['queueId'], status='running')
             self._changed()
+            started_mono = time.perf_counter()
+            opts = {k: v for k, v in item.items() if k not in _METADATA_KEYS}
+            target_eco = str(opts.get('targetEcosystem') or 'eff').strip().lower()
             try:
-                opts = {k: v for k, v in item.items() if k not in _METADATA_KEYS}
-                target_eco = str(opts.get('targetEcosystem') or 'eff').strip().lower()
                 if target_eco == 'bem':
                     from studio.ecosystems.bem.adapter import build_bem_convert_command
                     cmd = build_bem_convert_command(self.ctx, opts)
@@ -317,13 +326,54 @@ class SessionQueue:
                     time.sleep(0.2)
                 status = 'done' if job.status == 'done' else ('cancelled' if job.status == 'cancelled' else 'error')
                 artifacts = dict(getattr(job, 'artifacts', {}) or {})
-                self._set_item(item['queueId'], status=status, error=job.error or '', artifacts=artifacts)
+                finished_at = getattr(job, 'finished', None) or time.time()
+                created_at = getattr(job, 'created', None)
+                if isinstance(created_at, (int, float)) and finished_at >= created_at:
+                    duration_sec = round(float(finished_at - created_at), 2)
+                else:
+                    duration_sec = round(time.perf_counter() - started_mono, 2)
+                log_tail = list(getattr(job, 'log_ring', []) or [])[-40:]
+                summary = build_conversion_summary(
+                    status=status,
+                    target_ecosystem=target_eco,
+                    artifacts=artifacts,
+                    options=opts,
+                    error=job.error or '',
+                    duration_sec=duration_sec,
+                    log_tail=log_tail,
+                )
+                self._set_item(
+                    item['queueId'],
+                    status=status,
+                    error=job.error or '',
+                    artifacts=artifacts,
+                    durationSec=duration_sec,
+                    finishedAt=finished_at,
+                    summary=summary,
+                )
                 if status == 'done':
                     sr = self._staged_root_for(str(item.get('modDir') or ''))
                     if sr is not None:
                         self._cleanup_unreferenced_staging([sr])
             except Exception as exc:  # noqa: BLE001 - Broad catch: queue item isolation boundary
-                self._set_item(item['queueId'], status='error', error=str(exc))
+                duration_sec = round(time.perf_counter() - started_mono, 2)
+                finished_at = time.time()
+                summary = build_conversion_summary(
+                    status='error',
+                    target_ecosystem=target_eco,
+                    artifacts={},
+                    options=opts,
+                    error=str(exc),
+                    duration_sec=duration_sec,
+                )
+                self._set_item(
+                    item['queueId'],
+                    status='error',
+                    error=str(exc),
+                    durationSec=duration_sec,
+                    finishedAt=finished_at,
+                    summary=summary,
+                )
             self._current_job = None
             self._changed()
             if self._single_queue_id is not None:

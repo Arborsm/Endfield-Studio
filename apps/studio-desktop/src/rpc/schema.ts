@@ -253,6 +253,93 @@ export interface BackendJobSummary {
   logTail?: string[];
 }
 
+export interface SummaryCounts {
+  meshes: number;
+  materials: number;
+  textures: number;
+  effects: number;
+  bindings: number;
+  totalVertices: number;
+  totalTriangles: number;
+  switches: number;
+  switchesUnmapped: number;
+  shapeControls: number;
+  drivenShapes: number;
+  pixelCutouts: number;
+  geometryCutouts: number;
+  nativeIbOverrides: number;
+  boneDragInteracts: number;
+  materialSliderParams: number;
+  materialSliderRules: number;
+  repairedTriangles: number;
+  transcodedDds: number;
+  prunedSwitches: number;
+  dedupedResources: number;
+  dedupedBytes: number;
+  skippedUnmodified: number;
+  hiddenTargets: number;
+  unmappedComponents: number;
+  postExportFailures: number;
+  shaderVariantsCollapsed: number;
+  shaderVariantsDropped: number;
+}
+
+export interface SummaryFeatureBadge {
+  id: string;
+  tone: 'accent' | 'success' | 'info' | 'warning';
+  count?: number;
+  detail?: string;
+}
+
+export interface SummaryAdapterEntry {
+  name: string;
+  status: 'applied' | 'warning' | 'skipped' | 'disabled';
+  enabled: boolean;
+  appliedCount: number;
+  addedParts: number;
+  removedParts: number;
+  downgradeCount: number;
+  warningCount: number;
+  reason: string;
+  highlights: string[];
+}
+
+export interface SummaryDiagnosticEntry {
+  severity: 'error' | 'warning' | 'info';
+  category: 'shader' | 'interaction' | 'switch' | 'post_export' | 'adapter' | 'component';
+  source: string;
+  title: string;
+  detail: string;
+  tier?: string;
+}
+
+export interface SummarySkippedTarget {
+  target: string;
+  coverage: number;
+}
+
+export interface ConversionExportSummary {
+  status: 'done' | 'error' | 'cancelled';
+  targetEcosystem: 'eff' | 'bem';
+  durationSec: number | null;
+  exportSeconds: number | null;
+  reportPath: string | null;
+  outputDir: string | null;
+  installedDir: string | null;
+  scriptVersion: number | null;
+  lodLevels: number[];
+  counts: SummaryCounts;
+  features: SummaryFeatureBadge[];
+  adapters: SummaryAdapterEntry[];
+  diagnostics: SummaryDiagnosticEntry[];
+  warningCount: number;
+  errorCount: number;
+  skippedTargets: SummarySkippedTarget[];
+  hiddenTargets: string[];
+  errorSummary: string;
+  errorLines: string[];
+}
+
 export interface QueueItemRecord {
   queueId: string;
   name: string;
@@ -306,9 +393,13 @@ export interface QueueItemRecord {
   status: 'pending' | 'running' | 'done' | 'error' | 'cancelled';
   jobId?: string;
   error?: string;
+  durationSec?: number;
+  finishedAt?: number;
+  summary?: ConversionExportSummary;
   artifacts?: {
     installed?: string;
     out?: string;
+    reports?: string;
     health?: string | Record<string, unknown>;
     [key: string]: unknown;
   };

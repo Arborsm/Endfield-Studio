@@ -22,11 +22,9 @@ import {
 } from '../../components/CharacterAvatarPicker';
 import {
   CloseIcon,
-  ExternalLinkIcon,
   FolderIcon,
   LogsIcon,
   PlayIcon,
-  ViewerIcon,
 } from '../../components/Icons';
 import { StatusPill, StudioSelect } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
@@ -34,6 +32,7 @@ import type { CharacterEntry, QueueItemRecord } from '../../rpc/schema';
 import type { JobEntry, LogLine } from '../../stores/jobStore';
 import { ProfileEditor } from '../workspace/ProfileEditor';
 import type { InspectResult, ModProfile } from '../workspace/types';
+import { ItemExportSummaryCard } from './QueueExportSummary';
 
 type CfgTab = 'basic' | 'switches' | 'paths' | 'engine';
 
@@ -310,48 +309,13 @@ export function QueueItemConfigPane({
     return states;
   }, [effectiveStatus, isRunning, progress?.step, item.physics]);
 
-  const healthPills = useMemo(() => {
-    const raw = item.artifacts?.health ?? job?.artifacts?.health;
-    if (effectiveStatus !== 'done' || !raw) return [];
-    try {
-      const h = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Record<string, unknown>;
-      if (!h || typeof h !== 'object') return [];
-      const out: string[] = [];
-      if (typeof h.meshes === 'number') {
-        out.push(t('workspace.healthMeshes', { count: h.meshes, defaultValue: `${h.meshes} 网格` }));
-      }
-      if (typeof h.textures === 'number') {
-        out.push(t('workspace.healthTextures', { count: h.textures, defaultValue: `${h.textures} 贴图` }));
-      }
-      if (typeof h.switches === 'number' && h.switches > 0) {
-        out.push(t('workspace.healthSwitches', { count: h.switches, defaultValue: `${h.switches} 开关` }));
-      }
-      if (typeof h.controls === 'number' && h.controls > 0) {
-        out.push(t('workspace.healthControls', { count: h.controls, defaultValue: `${h.controls} 滑条` }));
-      }
-      if (h.physics) {
-        out.push(t('workspace.summaryPhysics', '物理'));
-      }
-      if (typeof h.repairedTriangles === 'number' && h.repairedTriangles > 0) {
-        out.push(
-          t('workspace.healthRepaired', {
-            count: h.repairedTriangles,
-            defaultValue: `修复 ${h.repairedTriangles} 退化面`,
-          }),
-        );
-      }
-      return out;
-    } catch {
-      return [];
-    }
-  }, [effectiveStatus, item.artifacts?.health, job?.artifacts?.health, t]);
-
   const previewTarget =
+    item.summary?.outputDir ||
     item.artifacts?.installed ||
     item.artifacts?.out ||
     job?.artifacts?.installed ||
     job?.artifacts?.out;
-  const outDir = item.artifacts?.out || job?.artifacts?.out || previewTarget;
+  const outDir = item.summary?.outputDir || item.artifacts?.out || job?.artifacts?.out || previewTarget;
 
   const lodList = useMemo(
     () =>
@@ -1083,46 +1047,18 @@ export function QueueItemConfigPane({
               </div>
             ) : null}
 
-            {effectiveStatus === 'done' && (healthPills.length > 0 || previewTarget || outDir) ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                {healthPills.length > 0 ? (
-                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                    {healthPills.map((label) => (
-                      <StatusPill key={label} tone="neutral">
-                        {label}
-                      </StatusPill>
-                    ))}
-                  </div>
-                ) : null}
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {previewTarget ? (
-                    <Button
-                      size="small"
-                      appearance="primary"
-                      icon={<ViewerIcon size={13} />}
-                      onClick={() => onOpenViewer(previewTarget, item.name)}
-                    >
-                      {t('workspace.openInViewer', '3D 预览')}
-                    </Button>
-                  ) : null}
-                  {outDir ? (
-                    <Button
-                      size="small"
-                      appearance="secondary"
-                      icon={<ExternalLinkIcon size={12} />}
-                      onClick={() => onOpenDir(outDir)}
-                    >
-                      {t('workspace.openOutDir', '打开目录')}
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
-
-            {effectiveStatus === 'error' && (item.error || job?.error) ? (
-              <Text size={200} style={{ color: '#F87171', wordBreak: 'break-word' }}>
-                {item.error || job?.error}
-              </Text>
+            {effectiveStatus === 'done' || effectiveStatus === 'error' || effectiveStatus === 'cancelled' ? (
+              <ItemExportSummaryCard
+                item={item}
+                summary={item.summary}
+                previewTarget={previewTarget}
+                outDir={outDir}
+                errorText={item.error || job?.error}
+                onOpenViewer={onOpenViewer}
+                onOpenPath={onOpenDir}
+                onRunSingle={onRunSingle}
+                onOpenFullLogs={onOpenFullLogs}
+              />
             ) : null}
           </div>
 

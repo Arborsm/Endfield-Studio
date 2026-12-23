@@ -46,6 +46,11 @@ import type { QueueItemRecord } from '../../rpc/schema';
 import { useAppStore } from '../../stores/appStore';
 import { useJobStore } from '../../stores/jobStore';
 import { countItemOverrides, QueueItemConfigPane } from './QueueItemConfigPane';
+import {
+  BatchExportSummaryBar,
+  BatchExportSummaryView,
+} from './QueueExportSummary';
+import { aggregateBatchSummary, formatDuration } from './queueSummaryUtils';
 import { QueueScanDialog } from './QueueScanDialog';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -95,6 +100,7 @@ export function QueuePage({
   const [running, setRunning] = useState(false);
   const [singleBusy, setSingleBusy] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
+  const [summaryViewOpen, setSummaryViewOpen] = useState(false);
   const [lastScanDir, setLastScanDir] = useState<string>(
     (settings.efmi_mods_dir as string) || '',
   );
@@ -102,6 +108,19 @@ export function QueuePage({
     (settings.install_dir as string) || '',
   );
   const lastRunningQidRef = useRef<string>('');
+  const prevRunningRef = useRef<boolean>(false);
+
+  const batchSummary = useMemo(() => aggregateBatchSummary(items), [items]);
+
+  useEffect(() => {
+    if (prevRunningRef.current && !running && batchSummary.finishedCount >= 2) {
+      setSummaryViewOpen(true);
+    }
+    if (batchSummary.finishedCount === 0 && summaryViewOpen) {
+      setSummaryViewOpen(false);
+    }
+    prevRunningRef.current = running;
+  }, [running, batchSummary.finishedCount, summaryViewOpen]);
 
   const toast = useCallback(
     (message: string, tone: 'info' | 'success' | 'warning' | 'error' = 'info') => {
@@ -547,8 +566,11 @@ export function QueuePage({
                 <div
                   key={item.queueId}
                   className="studio-queue-card studio-sub-box"
-                  data-selected={selected ? '1' : undefined}
-                  onClick={() => setSelectedId(item.queueId)}
+                  data-selected={selected && !summaryViewOpen ? '1' : undefined}
+                  onClick={() => {
+                    setSelectedId(item.queueId);
+                    setSummaryViewOpen(false);
+                  }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <div onClick={(e) => e.stopPropagation()} style={{ flexShrink: 0 }}>
@@ -675,9 +697,30 @@ export function QueuePage({
                       ) : null}
                     </div>
                   ) : null}
+                  {item.status === 'done' && item.summary ? (
+                    <div className="studio-queue-card-summary">
+                      <span>
+                        {t('queue.summary.cardMini', '{{meshes}} 网格 · {{switches}} 开关', {
+                          meshes: item.summary.counts.meshes,
+                          switches: item.summary.counts.switches,
+                        })}
+                        {item.summary.durationSec != null
+                          ? ` · ${formatDuration(item.summary.durationSec)}`
+                          : ''}
+                      </span>
+                      {item.summary.warningCount > 0 ? (
+                        <StatusPill
+                          tone="warning"
+                          style={{ height: 17, fontSize: 10, padding: '0 6px' }}
+                        >
+                          ⚠ {item.summary.warningCount}
+                        </StatusPill>
+                      ) : null}
+                    </div>
+                  ) : null}
                   {item.error ? (
                     <Text size={100} style={{ color: '#f87171', paddingLeft: 28 }}>
-                      {item.error.slice(0, 120)}
+                      {(item.summary?.errorSummary || item.error).slice(0, 120)}
                     </Text>
                   ) : null}
                 </div>
@@ -737,7 +780,33 @@ export function QueuePage({
           minWidth: 0,
         }}
       >
-        {selectedItem ? (
+        <BatchExportSummaryBar
+          batch={batchSummary}
+          expanded={summaryViewOpen}
+          running={running}
+          onToggle={() => setSummaryViewOpen((v) => !v)}
+          onRetryFailed={() => void call('queue.retryFailed').catch(() => undefined)}
+        />
+        {summaryViewOpen && batchSummary.finishedCount > 0 ? (
+          <BatchExportSummaryView
+            items={items}
+            batch={batchSummary}
+            charVisuals={charVisuals}
+            running={running}
+            onSelectItem={(qid) => {
+              setSelectedId(qid);
+              setSummaryViewOpen(false);
+            }}
+            onOpenViewer={(p, name) => {
+              setViewerTarget({ path: p, name });
+              void navigate({ to: '/viewer' });
+            }}
+            onOpenPath={(p) => void openLocalPath(p)}
+            onRetryFailed={() => void call('queue.retryFailed').catch(() => undefined)}
+            onClose={() => setSummaryViewOpen(false)}
+            onToast={(m) => toast(m, 'info')}
+          />
+        ) : selectedItem ? (
           <QueueItemConfigPane
             item={selectedItem}
             targetEco={effectiveTargetFor(selectedItem)}
