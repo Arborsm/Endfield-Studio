@@ -546,3 +546,30 @@ export const InspectorToggleIcon = (p: IconProps) => (
     <line x1="15" y1="4" x2="15" y2="20" />
   </Svg>
 );
+
+export const BrushIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M18.37 2.63L14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3z" />
+    <path d="M9 8c-2 3-4 3.5-7 4l8 10c2-1 6-5 6-7" />
+  </Svg>
+);
+
+export const MoveGizmoIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <polyline points="5 9 2 12 5 15" />
+    <polyline points="9 5 12 2 15 5" />
+    <polyline points="15 19 12 22 9 19" />
+    <polyline points="19 9 22 12 19 15" />
+    <line x1="2" y1="12" x2="22" y2="12" />
+    <line x1="12" y1="2" x2="12" y2="22" />
+  </Svg>
+);
+
+export const MotionIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="12" cy="4.5" r="2" />
+    <path d="M7 9.5l5 1.5 5-1.5" />
+    <path d="M12 11v4.5l-3.5 4.5" />
+    <path d="M12 15.5l3.5 4.5" />
+  </Svg>
+);

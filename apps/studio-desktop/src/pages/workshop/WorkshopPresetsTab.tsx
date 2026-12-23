@@ -1,4 +1,5 @@
 /** One-click Workshop Recipes / Presets panel with matched-bone badges and applied indicator. */
+import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Text } from '@fluentui/react-components';
 import { StatusPill } from '../../components/StudioPrimitives';
@@ -33,20 +34,47 @@ export function WorkshopPresetsTab({
   spec,
   selectedPartLabel,
   onApplyPreset,
+  onExportRecipe,
+  onImportRecipeText,
 }: {
   presets: WorkshopPresetEntry[];
   spec: WorkshopSpec;
   selectedPartLabel: string;
   onApplyPreset: (preset: WorkshopPresetEntry) => void;
+  onExportRecipe: () => void;
+  onImportRecipeText: (jsonText: string) => void;
 }) {
   const { t } = useTranslation();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   return (
     <div className="ws-panel-stack">
       <div className="ws-panel-intro">
-        <div className="ws-card-title-group">
-          <strong>{t('workshop.presets.title', '一键配方预设')}</strong>
-          <WorkshopHelpButton topic="presets" />
+        <div className="ws-card-head">
+          <div className="ws-card-title-group">
+            <strong>{t('workshop.presets.title', '一键配方预设')}</strong>
+            <WorkshopHelpButton topic="presets" />
+          </div>
+          <div style={{ display: 'flex', gap: 4 }}>
+            <Button size="small" appearance="subtle" onClick={onExportRecipe}>
+              {t('workshop.recipe.export', '导出配方')}
+            </Button>
+            <Button size="small" appearance="secondary" onClick={() => fileInputRef.current?.click()}>
+              {t('workshop.recipe.import', '导入配方')}
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,.wsrecipe.json"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                void file.text().then(onImportRecipeText);
+              }}
+            />
+          </div>
         </div>
         <Text size={200} style={{ color: 'var(--studio-text-muted)', lineHeight: 1.45 }}>
           {t(

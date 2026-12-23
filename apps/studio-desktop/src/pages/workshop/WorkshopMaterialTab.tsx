@@ -50,12 +50,16 @@ export function WorkshopMaterialTab({
   spec,
   selectedPartId,
   variables,
+  copiedMaterial,
+  onCopyMaterial,
   onChangeSpec,
 }: {
   info: WorkshopInspectResult | null;
   spec: WorkshopSpec;
   selectedPartId: string;
   variables: Record<string, number>;
+  copiedMaterial: WorkshopMaterialOverrideSpec | null;
+  onCopyMaterial: (ov: WorkshopMaterialOverrideSpec) => void;
   onChangeSpec: (next: WorkshopSpec) => void;
 }) {
   const { t } = useTranslation();
@@ -233,6 +237,48 @@ export function WorkshopMaterialTab({
     });
   };
 
+  // Sibling parts sharing the same display slot (e.g. all 12 cloth_04 sub-parts) or same materialId
+  const siblingParts = useMemo(() => {
+    if (!info || !part) return [];
+    return info.parts.filter(
+      (p) =>
+        p.id !== part.id &&
+        (p.lodLevel ?? 0) === 0 &&
+        ((part.materialId && p.materialId === part.materialId) ||
+          (part.displayLabel && p.displayLabel === part.displayLabel)),
+    );
+  }, [info, part]);
+
+  const syncToSiblings = () => {
+    if (!override || siblingParts.length === 0) return;
+    const siblingIds = new Set(siblingParts.map((s) => s.id));
+    const kept = spec.materialOverrides.filter((o) => !siblingIds.has(o.partId));
+    const clones: WorkshopMaterialOverrideSpec[] = siblingParts.map((s) => ({
+      partId: s.id,
+      materialId: s.materialId,
+      whenExpr: override.whenExpr,
+      staticEdits: { ...override.staticEdits },
+      liveControls: override.liveControls.map((c) => ({
+        ...c,
+        id: `${s.id.replace(/[^A-Za-z0-9]/g, '').slice(-8)}_${c.property.replace(/^_/, '')}`,
+      })),
+    }));
+    onChangeSpec({ ...spec, materialOverrides: [...kept, ...clones] });
+  };
+
+  const pasteCopied = () => {
+    if (!copiedMaterial) return;
+    updateOverride((cur) => ({
+      ...cur,
+      whenExpr: copiedMaterial.whenExpr,
+      staticEdits: { ...copiedMaterial.staticEdits },
+      liveControls: copiedMaterial.liveControls.map((c) => ({
+        ...c,
+        id: `${part.id.replace(/[^A-Za-z0-9]/g, '').slice(-8)}_${c.property.replace(/^_/, '')}`,
+      })),
+    }));
+  };
+
   return (
     <div className="ws-panel-stack">
       {/* 1. Part Header + Transparency Card */}
@@ -282,6 +328,29 @@ export function WorkshopMaterialTab({
             ? t('workshop.mat.officialBaseNote', '官方原版部件 · 将通过原生 [Rule*] 规则应用材质修改')
             : `${part.id} · ${part.materialId || '—'}`}
         </Text>
+
+        {/* Quick Copy / Paste / Batch-Sync Same Slot or Material */}
+        <div className="ws-flex-row" style={{ flexWrap: 'wrap' }}>
+          {override ? (
+            <Button
+              size="small"
+              appearance="subtle"
+              onClick={() => onCopyMaterial(override)}
+            >
+              {t('workshop.mat.copy', '复制材质')}
+            </Button>
+          ) : null}
+          {copiedMaterial ? (
+            <Button size="small" appearance="secondary" onClick={pasteCopied}>
+              {t('workshop.mat.paste', '粘贴材质')}
+            </Button>
+          ) : null}
+          {override && siblingParts.length > 0 ? (
+            <Button size="small" appearance="secondary" onClick={syncToSiblings}>
+              {t('workshop.mat.syncSiblings', '同步同类 ({{n}})', { n: siblingParts.length })}
+            </Button>
+          ) : null}
+        </div>
 
         {/* Conditional Activation by Mod Switch State */}
         {(info?.keys.length ?? 0) > 0 ? (

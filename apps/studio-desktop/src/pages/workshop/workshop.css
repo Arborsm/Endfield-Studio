@@ -1091,3 +1091,126 @@
   border-color: #D9AD00;
   color: #111827;
 }
+
+/* Floating 3D Brush Toolbar */
+.ws-brush-bar {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 14;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--studio-border-strong);
+  background: color-mix(in srgb, var(--studio-card-bg) 90%, transparent);
+  backdrop-filter: blur(20px) saturate(1.3);
+  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  max-width: calc(100% - 460px);
+}
+
+.ws-brush-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ws-brush-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--studio-card-subtle);
+  border: 1px solid var(--studio-border);
+  gap: 2px;
+}
+
+.ws-brush-seg-btn,
+.ws-brush-toggle {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--studio-text-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ws-brush-toggle {
+  border-color: var(--studio-border);
+  background: var(--studio-card-subtle);
+}
+
+.ws-brush-seg-btn:hover,
+.ws-brush-toggle:hover {
+  color: var(--studio-text);
+  background: var(--studio-card-hover);
+}
+
+.ws-brush-seg-btn[data-active='1'],
+.ws-brush-toggle[data-active='1'] {
+  background: #F2C200;
+  border-color: #D9AD00;
+  color: #111827;
+}
+
+.ws-brush-controls {
+  gap: 10px;
+}
+
+.ws-brush-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--studio-text-muted);
+}
+
+.ws-brush-slider .fui-Slider {
+  width: 72px;
+  min-width: 72px !important;
+}
+
+/* Motion Transport Bar */
+.ws-motion-transport {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--studio-border);
+  background: var(--studio-card-subtle);
+}
+
+/* Bottom Dock Stage Lighting Controls */
+.ws-dock-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--studio-border);
+}
+
+.ws-dock-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ws-dock-light-yaw {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--studio-text-muted);
+}
+
+.ws-dock-light-yaw input[type='range'] {
+  width: 68px;
+  accent-color: #F2C200;
+  cursor: pointer;
+}

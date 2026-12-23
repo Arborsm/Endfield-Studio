@@ -21,7 +21,10 @@ import { BoneInteractRuntime } from './boneInteract';
 import { FaceExpressionRig, type WarfarinFaceRigData } from './faceRig';
 import type { ViewerBonePullRule, ViewerInteractHandle } from './materialBindings';
 import {
+  DEFAULT_BRUSH_SETTINGS,
   WorkshopOverlay,
+  type PaintedLayerRecord,
+  type WorkshopBrushSettings,
   type WorkshopGizmoSpec,
   type WorkshopGlowPreviewSpec,
   type WorkshopLookAtPreviewSpec,
@@ -244,8 +247,17 @@ export interface EffSceneHandle {
   updateBoneInteractionVars: (vars: Record<string, number>) => void;
   setWorkshopPickMode: (
     mode: WorkshopPickMode,
-    callbacks?: { onPickPart?: (partName: string) => void; onPickBone?: (boneName: string) => void },
+    callbacks?: {
+      onPickPart?: (partName: string) => void;
+      onPickBone?: (boneName: string) => void;
+      onGizmoSelect?: (id: string, kind: 'interact' | 'collider') => void;
+      onGizmoCommit?: (id: string, kind: 'interact' | 'collider', offset: [number, number, number]) => void;
+      onGizmoResize?: (id: string, kind: 'interact' | 'collider', radius: number) => void;
+      onBrushStrokeEnd?: (layer: PaintedLayerRecord) => void;
+    },
   ) => void;
+  setWorkshopBrushSettings: (settings: WorkshopBrushSettings) => void;
+  setWorkshopPaintedLayers: (layers: PaintedLayerRecord[]) => void;
   setWorkshopSelectedPart: (partName: string | null) => void;
   setWorkshopSelectedBone: (boneName: string | null) => void;
   setWorkshopGizmos: (gizmos: WorkshopGizmoSpec[]) => void;
@@ -578,15 +590,62 @@ export function EffScene({
     const workshopOverlay = new WorkshopOverlay();
     scene.add(workshopOverlay.group);
     let workshopPickMode: WorkshopPickMode = 'orbit';
+    let workshopBrushSettings: WorkshopBrushSettings = { ...DEFAULT_BRUSH_SETTINGS };
     let workshopPickCallbacks: {
       onPickPart?: (partName: string) => void;
       onPickBone?: (boneName: string) => void;
+      onGizmoSelect?: (id: string, kind: 'interact' | 'collider') => void;
+      onGizmoCommit?: (id: string, kind: 'interact' | 'collider', offset: [number, number, number]) => void;
+      onGizmoResize?: (id: string, kind: 'interact' | 'collider', radius: number) => void;
+      onBrushStrokeEnd?: (layer: PaintedLayerRecord) => void;
     } = {};
     let pickDownPos: { x: number; y: number; pointerId: number } | null = null;
+    let activeGizmoPointerId: number | null = null;
+    let activeBrushPointerId: number | null = null;
 
     const onInteractPointerDown = (e: PointerEvent) => {
       if (e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const [nx, ny] = toNdc(e);
+      if (workshopPickMode === 'brush') {
+        const hitPart = workshopOverlay.brush.paintAt(nx, ny, studioCam.active, meshes, workshopBrushSettings, true);
+        if (hitPart) {
+          activeBrushPointerId = e.pointerId;
+          prevControlsEnabled = controls.enabled;
+          controls.enabled = false;
+          e.stopPropagation();
+          e.preventDefault();
+          try {
+            domEl.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore
+          }
+          domEl.style.cursor = 'crosshair';
+        }
+        return;
+      }
+      if (workshopPickMode === 'gizmo') {
+        const grabbed = workshopOverlay.beginGizmoDrag(
+          nx,
+          ny,
+          studioCam.active,
+          stateRef.current?.skeletonRoots ?? [],
+        );
+        if (grabbed) {
+          activeGizmoPointerId = e.pointerId;
+          prevControlsEnabled = controls.enabled;
+          controls.enabled = false;
+          workshopPickCallbacks.onGizmoSelect?.(grabbed.id, grabbed.kind);
+          e.stopPropagation();
+          e.preventDefault();
+          try {
+            domEl.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore
+          }
+          domEl.style.cursor = 'move';
+        }
+        return;
+      }
       if (workshopPickMode === 'part' || workshopPickMode === 'bone') {
         // Record click start WITHOUT blocking OrbitControls so dragging orbits freely
         // and short clicks (< 6px) select parts or bones seamlessly!
@@ -611,6 +670,19 @@ export function EffScene({
     const onInteractPointerMove = (e: PointerEvent) => {
       const [nx, ny] = toNdc(e);
       workshopOverlay.setPointerNdc(nx, ny);
+      if (workshopPickMode === 'brush') {
+        workshopOverlay.brush.updateCursor(nx, ny, studioCam.active, meshes, workshopBrushSettings);
+        if (activeBrushPointerId === e.pointerId) {
+          workshopOverlay.brush.paintAt(nx, ny, studioCam.active, meshes, workshopBrushSettings, false);
+          e.stopPropagation();
+        }
+        return;
+      }
+      if (activeGizmoPointerId === e.pointerId) {
+        workshopOverlay.moveGizmoDrag(nx, ny, studioCam.active);
+        e.stopPropagation();
+        return;
+      }
       if (!boneInteract.hasHandles) return;
       if (activeDragPointerId === e.pointerId && boneInteract.isDragging) {
         boneInteract.moveDrag(nx, ny, studioCam.active);
@@ -623,6 +695,33 @@ export function EffScene({
       }
     };
     const finishInteractDrag = (e: PointerEvent) => {
+      if (activeBrushPointerId === e.pointerId) {
+        activeBrushPointerId = null;
+        controls.enabled = prevControlsEnabled;
+        try {
+          if (domEl.hasPointerCapture(e.pointerId)) domEl.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+        const painted = workshopOverlay.brush.endStroke(workshopBrushSettings);
+        if (painted) workshopPickCallbacks.onBrushStrokeEnd?.(painted);
+        return;
+      }
+      if (activeGizmoPointerId === e.pointerId) {
+        activeGizmoPointerId = null;
+        controls.enabled = prevControlsEnabled;
+        try {
+          if (domEl.hasPointerCapture(e.pointerId)) domEl.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+        const committed = workshopOverlay.endGizmoDrag();
+        if (committed) {
+          workshopPickCallbacks.onGizmoCommit?.(committed.id, committed.kind, committed.offset);
+        }
+        domEl.style.cursor = '';
+        return;
+      }
       if (pickDownPos && pickDownPos.pointerId === e.pointerId) {
         const dx = e.clientX - pickDownPos.x;
         const dy = e.clientY - pickDownPos.y;
@@ -659,9 +758,21 @@ export function EffScene({
       domEl.style.cursor = boneInteract.hover(nx, ny, studioCam.active) ? 'grab' : '';
     };
     const onInteractPointerLeave = () => {
-      if (activeDragPointerId === null) {
+      workshopOverlay.brush.hideCursor();
+      if (activeDragPointerId === null && activeGizmoPointerId === null && activeBrushPointerId === null) {
         boneInteract.clearHover();
         domEl.style.cursor = '';
+      }
+    };
+    const onWorkshopWheel = (e: WheelEvent) => {
+      if (workshopPickMode === 'gizmo' && e.shiftKey) {
+        const [nx, ny] = toNdc(e as unknown as PointerEvent);
+        const resized = workshopOverlay.resizeGizmoAt(nx, ny, studioCam.active, e.deltaY);
+        if (resized) {
+          e.preventDefault();
+          e.stopPropagation();
+          workshopPickCallbacks.onGizmoResize?.(resized.id, resized.kind, resized.radius);
+        }
       }
     };
     domEl.addEventListener('pointerdown', onInteractPointerDown, { capture: true });
@@ -669,6 +780,7 @@ export function EffScene({
     domEl.addEventListener('pointerup', finishInteractDrag);
     domEl.addEventListener('pointercancel', finishInteractDrag);
     domEl.addEventListener('pointerleave', onInteractPointerLeave);
+    domEl.addEventListener('wheel', onWorkshopWheel, { capture: true, passive: false });
 
     let companionMixer: THREE.AnimationMixer | null = null;
     let companionAction: THREE.AnimationAction | null = null;
@@ -1692,7 +1804,14 @@ export function EffScene({
       setWorkshopPickMode: (mode, callbacks) => {
         workshopPickMode = mode;
         workshopPickCallbacks = callbacks ?? {};
-        domEl.style.cursor = mode === 'bone' ? 'crosshair' : '';
+        if (mode !== 'brush') workshopOverlay.brush.hideCursor();
+        domEl.style.cursor = mode === 'bone' || mode === 'brush' ? 'crosshair' : '';
+      },
+      setWorkshopBrushSettings: (settings) => {
+        workshopBrushSettings = { ...settings };
+      },
+      setWorkshopPaintedLayers: (layers) => {
+        workshopOverlay.syncPaintedLayers(layers, meshes);
       },
       setWorkshopSelectedPart: (partName) => {
         workshopOverlay.setSelectedPart(partName, meshes);
@@ -1737,6 +1856,7 @@ export function EffScene({
       domEl.removeEventListener('pointerup', finishInteractDrag);
       domEl.removeEventListener('pointercancel', finishInteractDrag);
       domEl.removeEventListener('pointerleave', onInteractPointerLeave);
+      domEl.removeEventListener('wheel', onWorkshopWheel, { capture: true });
       domEl.style.cursor = '';
       boneInteract.restoreBeforeAnimation();
       scene.remove(interactIndicator);

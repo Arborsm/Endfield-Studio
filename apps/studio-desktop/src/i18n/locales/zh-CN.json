@@ -1495,7 +1495,9 @@
       "orbit": "观察",
       "part": "选部件 / 旋转",
       "bone": "选骨骼",
-      "interact": "试拖交互"
+      "gizmo": "直接拖拽 3D 热区球调位（Shift+滚轮调半径）",
+      "interact": "试拖交互",
+      "brush": "3D 表面画笔（发光遮罩 / 局部透明 / 涂装 / 金属高光）"
     },
     "hud": {
       "pickPart": "左键拖动旋转 · 单击模型选部件 · 右键平移",
@@ -1548,6 +1550,12 @@
       "editSurface": "调整消融 / 表面雨雪",
       "editPhysics": "调整物理 / 碰撞胶囊",
       "editAudioSwitch": "调整音效 / 按键开关",
+      "moveGizmo": "移动热区: {{id}}",
+      "resizeGizmo": "调整半径: {{id}}",
+      "brushStroke": "3D 画笔绘制 ({{ch}})",
+      "clearBrush": "清空画笔图层",
+      "editLooks": "更新整套外观方案",
+      "importRecipe": "导入外部工坊配方",
       "cat": {
         "init": "初始",
         "visibility": "显隐",
@@ -1670,6 +1678,10 @@
       "selectPartHint": "请在左侧大纲或在 3D 视口中点击选中一个部件",
       "officialBaseNote": "官方原版部件 · 将通过原生 [Rule*] 规则应用材质修改",
       "resetPart": "重置此部件",
+      "copy": "复制材质",
+      "paste": "粘贴材质",
+      "copiedToast": "已复制当前部件材质配置，点选其他部件即可粘贴",
+      "syncSiblings": "同步同类 ({{n}})",
       "transparencyTitle": "部件透明化效果",
       "modeOpaque": "不透明",
       "modeDither": "抖动半透",
@@ -1817,10 +1829,71 @@
       "labelPh": "显示名称"
     },
     "switchesDrawer": {
-      "title": "模组开关与状态",
+      "title": "模组开关与方案",
+      "tabLive": "实时开关",
       "reset": "重置全部开关",
       "empty": "当前模组没有可切换的 [Key*] 开关或公开参数。",
       "hint": "切换此处状态会实时刷新 3D 服装显隐；在右侧材质/流光/交互卡中可设置「仅在指定开关状态生效」。"
+    },
+    "looks": {
+      "tabTitle": "整套方案",
+      "hotkeyLabel": "单键循环快捷键",
+      "namePh": "方案名（如：暗夜半透）",
+      "defaultName": "方案",
+      "capture": "存当前",
+      "empty": "先在「实时开关」切好服装状态，再点「+ 存当前」建立至少 2 套方案即可单键一键切换。",
+      "switchesCount": "项开关状态",
+      "hint": "点击方案立即在 3D 试看；保存至少 2 套方案后，游戏里按单键即可整套循环切换！"
+    },
+    "brush": {
+      "glowMask": "发光遮罩",
+      "opacity": "局部透明",
+      "color": "局部涂装",
+      "pbr": "金属/高光",
+      "paint": "画笔",
+      "eraser": "橡皮",
+      "mirror": "左右镜像",
+      "mirrorTip": "开启后按角色中线左右对称绘制",
+      "clear": "清空图层",
+      "size": "大小",
+      "hardness": "硬度",
+      "strength": "强度",
+      "pickColor": "画笔颜色",
+      "normal": "柔和覆盖",
+      "multiply": "正片叠底",
+      "opBlend": "柔边半透",
+      "opCutout": "硬边镂空",
+      "metallic": "金属",
+      "gloss": "光滑"
+    },
+    "motion": {
+      "title": "动作与表情试演",
+      "tabClips": "动作",
+      "tabFace": "表情",
+      "resume": "继续",
+      "pause": "暂停",
+      "resetPose": "T-Pose",
+      "searchClips": "搜索待机 / 跑动 / 大招…",
+      "searchFace": "搜索表情名…",
+      "loading": "正在索引本地动作库…",
+      "emptyClips": "未检测到可用角色动作（可在设置中配置游戏目录启用离线动作）。",
+      "emptyFace": "当前角色暂无可用原生表情。",
+      "clearFace": "恢复中性表情",
+      "hint": "播放跑动/待机动作可实时检查防穿模碰撞胶囊贴合度与流光/半透动态效果。"
+    },
+    "recipe": {
+      "export": "导出配方",
+      "import": "导入配方",
+      "exported": "已导出可跨角色复用的工坊配方文件",
+      "imported": "已导入配方并自动匹配当前角色骨骼与部件"
+    },
+    "stage": {
+      "light": "亮棚",
+      "dark": "暗夜",
+      "toLight": "切换亮棚预览",
+      "toDark": "切换暗夜预览（检验发光与边缘光）",
+      "lightShort": "光向",
+      "lightYaw": "旋转主光源方向"
     },
     "cond": {
       "label": "生效条件 (开关状态)",

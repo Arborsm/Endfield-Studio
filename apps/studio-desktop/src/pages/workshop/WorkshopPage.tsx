@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@fluentui/react-components';
 import {
   BoneIcon,
+  BrushIcon,
   CompareIcon,
   EyeIcon,
   EyeOffIcon,
@@ -18,11 +19,15 @@ import {
   HandDragIcon,
   HistoryIcon,
   InspectorToggleIcon,
+  MoonIcon,
+  MotionIcon,
+  MoveGizmoIcon,
   PointerIcon,
   RedoIcon,
   SaveIcon,
   SidebarToggleIcon,
   SlidersIcon,
+  SunIcon,
   UndoIcon,
   WireframeIcon,
   WorkshopIcon,
@@ -30,11 +35,14 @@ import {
 import { StatusPill } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
 import { useAppStore } from '../../stores/appStore';
-import { EffScene, type EffSceneHandle } from '../../viewer/EffScene';
+import { EffScene, type EffSceneHandle, type ScenePart } from '../../viewer/EffScene';
 import { evaluateVisibility } from '../../viewer/expression';
 import type { ViewerBonePullRule, ViewerInteractHandle } from '../../viewer/materialBindings';
 import {
+  DEFAULT_BRUSH_SETTINGS,
   normalizeScenePartKey,
+  type PaintedLayerRecord,
+  type WorkshopBrushSettings,
   type WorkshopGizmoSpec,
   type WorkshopGlowPreviewSpec,
   type WorkshopMaterialPreviewSpec,
@@ -44,13 +52,16 @@ import '../viewer/viewer.css';
 import { ViewerEntryModal } from '../viewer/ViewerEntryModal';
 import { useViewerCatalog } from '../viewer/useViewerCatalog';
 import { useViewerPackage } from '../viewer/useViewerPackage';
+import { useViewerPlayback } from '../viewer/useViewerPlayback';
 import { useViewerStageSettings } from '../viewer/useViewerStageSettings';
 import { WorkshopAudioSwitchTab } from './WorkshopAudioSwitchTab';
+import { WorkshopBrushBar } from './WorkshopBrushBar';
 import { WorkshopDiffModal } from './WorkshopDiffModal';
 import { WorkshopGlowTab } from './WorkshopGlowTab';
 import { WorkshopHistoryDrawer } from './WorkshopHistoryDrawer';
 import { WorkshopInteractTab } from './WorkshopInteractTab';
 import { WorkshopMaterialTab } from './WorkshopMaterialTab';
+import { WorkshopMotionDrawer } from './WorkshopMotionDrawer';
 import { WorkshopOutlinePanel } from './WorkshopOutlinePanel';
 import { WorkshopPhysicsTab } from './WorkshopPhysicsTab';
 import { WorkshopPresetsTab } from './WorkshopPresetsTab';
@@ -64,6 +75,7 @@ import {
   saveLastWorkshopPackage,
   saveWorkshopDraft,
 } from './workshopDraft';
+import { buildExportableRecipe, parseAndRetargetRecipe } from './workshopRecipe';
 import {
   canRedoHistory,
   canUndoHistory,
@@ -83,13 +95,14 @@ import {
   normalizeWorkshopSpec,
   type WorkshopInspectResult,
   type WorkshopInspectorTab,
+  type WorkshopMaterialOverrideSpec,
   type WorkshopPartInfo,
   type WorkshopPresetEntry,
   type WorkshopSpec,
 } from './types';
 import './workshop.css';
 
-type LeftDrawerMode = 'none' | 'outline' | 'switches' | 'history';
+type LeftDrawerMode = 'none' | 'outline' | 'switches' | 'motion' | 'history';
 
 function deriveBasePartLabel(sceneName: string): string {
   const clean = sceneName.replace(/^base_/, '');
@@ -160,6 +173,10 @@ export function WorkshopPage() {
   const [selectedInteractId, setSelectedInteractId] = useState<string>('');
   const [previewFlowId, setPreviewFlowId] = useState<string>('');
   const [diffOpen, setDiffOpen] = useState(false);
+  const [brushSettings, setBrushSettings] = useState<WorkshopBrushSettings>(() => ({ ...DEFAULT_BRUSH_SETTINGS }));
+  const [copiedMaterial, setCopiedMaterial] = useState<WorkshopMaterialOverrideSpec | null>(null);
+  const [scenePartsSnapshot, setScenePartsSnapshot] = useState<ScenePart[]>([]);
+  const [activeActor, setActiveActor] = useState<string | undefined>(undefined);
 
   const toast = useCallback(
     (message: string, tone: 'info' | 'success' | 'warning' | 'error' = 'info') => {
@@ -171,8 +188,14 @@ export function WorkshopPage() {
   const closePicker = useCallback(() => setPickerOpen(false), []);
   const openPicker = useCallback(() => setPickerOpen(true), []);
 
-  const stage = useViewerStageSettings(sceneHandle, undefined);
-  const noop = useCallback(() => undefined, []);
+  const stage = useViewerStageSettings(sceneHandle, activeActor);
+  const playback = useViewerPlayback({
+    sceneHandle,
+    shadingRef: stage.shadingRef,
+    effects: true,
+    particles: false,
+    parts: scenePartsSnapshot,
+  });
 
   const inspectWorkshopDir = useCallback(
     async (dir: string) => {
@@ -259,15 +282,23 @@ export function WorkshopPage() {
     potential: false,
     showProps: false,
     applyActorLighting: stage.applyActorLighting,
-    resetPlaybackForNewPackage: noop,
-    loadActorMotionAndFace: noop,
-    cancelClipRequests: noop,
+    resetPlaybackForNewPackage: playback.resetForNewPackage,
+    loadActorMotionAndFace: playback.loadActorMotionAndFace,
+    cancelClipRequests: playback.cancelClipRequests,
     onPackageDirResolved: (resolvedDir) => {
       void inspectWorkshopDir(resolvedDir);
     },
     onClosePicker: closePicker,
     onOpenPicker: openPicker,
   });
+
+  useEffect(() => {
+    setActiveActor(pkg.model?.actor);
+  }, [pkg.model?.actor]);
+
+  useEffect(() => {
+    setScenePartsSnapshot(pkg.parts);
+  }, [pkg.parts]);
 
   const catalog = useViewerCatalog({
     loadPackage: pkg.loadPackage,
@@ -518,7 +549,20 @@ export function WorkshopPage() {
     }
   }, [mergedInfo, pkg.parts, packageDir, effectiveVisibility, selectedPartId]);
 
-  // Sync pick mode (matches both mod.ini parts AND official base_* parts like Hair / Face!)
+  // Sync brush settings to EffScene
+  useEffect(() => {
+    if (!sceneReady) return;
+    sceneHandle.current?.setWorkshopBrushSettings(brushSettings);
+  }, [sceneReady, brushSettings]);
+
+  // Sync 3D painted UV layers to EffScene (supports Undo/Redo & Compare Original!)
+  useEffect(() => {
+    if (!sceneReady || !sceneHandle.current) return;
+    const layers: PaintedLayerRecord[] = compareOriginal ? [] : (spec.paintedTextures ?? []);
+    sceneHandle.current.setWorkshopPaintedLayers(layers);
+  }, [sceneReady, spec.paintedTextures, compareOriginal, pkg.parts]);
+
+  // Sync pick mode (part / bone / gizmo direct drag / interact test-drag / 3D UV brush!)
   useEffect(() => {
     const handle = sceneHandle.current;
     if (!sceneReady || !handle) return;
@@ -542,20 +586,75 @@ export function WorkshopPage() {
       onPickBone: (boneName) => {
         setSelectedBone(boneName);
       },
+      onGizmoSelect: (id) => {
+        setSelectedInteractId(id);
+      },
+      onGizmoCommit: (id, kind, offset) => {
+        if (kind === 'interact') {
+          commitSpec(
+            {
+              ...spec,
+              interacts: spec.interacts.map((it) => (it.id === id ? { ...it, offset } : it)),
+            },
+            t('workshop.history.moveGizmo', '移动热区: {{id}}', { id }),
+            'interact',
+            `gizmo:${id}`,
+          );
+        }
+      },
+      onGizmoResize: (id, kind, radius) => {
+        if (kind === 'interact') {
+          commitSpec(
+            {
+              ...spec,
+              interacts: spec.interacts.map((it) => (it.id === id ? { ...it, radius } : it)),
+            },
+            t('workshop.history.resizeGizmo', '调整热区半径: {{id}}', { id }),
+            'interact',
+            `gizmo-r:${id}`,
+          );
+        } else {
+          commitSpec(
+            {
+              ...spec,
+              colliders: spec.colliders.map((c) => (c.id === id ? { ...c, radiusA: radius, radius } : c)),
+            },
+            t('workshop.history.resizeGizmo', '调整碰撞半径: {{id}}', { id }),
+            'physics',
+            `col-r:${id}`,
+          );
+        }
+      },
+      onBrushStrokeEnd: (layer) => {
+        const matched = mergedInfo?.parts.find(
+          (p) =>
+            p.sceneName === layer.partId ||
+            p.id === layer.partId ||
+            normalizeScenePartKey(p.id) === layer.partId,
+        );
+        const resolvedPartId = matched?.id ?? layer.partId;
+        const normalizedLayer = { ...layer, id: `${resolvedPartId}:${layer.channel}`, partId: resolvedPartId };
+        const existing = (spec.paintedTextures ?? []).filter((x) => x.id !== normalizedLayer.id);
+        commitSpec(
+          { ...spec, paintedTextures: [...existing, normalizedLayer] },
+          t('workshop.history.brushStroke', '3D 画笔绘制 ({{ch}})', { ch: layer.channel }),
+          'material',
+        );
+      },
     });
-  }, [sceneReady, pickMode, compareOriginal, mergedInfo]);
+  }, [sceneReady, pickMode, compareOriginal, mergedInfo, spec, commitSpec, t]);
 
   // Skeleton visibility: temporary while pickMode==='bone', or pinned when showSkeleton===true (NEVER leaks!)
   const effectiveSkeleton = !compareOriginal && (showSkeleton || pickMode === 'bone');
   useEffect(() => {
     sceneHandle.current?.setStageOptions({
-      studioLight: true,
+      studioLight: stage.activeBackdrop.studioLight,
       showFloorRings: true,
       showGroundShadow: true,
       showGrid: false,
       skeleton: effectiveSkeleton,
     });
-  }, [sceneReady, effectiveSkeleton]);
+  }, [sceneReady, effectiveSkeleton, stage.activeBackdrop.studioLight]);
 
   // Wireframe overlay toggle
   useEffect(() => {
@@ -774,6 +873,8 @@ export function WorkshopPage() {
             sceneHandle.current = handle;
             setSceneReady(true);
           }}
+          onPlayback={playback.handlePlayback}
+          onProgressFrame={playback.handleProgressFrame}
         />
       </div>
 
@@ -904,6 +1005,23 @@ export function WorkshopPage() {
         </div>
       ) : null}
 
+      {/* Floating 3D Brush Bar (when 3D Brush tool is active) */}
+      {hasLoadedMod && !compareOriginal && pickMode === 'brush' ? (
+        <WorkshopBrushBar
+          settings={brushSettings}
+          paintedCount={(spec.paintedTextures ?? []).filter((p) => p.channel === brushSettings.channel).length}
+          onChange={setBrushSettings}
+          onClearChannel={() => {
+            const kept = (spec.paintedTextures ?? []).filter((p) => p.channel !== brushSettings.channel);
+            commitSpec(
+              { ...spec, paintedTextures: kept },
+              t('workshop.history.clearBrush', '清空画笔图层'),
+              'material',
+            );
+          }}
+        />
+      ) : null}
+
       {/* Slim 46px Left Vertical Tool Rail (Tools | Viewport Layers | Drawers) */}
       {hasLoadedMod ? (
         <nav className="ws-tool-rail" aria-label={t('workshop.rail.aria', '视口工具栏')}>
@@ -929,11 +1047,32 @@ export function WorkshopPage() {
           <button
             type="button"
             className="ws-rail-btn"
+            data-active={pickMode === 'gizmo' ? '1' : undefined}
+            onClick={() => {
+              setPickMode('gizmo');
+              setShowGizmos(true);
+            }}
+            title={t('workshop.tool.gizmo', '直接拖拽 3D 热区球调位（Shift+滚轮调半径）')}
+          >
+            <MoveGizmoIcon size={16} />
+          </button>
+          <button
+            type="button"
+            className="ws-rail-btn"
             data-active={pickMode === 'interact' ? '1' : undefined}
             onClick={() => setPickMode('interact')}
             title={t('workshop.tool.interact', '试拖交互（拖拽 3D 球体测试手感）')}
           >
             <HandDragIcon size={16} />
+          </button>
+          <button
+            type="button"
+            className="ws-rail-btn"
+            data-active={pickMode === 'brush' ? '1' : undefined}
+            onClick={() => setPickMode('brush')}
+            title={t('workshop.tool.brush', '3D 表面画笔（发光遮罩 / 局部透明 / 涂装 / 金属高光）')}
+          >
+            <BrushIcon size={16} />
           </button>
 
           <div className="ws-rail-divider" />
@@ -993,9 +1132,18 @@ export function WorkshopPage() {
             className="ws-rail-btn"
             data-active={leftDrawer === 'switches' ? '1' : undefined}
             onClick={() => setLeftDrawer((d) => (d === 'switches' ? 'none' : 'switches'))}
-            title={t('workshop.switchesDrawer.title', '模组开关与状态')}
+            title={t('workshop.switchesDrawer.title', '模组开关与整套方案')}
           >
             <SlidersIcon size={16} />
+          </button>
+          <button
+            type="button"
+            className="ws-rail-btn"
+            data-active={leftDrawer === 'motion' ? '1' : undefined}
+            onClick={() => setLeftDrawer((d) => (d === 'motion' ? 'none' : 'motion'))}
+            title={t('workshop.motion.title', '动作与表情试演')}
+          >
+            <MotionIcon size={16} />
           </button>
           <button
             type="button"
@@ -1009,7 +1157,7 @@ export function WorkshopPage() {
         </nav>
       ) : null}
 
-      {/* On-Demand Left Drawer (Outline OR Switches OR History — closed by default for huge 3D canvas!) */}
+      {/* On-Demand Left Drawer (Outline | Switches/Looks | Motion/Face | History) */}
       {hasLoadedMod && leftDrawer !== 'none' ? (
         <div className="ws-float-drawer">
           {leftDrawer === 'outline' ? (
@@ -1032,8 +1180,40 @@ export function WorkshopPage() {
               model={pkg.model}
               keys={mergedInfo?.keys ?? []}
               variables={pkg.variables}
+              lookPresets={spec.lookPresets ?? []}
+              lookPresetHotkey={spec.lookPresetHotkey ?? 'ALT+Q'}
               onSetVariable={pkg.setVariableValue}
               onResetVariables={pkg.resetVariables}
+              onChangeLookPresets={(next) =>
+                commitSpec(
+                  { ...spec, lookPresets: next },
+                  t('workshop.history.editLooks', '更新整套外观方案'),
+                  'preset',
+                )
+              }
+              onChangeLookPresetHotkey={(nextKey) =>
+                commitSpec(
+                  { ...spec, lookPresetHotkey: nextKey },
+                  t('workshop.history.editLooks', '更新外观方案快捷键'),
+                  'preset',
+                )
+              }
+              onClose={() => setLeftDrawer('none')}
+            />
+          ) : leftDrawer === 'motion' ? (
+            <WorkshopMotionDrawer
+              clips={playback.clips}
+              selectedClip={playback.selectedClip}
+              loadingClips={playback.loadingClips}
+              loadingClipFile={playback.loadingClipFile}
+              playback={playback.playback}
+              faceEmotionNames={playback.faceEmotionNames}
+              selectedExpression={playback.selectedExpression ?? ''}
+              onPlayClip={(file) => void playback.playClipFile(file)}
+              onStopClip={playback.stopClip}
+              onTogglePause={() => sceneHandle.current?.togglePause()}
+              onCycleSpeed={playback.cycleSpeed}
+              onSelectExpression={(name) => playback.setSelectedExpression(name || null)}
               onClose={() => setLeftDrawer('none')}
             />
           ) : (
@@ -1100,6 +1280,30 @@ export function WorkshopPage() {
                     setShowGizmos(true);
                   }
                 }}
+                onExportRecipe={() => {
+                  const recipe = buildExportableRecipe(spec, mergedInfo);
+                  const blob = new Blob([JSON.stringify(recipe, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${(info?.modId || 'workshop').replace(/[^A-Za-z0-9_-]/g, '_')}.wsrecipe.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  toast(t('workshop.recipe.exported', '已导出可跨角色复用的工坊配方文件'), 'success');
+                }}
+                onImportRecipeText={(txt) => {
+                  try {
+                    const imported = parseAndRetargetRecipe(txt, mergedInfo, selectedPartId);
+                    commitSpec(
+                      imported,
+                      t('workshop.history.importRecipe', '导入外部工坊配方'),
+                      'preset',
+                    );
+                    toast(t('workshop.recipe.imported', '已导入配方并自动匹配当前角色骨骼与部件'), 'success');
+                  } catch (err) {
+                    toast(String(err), 'error');
+                  }
+                }}
               />
             ) : inspectorTab === 'material' ? (
               <WorkshopMaterialTab
@@ -1107,6 +1311,11 @@ export function WorkshopPage() {
                 spec={spec}
                 selectedPartId={selectedPartId}
                 variables={pkg.variables}
+                copiedMaterial={copiedMaterial}
+                onCopyMaterial={(ov) => {
+                  setCopiedMaterial(ov);
+                  toast(t('workshop.mat.copiedToast', '已复制当前部件材质配置，点选其他部件即可粘贴'), 'info');
+                }}
                 onChangeSpec={(next) =>
                   commitSpec(
                     next,
@@ -1225,6 +1434,28 @@ export function WorkshopPage() {
               {t('workshop.cam.fit', '复位')}
             </button>
           </div>
+          <div className="ws-dock-sep" />
+          {/* Dark/Light Stage & Light Yaw Quick Controls */}
+          <button
+            type="button"
+            className="ws-cam-btn ws-dock-icon-btn"
+            onClick={() => stage.selectBackdrop(stage.darkGlass ? 'studio-light' : 'studio-dark')}
+            title={stage.darkGlass ? t('workshop.stage.toLight', '切换亮棚预览') : t('workshop.stage.toDark', '切换暗夜预览（检验发光与边缘光）')}
+          >
+            {stage.darkGlass ? <SunIcon size={13} /> : <MoonIcon size={13} />}
+            <span>{stage.darkGlass ? t('workshop.stage.light', '亮棚') : t('workshop.stage.dark', '暗夜')}</span>
+          </button>
+          <label className="ws-dock-light-yaw" title={t('workshop.stage.lightYaw', '旋转主光源方向')}>
+            <span>{t('workshop.stage.lightShort', '光向')}</span>
+            <input
+              type="range"
+              min={-180}
+              max={180}
+              step={5}
+              value={Math.round(stage.stageYaw)}
+              onChange={(e) => stage.setStageYaw(Number(e.target.value))}
+            />
+          </label>
           {selectedPartId ? (
             <StatusPill tone="accent" style={{ height: 20, fontSize: 10.5 }}>
               {selectedPartLabel}

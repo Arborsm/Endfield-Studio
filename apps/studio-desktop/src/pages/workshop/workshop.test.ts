@@ -8,6 +8,7 @@ import {
   normalizeWorkshopSpec,
 } from './types';
 import { formatKeyEventToEffHotkey } from './HotkeyRecorder';
+import { buildExportableRecipe, parseAndRetargetRecipe } from './workshopRecipe';
 import {
   clearWorkshopDraft,
   loadWorkshopDraft,
@@ -383,5 +384,81 @@ describe('3D Gizmo placement & 4-corner LookAt math on Endfield Bip001/xiong rig
     expect(bottomLeft.y).toBeLessThan(-0.15);
 
     overlay.dispose();
+  });
+
+  it('exports shareable recipes and retargets bones & slots across different character mods', () => {
+    const srcInfo = {
+      packageDir: '/mods/CharA',
+      iniPath: '/mods/CharA/mod.ini',
+      modId: 'CharA',
+      modName: 'CharA',
+      modType: '',
+      scriptVersion: 3,
+      parts: [
+        {
+          id: 'PartA_Cloth',
+          displayLabel: 'cloth_01',
+          meshId: 'M1',
+          meshPath: '',
+          materialId: 'Mat1',
+          materialPath: '',
+          replaceId: 'R1',
+          targetAsset: 'S_actor_a_cloth_01_lod0',
+          lodLevel: 0,
+          visibleExpr: '',
+          vertices: 100,
+          triangles: 50,
+          shapeNames: [],
+        },
+      ],
+      materials: [],
+      textures: [],
+      keys: [],
+      bones: ['Root/Bip001_Head', 'Root/xiong_L_0_skin_jnt'],
+      existingCounts: {},
+      savedSpec: null,
+      backups: [],
+    };
+    const spec = normalizeWorkshopSpec({
+      materialOverrides: [{ partId: 'PartA_Cloth', staticEdits: { 'float._EnableDither': '1' }, liveControls: [] }],
+      interacts: [
+        {
+          id: 'ChestL',
+          label: 'ChestL',
+          scope: 'mod',
+          shape: 'sphere',
+          bone: 'xiong_L_0_skin_jnt',
+          offset: [0.065, 0, 0],
+          radius: 0.068,
+          button: 'left',
+          capture: 'drag',
+          dragSpace: 'actor',
+          maxDistance: 0.12,
+          springStiffness: 150,
+          springDamping: 14,
+          strokeDecay: 1,
+          pullEnabled: true,
+          pullTargetBone: 'xiong_L_0_skin_jnt',
+          pullMode: 'both',
+          pullMaxAngle: 24,
+          pullMaxTranslate: 0.06,
+          pullWeight: 1,
+        },
+      ],
+    });
+    const exported = buildExportableRecipe(spec, srcInfo);
+    expect(exported.format).toBe('endfield-studio-workshop-recipe');
+    expect(exported.slotHints?.PartA_Cloth).toBe('cloth_01');
+
+    const dstInfo = {
+      ...srcInfo,
+      modId: 'CharB',
+      parts: [{ ...srcInfo.parts[0], id: 'PartB_Dress', displayLabel: 'cloth_01' }],
+      bones: ['Root/L_breast_01_jnt'],
+      boneLandmarks: { chestL: 'Root/L_breast_01_jnt' },
+    };
+    const retargeted = parseAndRetargetRecipe(JSON.stringify(exported), dstInfo, 'PartB_Dress');
+    expect(retargeted.materialOverrides[0].partId).toBe('PartB_Dress');
+    expect(retargeted.interacts[0].bone).toBe('L_breast_01_jnt');
   });
 });

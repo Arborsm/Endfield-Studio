@@ -1495,7 +1495,9 @@
       "orbit": "Orbit",
       "part": "Select / Orbit",
       "bone": "Pick Bone",
-      "interact": "Test Drag"
+      "gizmo": "Drag 3D Gizmos (Shift+Wheel to resize)",
+      "interact": "Test Drag",
+      "brush": "3D Surface Brush (Glow / Opacity / Color / Gloss)"
     },
     "hud": {
       "pickPart": "Drag to orbit · Click mesh to pick part · RMB pan",
@@ -1548,6 +1550,12 @@
       "editSurface": "Edited dissolve / surface weather",
       "editPhysics": "Edited physics / colliders",
       "editAudioSwitch": "Edited audio / switches",
+      "moveGizmo": "Moved gizmo: {{id}}",
+      "resizeGizmo": "Resized radius: {{id}}",
+      "brushStroke": "3D brush stroke ({{ch}})",
+      "clearBrush": "Cleared brush layer",
+      "editLooks": "Updated outfit look presets",
+      "importRecipe": "Imported workshop recipe",
       "cat": {
         "init": "Init",
         "visibility": "Vis",
@@ -1670,6 +1678,10 @@
       "selectPartHint": "Select a part in the outline or click the 3D model",
       "officialBaseNote": "Official base part · patched live via native EFF [Rule*] rules",
       "resetPart": "Reset Part",
+      "copy": "Copy Mat",
+      "paste": "Paste Mat",
+      "copiedToast": "Copied material settings; select any other part to paste",
+      "syncSiblings": "Sync Similar ({{n}})",
       "transparencyTitle": "Part Transparency",
       "modeOpaque": "Opaque",
       "modeDither": "Dither",
@@ -1817,10 +1829,71 @@
       "labelPh": "Display Label"
     },
     "switchesDrawer": {
-      "title": "Mod Switches & States",
+      "title": "Mod Switches & Looks",
+      "tabLive": "Switches",
       "reset": "Reset All Switches",
       "empty": "This mod has no toggleable [Key*] switches or public parameters.",
       "hint": "Toggling switches updates 3D outfit states live; bind Material, Glow, or Interact cards to any switch state."
+    },
+    "looks": {
+      "tabTitle": "Look Presets",
+      "hotkeyLabel": "Cycle Hotkey",
+      "namePh": "Preset name (e.g. Dark Sheer)",
+      "defaultName": "Look",
+      "capture": "Save Current",
+      "empty": "Configure switches in the Switches tab, then save at least 2 looks for 1-key cycling.",
+      "switchesCount": "switch state(s)",
+      "hint": "Click a preset to preview in 3D; with 2+ presets, one key cycles the full look in-game!"
+    },
+    "brush": {
+      "glowMask": "Glow Mask",
+      "opacity": "Opacity",
+      "color": "Color Paint",
+      "pbr": "Metal/Gloss",
+      "paint": "Brush",
+      "eraser": "Eraser",
+      "mirror": "Mirror X",
+      "mirrorTip": "Mirror brush strokes symmetrically across character center",
+      "clear": "Clear Layer",
+      "size": "Size",
+      "hardness": "Hard",
+      "strength": "Flow",
+      "pickColor": "Brush Color",
+      "normal": "Normal",
+      "multiply": "Multiply",
+      "opBlend": "Soft Alpha",
+      "opCutout": "Cutout",
+      "metallic": "Metal",
+      "gloss": "Gloss"
+    },
+    "motion": {
+      "title": "Pose & Face Preview",
+      "tabClips": "Motions",
+      "tabFace": "Expressions",
+      "resume": "Play",
+      "pause": "Pause",
+      "resetPose": "T-Pose",
+      "searchClips": "Search idle / run / ult…",
+      "searchFace": "Search expressions…",
+      "loading": "Indexing local animations…",
+      "emptyClips": "No character animations found (configure game directory in Settings for offline motions).",
+      "emptyFace": "No native facial expressions available for this actor.",
+      "clearFace": "Reset Neutral",
+      "hint": "Preview animations to test anti-clip colliders, sheer fabrics, and glow in motion."
+    },
+    "recipe": {
+      "export": "Export",
+      "import": "Import",
+      "exported": "Exported shareable cross-character Workshop recipe JSON",
+      "imported": "Imported recipe and auto-retargeted bones & parts"
+    },
+    "stage": {
+      "light": "Light",
+      "dark": "Dark",
+      "toLight": "Switch to Bright Studio",
+      "toDark": "Switch to Dark Night Stage (inspect glow & Fresnel rim)",
+      "lightShort": "Light",
+      "lightYaw": "Rotate Main Light Angle"
     },
     "cond": {
       "label": "Active Condition (Switch State)",

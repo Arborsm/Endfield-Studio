@@ -20,6 +20,7 @@ from studio.workshop.package_io import (
     inspect_workshop_package,
     patch_effmat_bytes,
 )
+from studio.workshop.paint_baker import bake_painted_textures
 
 BEGIN_MARKER = '; === STUDIO_WORKSHOP_BEGIN ==='
 END_MARKER = '; === STUDIO_WORKSHOP_END ==='
@@ -301,6 +302,72 @@ def _compile_workshop_sections(
             written_files.extend(res['writtenFiles'])
             declared_constants.extend(res.get('declaredVars') or [])
             total_vram_mb += float((res.get('vramEstimate') or {}).get('vramMb') or 0.0)
+
+        # 2b. 3D Brush Painted UV Texture Layers (glow_mask / opacity / color / pbr_gloss)
+        painted_layers = spec.get('paintedTextures') or []
+        if painted_layers:
+            paint_res = bake_painted_textures(
+                pkg_dir,
+                painted_layers,
+                pkg_info,
+                write_files=write_files,
+                data_root=data_root,
+            )
+            blocks.extend(paint_res['iniBlocks'])
+            for mat_rel, patches in (paint_res.get('materialFilePatches') or {}).items():
+                material_file_patches.setdefault(mat_rel, {}).update(patches)
+            written_files.extend(paint_res['writtenFiles'])
+            warnings.extend(paint_res['warnings'])
+            total_vram_mb += len(paint_res['iniBlocks']) * 1.0
+
+        # 2c. Whole-Look Outfit Presets (single hotkey cycles multiple switches + state overrides)
+        look_presets = [lp for lp in (spec.get('lookPresets') or []) if isinstance(lp, dict)]
+        if len(look_presets) >= 2:
+            preset_var = '$ws_look_preset'
+            vals_csv = ','.join(str(i) for i in range(len(look_presets)))
+            blocks.append(
+                f'[ParameterWsLookPreset]\n'
+                f'variable={preset_var}\n'
+                f'type=int\n'
+                f'default=0\n'
+                f'min=0\n'
+                f'max={len(look_presets) - 1}\n'
+                f'persist=true\n'
+                f'public=true\n'
+                f'label=工坊整套外观方案\n'
+            )
+            lp_hotkey = str(spec.get('lookPresetHotkey') or 'ALT+Q').strip()
+            if lp_hotkey:
+                blocks.append(
+                    f'[KeyWsLookPreset]\n'
+                    f'key={lp_hotkey}\n'
+                    f'type=cycle\n'
+                    f'variable={preset_var}\n'
+                    f'values={vals_csv}\n'
+                    f'label=切换整套外观方案\n'
+                )
+            for idx, lp in enumerate(look_presets):
+                sw_map = lp.get('switchValues') if isinstance(lp.get('switchValues'), dict) else {}
+                do_assigns: list[str] = []
+                for var_k, var_v in sw_map.items():
+                    vname = str(var_k).strip()
+                    if not vname:
+                        continue
+                    if not vname.startswith('$'):
+                        vname = '$' + vname
+                    try:
+                        num = float(var_v)
+                        val_str = str(int(num)) if num.is_integer() else f'{num:.3f}'
+                    except (TypeError, ValueError):
+                        continue
+                    do_assigns.append(f'    {vname} = {val_str}')
+                if do_assigns:
+                    blocks.append(
+                        f'[RuleWsLookPreset{idx}]\n'
+                        f'on=parameter.changed({preset_var})\n'
+                        f'when={preset_var} == {idx}\n'
+                        f'do=\n' + '\n'.join(do_assigns) + '\n'
+                    )
 
     # 3. 3D Bone Drag ([Interact*] + do=pull)
     for inter in spec.get('interacts') or []:

@@ -304,6 +304,24 @@ export interface WorkshopAudioLinkSpec {
   triggerTarget: string;
 }
 
+export type WorkshopBrushChannel = 'glow_mask' | 'opacity' | 'color' | 'pbr_gloss';
+
+export interface WorkshopPaintedTextureSpec {
+  id: string;
+  partId: string;
+  channel: WorkshopBrushChannel;
+  /** PNG base64 DataURL painted in UV space (512×512). */
+  dataUrl: string;
+  blendMode?: 'normal' | 'multiply';
+  opacityMode?: 'blend' | 'cutout';
+}
+
+export interface WorkshopLookPresetSpec {
+  id: string;
+  name: string;
+  switchValues: Record<string, number>;
+}
+
 export interface WorkshopSwitchEditSpec {
   id: string;
   key?: string;
@@ -324,6 +342,9 @@ export interface WorkshopSpec {
   physicsProfiles: WorkshopPhysicsProfileSpec[];
   audioLinks: WorkshopAudioLinkSpec[];
   switchEdits: WorkshopSwitchEditSpec[];
+  paintedTextures?: WorkshopPaintedTextureSpec[];
+  lookPresets?: WorkshopLookPresetSpec[];
+  lookPresetHotkey?: string;
   /** Original mod.ini section names reverse-imported into Workshop so saving replaces them cleanly. */
   replacedOriginalSections?: string[];
   logicModId?: string;
@@ -384,6 +405,9 @@ export function createEmptyWorkshopSpec(): WorkshopSpec {
     physicsProfiles: [],
     audioLinks: [],
     switchEdits: [],
+    paintedTextures: [],
+    lookPresets: [],
+    lookPresetHotkey: 'ALT+Q',
   };
 }
 
@@ -403,6 +427,9 @@ export function normalizeWorkshopSpec(raw?: Partial<WorkshopSpec> | null): Works
     physicsProfiles: Array.isArray(raw.physicsProfiles) ? raw.physicsProfiles : [],
     audioLinks: Array.isArray(raw.audioLinks) ? raw.audioLinks : [],
     switchEdits: Array.isArray(raw.switchEdits) ? raw.switchEdits : [],
+    paintedTextures: Array.isArray(raw.paintedTextures) ? raw.paintedTextures : [],
+    lookPresets: Array.isArray(raw.lookPresets) ? raw.lookPresets : [],
+    lookPresetHotkey: typeof raw.lookPresetHotkey === 'string' ? raw.lookPresetHotkey : 'ALT+Q',
     replacedOriginalSections: Array.isArray(raw.replacedOriginalSections)
       ? raw.replacedOriginalSections
       : undefined,
@@ -502,6 +529,8 @@ export function countWorkshopEffects(spec: WorkshopSpec): number {
     spec.colliders.length +
     spec.physicsProfiles.length +
     spec.audioLinks.length +
-    spec.switchEdits.length
+    spec.switchEdits.length +
+    (spec.paintedTextures?.length ?? 0) +
+    ((spec.lookPresets?.length ?? 0) >= 2 ? 1 : 0)
   );
 }

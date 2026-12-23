@@ -404,6 +404,47 @@ class WorkshopBackendTests(unittest.TestCase):
             self.assertIn('($switch_top == 1) && animation.sampled(', preview['diff'])
             self.assertIn('enabled=$ws_interact_condhead_en && ($switch_top == 1)', preview['diff'])
 
+    def test_3d_brush_paint_baker_and_whole_look_presets(self) -> None:
+        import base64
+        import io
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td) / 'paint_mod'
+            _make_sample_pkg(pkg)
+
+            # Build a tiny 16x16 painted PNG DataURL
+            im = Image.new('RGBA', (16, 16), (255, 128, 64, 200))
+            buf = io.BytesIO()
+            im.save(buf, format='PNG')
+            data_url = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode('ascii')
+
+            spec = {
+                'paintedTextures': [
+                    {'id': 'PartBody:glow_mask', 'partId': 'PartBody', 'channel': 'glow_mask', 'dataUrl': data_url},
+                    {'id': 'PartBody:color', 'partId': 'PartBody', 'channel': 'color', 'dataUrl': data_url, 'blendMode': 'multiply'},
+                    {'id': 'PartBody:opacity', 'partId': 'PartBody', 'channel': 'opacity', 'dataUrl': data_url, 'opacityMode': 'blend'},
+                    {'id': 'PartBody:pbr_gloss', 'partId': 'PartBody', 'channel': 'pbr_gloss', 'dataUrl': data_url},
+                ],
+                'lookPresets': [
+                    {'id': 'Look1', 'name': 'Default', 'switchValues': {'switch_top': 0}},
+                    {'id': 'Look2', 'name': 'Alt', 'switchValues': {'switch_top': 1}},
+                ],
+                'lookPresetHotkey': 'ALT+Q',
+            }
+            preview = preview_workshop_diff(pkg, spec, mode='inplace')
+            self.assertTrue(preview['valid'], f"Validation errors: {preview['errors']}")
+            self.assertIn('[TextureWsPaintEm_PartBody]', preview['diff'])
+            self.assertIn('[TextureWsPaintBase_PartBody]', preview['diff'])
+            self.assertIn('[TextureWsPaintPbr_PartBody]', preview['diff'])
+            self.assertIn('[KeyWsLookPreset]', preview['diff'])
+            self.assertIn('key=ALT+Q', preview['diff'])
+            self.assertIn('[RuleWsLookPreset1]', preview['diff'])
+
+            applied = apply_workshop_spec(pkg, spec, mode='inplace', data_root=Path(td) / 'empty_data')
+            self.assertTrue(applied['ok'], f"Apply failed: {applied}")
+            self.assertTrue((pkg / 'textures' / 'ws_paint_em_partbody.dds').is_file())
+            self.assertTrue((pkg / 'textures' / 'ws_paint_base_partbody.dds').is_file())
+            self.assertTrue((pkg / 'textures' / 'ws_paint_pbr_partbody.dds').is_file())
+
     def test_rpc_registry_exposes_workshop_methods(self) -> None:
         reg = build_registry()
         for name in (

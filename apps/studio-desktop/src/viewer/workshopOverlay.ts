@@ -9,8 +9,17 @@
  */
 import * as THREE from 'three';
 import { matchBonePattern } from './boneInteract';
+import {
+  DEFAULT_BRUSH_SETTINGS,
+  WorkshopBrushEngine,
+  type PaintedLayerRecord,
+  type WorkshopBrushSettings,
+} from './workshopBrush';
 
-export type WorkshopPickMode = 'orbit' | 'part' | 'bone' | 'interact';
+export type { PaintedLayerRecord, WorkshopBrushSettings };
+export { DEFAULT_BRUSH_SETTINGS };
+
+export type WorkshopPickMode = 'orbit' | 'part' | 'bone' | 'interact' | 'gizmo' | 'brush';
 
 export interface WorkshopGizmoSpec {
   id: string;
@@ -175,7 +184,18 @@ interface UniformSnapshot {
 
 export class WorkshopOverlay {
   readonly group = new THREE.Group();
+  readonly brush = new WorkshopBrushEngine();
   private readonly raycaster = new THREE.Raycaster();
+  private readonly dragPlane = new THREE.Plane();
+  private readonly dragHit = new THREE.Vector3();
+  private readonly dragBoneInv = new THREE.Matrix4();
+  private activeGizmoDrag: {
+    id: string;
+    kind: 'interact' | 'collider';
+    bone: THREE.Bone;
+    itemIdx: number;
+    lastOffset: [number, number, number];
+  } | null = null;
   private readonly sphereGeo = new THREE.SphereGeometry(1, 18, 14);
   private readonly cylinderGeo = new THREE.CylinderGeometry(1, 1, 1, 14, 1, true);
   private readonly whiteTex: THREE.DataTexture;
@@ -236,6 +256,95 @@ export class WorkshopOverlay {
     this.boneMarker.visible = false;
     this.boneMarker.renderOrder = 1002;
     this.group.add(this.boneMarker);
+    this.group.add(this.brush.cursorGroup);
+  }
+
+  /** Direct 3D Gizmo sphere drag-to-move: returns hit gizmo id/kind if user grabbed a sphere. */
+  beginGizmoDrag(
+    nx: number,
+    ny: number,
+    camera: THREE.Camera,
+    skeletonRoots: Iterable<THREE.Object3D>,
+  ): { id: string; kind: 'interact' | 'collider' } | null {
+    this.raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
+    const meshes = this.gizmoObjects.filter((g) => g.meshA.visible).map((g) => g.meshA);
+    const hits = this.raycaster.intersectObjects(meshes, false);
+    if (!hits.length) return null;
+    const hitMesh = hits[0].object;
+    const idx = this.gizmoObjects.findIndex((g) => g.meshA === hitMesh);
+    if (idx < 0) return null;
+    const item = this.gizmoObjects[idx];
+    const bone = findBone(skeletonRoots, item.spec.bone);
+    if (!bone) return null;
+    bone.updateWorldMatrix(true, false);
+    const camDir = new THREE.Vector3();
+    camera.getWorldDirection(camDir);
+    this.dragPlane.setFromNormalAndCoplanarPoint(camDir.negate(), item.meshA.position);
+    const curOff = item.spec.offset ?? [0, 0, 0];
+    this.activeGizmoDrag = {
+      id: item.spec.id,
+      kind: item.spec.kind,
+      bone,
+      itemIdx: idx,
+      lastOffset: [curOff[0], curOff[1], curOff[2]],
+    };
+    return { id: item.spec.id, kind: item.spec.kind };
+  }
+
+  moveGizmoDrag(
+    nx: number,
+    ny: number,
+    camera: THREE.Camera,
+  ): { id: string; kind: 'interact' | 'collider'; offset: [number, number, number] } | null {
+    if (!this.activeGizmoDrag) return null;
+    this.raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
+    if (!this.raycaster.ray.intersectPlane(this.dragPlane, this.dragHit)) return null;
+    this.activeGizmoDrag.bone.updateWorldMatrix(true, false);
+    this.dragBoneInv.copy(this.activeGizmoDrag.bone.matrixWorld).invert();
+    const localPt = this.dragHit.clone().applyMatrix4(this.dragBoneInv);
+    const clampAxis = (v: number) => Math.max(-0.45, Math.min(0.45, Math.round(v * 1000) / 1000));
+    const offset: [number, number, number] = [clampAxis(localPt.x), clampAxis(localPt.y), clampAxis(localPt.z)];
+    this.activeGizmoDrag.lastOffset = offset;
+    const item = this.gizmoObjects[this.activeGizmoDrag.itemIdx];
+    if (item) {
+      item.spec.offset = offset;
+      item.meshA.position.copy(this.dragHit);
+    }
+    return { id: this.activeGizmoDrag.id, kind: this.activeGizmoDrag.kind, offset };
+  }
+
+  endGizmoDrag(): { id: string; kind: 'interact' | 'collider'; offset: [number, number, number] } | null {
+    if (!this.activeGizmoDrag) return null;
+    const res = {
+      id: this.activeGizmoDrag.id,
+      kind: this.activeGizmoDrag.kind,
+      offset: this.activeGizmoDrag.lastOffset,
+    };
+    this.activeGizmoDrag = null;
+    return res;
+  }
+
+  resizeGizmoAt(
+    nx: number,
+    ny: number,
+    camera: THREE.Camera,
+    deltaY: number,
+  ): { id: string; kind: 'interact' | 'collider'; radius: number } | null {
+    this.raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
+    const meshes = this.gizmoObjects.filter((g) => g.meshA.visible).map((g) => g.meshA);
+    const hits = this.raycaster.intersectObjects(meshes, false);
+    if (!hits.length) return null;
+    const item = this.gizmoObjects.find((g) => g.meshA === hits[0].object);
+    if (!item) return null;
+    const step = deltaY < 0 ? 0.01 : -0.01;
+    const nextRadius = Math.max(0.03, Math.min(0.35, Math.round((item.spec.radius + step) * 1000) / 1000));
+    item.spec.radius = nextRadius;
+    item.meshA.scale.setScalar(nextRadius);
+    return { id: item.spec.id, kind: item.spec.kind, radius: nextRadius };
+  }
+
+  syncPaintedLayers(layers: PaintedLayerRecord[], meshes: Map<string, THREE.Mesh>): void {
+    this.brush.syncFromLayers(layers, meshes, resolveMesh);
   }
 
   setPointerNdc(nx: number, ny: number): void {
@@ -786,6 +895,8 @@ export class WorkshopOverlay {
       this.selectedPartMesh = null;
     }
     this.group.remove(this.boneMarker);
+    this.group.remove(this.brush.cursorGroup);
+    this.brush.dispose();
     if (this.glowMaskTex) {
       this.glowMaskTex.dispose();
       this.glowMaskTex = null;
