@@ -1201,6 +1201,59 @@ export interface RpcMethodMap {
   'gb.download.cancel': RpcEndpoint<{ id: string }, { ok?: boolean }>;
   'gb.download.remove': RpcEndpoint<{ id: string }, { ok?: boolean }>;
   'gb.download.clear': RpcEndpoint<void, { ok?: boolean }>;
+
+  // Visual Workshop (EFF Format 3 Editor)
+  'workshop.inspect': RpcEndpoint<{ packageDir: string }, Record<string, unknown>>;
+  'workshop.listPresets': RpcEndpoint<
+    { bones?: string[]; selectedPart?: string } | void,
+    { presets: Array<Record<string, unknown>> }
+  >;
+  'workshop.estimateGlow': RpcEndpoint<
+    { mode: string; steps?: number; resolution?: number; mipmaps?: boolean },
+    { mode: string; textureCount: number; vramMb: number; diskMb: number; note: string }
+  >;
+  'workshop.extractMask': RpcEndpoint<
+    {
+      packageDir: string;
+      texturePath: string;
+      mode?: string;
+      threshold?: number;
+      invert?: boolean;
+      keyRgb?: [number, number, number];
+      tolerance?: number;
+      softness?: number;
+      previewSize?: number;
+    },
+    {
+      width: number;
+      height: number;
+      coveragePct: number;
+      maskDataUrl: string;
+      sourceDataUrl: string;
+    }
+  >;
+  'workshop.previewDiff': RpcEndpoint<
+    { packageDir: string; spec: Record<string, unknown>; mode?: string },
+    Record<string, unknown>
+  >;
+  'workshop.apply': RpcEndpoint<
+    {
+      packageDir: string;
+      spec: Record<string, unknown>;
+      mode?: string;
+      targetDir?: string;
+      backupLabel?: string;
+    },
+    Record<string, unknown>
+  >;
+  'workshop.listBackups': RpcEndpoint<
+    { packageDir: string },
+    { backups: Array<Record<string, unknown>> }
+  >;
+  'workshop.restoreBackup': RpcEndpoint<
+    { packageDir: string; snapshotId: string },
+    { snapshotId: string; restoredFiles: number; removedFiles: number }
+  >;
 }
 
 export type RpcMethodName = keyof RpcMethodMap;

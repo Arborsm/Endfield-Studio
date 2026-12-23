@@ -24,6 +24,9 @@ const LibraryPage = lazy(() =>
 const ViewerPage = lazy(() =>
   import('./pages/viewer/ViewerPage').then((m) => ({ default: m.ViewerPage })),
 );
+const WorkshopPage = lazy(() =>
+  import('./pages/workshop/WorkshopPage').then((m) => ({ default: m.WorkshopPage })),
+);
 const GamebananaPage = lazy(() =>
   import('./pages/gamebanana/GamebananaPage').then((m) => ({ default: m.GamebananaPage })),
 );
@@ -137,6 +140,11 @@ const viewerRoute = createRoute({
   path: '/viewer',
   component: ViewerPage,
 });
+const workshopRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workshop',
+  component: WorkshopPage,
+});
 const gamebananaRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/gamebanana',
@@ -170,6 +178,7 @@ const routeTree = rootRoute.addChildren([
   queueRoute,
   libraryRoute,
   viewerRoute,
+  workshopRoute,
   gamebananaRoute,
   gamebananaDetailRoute,
   depsRoute,

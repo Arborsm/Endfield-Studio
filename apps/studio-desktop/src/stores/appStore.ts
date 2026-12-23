@@ -97,6 +97,7 @@ interface AppState {
   catalogLanguage: string;
   roots: FsRoot[];
   viewerTarget: ViewerTarget | null;
+  workshopTarget: ViewerTarget | null;
   viewerFullscreen: boolean;
   coverBatchRequest: CoverBatchRequest | null;
   pendingWorkspaceMod: string | null;
@@ -114,6 +115,7 @@ interface AppState {
   setCatalogChars: (chars: CharacterEntry[], language?: string) => void;
   setRoots: (roots: FsRoot[]) => void;
   setViewerTarget: (target: ViewerTarget | null) => void;
+  setWorkshopTarget: (target: ViewerTarget | null) => void;
   setViewerFullscreen: (full: boolean) => void;
   setCoverBatchRequest: (request: CoverBatchRequest | null) => void;
   setPendingWorkspaceMod: (path: string | null) => void;
@@ -226,6 +228,7 @@ export const useAppStore = create<AppState>((set) => ({
   catalogLanguage: '',
   roots: [],
   viewerTarget: null,
+  workshopTarget: null,
   viewerFullscreen: false,
   coverBatchRequest: null,
   pendingWorkspaceMod: null,
@@ -276,6 +279,7 @@ export const useAppStore = create<AppState>((set) => ({
     })),
   setRoots: (roots) => set({ roots }),
   setViewerTarget: (viewerTarget) => set({ viewerTarget }),
+  setWorkshopTarget: (workshopTarget) => set({ workshopTarget }),
   setViewerFullscreen: (viewerFullscreen) => set({ viewerFullscreen }),
   setCoverBatchRequest: (coverBatchRequest) => set({ coverBatchRequest }),
   setPendingWorkspaceMod: (pendingWorkspaceMod) => set({ pendingWorkspaceMod }),

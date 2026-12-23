@@ -219,6 +219,7 @@ export function QueueItemConfigPane({
   onCancel,
   onOpenDir,
   onOpenViewer,
+  onOpenWorkshop,
   onOpenFullLogs,
   onToast,
 }: {
@@ -236,6 +237,7 @@ export function QueueItemConfigPane({
   onCancel: () => void;
   onOpenDir: (path: string) => void;
   onOpenViewer: (path: string, name: string) => void;
+  onOpenWorkshop?: (path: string, name: string) => void;
   onOpenFullLogs: () => void;
   onToast: (msg: string) => void;
 }) {
@@ -1055,6 +1057,7 @@ export function QueueItemConfigPane({
                 outDir={outDir}
                 errorText={item.error || job?.error}
                 onOpenViewer={onOpenViewer}
+                onOpenWorkshop={onOpenWorkshop}
                 onOpenPath={onOpenDir}
                 onRunSingle={onRunSingle}
                 onOpenFullLogs={onOpenFullLogs}

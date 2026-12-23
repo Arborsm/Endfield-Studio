@@ -24,15 +24,19 @@ import {
   QueueIcon,
   RestoreWinIcon,
   ViewerIcon,
+  WorkshopIcon,
 } from './Icons';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-type TopTabId = 'library' | 'queue' | 'viewer' | 'gamebanana' | 'settings';
+type TopTabId = 'library' | 'queue' | 'viewer' | 'workshop' | 'gamebanana' | 'settings';
 
 function activeTabFromPath(pathname: string): TopTabId {
   if (pathname === '/viewer') {
     return 'viewer';
+  }
+  if (pathname === '/workshop') {
+    return 'workshop';
   }
   if (pathname === '/gamebanana' || pathname.startsWith('/gamebanana/')) {
     return 'gamebanana';
@@ -182,7 +186,7 @@ export function TitleBar() {
 
   const navItems: ReadonlyArray<{
     id: TopTabId;
-    to: '/library' | '/queue' | '/viewer' | '/gamebanana' | '/deps';
+    to: '/library' | '/queue' | '/viewer' | '/workshop' | '/gamebanana' | '/deps';
     label: string;
     Icon: typeof LibraryIcon;
     badge?: number;
@@ -196,6 +200,7 @@ export function TitleBar() {
       badge: runningJobs || undefined,
     },
     { id: 'viewer', to: '/viewer', label: t('nav.viewer', '3D 预览'), Icon: ViewerIcon },
+    { id: 'workshop', to: '/workshop', label: t('nav.workshop', '工坊'), Icon: WorkshopIcon },
     {
       id: 'gamebanana',
       to: '/gamebanana',

@@ -86,6 +86,7 @@ export function QueuePage({
   const chars = useAppStore((s) => s.catalogChars);
   const setCatalogChars = useAppStore((s) => s.setCatalogChars);
   const setViewerTarget = useAppStore((s) => s.setViewerTarget);
+  const setWorkshopTarget = useAppStore((s) => s.setWorkshopTarget);
   const setDropToast = useAppStore((s) => s.setDropToast);
   const jobs = useJobStore((s) => s.jobs);
   const allLogs = useJobStore((s) => s.logs);
@@ -801,6 +802,10 @@ export function QueuePage({
               setViewerTarget({ path: p, name });
               void navigate({ to: '/viewer' });
             }}
+            onOpenWorkshop={(p, name) => {
+              setWorkshopTarget({ path: p, name });
+              void navigate({ to: '/workshop' });
+            }}
             onOpenPath={(p) => void openLocalPath(p)}
             onRetryFailed={() => void call('queue.retryFailed').catch(() => undefined)}
             onClose={() => setSummaryViewOpen(false)}
@@ -824,6 +829,10 @@ export function QueuePage({
             onOpenViewer={(p, name) => {
               setViewerTarget({ path: p, name });
               void navigate({ to: '/viewer' });
+            }}
+            onOpenWorkshop={(p, name) => {
+              setWorkshopTarget({ path: p, name });
+              void navigate({ to: '/workshop' });
             }}
             onOpenFullLogs={() => void navigate({ to: '/logs' })}
             onToast={(m) => toast(m, 'info')}

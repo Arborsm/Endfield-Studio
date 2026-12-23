@@ -15,7 +15,8 @@
     "efmiLibrary": "EFMI Mods",
     "bemOverview": "Overview & Runtime",
     "bemConvert": "BEM Convert",
-    "bemLibrary": "BEM Library"
+    "bemLibrary": "BEM Library",
+    "workshop": "Workshop"
   },
   "shell": {
     "toggleTheme": "Toggle light/dark theme",
@@ -1476,5 +1477,266 @@
     "modeSim": "Simulated",
     "loadingShort": "Loading",
     "unavailableShort": "N/A"
+  },
+  "workshop": {
+    "title": "Visual Effect Workshop",
+    "selectInstalledMod": "Pick an installed EFF mod…",
+    "browseMod": "Open EFF Mod Folder",
+    "pickFolderTitle": "Select EFF Mod Directory",
+    "toggleSkeleton": "Skeleton",
+    "saveAndValidate": "Validate / Save ({{count}})",
+    "emptyTitle": "Open an EFF mod package to start visual editing",
+    "emptyDesc": "Edit part materials & Ins sliders, build 3-mode Glow Flows with Mask Extractor, place 3D drag handles & colliders with live Gizmos, configure look-at, outfit dissolve, weather wetness, physics, and audio triggers.",
+    "loadingMod": "Loading 3D model and package metadata…",
+    "tool": {
+      "orbit": "Orbit",
+      "part": "Pick Part",
+      "bone": "Pick Bone",
+      "interact": "Test Drag"
+    },
+    "hud": {
+      "pickPart": "Click a mesh to select a part",
+      "pickBone": "Click skeleton joints to select a bone",
+      "interact": "Drag cyan/gold handles to test 3D spring bone pull",
+      "orbit": "LMB orbit · RMB pan · Wheel zoom"
+    },
+    "tab": {
+      "presets": "Presets",
+      "material": "Material",
+      "glow": "Glow Flow",
+      "interact": "3D Interact",
+      "surface": "Dissolve/Rain",
+      "physics": "Physics",
+      "audioSwitch": "Audio/Keys"
+    },
+    "outline": {
+      "parts": "Parts",
+      "bones": "Bones",
+      "effects": "Effects",
+      "searchParts": "Search parts / materials / targets…",
+      "searchBones": "Search bones…",
+      "noMod": "Select an EFF mod package from the top bar",
+      "noEffects": "No workshop effects added yet — start from Presets or any tab",
+      "existingHint": "Existing: {{rules}} rules · {{interacts}} interacts · {{springs}} springs"
+    },
+    "tag": {
+      "mat": "Mat",
+      "glow": "Glow"
+    },
+    "bone": {
+      "head": "Head",
+      "neck": "Neck",
+      "chestL": "Chest L",
+      "chestR": "Chest R",
+      "pelvis": "Pelvis",
+      "thighL": "Thigh L",
+      "thighR": "Thigh R"
+    },
+    "presets": {
+      "title": "One-Click Recipes",
+      "desc": "Auto-detects character bones and selected part to wire glow flows, head pat, chest drag + physics, mouse look-at, outfit dissolve, or rain wetness.",
+      "targetPart": "Target part: {{part}}",
+      "logicOk": "Supports standalone Logic mod export",
+      "modOnly": "Writes into active mod",
+      "apply": "Apply Recipe",
+      "applied": "Applied recipe: {{title}}"
+    },
+    "preset": {
+      "neonRainbow": {
+        "title": "🌈 Neon Rainbow Glow (EFF v3 0 MB)",
+        "desc": "Drives _EmissionColor & _EmissionBrightness via cyclic .effanim scalar tracks with zero extra VRAM."
+      },
+      "directionalSweep": {
+        "title": "⚡ Directional Sweep Glow (Scheme A)",
+        "desc": "Pure-Python baked multi-frame directional gradient emission textures with visible= phase slices."
+      },
+      "ringGlow": {
+        "title": "🌀 Ring Unidirectional Glow (Scheme B)",
+        "desc": "Unidirectional bright-head trailing glow baked along angular ring coordinates."
+      },
+      "headPat": {
+        "title": "🫶 Head Pat Interaction Suite",
+        "desc": "Creates a 3D head drag handle + neck/head pull + spring smile variable + native face expression rule."
+      },
+      "chestDrag": {
+        "title": "✨ Chest 3D Drag + Secondary Physics",
+        "desc": "Auto-matches left/right chest bones for 3D spring drag plus exportable ClothProfile physics."
+      },
+      "lookAt": {
+        "title": "👀 Mouse Cursor Look-At",
+        "desc": "Smoothly tracks the cursor with the character head; live-previewed in the 3D viewport."
+      },
+      "cyberDissolve": {
+        "title": "💎 Cyber Blue Outfit Dissolve",
+        "desc": "Adds a glowing sweep dissolve transition whenever outfit parts toggle visibility."
+      },
+      "rainStreaks": {
+        "title": "💧 Rain Streaks & Surface Wetness",
+        "desc": "Adds Ins sliders for character wetness, rain streaks, and snow intensity."
+      },
+      "legColliders": {
+        "title": "👗 Leg Anti-Clip Colliders",
+        "desc": "Attaches two-bone thigh/calf capsules visualized live in emerald wireframe."
+      }
+    },
+    "mat": {
+      "selectPartHint": "Select a part in the outline or click the 3D model",
+      "resetPart": "Reset Part",
+      "baseColor": "Base Tint (_BaseColor)",
+      "baseColorShort": "Tint",
+      "useEmission": "Enable Emission (_UseEmission)",
+      "emissionColor": "Emission Color (_EmissionColor)",
+      "emissionShort": "Glow",
+      "silkStockings": "Silk Stockings (_SILK_STOCKINGS)",
+      "emissionBrightness": "Emission Brightness",
+      "metallic": "Metallic (_Metallic)",
+      "smoothness": "Smoothness (_Smoothness)",
+      "specular": "Specular (_Specular)",
+      "alphaClip": "Alpha Clip Threshold",
+      "bindIns": "Bind Ins",
+      "liveControlsTitle": "Bound In-Game Ins Sliders / Color Pickers",
+      "liveControlsEmpty": "Click \"+ Ins\" next to any property above to expose it as a live in-game control."
+    },
+    "glow": {
+      "title": "Glow Flow Studio",
+      "add": "New Glow",
+      "defaultLabel": "Glow Flow",
+      "empty": "Click \"New Glow\" or apply a glow recipe from Presets.",
+      "livePreview": "Live 3D Preview",
+      "stopPreview": "Stop 3D Preview",
+      "modeLabel": "Glow Engine",
+      "modeV3": "EFF v3 Track",
+      "modeV3Hint": "0 MB VRAM · Pulse/Rainbow",
+      "modeA": "Scheme A Texture",
+      "modeAHint": "Directional tattoo/print sweep",
+      "modeB": "Scheme B Ring",
+      "modeBHint": "Unidirectional band/ring flow",
+      "targetPart": "Target Part",
+      "toggleKey": "Toggle Hotkey",
+      "gradient": "Gradient Stops",
+      "addStop": "Add Stop",
+      "duration": "Cycle Duration (s)",
+      "brightMin": "Min Brightness",
+      "brightMax": "Max Brightness",
+      "direction": "Flow Direction",
+      "dirH": "Left to Right",
+      "dirV": "Top to Bottom",
+      "dirD": "Diagonal Sweep",
+      "dirR": "Radial Outward",
+      "dirRing": "Circular Ring",
+      "resolution": "Bake Resolution",
+      "steps": "Flipbook Steps (N)",
+      "vramZero": "VRAM Delta: 0 MB (Track only)",
+      "vramEst": "Estimated VRAM: +{{mb}} MB ({{n}} BC7)",
+      "maskTitle": "Emission Mask Extractor",
+      "extractBtn": "Extract Preview",
+      "maskTex": "Source Texture",
+      "maskMode": "Extraction Mode",
+      "maskLuma": "Luminance Threshold",
+      "maskAlpha": "Alpha Channel",
+      "maskColorKey": "Color Eyedropper",
+      "maskExisting": "Use Existing Texture",
+      "threshold": "Threshold",
+      "tolerance": "Tolerance",
+      "invert": "Invert Mask",
+      "clickEyedropper": "Click source image to pick color",
+      "maskCoverage": "Mask coverage {{pct}}%",
+      "pickedColor": "Picked color RGB({{r}}, {{g}}, {{b}})"
+    },
+    "interact": {
+      "handlesTitle": "3D Bone Drag Handles ([Interact*] + pull)",
+      "handlesHint": "Cyan/gold Gizmos track live bones; switch to \"Test Drag\" in the toolbar to feel spring drag live.",
+      "defaultHandle": "Drag Handle",
+      "defaultLookAt": "Cursor Look-At",
+      "defaultSpring": "Spring Var",
+      "bone": "Target Bone",
+      "shape": "Gizmo Shape",
+      "sphere": "Sphere",
+      "capsule": "Two-Bone Capsule",
+      "useSelectedBone": "Use selected bone: {{bone}}",
+      "radius": "Hit Radius",
+      "maxDist": "Max Drag Distance",
+      "stiffness": "Spring Stiffness",
+      "damping": "Damping",
+      "pullMode": "Bone Pull Mode",
+      "maxAngle": "Max Angle",
+      "lookAtTitle": "Look-At Tracking (do=look_at)",
+      "weight": "Weight",
+      "springsTitle": "Declarative Springs ([Spring*])",
+      "faceTitle": "Native Face Expressions (game.character.face)"
+    },
+    "surface": {
+      "dissolveTitle": "Outfit Dissolve Transition ([Transition*])",
+      "dissolveHint": "Plays a glowing sweep dissolve animation when parts toggle in-game (reload via F10).",
+      "edgeColor": "Edge Glow Color",
+      "sweepDir": "Sweep Direction",
+      "sweepDown": "Top to Bottom",
+      "sweepUp": "Bottom to Top",
+      "seconds": "Duration",
+      "edgeWidth": "Edge Width",
+      "edgeIntensity": "Edge Intensity",
+      "kbOnly": "Keyboard Hotkey Only",
+      "weatherTitle": "Character Rain / Wetness / Snow (per_draw)",
+      "wetness": "Wetness Intensity",
+      "rain": "Rain Flow Intensity",
+      "snow": "Snow Coverage"
+    },
+    "physics": {
+      "profilesTitle": "Secondary Physics ([ClothProfile*])",
+      "defaultLabel": "Secondary Physics",
+      "logicRequired": "Requires Standalone Logic Mod",
+      "logicHint": "EFF requires ClothProfile to live inside a type=logic mod; export via \"Export Logic Mod\".",
+      "matchBones": "Match Bone Paths (comma-separated)",
+      "damping": "Damping",
+      "angleLimit": "Angle Limit",
+      "worldInertia": "World Inertia",
+      "chain": "Auto Multi-Bone Chain",
+      "collidersTitle": "Collision Capsules ([Collider*])",
+      "collidersHint": "Capsules render live as emerald wireframes over the 3D skeleton for accurate sizing."
+    },
+    "audio": {
+      "title": "Audio / Voice Triggers ([Audio*])",
+      "add": "Add Audio",
+      "pickTitle": "Select Audio File",
+      "hint": "Supports .wav/.ogg/.mp3 triggered on part toggle, 3D drag press/release, or combat.",
+      "trigPress": "Interact Press",
+      "trigRelease": "Interact Release",
+      "trigPart": "Part Visibility Toggle",
+      "trigCombat": "Enter Combat",
+      "volume": "Volume",
+      "cooldown": "Cooldown"
+    },
+    "switches": {
+      "title": "Existing Key Switches & Labels ([Key*])",
+      "empty": "This package has no [Key*] switch declarations.",
+      "labelPh": "Display Label"
+    },
+    "diff": {
+      "title": "Validate & Save / INI Diff",
+      "modeInplace": "Save In-Place (Hot Reload)",
+      "modeInplaceHint": "Creates automatic backup snapshot; press F10 in-game",
+      "modeCopy": "Save As Copy",
+      "modeCopyHint": "Clones full package to a new folder",
+      "modeLogic": "Export Standalone Logic Mod",
+      "modeLogicHint": "Creates global type=logic package (with ClothProfile physics)",
+      "backupLabelPh": "Optional backup note (e.g., Added neon glow)",
+      "targetDirPh": "Leave blank to auto-create sibling folder",
+      "validating": "Compiling rules and running EFF Format 3 checks…",
+      "validOk": "✓ Format 3 Validation Passed",
+      "validFail": "✗ Validation found {{n}} error(s)",
+      "sections": "{{n}} workshop section(s)",
+      "matPatched": "{{n}} material file(s) patched",
+      "noChanges": "(no text changes to mod.ini)",
+      "snapshotsTitle": "Backup Snapshots (click to restore)",
+      "saving": "Writing & baking…",
+      "applyInplace": "Save & Backup",
+      "applyLogic": "Export Logic Mod",
+      "applyCopy": "Save As Copy",
+      "savedInplace": "Saved with backup snapshot! Press F10 in-game to hot-reload.",
+      "savedLogic": "Exported standalone type=logic mod: {{dir}}",
+      "savedCopy": "Saved copy to: {{dir}}",
+      "saveWarn": "Written, but validation reported warnings/errors.",
+      "restored": "Restored backup snapshot {{id}}"
+    }
   }
 }

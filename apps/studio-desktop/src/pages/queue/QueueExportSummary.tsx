@@ -12,6 +12,7 @@ import {
   LogsIcon,
   RefreshIcon,
   ViewerIcon,
+  WorkshopIcon,
 } from '../../components/Icons';
 import { StatusPill, type PillTone } from '../../components/StudioPrimitives';
 import type {
@@ -179,6 +180,7 @@ export function BatchExportSummaryView({
   running,
   onSelectItem,
   onOpenViewer,
+  onOpenWorkshop,
   onOpenPath,
   onRetryFailed,
   onClose,
@@ -190,6 +192,7 @@ export function BatchExportSummaryView({
   running: boolean;
   onSelectItem: (queueId: string) => void;
   onOpenViewer: (path: string, name: string) => void;
+  onOpenWorkshop?: (path: string, name: string) => void;
   onOpenPath: (path: string) => void;
   onRetryFailed: () => void;
   onClose: () => void;
@@ -430,6 +433,16 @@ export function BatchExportSummaryView({
                         >
                           {t('workspace.openInViewer', '3D 预览')}
                         </Button>
+                        {onOpenWorkshop && (item.targetEcosystem || 'eff') === 'eff' ? (
+                          <Button
+                            size="small"
+                            appearance="secondary"
+                            icon={<WorkshopIcon size={12} />}
+                            onClick={() => onOpenWorkshop(outDir, item.name)}
+                          >
+                            {t('nav.workshop', '工坊')}
+                          </Button>
+                        ) : null}
                         <Button
                           size="small"
                           appearance="secondary"
@@ -484,6 +497,7 @@ export function ItemExportSummaryCard({
   outDir,
   errorText,
   onOpenViewer,
+  onOpenWorkshop,
   onOpenPath,
   onRunSingle,
   onOpenFullLogs,
@@ -494,6 +508,7 @@ export function ItemExportSummaryCard({
   outDir?: string;
   errorText?: string;
   onOpenViewer: (path: string, name: string) => void;
+  onOpenWorkshop?: (path: string, name: string) => void;
   onOpenPath: (path: string) => void;
   onRunSingle: () => void;
   onOpenFullLogs: () => void;
@@ -735,14 +750,26 @@ export function ItemExportSummaryCard({
       {/* Quick Action Buttons */}
       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', paddingTop: 2 }}>
         {status === 'done' && previewTarget ? (
-          <Button
-            size="small"
-            appearance="primary"
-            icon={<ViewerIcon size={12} />}
-            onClick={() => onOpenViewer(previewTarget, item.name)}
-          >
-            {t('workspace.openInViewer', '3D 预览')}
-          </Button>
+          <>
+            <Button
+              size="small"
+              appearance="primary"
+              icon={<ViewerIcon size={12} />}
+              onClick={() => onOpenViewer(previewTarget, item.name)}
+            >
+              {t('workspace.openInViewer', '3D 预览')}
+            </Button>
+            {onOpenWorkshop && (item.targetEcosystem || 'eff') === 'eff' ? (
+              <Button
+                size="small"
+                appearance="secondary"
+                icon={<WorkshopIcon size={12} />}
+                onClick={() => onOpenWorkshop(previewTarget, item.name)}
+              >
+                {t('nav.workshop', '工坊')}
+              </Button>
+            ) : null}
+          </>
         ) : null}
         {status === 'error' || status === 'cancelled' ? (
           <Button

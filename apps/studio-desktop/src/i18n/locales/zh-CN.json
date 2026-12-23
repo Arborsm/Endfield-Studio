@@ -15,7 +15,8 @@
     "efmiLibrary": "EFMI 模组管理",
     "bemOverview": "概览与运行时",
     "bemConvert": "BEM 转换",
-    "bemLibrary": "BEM 模组库"
+    "bemLibrary": "BEM 模组库",
+    "workshop": "工坊"
   },
   "shell": {
     "toggleTheme": "切换明暗主题",
@@ -1476,5 +1477,266 @@
     "modeSim": "模拟减面",
     "loadingShort": "加载中",
     "unavailableShort": "缺失"
+  },
+  "workshop": {
+    "title": "可视化效果工坊",
+    "selectInstalledMod": "选择已安装 EFF 模组…",
+    "browseMod": "打开 EFF 模组目录",
+    "pickFolderTitle": "选择 EFF 模组目录",
+    "toggleSkeleton": "骨架",
+    "saveAndValidate": "校验 / 保存 ({{count}})",
+    "emptyTitle": "打开一个 EFF 模组包开始可视化编辑",
+    "emptyDesc": "支持实时调材质并绑定 Ins 滑条、3 种流光引擎与遮罩抠图、3D 骨骼拖拽与热区 Gizmo、视线追踪、换装消融、表面雨雪、附加物理胶囊与音效联动。",
+    "loadingMod": "正在加载 3D 模型与包结构…",
+    "tool": {
+      "orbit": "观察",
+      "part": "选部件",
+      "bone": "选骨骼",
+      "interact": "试拖交互"
+    },
+    "hud": {
+      "pickPart": "点击模型选中部件",
+      "pickBone": "点击骨架选中骨骼",
+      "interact": "左键拖动青/金色热区测试 3D 骨骼弹性拖拽",
+      "orbit": "左键旋转 · 右键平移 · 滚轮缩放"
+    },
+    "tab": {
+      "presets": "配方",
+      "material": "材质",
+      "glow": "流光",
+      "interact": "3D 交互",
+      "surface": "消融雨雪",
+      "physics": "物理胶囊",
+      "audioSwitch": "音效开关"
+    },
+    "outline": {
+      "parts": "部件",
+      "bones": "骨骼",
+      "effects": "已加效果",
+      "searchParts": "搜索部件 / 材质 / 目标槽…",
+      "searchBones": "搜索骨骼名…",
+      "noMod": "请先在顶部选择一个 EFF 模组包",
+      "noEffects": "尚未添加任何工坊效果，可在右侧配方或面板添加",
+      "existingHint": "原包已有: {{rules}} 规则 · {{interacts}} 拖拽 · {{springs}} 弹簧"
+    },
+    "tag": {
+      "mat": "材质",
+      "glow": "流光"
+    },
+    "bone": {
+      "head": "头部",
+      "neck": "颈部",
+      "chestL": "左胸",
+      "chestR": "右胸",
+      "pelvis": "骨盆",
+      "thighL": "左大腿",
+      "thighR": "右大腿"
+    },
+    "presets": {
+      "title": "一键配方预设",
+      "desc": "自动匹配当前角色骨骼与选中部件，一键生成流光、摸头互动、胸部拖拽物理、视线追踪、换装消融或雨痕湿润。",
+      "targetPart": "目标部件: {{part}}",
+      "logicOk": "支持独立 Logic 包导出",
+      "modOnly": "写入当前模组",
+      "apply": "套用配方",
+      "applied": "已套用配方：{{title}}"
+    },
+    "preset": {
+      "neonRainbow": {
+        "title": "🌈 霓虹彩虹流光 (EFF v3 零显存)",
+        "desc": "通过 .effanim 标量轨道实时驱动 _EmissionColor 与 _EmissionBrightness，0 MB 额外显存。"
+      },
+      "directionalSweep": {
+        "title": "⚡ 纹身/印花方向扫光 (方案 A)",
+        "desc": "纯 Python 离线烘焙多帧方向渐变发光贴图 + visible= 分段切换，适合纹身与印花扫光。"
+      },
+      "ringGlow": {
+        "title": "🌀 腿环/腰带单向流光 (方案 B)",
+        "desc": "沿环形角度烘焙亮头拖尾单向流光带，适合腿环、裙边、饰带绕圈流动。"
+      },
+      "headPat": {
+        "title": "🫶 摸头互动套件",
+        "desc": "在头部创建 3D 拖拽热区 + 颈头联动拉动 + 弹簧开心度变量 + 微笑表情联动。"
+      },
+      "chestDrag": {
+        "title": "✨ 胸部/软体 3D 拖拽 + 附加物理",
+        "desc": "自动识别左右胸骨，绑定 3D 弹性拖拽手柄，并附带可导出 Logic 包的 ClothProfile 物理配置。"
+      },
+      "lookAt": {
+        "title": "👀 视线 / 头部跟随鼠标",
+        "desc": "让角色头部平滑追踪鼠标光标方向，工坊 3D 视口内即时预览。"
+      },
+      "cyberDissolve": {
+        "title": "💎 科技蓝换装消融",
+        "desc": "切换服装部件显隐时自动播放带科技蓝发光边缘的扫掠消融动画。"
+      },
+      "rainStreaks": {
+        "title": "💧 雨天水痕与表面湿润",
+        "desc": "一键挂载角色雨痕水流与湿润强度滑条（Ins 面板随时开关）。"
+      },
+      "legColliders": {
+        "title": "👗 双腿防穿模碰撞胶囊",
+        "desc": "在大腿—小腿自动绑定双骨碰撞胶囊并在 3D 视口翠绿色线框预览。"
+      }
+    },
+    "mat": {
+      "selectPartHint": "请在左侧大纲或在 3D 视口中点击选中一个部件",
+      "resetPart": "重置此部件",
+      "baseColor": "基础染色 (_BaseColor)",
+      "baseColorShort": "主色",
+      "useEmission": "启用自发光 (_UseEmission)",
+      "emissionColor": "自发光颜色 (_EmissionColor)",
+      "emissionShort": "发光色",
+      "silkStockings": "丝袜高光 (_SILK_STOCKINGS)",
+      "emissionBrightness": "自发光亮度",
+      "metallic": "金属度 (_Metallic)",
+      "smoothness": "光滑度 (_Smoothness)",
+      "specular": "高光强度 (_Specular)",
+      "alphaClip": "Alpha 裁剪阈值",
+      "bindIns": "绑定 Ins",
+      "liveControlsTitle": "已绑定的游戏内 Ins 实时滑条 / 调色盘",
+      "liveControlsEmpty": "点击上方属性右侧的「+ Ins」即可将其暴露到游戏内 Ins 菜单实时调节。"
+    },
+    "glow": {
+      "title": "流光工坊",
+      "add": "新建流光",
+      "defaultLabel": "流光效果",
+      "empty": "点击「新建流光」或从配方页套用霓虹/方向/环形流光模板。",
+      "livePreview": "3D 实时预览",
+      "stopPreview": "停止 3D 预览",
+      "modeLabel": "流光实现引擎",
+      "modeV3": "EFF v3 轨道",
+      "modeV3Hint": "0 MB 显存 · 呼吸/彩虹",
+      "modeA": "方案 A 贴图流光",
+      "modeAHint": "纹身/印花方向扫光",
+      "modeB": "方案 B 环形流光",
+      "modeBHint": "腿环/腰带单向流动",
+      "targetPart": "作用部件",
+      "toggleKey": "切换快捷键",
+      "gradient": "颜色渐变带",
+      "addStop": "加色标",
+      "duration": "循环周期 (秒)",
+      "brightMin": "最低亮度",
+      "brightMax": "最高亮度",
+      "direction": "流动方向",
+      "dirH": "从左到右",
+      "dirV": "从上到下",
+      "dirD": "斜向扫光",
+      "dirR": "中心扩散",
+      "dirRing": "环形绕圈",
+      "resolution": "烘焙分辨率",
+      "steps": "翻页级数 (N)",
+      "vramZero": "显存增量: 0 MB (纯轨道)",
+      "vramEst": "预估显存: +{{mb}} MB ({{n}} 张 BC7)",
+      "maskTitle": "发光遮罩提取器 (Mask Extractor)",
+      "extractBtn": "提取预览",
+      "maskTex": "源贴图",
+      "maskMode": "抠图方式",
+      "maskLuma": "亮度阈值",
+      "maskAlpha": "Alpha 通道",
+      "maskColorKey": "吸管颜色抠图",
+      "maskExisting": "直接使用原图",
+      "threshold": "阈值",
+      "tolerance": "容差",
+      "invert": "反转遮罩",
+      "clickEyedropper": "点击原图吸取颜色",
+      "maskCoverage": "遮罩覆盖 {{pct}}%",
+      "pickedColor": "已吸取颜色 RGB({{r}}, {{g}}, {{b}})"
+    },
+    "interact": {
+      "handlesTitle": "3D 骨骼拖拽手柄 ([Interact*] + pull)",
+      "handlesHint": "在 3D 视口可实时看到青色/金色热区球，切换到顶栏「试拖交互」即可直接上手试手感。",
+      "defaultHandle": "拖拽手柄",
+      "defaultLookAt": "视线跟随鼠标",
+      "defaultSpring": "弹簧变量",
+      "bone": "绑定骨骼",
+      "shape": "热区形状",
+      "sphere": "球体",
+      "capsule": "双骨胶囊",
+      "useSelectedBone": "使用当前选中骨骼: {{bone}}",
+      "radius": "命中半径",
+      "maxDist": "最大拉距",
+      "stiffness": "回弹刚度",
+      "damping": "阻尼",
+      "pullMode": "骨骼拉动模式",
+      "maxAngle": "最大摆角",
+      "lookAtTitle": "视线 / 头部追踪 (do=look_at)",
+      "weight": "跟随权重",
+      "springsTitle": "声明式弹簧变量 ([Spring*])",
+      "faceTitle": "原生表情联动 (game.character.face)"
+    },
+    "surface": {
+      "dissolveTitle": "换装消融过渡 ([Transition*])",
+      "dissolveHint": "切换服装显隐时自动播放带发光边缘的扫掠消融动画（进游戏按 F10 实机生效）。",
+      "edgeColor": "发光边缘颜色",
+      "sweepDir": "扫掠方向",
+      "sweepDown": "自上而下",
+      "sweepUp": "自下而上",
+      "seconds": "过渡时长",
+      "edgeWidth": "边缘宽度",
+      "edgeIntensity": "发光强度",
+      "kbOnly": "仅物理快捷键触发",
+      "weatherTitle": "角色表面雨雪与湿润 (per_draw)",
+      "wetness": "湿润光泽强度",
+      "rain": "雨痕流动强度",
+      "snow": "积雪覆盖强度"
+    },
+    "physics": {
+      "profilesTitle": "附加物理 ([ClothProfile*])",
+      "defaultLabel": "附加骨骼物理",
+      "logicRequired": "需导出为独立 Logic 包",
+      "logicHint": "EFF 运行时规定 ClothProfile 仅在 type=logic 包中生效，保存时点「导出 Logic 包」即可。",
+      "matchBones": "命中骨骼路径 (逗号分隔)",
+      "damping": "阻尼",
+      "angleLimit": "最大摆角",
+      "worldInertia": "整体惯性",
+      "chain": "自动多级骨链",
+      "collidersTitle": "碰撞体胶囊 ([Collider*])",
+      "collidersHint": "碰撞胶囊会实时以翠绿色线框叠加在 3D 视口骨骼上，便于对齐大腿/躯干半径。"
+    },
+    "audio": {
+      "title": "音效 / 语音联动 ([Audio*])",
+      "add": "添加音效",
+      "pickTitle": "选择音效/语音文件",
+      "hint": "支持 .wav/.ogg/.mp3，绑定到换装开关、3D 摸头拖拽或进入战斗事件。",
+      "trigPress": "点击/拖拽交互",
+      "trigRelease": "松开交互",
+      "trigPart": "部件显隐切换",
+      "trigCombat": "进入战斗",
+      "volume": "音量",
+      "cooldown": "冷却"
+    },
+    "switches": {
+      "title": "已有按键开关与标签编排 ([Key*])",
+      "empty": "当前模组没有声明 [Key*] 按键开关。",
+      "labelPh": "显示名称"
+    },
+    "diff": {
+      "title": "保存与 Format 3 静态校验 / INI Diff",
+      "modeInplace": "原地保存 (热重载)",
+      "modeInplaceHint": "自动创建快照备份，游戏按 F10 立即生效",
+      "modeCopy": "另存为副本",
+      "modeCopyHint": "复制整包到新目录，不改原 Mod",
+      "modeLogic": "导出独立 Logic 包",
+      "modeLogicHint": "生成 type=logic 全局功能包 (含 ClothProfile 物理)",
+      "backupLabelPh": "可选：本次备份备注（例如：添加霓虹流光）",
+      "targetDirPh": "留空自动在同级目录生成输出文件夹",
+      "validating": "正在编译规则并执行 EFF Format 3 校验…",
+      "validOk": "✓ Format 3 校验通过",
+      "validFail": "✗ 校验发现 {{n}} 项错误",
+      "sections": "{{n}} 个工坊配置节",
+      "matPatched": "修改 {{n}} 份材质",
+      "noChanges": "(mod.ini 无文本变更)",
+      "snapshotsTitle": "历史备份快照 (点击回滚)",
+      "saving": "正在写入与烘焙…",
+      "applyInplace": "确认保存并备份",
+      "applyLogic": "导出独立 Logic 包",
+      "applyCopy": "另存为副本",
+      "savedInplace": "已保存并自动备份！切回游戏按 F10 热重载即可生效",
+      "savedLogic": "已导出独立 type=logic 全局逻辑包: {{dir}}",
+      "savedCopy": "已另存为副本: {{dir}}",
+      "saveWarn": "已写入，但校验发现问题，请查看日志/Diff",
+      "restored": "已还原备份快照 {{id}}"
+    }
   }
 }

@@ -21,6 +21,14 @@ import { BoneInteractRuntime } from './boneInteract';
 import { FaceExpressionRig, type WarfarinFaceRigData } from './faceRig';
 import type { ViewerBonePullRule, ViewerInteractHandle } from './materialBindings';
 import {
+  WorkshopOverlay,
+  type WorkshopGizmoSpec,
+  type WorkshopGlowPreviewSpec,
+  type WorkshopLookAtPreviewSpec,
+  type WorkshopMaterialPreviewSpec,
+  type WorkshopPickMode,
+} from './workshopOverlay';
+import {
   applyShadingConfig,
   computeLightDirection,
   createEffOutlineMaterial,
@@ -234,6 +242,16 @@ export interface EffSceneHandle {
     vars?: Record<string, number>,
   ) => void;
   updateBoneInteractionVars: (vars: Record<string, number>) => void;
+  setWorkshopPickMode: (
+    mode: WorkshopPickMode,
+    callbacks?: { onPickPart?: (partName: string) => void; onPickBone?: (boneName: string) => void },
+  ) => void;
+  setWorkshopSelectedPart: (partName: string | null) => void;
+  setWorkshopSelectedBone: (boneName: string | null) => void;
+  setWorkshopGizmos: (gizmos: WorkshopGizmoSpec[]) => void;
+  setWorkshopMaterialPreview: (overrides: WorkshopMaterialPreviewSpec[]) => void;
+  setWorkshopGlowPreview: (glow: WorkshopGlowPreviewSpec | null) => void;
+  setWorkshopLookAtPreview: (lookAt: WorkshopLookAtPreviewSpec | null) => void;
 }
 
 function createFloorRingsTexture(lightMode: boolean): THREE.CanvasTexture {
@@ -556,10 +574,34 @@ export function EffScene({
         -(((e.clientY - rect.top) / h) * 2 - 1),
       ];
     };
+    const workshopOverlay = new WorkshopOverlay();
+    scene.add(workshopOverlay.group);
+    let workshopPickMode: WorkshopPickMode = 'orbit';
+    let workshopPickCallbacks: {
+      onPickPart?: (partName: string) => void;
+      onPickBone?: (boneName: string) => void;
+    } = {};
+
     const onInteractPointerDown = (e: PointerEvent) => {
       if (e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      if (!boneInteract.hasHandles) return;
       const [nx, ny] = toNdc(e);
+      if (workshopPickMode === 'part') {
+        const hitPart = workshopOverlay.pickPart(nx, ny, studioCam.active, meshes);
+        if (hitPart) {
+          workshopOverlay.setSelectedPart(hitPart, meshes);
+          workshopPickCallbacks.onPickPart?.(hitPart);
+        }
+        return;
+      }
+      if (workshopPickMode === 'bone') {
+        const hitBone = workshopOverlay.pickBone(nx, ny, studioCam.active, stateRef.current?.skeletonRoots ?? []);
+        if (hitBone) {
+          workshopOverlay.setSelectedBone(hitBone);
+          workshopPickCallbacks.onPickBone?.(hitBone);
+        }
+        return;
+      }
+      if (!boneInteract.hasHandles) return;
       if (boneInteract.beginDrag(nx, ny, studioCam.active)) {
         activeDragPointerId = e.pointerId;
         prevControlsEnabled = controls.enabled;
@@ -575,8 +617,9 @@ export function EffScene({
       }
     };
     const onInteractPointerMove = (e: PointerEvent) => {
-      if (!boneInteract.hasHandles) return;
       const [nx, ny] = toNdc(e);
+      workshopOverlay.setPointerNdc(nx, ny);
+      if (!boneInteract.hasHandles) return;
       if (activeDragPointerId === e.pointerId && boneInteract.isDragging) {
         boneInteract.moveDrag(nx, ny, studioCam.active);
         e.stopPropagation();
@@ -881,6 +924,7 @@ export function EffScene({
           st.faceRig.update(dt / 1000, motion?.sourceTime ?? (playback.active ? playback.currentTime : 0), motion?.part.embeddedFace);
         }
         st.boneInteract.stepAndApply(Math.min(dt / 1000, 0.05));
+        workshopOverlay.step(Math.min(dt / 1000, 0.05), meshes, st.skeletonRoots ?? []);
         const ind = st.boneInteract.getIndicatorState();
         interactIndicator.visible = ind.visible;
         if (ind.visible) {
@@ -1632,10 +1676,35 @@ export function EffScene({
       updateBoneInteractionVars: (vars) => {
         stateRef.current?.boneInteract.setVariables(vars);
       },
+      setWorkshopPickMode: (mode, callbacks) => {
+        workshopPickMode = mode;
+        workshopPickCallbacks = callbacks ?? {};
+        domEl.style.cursor = mode === 'part' || mode === 'bone' ? 'crosshair' : '';
+      },
+      setWorkshopSelectedPart: (partName) => {
+        workshopOverlay.setSelectedPart(partName, meshes);
+      },
+      setWorkshopSelectedBone: (boneName) => {
+        workshopOverlay.setSelectedBone(boneName);
+      },
+      setWorkshopGizmos: (gizmos) => {
+        workshopOverlay.setGizmos(gizmos);
+      },
+      setWorkshopMaterialPreview: (overrides) => {
+        workshopOverlay.setMaterialPreview(overrides, meshes);
+      },
+      setWorkshopGlowPreview: (glow) => {
+        workshopOverlay.setGlowPreview(glow, meshes);
+      },
+      setWorkshopLookAtPreview: (lookAt) => {
+        workshopOverlay.setLookAtPreview(lookAt);
+      },
     });
 
     return () => {
       cancelAnimationFrame(raf);
+      scene.remove(workshopOverlay.group);
+      workshopOverlay.dispose();
       domEl.removeEventListener('pointerdown', onInteractPointerDown, { capture: true });
       domEl.removeEventListener('pointermove', onInteractPointerMove);
       domEl.removeEventListener('pointerup', finishInteractDrag);
