@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-23
+
+### 修复
+- **多进程重建阶段 `reconstruct.py` 因 `--adapters` 参数导致 Blender 退出**：`reconstruct.py::parse_args` 仅过滤了 `--adapters` 标志本身，把紧随其后的 JSON 字符串误当成可选第 5 位参数 `diffuse_manifest` 读取，在 `physics=inherit` 或 `--legacy-multiprocess` 模式下触发 `OSError: [Errno 22] Invalid argument` 并退出。现已正确跳过 `--adapters` 参数值并兼容 `--adapters=JSON` 写法。
+- **依赖下载断点续传与容错加固（`DownloadMixin.download`）**：Blender 与 `EFF_Blender` 下载支持连接中断/超时/传输不完整/瞬态 HTTP 错误（5xx/429）按指数退避自动重试（最多 6 次）并以稳定 `<包名>.part` 文件经 `Range` 续传；HTTP 416 自动丢弃陈旧 `.part` 重下，HTTP 401/403/404/410 立即报不可用链接，重试耗尽后保留 `.part` 供下次点击继续续传。
+- **统一 `EFF_Blender` 插件发现与导出加载路径**：导出、骨骼槽、Auto-LOD、UV 合图与审计统一通过 `platform_compat.eff_addon_dir_candidates()` 查找插件，兼容依赖页自定义路径、环境变量、手动拷入便携版 Blender 的 `5.2/scripts/addons` 与 `addons_core`，以及自定义 `--blender` 自带脚本目录。
+- **主颜色 Pass 部分求值器（`pass_eval`）回归修复**：
+  - 支持 `||` 顶层条件化简（自动剥离主颜色 Pass 中恒假的 `o0 === null` 分支并保留 `&&`/`||` 括号优先级），在 `command_parser` 与 `raw_crossib` 的默认态分支判定前先做化简，修复 EFMITTL 透明通道/公式表达式丢失问题；
+  - 调用方条件分支内赋值的动态参数在进入子列表时标记为未知（Top），不再误回落到 `[Constants]` 静态默认值 `0`。
+- **Linux Auto-LOD 原生库与 Wine 桥接修复**：
+  - `packaging/build_tauri_release.sh` 在缺失时自动构建 `studio/native/libeff_meshopt.so`，运行时报错给出分平台构建命令；
+  - Linux 下 Auto-LOD 的 `eff_author_core.dll` 打包与校验步骤改由 `studio/pipeline/blender/lod_native_pack.py` 经 Wine Blender 执行，不再在宿主直接 `ctypes.CDLL` 加载 Windows DLL 报 `invalid ELF header`；UV 合图重排同步给出明确提示。
+- **Linux 复用 Windows 共享盘配置触发 `[Errno 22]` 修复**：新增 `platform_compat.resolve_host_path()` 并接入 `rel_or_abs()`，在非 Windows 平台自动将 `gui-settings.json` 或 `--install` 中残留的共享 NTFS 盘符路径映射到本机挂载路径，无法映射时给出清晰错误而非拼接到工作目录。
+- **CI 与文档整理**：CI 检出 `EFF-blender` 子模块以保障分析器不变量测试（#11），收拢归档技术文档（#12），并补齐多项测试夹具与容器僵尸进程判定修复。
+
 ## [1.4.0] - 2026-12-23
 
 ### 新增与优化
