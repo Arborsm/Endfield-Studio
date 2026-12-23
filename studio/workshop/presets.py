@@ -1,0 +1,393 @@
+"""Smart bone auto-detection and built-in one-click Workshop recipes (presets)."""
+from __future__ import annotations
+
+import re
+from typing import Any, Sequence
+
+
+def _leaf(bone_path: str) -> str:
+    return bone_path.replace('\\', '/').rsplit('/', 1)[-1]
+
+
+def _pick_bone(bones: Sequence[str], patterns: Sequence[str]) -> str | None:
+    for pat in patterns:
+        rx = re.compile(pat, re.IGNORECASE)
+        for b in bones:
+            if rx.search(_leaf(b)):
+                return b
+    return None
+
+
+def _pick_pair(
+    bones: Sequence[str],
+    left_pats: Sequence[str],
+    right_pats: Sequence[str],
+) -> tuple[str | None, str | None]:
+    return _pick_bone(bones, left_pats), _pick_bone(bones, right_pats)
+
+
+def detect_character_bones(bones: Sequence[str]) -> dict[str, Any]:
+    """Identify standard character landmarks from exported EFF skeleton paths."""
+    head = _pick_bone(bones, [r'^bip001[_\s]*head$', r'head(?:_jnt)?$'])
+    neck = _pick_bone(bones, [r'^bip001[_\s]*neck', r'neck(?:_0?1)?(?:_jnt)?$'])
+    spine2 = _pick_bone(bones, [r'spine2', r'chest', r'spine_02'])
+    pelvis = _pick_bone(bones, [r'pelvis', r'hips'])
+    chest_l, chest_r = _pick_pair(
+        bones,
+        [r'(?:xiong|breast|boob|chest).*_l(?:_|$|\d)', r'l_(?:xiong|breast|boob)', r'breast_l'],
+        [r'(?:xiong|breast|boob|chest).*_r(?:_|$|\d)', r'r_(?:xiong|breast|boob)', r'breast_r'],
+    )
+    thigh_l, thigh_r = _pick_pair(
+        bones,
+        [r'l_thigh', r'thigh_l', r'left.*thigh'],
+        [r'r_thigh', r'thigh_r', r'right.*thigh'],
+    )
+    calf_l, calf_r = _pick_pair(
+        bones,
+        [r'l_calf', r'calf_l', r'left.*calf'],
+        [r'r_calf', r'calf_r', r'right.*calf'],
+    )
+    hand_l, hand_r = _pick_pair(
+        bones,
+        [r'l_hand', r'hand_l'],
+        [r'r_hand', r'hand_r'],
+    )
+    hair_bones = [b for b in bones if re.search(r'hair|pony|braid|twintail', _leaf(b), re.IGNORECASE)][:12]
+    skirt_bones = [b for b in bones if re.search(r'skirt|dress|coat|cape|ribbon', _leaf(b), re.IGNORECASE)][:12]
+    return {
+        'head': head,
+        'neck': neck,
+        'spine2': spine2,
+        'pelvis': pelvis,
+        'chestL': chest_l,
+        'chestR': chest_r,
+        'thighL': thigh_l,
+        'thighR': thigh_r,
+        'calfL': calf_l,
+        'calfR': calf_r,
+        'handL': hand_l,
+        'handR': hand_r,
+        'hair': hair_bones,
+        'skirt': skirt_bones,
+    }
+
+
+def list_workshop_presets(bones: Sequence[str] | None = None, selected_part: str = '') -> list[dict[str, Any]]:
+    """Return built-in one-click Workshop recipes pre-populated for the active character."""
+    lm = detect_character_bones(bones or [])
+    head = _leaf(lm['head']) if lm['head'] else 'Bip001_Head'
+    neck = _leaf(lm['neck']) if lm['neck'] else 'Bip001_Neck'
+    chest_l = _leaf(lm['chestL']) if lm['chestL'] else 'xiong_L_0_skin_jnt'
+    chest_r = _leaf(lm['chestR']) if lm['chestR'] else 'xiong_R_0_skin_jnt'
+    thigh_l = _leaf(lm['thighL']) if lm['thighL'] else 'Bip001_L_Thigh'
+    calf_l = _leaf(lm['calfL']) if lm['calfL'] else 'Bip001_L_Calf'
+    thigh_r = _leaf(lm['thighR']) if lm['thighR'] else 'Bip001_R_Thigh'
+    calf_r = _leaf(lm['calfR']) if lm['calfR'] else 'Bip001_R_Calf'
+
+    return [
+        {
+            'id': 'neon_rainbow_glow',
+            'category': 'glow',
+            'logicCompatible': False,
+            'titleKey': 'workshop.preset.neonRainbow.title',
+            'descKey': 'workshop.preset.neonRainbow.desc',
+            'tags': ['EFF v3', '0 MB VRAM'],
+            'patch': {
+                'glowFlows': [{
+                    'id': 'NeonRainbow',
+                    'label': '霓虹彩虹流光',
+                    'mode': 'v3_track',
+                    'partId': selected_part,
+                    'duration': 4.0,
+                    'steps': 32,
+                    'sampleRate': 60,
+                    'resolution': 1024,
+                    'direction': 'horizontal',
+                    'brightnessMin': 1.2,
+                    'brightnessMax': 2.6,
+                    'toggleKey': 'CTRL+SHIFT+9',
+                    'stops': [
+                        {'pos': 0.0, 'color': '#ff2a85'},
+                        {'pos': 0.33, 'color': '#00e5ff'},
+                        {'pos': 0.66, 'color': '#a855f7'},
+                    ],
+                }],
+            },
+        },
+        {
+            'id': 'directional_sweep_glow',
+            'category': 'glow',
+            'logicCompatible': False,
+            'titleKey': 'workshop.preset.directionalSweep.title',
+            'descKey': 'workshop.preset.directionalSweep.desc',
+            'tags': ['Scheme A', 'Flipbook'],
+            'patch': {
+                'glowFlows': [{
+                    'id': 'SweepFlow',
+                    'label': '纹身方向流光',
+                    'mode': 'flipbook_a',
+                    'partId': selected_part,
+                    'duration': 3.0,
+                    'steps': 24,
+                    'sampleRate': 60,
+                    'resolution': 1024,
+                    'direction': 'horizontal',
+                    'brightnessMin': 0.8,
+                    'brightnessMax': 2.2,
+                    'toggleKey': 'CTRL+SHIFT+8',
+                    'stops': [
+                        {'pos': 0.0, 'color': '#1d4ed8'},
+                        {'pos': 0.5, 'color': '#38bdf8'},
+                        {'pos': 0.85, 'color': '#e0f2fe'},
+                    ],
+                }],
+            },
+        },
+        {
+            'id': 'ring_unidirectional_glow',
+            'category': 'glow',
+            'logicCompatible': False,
+            'titleKey': 'workshop.preset.ringGlow.title',
+            'descKey': 'workshop.preset.ringGlow.desc',
+            'tags': ['Scheme B', 'UV Ring'],
+            'patch': {
+                'glowFlows': [{
+                    'id': 'RingFlow',
+                    'label': '环形单向流光',
+                    'mode': 'geometry_b',
+                    'partId': selected_part,
+                    'duration': 2.0,
+                    'steps': 32,
+                    'sampleRate': 120,
+                    'resolution': 1024,
+                    'direction': 'ring',
+                    'brightnessMin': 0.2,
+                    'brightnessMax': 2.5,
+                    'toggleKey': 'CTRL+SHIFT+6',
+                    'stops': [
+                        {'pos': 0.0, 'color': '#0a29d9'},
+                        {'pos': 0.7, 'color': '#38bdf8'},
+                        {'pos': 0.95, 'color': '#e0f7ff'},
+                    ],
+                }],
+            },
+        },
+        {
+            'id': 'head_pat_suite',
+            'category': 'interact',
+            'logicCompatible': True,
+            'titleKey': 'workshop.preset.headPat.title',
+            'descKey': 'workshop.preset.headPat.desc',
+            'tags': ['Interact', 'Spring', 'Face'],
+            'patch': {
+                'interacts': [{
+                    'id': 'HeadPat',
+                    'label': '摸头交互',
+                    'scope': 'mod',
+                    'shape': 'sphere',
+                    'bone': head,
+                    'offset': [0.0, 0.08, 0.0],
+                    'radius': 0.14,
+                    'button': 'left',
+                    'capture': 'drag',
+                    'dragSpace': 'actor',
+                    'maxDistance': 0.18,
+                    'springStiffness': 140,
+                    'springDamping': 16,
+                    'strokeDecay': 0.8,
+                    'pullEnabled': True,
+                    'pullTargetBone': head,
+                    'pullChainRoot': neck,
+                    'pullMode': 'rotate',
+                    'pullMaxAngle': 18,
+                    'pullMaxTranslate': 0.05,
+                    'pullWeight': 0.85,
+                }],
+                'springs': [{
+                    'id': 'HeadPatSmile',
+                    'variable': '$ws_pat_smile',
+                    'label': '摸头开心度',
+                    'input': 'smoothstep(0.04, 0.45, interact.HeadPat.stroke)',
+                    'stiffness': 80,
+                    'damping': 14,
+                    'initial': 0.0,
+                    'min': 0.0,
+                    'max': 1.0,
+                }],
+                'faceRules': [{
+                    'id': 'HeadPatExpression',
+                    'channel': 'eye_happy_m_ctrl',
+                    'expression': '',
+                    'mode': 'override',
+                    'weightExpr': '$ws_pat_smile',
+                    'when': '$ws_pat_smile > 0.02',
+                }],
+            },
+        },
+        {
+            'id': 'chest_drag_physics',
+            'category': 'interact',
+            'logicCompatible': True,
+            'titleKey': 'workshop.preset.chestDrag.title',
+            'descKey': 'workshop.preset.chestDrag.desc',
+            'tags': ['3D Pull', 'ClothProfile'],
+            'patch': {
+                'interacts': [
+                    {
+                        'id': 'ChestL',
+                        'label': '左胸拖拽',
+                        'scope': 'mod',
+                        'shape': 'sphere',
+                        'bone': chest_l,
+                        'offset': [0.0, 0.0, 0.03],
+                        'radius': 0.09,
+                        'button': 'left',
+                        'capture': 'drag',
+                        'dragSpace': 'actor',
+                        'maxDistance': 0.12,
+                        'springStiffness': 150,
+                        'springDamping': 14,
+                        'strokeDecay': 1.0,
+                        'pullEnabled': True,
+                        'pullTargetBone': chest_l,
+                        'pullMode': 'both',
+                        'pullMaxAngle': 24,
+                        'pullMaxTranslate': 0.06,
+                        'pullWeight': 1.0,
+                    },
+                    {
+                        'id': 'ChestR',
+                        'label': '右胸拖拽',
+                        'scope': 'mod',
+                        'shape': 'sphere',
+                        'bone': chest_r,
+                        'offset': [0.0, 0.0, 0.03],
+                        'radius': 0.09,
+                        'button': 'left',
+                        'capture': 'drag',
+                        'dragSpace': 'actor',
+                        'maxDistance': 0.12,
+                        'springStiffness': 150,
+                        'springDamping': 14,
+                        'strokeDecay': 1.0,
+                        'pullEnabled': True,
+                        'pullTargetBone': chest_r,
+                        'pullMode': 'both',
+                        'pullMaxAngle': 24,
+                        'pullMaxTranslate': 0.06,
+                        'pullWeight': 1.0,
+                    },
+                ],
+                'physicsProfiles': [{
+                    'id': 'SecondaryChest',
+                    'label': '胸部附加物理',
+                    'scope': 'mod',
+                    'matchBones': [f'**/{chest_l}', f'**/{chest_r}'],
+                    'gravity': 0.2,
+                    'damping': 0.18,
+                    'worldInertia': 0.35,
+                    'previewWorldInertia': 0.45,
+                    'localInertia': 0.65,
+                    'angleRestoration': 0.6,
+                    'angleLimit': 32,
+                    'maxDistance': 0.035,
+                    'chain': True,
+                    'chainDepth': 2,
+                }],
+            },
+        },
+        {
+            'id': 'look_at_cursor',
+            'category': 'interact',
+            'logicCompatible': True,
+            'titleKey': 'workshop.preset.lookAt.title',
+            'descKey': 'workshop.preset.lookAt.desc',
+            'tags': ['LookAt', 'Live Preview'],
+            'patch': {
+                'lookAts': [{
+                    'id': 'HeadLookMouse',
+                    'label': '视线跟随鼠标',
+                    'scope': 'mod',
+                    'targetBone': head,
+                    'source': 'mouse',
+                    'smoothing': 0.18,
+                    'distance': 1.8,
+                    'maxAngle': 25,
+                    'weight': 0.7,
+                }],
+            },
+        },
+        {
+            'id': 'cyber_dissolve',
+            'category': 'surface',
+            'logicCompatible': True,
+            'titleKey': 'workshop.preset.cyberDissolve.title',
+            'descKey': 'workshop.preset.cyberDissolve.desc',
+            'tags': ['Transition', 'F10'],
+            'patch': {
+                'dissolve': {
+                    'enabled': True,
+                    'scope': 'mod',
+                    'seconds': 0.88,
+                    'edgeWidth': 0.08,
+                    'edgeColor': '#008cff',
+                    'edgeIntensity': 3.5,
+                    'sweepAxis': [0.0, -1.0, 0.0],
+                    'keyboardOnly': False,
+                },
+            },
+        },
+        {
+            'id': 'rain_water_streaks',
+            'category': 'surface',
+            'logicCompatible': True,
+            'titleKey': 'workshop.preset.rainStreaks.title',
+            'descKey': 'workshop.preset.rainStreaks.desc',
+            'tags': ['Weather', 'Wetness'],
+            'patch': {
+                'weather': {
+                    'enabled': True,
+                    'scope': 'mod',
+                    'wetness': 0.8,
+                    'rain': 0.9,
+                    'snow': 0.0,
+                    'bodyWaterStreaks': True,
+                    'streakLevel': 1,
+                },
+            },
+        },
+        {
+            'id': 'leg_colliders',
+            'category': 'physics',
+            'logicCompatible': True,
+            'titleKey': 'workshop.preset.legColliders.title',
+            'descKey': 'workshop.preset.legColliders.desc',
+            'tags': ['Collider', 'Anti-Clip'],
+            'patch': {
+                'colliders': [
+                    {
+                        'id': 'ThighL',
+                        'group': 'legs',
+                        'shape': 'capsule',
+                        'boneA': thigh_l,
+                        'boneB': calf_l,
+                        'radiusA': 0.105,
+                        'radiusB': 0.08,
+                        'extendA': -0.04,
+                        'extendB': 0.0,
+                    },
+                    {
+                        'id': 'ThighR',
+                        'group': 'legs',
+                        'shape': 'capsule',
+                        'boneA': thigh_r,
+                        'boneB': calf_r,
+                        'radiusA': 0.105,
+                        'radiusB': 0.08,
+                        'extendA': -0.04,
+                        'extendB': 0.0,
+                    },
+                ],
+            },
+        },
+    ]
