@@ -15,8 +15,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Fetch EFF submodule (MinHook dependency)
-        run: git submodule update --init reference/upstream/EFF
+      # EFF: MinHook dependency for eff_mod_switcher. EFF-blender: eiem_format.py,
+      # read by the analyzer's invariants tests.
+      - name: Fetch EFF & EFF-blender submodules
+        run: git submodule update --init reference/upstream/EFF reference/upstream/EFF-blender
 
       - name: Setup Python 3.13
         uses: actions/setup-python@v6
