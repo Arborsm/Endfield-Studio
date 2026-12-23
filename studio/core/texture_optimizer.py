@@ -36,10 +36,24 @@ BACKUP_DIR_NAME = '.orig_textures_backup'
 # DXGI format IDs
 DXGI_R8G8B8A8_UNORM = 28
 DXGI_R8G8B8A8_UNORM_SRGB = 29
+DXGI_BC1_UNORM_SRGB = 72
+DXGI_BC2_UNORM_SRGB = 75
+DXGI_BC3_UNORM_SRGB = 78
 DXGI_BC5_UNORM = 83
 DXGI_BC5_SNORM = 84
+DXGI_B8G8R8A8_UNORM_SRGB = 91
+DXGI_B8G8R8X8_UNORM_SRGB = 93
 DXGI_BC7_UNORM = 98
 DXGI_BC7_UNORM_SRGB = 99
+_SRGB_DXGI_FORMATS = frozenset({
+    DXGI_R8G8B8A8_UNORM_SRGB,
+    DXGI_BC1_UNORM_SRGB,
+    DXGI_BC2_UNORM_SRGB,
+    DXGI_BC3_UNORM_SRGB,
+    DXGI_B8G8R8A8_UNORM_SRGB,
+    DXGI_B8G8R8X8_UNORM_SRGB,
+    DXGI_BC7_UNORM_SRGB,
+})
 
 
 def find_texconv(root: Path) -> Path | None:
@@ -77,7 +91,7 @@ def read_dds_info(path: Path) -> dict[str, Any] | None:
     is_uncompressed = (dxgi in (DXGI_R8G8B8A8_UNORM, DXGI_R8G8B8A8_UNORM_SRGB)) or (
         fourcc == b'\x00\x00\x00\x00' and bool(pf_flags & 0x40) and rgb_bits >= 24
     )
-    is_srgb = dxgi in (DXGI_BC7_UNORM_SRGB, DXGI_R8G8B8A8_UNORM_SRGB)
+    is_srgb = dxgi in _SRGB_DXGI_FORMATS
     return {
         'width': int(w),
         'height': int(h),
@@ -89,6 +103,21 @@ def read_dds_info(path: Path) -> dict[str, Any] | None:
         'is_srgb': is_srgb,
         'size': path.stat().st_size,
     }
+
+
+def texconv_png_decode_format(path: Path) -> str:
+    """Return an explicit RGBA8 DXGI format for ``texconv -ft png``.
+
+    WIC's PNG encoder rejects non-RGBA intermediate formats such as ``R8G8_UNORM``
+    (produced when decompressing ``BC5_UNORM`` / ``BC5_SNORM`` normal maps) with
+    ``0x80070032`` (``ERROR_NOT_SUPPORTED``). Passing ``-f R8G8B8A8_UNORM`` for
+    linear inputs and ``-f R8G8B8A8_UNORM_SRGB`` for sRGB inputs guarantees WIC
+    compatibility without unwanted gamma conversion.
+    """
+    info = read_dds_info(path)
+    if info and info.get('is_srgb'):
+        return 'R8G8B8A8_UNORM_SRGB'
+    return 'R8G8B8A8_UNORM'
 
 
 def parse_ini_texture_linear_map(mod_dir: Path) -> dict[str, bool]:

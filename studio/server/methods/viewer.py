@@ -306,14 +306,15 @@ def register(registry: dict) -> None:
         cache_dir.mkdir(parents=True, exist_ok=True)
         out = cache_dir / f'{key}.png'
         if not out.is_file():
-            from studio.core.texture_optimizer import find_texconv
+            from studio.core.texture_optimizer import find_texconv, texconv_png_decode_format
             texconv = find_texconv(ctx.data_root)
             if not texconv:
                 raise invalid_params(
                     'texconv.exe not found; install shared tools from the deps page'
                 )
             with tempfile.TemporaryDirectory(dir=cache_dir) as tmp_dir:
-                args = []
+                dec_fmt = texconv_png_decode_format(src)
+                args = ['-f', dec_fmt]
                 if flip_y:
                     args.append('-vflip')
                 args += ['-o', tmp_dir, '-ft', 'png', '-y', str(src)]

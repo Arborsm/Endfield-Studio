@@ -325,6 +325,42 @@ class TestAtlasRepacker(unittest.TestCase):
             self.assertFalse((root / TEX_BACKUP_DIR).exists())
             self.assertEqual((root / "textures/a.dds").read_bytes(), b"ORIG_DDS")
 
+    def test_texconv_png_decode_format_handles_bc5_and_srgb(self) -> None:
+        import struct
+        from studio.core.texture_optimizer import (
+            DXGI_BC3_UNORM_SRGB,
+            DXGI_BC5_SNORM,
+            DXGI_BC5_UNORM,
+            DXGI_BC7_UNORM,
+            DXGI_BC7_UNORM_SRGB,
+            texconv_png_decode_format,
+        )
+
+        def write_dx10_dds(p: Path, dxgi_fmt: int) -> None:
+            hdr = bytearray(148)
+            hdr[0:4] = b'DDS '
+            struct.pack_into('<I', hdr, 4, 124)
+            struct.pack_into('<II', hdr, 12, 4, 4)
+            struct.pack_into('<I4sI', hdr, 80, 0x4, b'DX10', 0)
+            struct.pack_into('<I', hdr, 128, dxgi_fmt)
+            p.write_bytes(bytes(hdr))
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            for dxgi, expected in (
+                (DXGI_BC5_UNORM, 'R8G8B8A8_UNORM'),
+                (DXGI_BC5_SNORM, 'R8G8B8A8_UNORM'),
+                (DXGI_BC7_UNORM, 'R8G8B8A8_UNORM'),
+                (DXGI_BC7_UNORM_SRGB, 'R8G8B8A8_UNORM_SRGB'),
+                (DXGI_BC3_UNORM_SRGB, 'R8G8B8A8_UNORM_SRGB'),
+            ):
+                f = base / f'fmt_{dxgi}.dds'
+                write_dx10_dds(f, dxgi)
+                self.assertEqual(texconv_png_decode_format(f), expected)
+            non_dds = base / 'plain.png'
+            non_dds.write_bytes(b'\x89PNG')
+            self.assertEqual(texconv_png_decode_format(non_dds), 'R8G8B8A8_UNORM')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -54,6 +54,7 @@ from studio.core.texture_optimizer import (
     optimize_eff_packages,
     parse_ini_texture_linear_map,
     read_dds_info,
+    texconv_png_decode_format,
 )
 from studio.ecosystems.eff.lod_generator import (
     _encode_effmesh_v7,
@@ -1717,8 +1718,11 @@ def optimize_package_textures(
                 enc_dir = td_p / 'enc'
                 dec_dir.mkdir()
                 enc_dir.mkdir()
+                dec_fmt = texconv_png_decode_format(src_p)
                 cp1 = pc.run_tool(
-                    texconv, ['-ft', 'png', '-y', '-nologo', '-o', str(dec_dir), str(src_p)], capture=True
+                    texconv,
+                    ['-ft', 'png', '-f', dec_fmt, '-y', '-nologo', '-o', str(dec_dir), str(src_p)],
+                    capture=True,
                 )
                 png_in = dec_dir / (src_p.stem + '.png')
                 if cp1.returncode != 0 or not png_in.is_file():
