@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Spinner, Text } from '@fluentui/react-components';
 import { useTranslation } from 'react-i18next';
 import { CloseIcon, FolderIcon, RefreshIcon, ViewerIcon } from '../../components/Icons';
@@ -18,6 +19,8 @@ export interface ViewerEntryModalProps {
   error: string;
   onPickFolder: () => void;
   onRefreshPackages: () => void;
+  effOnly?: boolean;
+  subtitle?: string;
   pickerProps: {
     packages: ViewerPackageItem[];
     loadingPackages: boolean;
@@ -42,9 +45,20 @@ export function ViewerEntryModal({
   error,
   onPickFolder,
   onRefreshPackages,
+  effOnly = false,
+  subtitle,
   pickerProps,
 }: ViewerEntryModalProps) {
   const { t } = useTranslation();
+
+  useEffect(() => {
+    if (!model || !pickerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClosePicker();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [model, pickerOpen, onClosePicker]);
 
   const loadPct =
     loadProgress.total > 0
@@ -155,10 +169,11 @@ export function ViewerEntryModal({
                   </Text>
                 </div>
                 <Text size={200} className="wf-entry-subtitle">
-                  {t(
-                    'viewer.welcomeHint',
-                    '从已安装或已导出的 EFF 模组包中选择，或点击「选择文件夹…」/直接拖入模组文件夹开始预览。',
-                  )}
+                  {subtitle ??
+                    t(
+                      'viewer.welcomeHint',
+                      '从已安装或已导出的 EFF 模组包中选择，或点击「选择文件夹…」/直接拖入模组文件夹开始预览。',
+                    )}
                 </Text>
               </div>
               <div className="wf-entry-actions">
@@ -194,7 +209,11 @@ export function ViewerEntryModal({
             </div>
 
             <div className="wf-entry-catalog">
-              <PackageSelectorContent {...pickerProps} currentPath={model?.packageDir} />
+              <PackageSelectorContent
+                {...pickerProps}
+                effOnly={effOnly}
+                currentPath={model?.packageDir}
+              />
             </div>
 
             {!model && error ? (

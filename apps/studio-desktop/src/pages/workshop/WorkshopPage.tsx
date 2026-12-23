@@ -8,34 +8,21 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  Button,
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
-  Spinner,
-  Text,
-} from '@fluentui/react-components';
+import { Button } from '@fluentui/react-components';
 import {
   BoneIcon,
-  CloseIcon,
   CompareIcon,
   EyeIcon,
   EyeOffIcon,
-  FolderIcon,
   GizmoIcon,
   HandDragIcon,
   HistoryIcon,
   InspectorToggleIcon,
   PointerIcon,
   RedoIcon,
-  RefreshIcon,
   SaveIcon,
   SidebarToggleIcon,
   UndoIcon,
-  ViewerIcon,
   WireframeIcon,
   WorkshopIcon,
 } from '../../components/Icons';
@@ -52,7 +39,7 @@ import {
   type WorkshopPickMode,
 } from '../../viewer/workshopOverlay';
 import '../viewer/viewer.css';
-import { PackageSelectorContent } from '../viewer/PackagePickerModal';
+import { ViewerEntryModal } from '../viewer/ViewerEntryModal';
 import { useViewerCatalog } from '../viewer/useViewerCatalog';
 import { useViewerPackage } from '../viewer/useViewerPackage';
 import { useViewerStageSettings } from '../viewer/useViewerStageSettings';
@@ -609,7 +596,7 @@ export function WorkshopPage() {
   ];
 
   return (
-    <div className="ws-stage-root" style={{ background: stage.activeBackdrop.css }}>
+    <div className="ws-stage-root wf-viewport" style={{ background: stage.activeBackdrop.css }}>
       {/* Full-Bleed 3D Stage */}
       <div className="ws-stage-canvas">
         <EffScene
@@ -622,39 +609,25 @@ export function WorkshopPage() {
         />
       </div>
 
-      {catalog.dragOver ? (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 12,
-            borderRadius: 16,
-            border: '2.5px dashed #2563EB',
-            backgroundColor: 'rgba(37, 99, 235, 0.12)',
-            zIndex: 50,
-            pointerEvents: 'none',
-          }}
-        />
-      ) : null}
+      {/* Minimal 3-Zone Top Header Bar (shown once a mod is loaded; empty state shows ViewerEntryModal directly) */}
+      {hasLoadedMod ? (
+        <header className="ws-floating-topbar">
+          <div className="ws-top-zone">
+            <button
+              type="button"
+              className="ws-mod-pill-btn"
+              onClick={() => setPickerOpen(true)}
+              title={info?.packageDir || t('viewer.pickerTitle', '选择模组包')}
+            >
+              <WorkshopIcon size={14} />
+              <span className="ws-mod-pill-name">
+                {info ? info.modName : t('viewer.pickerTitle', '选择模组包')}
+              </span>
+              {info ? <span className="ws-mod-pill-ver">v{Math.max(1, info.scriptVersion)}</span> : null}
+            </button>
+          </div>
 
-      {/* Minimal 3-Zone Top Header Bar */}
-      <header className="ws-floating-topbar">
-        <div className="ws-top-zone">
-          <button
-            type="button"
-            className="ws-mod-pill-btn"
-            onClick={() => setPickerOpen(true)}
-            title={info?.packageDir || t('viewer.pickerTitle', '选择模组包')}
-          >
-            <WorkshopIcon size={14} />
-            <span className="ws-mod-pill-name">
-              {info ? info.modName : t('viewer.pickerTitle', '选择模组包')}
-            </span>
-            {info ? <span className="ws-mod-pill-ver">v{Math.max(1, info.scriptVersion)}</span> : null}
-          </button>
-        </div>
-
-        {/* Center: Before / After Compare Switch */}
-        {hasLoadedMod ? (
+          {/* Center: Before / After Compare Switch */}
           <div className="ws-compare-seg" role="group" aria-label={t('workshop.compare.aria', '编辑前后对比')}>
             <button
               type="button"
@@ -674,72 +647,59 @@ export function WorkshopPage() {
               <span>{t('workshop.compare.before', '对比原版')}</span>
             </button>
           </div>
-        ) : <div />}
 
-        {/* Right: Undo / Redo / History / Inspector Toggle / Save */}
-        <div className="ws-top-zone">
-          {hasLoadedMod ? (
-            <>
-              <div className="ws-icon-group">
-                <button
-                  type="button"
-                  className="ws-icon-btn"
-                  disabled={!canUndoHistory(history)}
-                  onClick={handleUndo}
-                  title={t('workshop.history.undoTip', '撤销 (Ctrl+Z)')}
-                >
-                  <UndoIcon size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="ws-icon-btn"
-                  disabled={!canRedoHistory(history)}
-                  onClick={handleRedo}
-                  title={t('workshop.history.redoTip', '重做 (Ctrl+Y)')}
-                >
-                  <RedoIcon size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="ws-icon-btn"
-                  data-active={leftDrawer === 'history' ? '1' : undefined}
-                  onClick={() => setLeftDrawer((d) => (d === 'history' ? 'none' : 'history'))}
-                  title={t('workshop.history.title', '操作历史')}
-                >
-                  <HistoryIcon size={14} />
-                </button>
-              </div>
+          {/* Right: Undo / Redo / History / Inspector Toggle / Save */}
+          <div className="ws-top-zone">
+            <div className="ws-icon-group">
               <button
                 type="button"
                 className="ws-icon-btn"
-                data-active={rightOpen ? '1' : undefined}
-                onClick={() => setRightOpen((v) => !v)}
-                title={t('workshop.toggleInspector', '展开 / 收起属性面板')}
+                disabled={!canUndoHistory(history)}
+                onClick={handleUndo}
+                title={t('workshop.history.undoTip', '撤销 (Ctrl+Z)')}
               >
-                <InspectorToggleIcon size={15} />
+                <UndoIcon size={14} />
               </button>
-              <Button
-                size="small"
-                appearance="primary"
-                icon={<SaveIcon size={13} />}
-                disabled={!info}
-                onClick={() => setDiffOpen(true)}
+              <button
+                type="button"
+                className="ws-icon-btn"
+                disabled={!canRedoHistory(history)}
+                onClick={handleRedo}
+                title={t('workshop.history.redoTip', '重做 (Ctrl+Y)')}
               >
-                {t('workshop.saveAndValidate', '校验 / 保存 ({{count}})', { count: effectCount })}
-              </Button>
-            </>
-          ) : (
+                <RedoIcon size={14} />
+              </button>
+              <button
+                type="button"
+                className="ws-icon-btn"
+                data-active={leftDrawer === 'history' ? '1' : undefined}
+                onClick={() => setLeftDrawer((d) => (d === 'history' ? 'none' : 'history'))}
+                title={t('workshop.history.title', '操作历史')}
+              >
+                <HistoryIcon size={14} />
+              </button>
+            </div>
+            <button
+              type="button"
+              className="ws-icon-btn"
+              data-active={rightOpen ? '1' : undefined}
+              onClick={() => setRightOpen((v) => !v)}
+              title={t('workshop.toggleInspector', '展开 / 收起属性面板')}
+            >
+              <InspectorToggleIcon size={15} />
+            </button>
             <Button
               size="small"
-              appearance="secondary"
-              icon={<FolderIcon size={13} />}
-              onClick={() => void browsePackageFolder()}
+              appearance="primary"
+              icon={<SaveIcon size={13} />}
+              disabled={!info}
+              onClick={() => setDiffOpen(true)}
             >
-              {t('workshop.browseMod', '打开目录')}
+              {t('workshop.saveAndValidate', '校验 / 保存 ({{count}})', { count: effectCount })}
             </Button>
-          )}
-        </div>
-      </header>
+          </div>
+        </header>
+      ) : null}
 
       {/* Compare Original Banner */}
       {hasLoadedMod && compareOriginal ? (
@@ -885,47 +845,6 @@ export function WorkshopPage() {
               onClose={() => setLeftDrawer('none')}
             />
           )}
-        </div>
-      ) : null}
-
-      {/* Centered Welcome Card before a mod is opened */}
-      {!hasLoadedMod && !pkg.loading && !inspecting ? (
-        <div className="ws-welcome-wrap">
-          <div className="ws-welcome-card">
-            <WorkshopIcon size={34} />
-            <strong style={{ fontSize: 16 }}>
-              {t('workshop.emptyTitle', '打开一个 EFF 模组包开始可视化编辑')}
-            </strong>
-            <Text size={200} style={{ color: 'var(--studio-text-muted)', textAlign: 'center', lineHeight: 1.55 }}>
-              {t(
-                'workshop.emptyDesc',
-                '支持实时调材质并绑定 Ins 滑条、3 种流光引擎与遮罩抠图、3D 骨骼拖拽与热区 Gizmo、视线追踪、换装消融、表面雨雪、附加物理胶囊与音效联动。',
-              )}
-            </Text>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center', marginTop: 4 }}>
-              <Button appearance="primary" icon={<ViewerIcon size={14} />} onClick={() => setPickerOpen(true)}>
-                {t('viewer.pickerTitle', '选择模组包')}
-              </Button>
-              <Button appearance="secondary" icon={<FolderIcon size={14} />} onClick={() => void browsePackageFolder()}>
-                {t('workshop.browseMod', '打开 EFF 模组目录')}
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {/* Centered Loading Pill */}
-      {pkg.loading || inspecting ? (
-        <div className="ws-loading-overlay">
-          <div className="ws-loading-pill">
-            <Spinner size="tiny" />
-            <span>{pkg.loadingTargetName || t('workshop.loadingMod', '正在加载 3D 模型与包结构…')}</span>
-            {pkg.loading ? (
-              <Button size="small" appearance="subtle" onClick={pkg.cancelLoading}>
-                {t('common.cancel', '取消')}
-              </Button>
-            ) : null}
-          </div>
         </div>
       ) : null}
 
@@ -1105,53 +1024,30 @@ export function WorkshopPage() {
         </div>
       ) : null}
 
-      {/* Centered Popup Package Picker Dialog */}
-      <Dialog open={pickerOpen} onOpenChange={(_ev, d) => setPickerOpen(d.open)}>
-        <DialogSurface
-          className={`ws-picker-dialog-surface wf-viewport${stage.darkGlass ? ' wf-dark' : ''}`}
-        >
-          <DialogBody className={stage.darkGlass ? 'wf-dark' : undefined}>
-            <DialogTitle
-              action={
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Button
-                    size="small"
-                    appearance="secondary"
-                    icon={<FolderIcon size={13} />}
-                    onClick={() => void browsePackageFolder()}
-                  >
-                    {t('viewer.pickFolder', '选择文件夹…')}
-                  </Button>
-                  <Button
-                    size="small"
-                    appearance="subtle"
-                    icon={<RefreshIcon size={13} />}
-                    disabled={workshopPickerProps.loadingPackages}
-                    onClick={catalog.refreshPackages}
-                  />
-                  <Button
-                    size="small"
-                    appearance="subtle"
-                    icon={<CloseIcon size={14} />}
-                    onClick={closePicker}
-                  />
-                </div>
-              }
-            >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <ViewerIcon size={18} />
-                {t('viewer.pickerTitle', '选择模组包')}
-              </span>
-            </DialogTitle>
-            <DialogContent className="ws-picker-dialog-body">
-              <PackageSelectorContent
-                {...workshopPickerProps}
-                currentPath={pkg.model?.packageDir}
-              />
-            </DialogContent>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+      {/* Shared ViewerEntryModal — 100% pixel-identical to 3D Viewer's package picker & loader */}
+      <div className="ws-entry-layer">
+        <ViewerEntryModal
+          dragOver={catalog.dragOver}
+          loading={pkg.loading || inspecting}
+          loadingTargetName={pkg.loadingTargetName}
+          loadElapsedSec={pkg.loadElapsedSec}
+          loadProgress={pkg.loadProgress}
+          onCancelLoading={pkg.cancelLoading}
+          model={pkg.model}
+          pickerOpen={pickerOpen}
+          onClosePicker={closePicker}
+          pillCls={stage.pillCls}
+          error={pkg.error}
+          onPickFolder={() => void browsePackageFolder()}
+          onRefreshPackages={catalog.refreshPackages}
+          pickerProps={workshopPickerProps}
+          effOnly
+          subtitle={t(
+            'workshop.pickerSubtitle',
+            '从已安装或已导出的 EFF 模组包中选择，或点击「选择文件夹…」/直接拖入模组文件夹开始可视化编辑。',
+          )}
+        />
+      </div>
 
       <WorkshopDiffModal
         open={diffOpen}

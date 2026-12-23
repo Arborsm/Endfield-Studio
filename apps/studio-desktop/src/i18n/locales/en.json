@@ -1483,6 +1483,7 @@
     "selectInstalledMod": "Pick an installed EFF mod…",
     "browseMod": "Open EFF Mod Folder",
     "pickFolderTitle": "Select EFF Mod Directory",
+    "pickerSubtitle": "Choose an installed or exported EFF mod package, or click \"Pick Folder…\" / drop a mod folder to start visual editing.",
     "toggleSkeleton": "Skeleton",
     "toggleInspector": "Toggle Inspector Panel",
     "saveAndValidate": "Validate / Save ({{count}})",

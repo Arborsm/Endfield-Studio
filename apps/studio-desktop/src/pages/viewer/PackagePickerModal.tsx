@@ -45,6 +45,7 @@ export interface PickerProps {
   onLoadPath: (path: string) => void;
   onLoadPackageItem: (item: ViewerPackageItem) => void;
   currentPath?: string;
+  effOnly?: boolean;
 }
 
 const PICKER_SECTION_KEY = 'studio.viewer.pickerSection';
@@ -95,19 +96,27 @@ export function PackageSelectorContent({
   onLoadPath,
   onLoadPackageItem,
   currentPath,
+  effOnly = false,
 }: PickerProps) {
   const { t, i18n } = useTranslation();
   const zh = i18n.language.startsWith('zh');
   const activeEcosystem = useAppStore((s) => s.activeEcosystem);
   const current = packages.find((item) => item.path === currentPath);
-  const [section, setSection] = useState<'official' | 'custom'>(
-    () => readStoredSection() ?? (current && current.source !== 'official' ? 'custom' : 'official'),
-  );
-  const [loader, setLoader] = useState<LoaderTab>(
+  const [sectionState, setSection] = useState<'official' | 'custom'>(
     () =>
-      readStoredLoader() ??
-      (current && current.source !== 'official' ? packageLoaderOf(current) : activeEcosystem),
+      effOnly
+        ? 'custom'
+        : readStoredSection() ?? (current && current.source !== 'official' ? 'custom' : 'official'),
   );
+  const [loaderState, setLoader] = useState<LoaderTab>(
+    () =>
+      effOnly
+        ? 'eff'
+        : readStoredLoader() ??
+          (current && current.source !== 'official' ? packageLoaderOf(current) : activeEcosystem),
+  );
+  const section: 'official' | 'custom' = effOnly ? 'custom' : sectionState;
+  const loader: LoaderTab = effOnly ? 'eff' : loaderState;
   const [character, setCharacter] = useState('');
   const [charQuery, setCharQuery] = useState('');
   const [category, setCategory] = useState(
@@ -115,28 +124,31 @@ export function PackageSelectorContent({
   );
 
   useEffect(() => {
+    if (effOnly) return;
     try {
       window.localStorage.setItem(PICKER_SECTION_KEY, section);
     } catch {
       // Storage may be unavailable.
     }
-  }, [section]);
+  }, [effOnly, section]);
 
   useEffect(() => {
+    if (effOnly) return;
     try {
       window.localStorage.setItem(PICKER_LOADER_KEY, loader);
     } catch {
       // Storage may be unavailable.
     }
-  }, [loader]);
+  }, [effOnly, loader]);
 
   useEffect(() => {
+    if (effOnly) return;
     try {
       window.localStorage.setItem(PICKER_CATEGORY_KEY, category);
     } catch {
       // Storage may be unavailable.
     }
-  }, [category]);
+  }, [effOnly, category]);
 
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortMode>('default');
@@ -268,13 +280,15 @@ export function PackageSelectorContent({
     setSort('default');
   };
 
+  const visibleLoaderTabs = effOnly ? LOADER_TABS.filter((tab) => tab.id === 'eff') : LOADER_TABS;
+
   const renderSourcePills = () => (
     <div
       className="wf-filters"
       role="tablist"
       aria-label={zh ? '按加载器筛选' : 'Filter by loader'}
     >
-      {LOADER_TABS.map(({ id, labelKey, fallback }) => (
+      {visibleLoaderTabs.map(({ id, labelKey, fallback }) => (
         <button
           key={id}
           type="button"
@@ -449,7 +463,7 @@ export function PackageSelectorContent({
     <div className="wf-roster" data-section={section}>
       <div className="wf-model-sections">
         <div className="wf-section-tabs" role="tablist">
-          {(['official', 'custom'] as const).map((id) => (
+          {(effOnly ? (['custom'] as const) : (['official', 'custom'] as const)).map((id) => (
             <button
               key={id}
               type="button"

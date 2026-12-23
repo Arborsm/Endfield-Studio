@@ -1483,6 +1483,7 @@
     "selectInstalledMod": "选择已安装 EFF 模组…",
     "browseMod": "打开 EFF 模组目录",
     "pickFolderTitle": "选择 EFF 模组目录",
+    "pickerSubtitle": "从已安装或已导出的 EFF 模组包中选择，或点击「选择文件夹…」/直接拖入模组文件夹开始可视化编辑。",
     "toggleSkeleton": "骨架",
     "toggleInspector": "展开 / 收起属性面板",
     "saveAndValidate": "校验 / 保存 ({{count}})",
