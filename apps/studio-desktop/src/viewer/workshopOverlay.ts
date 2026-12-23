@@ -1,11 +1,11 @@
 /**
  * Three.js Workshop 3D overlay controller:
- * - Part & bone raycast picking
+ * - Part & bone raycast picking (with automatic Part-prefix normalization)
  * - Selected part wireframe highlight
  * - Bone-attached 3D sphere / two-bone capsule Gizmos for [Interact*] & [Collider*]
- * - Real-time reversible material uniform preview
- * - Live 60fps Glow Flow gradient/breathing preview
- * - Live mouse-cursor Look-At bone preview
+ * - Real-time reversible effToonMaterial uniform preview (baseColor, emission, metallic, smoothness, specular, alphaTestCutoff)
+ * - Live 60fps Glow Flow gradient/breathing preview (auto-binds white emission fallback if source lacks _EmissionMap)
+ * - Live mouse-cursor Look-At bone preview (always computes from rest quaternion — never accumulates spin!)
  */
 import * as THREE from 'three';
 
@@ -58,6 +58,24 @@ function parseHexRgb(hex: string): [number, number, number] {
     }
   }
   return [1, 1, 1];
+}
+
+function srgbToLinear(c: number): number {
+  const v = Math.max(0, c);
+  return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+}
+
+export function normalizeScenePartKey(partId: string): string {
+  const clean = partId.trim();
+  return clean.startsWith('Part') && clean.length > 4 ? clean.slice(4) : clean;
+}
+
+function resolveMesh(partId: string, meshes: Map<string, THREE.Mesh>): THREE.Mesh | undefined {
+  return (
+    meshes.get(partId) ??
+    meshes.get(normalizeScenePartKey(partId)) ??
+    meshes.get(`Part${partId}`)
+  );
 }
 
 export function sampleCyclicGradient(
@@ -125,13 +143,17 @@ function findBone(roots: Iterable<THREE.Object3D>, name: string): THREE.Bone | n
 }
 
 interface UniformSnapshot {
-  hadUseEmission: boolean;
   useEmission?: number;
-  emissionColor?: THREE.Color | THREE.Vector4;
+  hasEmissionUserData?: boolean;
+  emissionMap?: THREE.Texture | null;
+  emissionColor?: THREE.Vector3;
   emissionBrightness?: number;
-  baseColor?: THREE.Color | THREE.Vector4;
-  metallic?: number;
-  smoothness?: number;
+  baseColor?: THREE.Vector4;
+  metallicOverride?: number;
+  matMetallic?: number;
+  smoothnessOverride?: number;
+  matSpecular?: number;
+  alphaTestCutoff?: number;
 }
 
 export class WorkshopOverlay {
@@ -139,18 +161,19 @@ export class WorkshopOverlay {
   private readonly raycaster = new THREE.Raycaster();
   private readonly sphereGeo = new THREE.SphereGeometry(1, 18, 14);
   private readonly cylinderGeo = new THREE.CylinderGeometry(1, 1, 1, 14, 1, true);
+  private readonly whiteTex: THREE.DataTexture;
   private readonly selMat = new THREE.MeshBasicMaterial({
     color: 0xfacc15,
     wireframe: true,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.45,
     depthTest: true,
     depthWrite: false,
   });
   private readonly boneMarkerMat = new THREE.MeshBasicMaterial({
     color: 0xf59e0b,
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.9,
     depthTest: false,
   });
   private readonly boneMarker: THREE.Mesh;
@@ -170,6 +193,8 @@ export class WorkshopOverlay {
   private lookAtPreview: WorkshopLookAtPreviewSpec | null = null;
   private lookAtCurrentYaw = 0;
   private lookAtCurrentPitch = 0;
+  private lastLookAtBone: THREE.Bone | null = null;
+  private readonly lookAtBaseQuats = new WeakMap<THREE.Bone, THREE.Quaternion>();
   private pointerNdc = new THREE.Vector2(0, 0);
   private readonly snapshots = new WeakMap<THREE.Material, UniformSnapshot>();
   private readonly tmpA = new THREE.Vector3();
@@ -181,6 +206,9 @@ export class WorkshopOverlay {
 
   constructor() {
     this.group.name = 'WorkshopOverlayGroup';
+    this.whiteTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+    this.whiteTex.needsUpdate = true;
+
     this.boneMarker = new THREE.Mesh(this.sphereGeo, this.boneMarkerMat);
     this.boneMarker.scale.setScalar(0.028);
     this.boneMarker.visible = false;
@@ -218,7 +246,7 @@ export class WorkshopOverlay {
     skeletonRoots: Iterable<THREE.Object3D>,
   ): string | null {
     let bestName: string | null = null;
-    let bestDistSq = 0.012; // ~11% screen radius threshold
+    let bestDistSq = 0.015;
     const proj = new THREE.Vector3();
     for (const root of skeletonRoots) {
       root.updateMatrixWorld(true);
@@ -247,7 +275,7 @@ export class WorkshopOverlay {
       this.selectedPartMesh = null;
     }
     if (!partName) return;
-    const src = meshes.get(partName);
+    const src = resolveMesh(partName, meshes);
     if (!src) return;
     let hl: THREE.Mesh;
     if ((src as THREE.SkinnedMesh).isSkinnedMesh) {
@@ -290,7 +318,7 @@ export class WorkshopOverlay {
         color,
         wireframe: true,
         transparent: true,
-        opacity: spec.selected ? 0.72 : 0.42,
+        opacity: spec.selected ? 0.78 : 0.48,
         depthTest: false,
       });
       const meshA = new THREE.Mesh(this.sphereGeo, mat);
@@ -324,6 +352,12 @@ export class WorkshopOverlay {
   }
 
   setLookAtPreview(lookAt: WorkshopLookAtPreviewSpec | null): void {
+    if ((!lookAt || !lookAt.enabled) && this.lastLookAtBone) {
+      const baseQ = this.getRestQuat(this.lastLookAtBone);
+      this.lastLookAtBone.quaternion.copy(baseQ);
+      this.lastLookAtBone.updateMatrixWorld(true);
+      this.lastLookAtBone = null;
+    }
     this.lookAtPreview = lookAt;
     if (!lookAt || !lookAt.enabled) {
       this.lookAtCurrentYaw = 0;
@@ -331,18 +365,33 @@ export class WorkshopOverlay {
     }
   }
 
+  private getRestQuat(bone: THREE.Bone): THREE.Quaternion {
+    const effRest = bone.userData.effRest as { q?: THREE.Quaternion } | undefined;
+    if (effRest?.q) return effRest.q;
+    let saved = this.lookAtBaseQuats.get(bone);
+    if (!saved) {
+      saved = bone.quaternion.clone();
+      this.lookAtBaseQuats.set(bone, saved);
+    }
+    return saved;
+  }
+
   private ensureSnapshot(mat: THREE.Material): UniformSnapshot {
     let snap = this.snapshots.get(mat);
     if (snap) return snap;
     const u = (mat as THREE.ShaderMaterial).uniforms;
-    snap = { hadUseEmission: Boolean(u && '_UseEmission' in u) };
+    snap = { hasEmissionUserData: Boolean(mat.userData?.hasEmission) };
     if (u) {
-      if (u._UseEmission) snap.useEmission = Number(u._UseEmission.value);
-      if (u._EmissionBrightness) snap.emissionBrightness = Number(u._EmissionBrightness.value);
-      if (u._EmissionColor?.value?.clone) snap.emissionColor = u._EmissionColor.value.clone();
-      if (u._BaseColor?.value?.clone) snap.baseColor = u._BaseColor.value.clone();
-      if (u._Metallic) snap.metallic = Number(u._Metallic.value);
-      if (u._Smoothness) snap.smoothness = Number(u._Smoothness.value);
+      if (u.useEmission) snap.useEmission = Number(u.useEmission.value);
+      if (u.emissionMap) snap.emissionMap = u.emissionMap.value as THREE.Texture | null;
+      if (u.emissionBrightness) snap.emissionBrightness = Number(u.emissionBrightness.value);
+      if (u.emissionColor?.value?.clone) snap.emissionColor = u.emissionColor.value.clone();
+      if (u.baseColor?.value?.clone) snap.baseColor = u.baseColor.value.clone();
+      if (u.metallicOverride) snap.metallicOverride = Number(u.metallicOverride.value);
+      if (u.matMetallic) snap.matMetallic = Number(u.matMetallic.value);
+      if (u.smoothnessOverride) snap.smoothnessOverride = Number(u.smoothnessOverride.value);
+      if (u.matSpecular) snap.matSpecular = Number(u.matSpecular.value);
+      if (u.alphaTestCutoff) snap.alphaTestCutoff = Number(u.alphaTestCutoff.value);
     }
     this.snapshots.set(mat, snap);
     return snap;
@@ -355,44 +404,88 @@ export class WorkshopOverlay {
         const snap = this.snapshots.get(mat);
         const u = (mat as THREE.ShaderMaterial).uniforms;
         if (!snap || !u) continue;
-        if (u._UseEmission && snap.useEmission !== undefined) u._UseEmission.value = snap.useEmission;
-        if (u._EmissionBrightness && snap.emissionBrightness !== undefined) {
-          u._EmissionBrightness.value = snap.emissionBrightness;
+        if (snap.hasEmissionUserData !== undefined) mat.userData.hasEmission = snap.hasEmissionUserData;
+        if (u.useEmission && snap.useEmission !== undefined) u.useEmission.value = snap.useEmission;
+        if (u.emissionMap && snap.emissionMap !== undefined) u.emissionMap.value = snap.emissionMap;
+        if (u.emissionBrightness && snap.emissionBrightness !== undefined) {
+          u.emissionBrightness.value = snap.emissionBrightness;
         }
-        if (u._EmissionColor && snap.emissionColor && u._EmissionColor.value?.copy) {
-          u._EmissionColor.value.copy(snap.emissionColor);
+        if (u.emissionColor && snap.emissionColor && u.emissionColor.value?.copy) {
+          u.emissionColor.value.copy(snap.emissionColor);
         }
-        if (u._BaseColor && snap.baseColor && u._BaseColor.value?.copy) {
-          u._BaseColor.value.copy(snap.baseColor);
+        if (u.baseColor && snap.baseColor && u.baseColor.value?.copy) {
+          u.baseColor.value.copy(snap.baseColor);
         }
-        if (u._Metallic && snap.metallic !== undefined) u._Metallic.value = snap.metallic;
-        if (u._Smoothness && snap.smoothness !== undefined) u._Smoothness.value = snap.smoothness;
+        if (u.metallicOverride && snap.metallicOverride !== undefined) u.metallicOverride.value = snap.metallicOverride;
+        if (u.matMetallic && snap.matMetallic !== undefined) u.matMetallic.value = snap.matMetallic;
+        if (u.smoothnessOverride && snap.smoothnessOverride !== undefined) u.smoothnessOverride.value = snap.smoothnessOverride;
+        if (u.matSpecular && snap.matSpecular !== undefined) u.matSpecular.value = snap.matSpecular;
+        if (u.alphaTestCutoff && snap.alphaTestCutoff !== undefined) u.alphaTestCutoff.value = snap.alphaTestCutoff;
       }
+    }
+  }
+
+  private enableEmissionForPreview(mat: THREE.Material, u: Record<string, THREE.IUniform>): void {
+    const snap = this.ensureSnapshot(mat);
+    if (u.useEmission) u.useEmission.value = 1;
+    mat.userData.hasEmission = true;
+    // If original material had no authored emission map, bind white fallback (or diffuse) so glow is visible!
+    if (u.emissionMap && !snap.hasEmissionUserData) {
+      u.emissionMap.value = (u.baseMap?.value as THREE.Texture | undefined) ?? this.whiteTex;
     }
   }
 
   private applyStaticMaterialOverrides(meshes: Map<string, THREE.Mesh>): void {
     for (const ov of this.materialOverrides) {
-      const mesh = meshes.get(ov.partId);
+      const mesh = resolveMesh(ov.partId, meshes);
       if (!mesh) continue;
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const mat of mats) {
         this.ensureSnapshot(mat);
         const u = (mat as THREE.ShaderMaterial).uniforms;
         if (!u) continue;
-        for (const [k, val] of Object.entries(ov.floats ?? {})) {
-          if (u[k]) u[k].value = val;
+        const fl = ov.floats ?? {};
+        const col = ov.colors ?? {};
+
+        if (col._BaseColor && u.baseColor?.value?.isVector4) {
+          u.baseColor.value.set(
+            srgbToLinear(col._BaseColor[0]),
+            srgbToLinear(col._BaseColor[1]),
+            srgbToLinear(col._BaseColor[2]),
+            col._BaseColor[3],
+          );
         }
-        for (const [k, rgba] of Object.entries(ov.colors ?? {})) {
-          const entry = u[k]?.value;
-          if (!entry) continue;
-          if (entry instanceof THREE.Color) {
-            entry.setRGB(rgba[0], rgba[1], rgba[2]);
-          } else if (entry instanceof THREE.Vector4) {
-            entry.set(rgba[0], rgba[1], rgba[2], rgba[3]);
-          } else if (entry instanceof THREE.Vector3) {
-            entry.set(rgba[0], rgba[1], rgba[2]);
+        if (fl._UseEmission !== undefined) {
+          if (fl._UseEmission >= 0.5) {
+            this.enableEmissionForPreview(mat, u);
+          } else if (u.useEmission) {
+            u.useEmission.value = 0;
           }
+        }
+        if (col._EmissionColor && u.emissionColor?.value?.isVector3) {
+          this.enableEmissionForPreview(mat, u);
+          u.emissionColor.value.set(
+            srgbToLinear(col._EmissionColor[0]),
+            srgbToLinear(col._EmissionColor[1]),
+            srgbToLinear(col._EmissionColor[2]),
+          );
+        }
+        if (fl._EmissionBrightness !== undefined && u.emissionBrightness) {
+          if (fl._EmissionBrightness > 0) this.enableEmissionForPreview(mat, u);
+          u.emissionBrightness.value = fl._EmissionBrightness;
+        }
+        if (fl._Metallic !== undefined) {
+          if (u.metallicOverride) u.metallicOverride.value = fl._Metallic;
+          if (u.matMetallic) u.matMetallic.value = fl._Metallic;
+        }
+        if (fl._Smoothness !== undefined && u.smoothnessOverride) {
+          u.smoothnessOverride.value = fl._Smoothness;
+        }
+        if (fl._Specular !== undefined && u.matSpecular) {
+          u.matSpecular.value = fl._Specular;
+        }
+        if (fl._AlphaClipThreshold !== undefined && u.alphaTestCutoff) {
+          u.alphaTestCutoff.value = fl._AlphaClipThreshold;
         }
       }
     }
@@ -404,9 +497,10 @@ export class WorkshopOverlay {
     skeletonRoots: Iterable<THREE.Object3D>,
   ): void {
     const rootsArr = Array.from(skeletonRoots);
+
     // 1. Keep selected part highlight synced
     if (this.selectedPartMesh && this.selectedPartName) {
-      const src = meshes.get(this.selectedPartName);
+      const src = resolveMesh(this.selectedPartName, meshes);
       this.selectedPartMesh.visible = Boolean(src && src.visible);
     }
 
@@ -469,7 +563,7 @@ export class WorkshopOverlay {
       }
     }
 
-    // 4. Live 60fps Glow Preview
+    // 4. Live 60fps Glow Preview (uses REAL effToonMaterial uniforms!)
     if (this.glowPreview && this.glowPreview.enabled && this.glowPreview.partId) {
       const dur = Math.max(0.25, this.glowPreview.duration || 3.0);
       this.glowPhase = (this.glowPhase + dtSec / dur) % 1;
@@ -478,38 +572,46 @@ export class WorkshopOverlay {
       const br =
         this.glowPreview.brightnessMin +
         (this.glowPreview.brightnessMax - this.glowPreview.brightnessMin) * w;
-      const mesh = meshes.get(this.glowPreview.partId);
+      const mesh = resolveMesh(this.glowPreview.partId, meshes);
       if (mesh) {
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const mat of mats) {
-          this.ensureSnapshot(mat);
           const u = (mat as THREE.ShaderMaterial).uniforms;
           if (!u) continue;
-          if (u._UseEmission) u._UseEmission.value = 1;
-          if (u._EmissionBrightness) u._EmissionBrightness.value = br;
-          const ec = u._EmissionColor?.value;
-          if (ec instanceof THREE.Color) ec.setRGB(r, g, b);
-          else if (ec instanceof THREE.Vector4) ec.set(r, g, b, 1);
-          else if (ec instanceof THREE.Vector3) ec.set(r, g, b);
+          this.enableEmissionForPreview(mat, u);
+          if (u.emissionBrightness) u.emissionBrightness.value = br;
+          if (u.emissionColor?.value?.isVector3) {
+            u.emissionColor.value.set(srgbToLinear(r), srgbToLinear(g), srgbToLinear(b));
+          }
         }
       }
     }
 
-    // 5. Live Mouse Cursor Look-At Preview
+    // 5. Live Mouse Cursor Look-At Preview (anchored to rest pose — never accumulates spin!)
     if (this.lookAtPreview && this.lookAtPreview.enabled && rootsArr.length) {
       const bone = findBone(rootsArr, this.lookAtPreview.targetBone);
       if (bone) {
-        const maxRad = THREE.MathUtils.degToRad(Math.max(1, Math.min(80, this.lookAtPreview.maxAngle)));
+        if (this.lastLookAtBone && this.lastLookAtBone !== bone) {
+          this.lastLookAtBone.quaternion.copy(this.getRestQuat(this.lastLookAtBone));
+          this.lastLookAtBone.updateMatrixWorld(true);
+        }
+        this.lastLookAtBone = bone;
+        const restQ = this.getRestQuat(bone);
+        const maxRad = THREE.MathUtils.degToRad(Math.max(1, Math.min(75, this.lookAtPreview.maxAngle)));
         const weight = Math.max(0, Math.min(1, this.lookAtPreview.weight));
         const targetYaw = THREE.MathUtils.clamp(this.pointerNdc.x * maxRad * weight, -maxRad, maxRad);
-        const targetPitch = THREE.MathUtils.clamp(-this.pointerNdc.y * maxRad * 0.65 * weight, -maxRad * 0.7, maxRad * 0.7);
+        const targetPitch = THREE.MathUtils.clamp(
+          -this.pointerNdc.y * maxRad * 0.65 * weight,
+          -maxRad * 0.65,
+          maxRad * 0.65,
+        );
         const alpha = 1 - Math.exp(-dtSec / Math.max(0.03, this.lookAtPreview.smoothing || 0.16));
         this.lookAtCurrentYaw += (targetYaw - this.lookAtCurrentYaw) * alpha;
         this.lookAtCurrentPitch += (targetPitch - this.lookAtCurrentPitch) * alpha;
         const deltaQ = new THREE.Quaternion().setFromEuler(
           new THREE.Euler(this.lookAtCurrentPitch, this.lookAtCurrentYaw, 0, 'YXZ'),
         );
-        bone.quaternion.multiply(deltaQ);
+        bone.quaternion.copy(restQ).multiply(deltaQ);
         bone.updateMatrixWorld(true);
       }
     }
@@ -522,6 +624,7 @@ export class WorkshopOverlay {
       this.selectedPartMesh = null;
     }
     this.group.remove(this.boneMarker);
+    this.whiteTex.dispose();
     this.sphereGeo.dispose();
     this.cylinderGeo.dispose();
     this.selMat.dispose();

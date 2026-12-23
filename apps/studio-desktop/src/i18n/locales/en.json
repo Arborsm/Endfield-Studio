@@ -1490,14 +1490,14 @@
     "loadingMod": "Loading 3D model and package metadata…",
     "tool": {
       "orbit": "Orbit",
-      "part": "Pick Part",
+      "part": "Select / Orbit",
       "bone": "Pick Bone",
       "interact": "Test Drag"
     },
     "hud": {
-      "pickPart": "Click a mesh to select a part",
-      "pickBone": "Click skeleton joints to select a bone",
-      "interact": "Drag cyan/gold handles to test 3D spring bone pull",
+      "pickPart": "Drag to orbit · Click mesh to pick part · RMB pan",
+      "pickBone": "Drag to orbit · Click skeleton to pick bone",
+      "interact": "Drag cyan/gold handles for 3D spring drag · Drag empty area to orbit",
       "orbit": "LMB orbit · RMB pan · Wheel zoom"
     },
     "tab": {
@@ -1517,7 +1517,9 @@
       "searchBones": "Search bones…",
       "noMod": "Select an EFF mod package from the top bar",
       "noEffects": "No workshop effects added yet — start from Presets or any tab",
-      "existingHint": "Existing: {{rules}} rules · {{interacts}} interacts · {{springs}} springs"
+      "existingHint": "Existing: {{rules}} rules · {{interacts}} interacts · {{springs}} springs",
+      "onlyVisible": "Visible parts only",
+      "noMatchingParts": "No visible parts match — turn off filter to view all"
     },
     "tag": {
       "mat": "Mat",
@@ -1530,7 +1532,8 @@
       "chestR": "Chest R",
       "pelvis": "Pelvis",
       "thighL": "Thigh L",
-      "thighR": "Thigh R"
+      "thighR": "Thigh R",
+      "spine2": "Spine2"
     },
     "presets": {
       "title": "One-Click Recipes",
@@ -1539,7 +1542,9 @@
       "logicOk": "Supports standalone Logic mod export",
       "modOnly": "Writes into active mod",
       "apply": "Apply Recipe",
-      "applied": "Applied recipe: {{title}}"
+      "applied": "Applied recipe: {{title}}",
+      "appliedShort": "Applied",
+      "reapply": "Re-apply"
     },
     "preset": {
       "neonRainbow": {
@@ -1737,6 +1742,12 @@
       "savedCopy": "Saved copy to: {{dir}}",
       "saveWarn": "Written, but validation reported warnings/errors.",
       "restored": "Restored backup snapshot {{id}}"
+    },
+    "cam": {
+      "full": "Full",
+      "bust": "Upper",
+      "face": "Face",
+      "fit": "Reset"
     }
   }
 }

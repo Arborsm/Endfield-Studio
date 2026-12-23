@@ -261,6 +261,8 @@ def _compile_workshop_sections(
             blocks.extend(res['iniBlocks'])
             for rep_id, added in res['replaceAppends'].items():
                 replace_appends.setdefault(rep_id, []).extend(added)
+            for mat_rel, patches in (res.get('materialFilePatches') or {}).items():
+                material_file_patches.setdefault(mat_rel, {}).update(patches)
             written_files.extend(res['writtenFiles'])
             declared_constants.extend(res.get('declaredVars') or [])
             total_vram_mb += float((res.get('vramEstimate') or {}).get('vramMb') or 0.0)

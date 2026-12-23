@@ -1490,14 +1490,14 @@
     "loadingMod": "正在加载 3D 模型与包结构…",
     "tool": {
       "orbit": "观察",
-      "part": "选部件",
+      "part": "选部件 / 旋转",
       "bone": "选骨骼",
       "interact": "试拖交互"
     },
     "hud": {
-      "pickPart": "点击模型选中部件",
-      "pickBone": "点击骨架选中骨骼",
-      "interact": "左键拖动青/金色热区测试 3D 骨骼弹性拖拽",
+      "pickPart": "左键拖动旋转 · 单击模型选部件 · 右键平移",
+      "pickBone": "左键拖动旋转 · 单击骨架选骨骼",
+      "interact": "左键拖动青/金色热区测试 3D 骨骼弹性拖拽 · 空白处可旋转",
       "orbit": "左键旋转 · 右键平移 · 滚轮缩放"
     },
     "tab": {
@@ -1517,7 +1517,9 @@
       "searchBones": "搜索骨骼名…",
       "noMod": "请先在顶部选择一个 EFF 模组包",
       "noEffects": "尚未添加任何工坊效果，可在右侧配方或面板添加",
-      "existingHint": "原包已有: {{rules}} 规则 · {{interacts}} 拖拽 · {{springs}} 弹簧"
+      "existingHint": "原包已有: {{rules}} 规则 · {{interacts}} 拖拽 · {{springs}} 弹簧",
+      "onlyVisible": "仅显示当前可见部件",
+      "noMatchingParts": "当前筛选下无部件，可关闭「仅显示可见」查看全部"
     },
     "tag": {
       "mat": "材质",
@@ -1530,7 +1532,8 @@
       "chestR": "右胸",
       "pelvis": "骨盆",
       "thighL": "左大腿",
-      "thighR": "右大腿"
+      "thighR": "右大腿",
+      "spine2": "胸椎"
     },
     "presets": {
       "title": "一键配方预设",
@@ -1539,7 +1542,9 @@
       "logicOk": "支持独立 Logic 包导出",
       "modOnly": "写入当前模组",
       "apply": "套用配方",
-      "applied": "已套用配方：{{title}}"
+      "applied": "已套用配方：{{title}}",
+      "appliedShort": "已套用",
+      "reapply": "重新套用"
     },
     "preset": {
       "neonRainbow": {
@@ -1737,6 +1742,12 @@
       "savedCopy": "已另存为副本: {{dir}}",
       "saveWarn": "已写入，但校验发现问题，请查看日志/Diff",
       "restored": "已还原备份快照 {{id}}"
+    },
+    "cam": {
+      "full": "全身",
+      "bust": "半身",
+      "face": "脸部",
+      "fit": "复位"
     }
   }
 }

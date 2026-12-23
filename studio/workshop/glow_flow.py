@@ -252,10 +252,52 @@ def build_glow_flow_ini_and_assets(
             f'    target.material.color._EmissionColor = {v_r}, {v_g}, {v_b}, 1\n'
             f'    target.material.float._EmissionBrightness = {v_e} * {var_br}\n'
         )
+        # If user specified a mask texture (or extracted one) for v3_track, bake a single
+        # emission mask DDS and patch texture._EmissionMap so non-emissive materials actually glow in-game!
+        mat_patches: dict[str, dict[str, str | None]] = {}
+        mask_tex_rel = str(flow.get('maskTexturePath') or '').strip()
+        mat_rel_path = str(part_info.get('materialPath') or '') if part_info else ''
+        if mask_tex_rel and mat_rel_path:
+            mask_tex_sec = f'TextureWsGlow{fid}Mask'
+            mask_dds_rel = f'textures/ws_glow_{fid.lower()}_mask.dds'
+            if write_files and (pkg_dir / mask_tex_rel).is_file():
+                src_im = load_texture_rgba(pkg_dir / mask_tex_rel, max_dim=resolution, data_root=data_root)
+                mask_cfg = flow.get('maskConfig') if isinstance(flow.get('maskConfig'), dict) else {}
+                key_rgb_raw = mask_cfg.get('keyRgb') or [255, 255, 255]
+                key_rgb = (int(key_rgb_raw[0]), int(key_rgb_raw[1]), int(key_rgb_raw[2]))
+                mask_arr = compute_mask_array(
+                    src_im,
+                    mode=str(mask_cfg.get('mode') or 'luma'),
+                    threshold=float(mask_cfg.get('threshold') if mask_cfg.get('threshold') is not None else 0.35),
+                    invert=bool(mask_cfg.get('invert', False)),
+                    key_rgb=key_rgb,
+                    tolerance=float(mask_cfg.get('tolerance') if mask_cfg.get('tolerance') is not None else 0.2),
+                    softness=float(mask_cfg.get('softness') if mask_cfg.get('softness') is not None else 0.08),
+                )
+                m_u8 = np.clip(np.round(mask_arr * 255.0), 0, 255).astype(np.uint8)
+                rgba_u8 = np.stack([m_u8, m_u8, m_u8, np.full_like(m_u8, 255)], axis=-1)
+                _encode_rgba_to_dds(
+                    Image.fromarray(rgba_u8, mode='RGBA'),
+                    pkg_dir / mask_dds_rel,
+                    fmt='BC7_UNORM_SRGB',
+                    data_root=data_root,
+                )
+                written_files.append(mask_dds_rel)
+            ini_blocks.append(
+                f'[{mask_tex_sec}]\n'
+                f'dds={mask_dds_rel}\n'
+                f'linear=false\n'
+            )
+            mat_patches[mat_rel_path] = {
+                'float._UseEmission': '1',
+                'keyword._EMISSION': 'true',
+                'texture._EmissionMap': mask_tex_sec,
+            }
         return {
             'iniBlocks': ini_blocks,
             'replaceAppends': replace_appends,
             'writtenFiles': written_files,
+            'materialFilePatches': mat_patches,
             'vramEstimate': estimate_glow_vram('v3_track'),
             'declaredVars': [v_r, v_g, v_b, v_e],
         }

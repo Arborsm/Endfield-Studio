@@ -28,29 +28,39 @@ def _pick_pair(
 
 def detect_character_bones(bones: Sequence[str]) -> dict[str, Any]:
     """Identify standard character landmarks from exported EFF skeleton paths."""
-    head = _pick_bone(bones, [r'^bip001[_\s]*head$', r'head(?:_jnt)?$'])
-    neck = _pick_bone(bones, [r'^bip001[_\s]*neck', r'neck(?:_0?1)?(?:_jnt)?$'])
-    spine2 = _pick_bone(bones, [r'spine2', r'chest', r'spine_02'])
-    pelvis = _pick_bone(bones, [r'pelvis', r'hips'])
+    head = _pick_bone(bones, [r'^bip001[_\s]*head$', r'^head$', r'head(?:_0?1)?(?:_jnt)?$'])
+    neck = _pick_bone(bones, [r'^bip001[_\s]*neck', r'^neck$', r'neck(?:_0?1)?(?:_jnt)?$'])
+    spine2 = _pick_bone(bones, [r'^bip001[_\s]*spine2$', r'spine_?0?2', r'upper_?chest', r'chest'])
+    pelvis = _pick_bone(bones, [r'^bip001[_\s]*pelvis$', r'pelvis', r'^hips$'])
     chest_l, chest_r = _pick_pair(
         bones,
-        [r'(?:xiong|breast|boob|chest).*_l(?:_|$|\d)', r'l_(?:xiong|breast|boob)', r'breast_l'],
-        [r'(?:xiong|breast|boob|chest).*_r(?:_|$|\d)', r'r_(?:xiong|breast|boob)', r'breast_r'],
+        [
+            r'(?:xiong|breast|boob|bust|mune).*_l(?:_|$|\d)',
+            r'(?:^|_)l_(?:xiong|breast|boob|bust|mune)',
+            r'left.*(?:breast|chest|boob)',
+            r'breast.*_l',
+        ],
+        [
+            r'(?:xiong|breast|boob|bust|mune).*_r(?:_|$|\d)',
+            r'(?:^|_)r_(?:xiong|breast|boob|bust|mune)',
+            r'right.*(?:breast|chest|boob)',
+            r'breast.*_r',
+        ],
     )
     thigh_l, thigh_r = _pick_pair(
         bones,
-        [r'l_thigh', r'thigh_l', r'left.*thigh'],
-        [r'r_thigh', r'thigh_r', r'right.*thigh'],
+        [r'^bip001[_\s]*l[_\s]*thigh$', r'l_thigh', r'thigh_l', r'left.*thigh'],
+        [r'^bip001[_\s]*r[_\s]*thigh$', r'r_thigh', r'thigh_r', r'right.*thigh'],
     )
     calf_l, calf_r = _pick_pair(
         bones,
-        [r'l_calf', r'calf_l', r'left.*calf'],
-        [r'r_calf', r'calf_r', r'right.*calf'],
+        [r'^bip001[_\s]*l[_\s]*calf$', r'l_calf', r'calf_l', r'left.*calf'],
+        [r'^bip001[_\s]*r[_\s]*calf$', r'r_calf', r'calf_r', r'right.*calf'],
     )
     hand_l, hand_r = _pick_pair(
         bones,
-        [r'l_hand', r'hand_l'],
-        [r'r_hand', r'hand_r'],
+        [r'^bip001[_\s]*l[_\s]*hand$', r'l_hand', r'hand_l'],
+        [r'^bip001[_\s]*r[_\s]*hand$', r'r_hand', r'hand_r'],
     )
     hair_bones = [b for b in bones if re.search(r'hair|pony|braid|twintail', _leaf(b), re.IGNORECASE)][:12]
     skirt_bones = [b for b in bones if re.search(r'skirt|dress|coat|cape|ribbon', _leaf(b), re.IGNORECASE)][:12]
@@ -75,10 +85,15 @@ def detect_character_bones(bones: Sequence[str]) -> dict[str, Any]:
 def list_workshop_presets(bones: Sequence[str] | None = None, selected_part: str = '') -> list[dict[str, Any]]:
     """Return built-in one-click Workshop recipes pre-populated for the active character."""
     lm = detect_character_bones(bones or [])
+    has_head = bool(lm['head'])
+    has_chest = bool(lm['chestL'] and lm['chestR'])
+    has_legs = bool(lm['thighL'] and lm['calfL'] and lm['thighR'] and lm['calfR'])
+
+    spine_fallback = _leaf(lm['spine2']) if lm['spine2'] else 'Bip001_Spine2'
     head = _leaf(lm['head']) if lm['head'] else 'Bip001_Head'
     neck = _leaf(lm['neck']) if lm['neck'] else 'Bip001_Neck'
-    chest_l = _leaf(lm['chestL']) if lm['chestL'] else 'xiong_L_0_skin_jnt'
-    chest_r = _leaf(lm['chestR']) if lm['chestR'] else 'xiong_R_0_skin_jnt'
+    chest_l = _leaf(lm['chestL']) if lm['chestL'] else spine_fallback
+    chest_r = _leaf(lm['chestR']) if lm['chestR'] else spine_fallback
     thigh_l = _leaf(lm['thighL']) if lm['thighL'] else 'Bip001_L_Thigh'
     calf_l = _leaf(lm['calfL']) if lm['calfL'] else 'Bip001_L_Calf'
     thigh_r = _leaf(lm['thighR']) if lm['thighR'] else 'Bip001_R_Thigh'
@@ -176,6 +191,8 @@ def list_workshop_presets(bones: Sequence[str] | None = None, selected_part: str
             'id': 'head_pat_suite',
             'category': 'interact',
             'logicCompatible': True,
+            'matchedBones': [head] if has_head else [],
+            'warning': '' if has_head else f'Fallback bone: {head}',
             'titleKey': 'workshop.preset.headPat.title',
             'descKey': 'workshop.preset.headPat.desc',
             'tags': ['Interact', 'Spring', 'Face'],
@@ -228,6 +245,8 @@ def list_workshop_presets(bones: Sequence[str] | None = None, selected_part: str
             'id': 'chest_drag_physics',
             'category': 'interact',
             'logicCompatible': True,
+            'matchedBones': [chest_l, chest_r] if has_chest else [],
+            'warning': '' if has_chest else f'No dedicated breast bones found; using {spine_fallback} (edit bone in 3D Interact)',
             'titleKey': 'workshop.preset.chestDrag.title',
             'descKey': 'workshop.preset.chestDrag.desc',
             'tags': ['3D Pull', 'ClothProfile'],
@@ -300,6 +319,8 @@ def list_workshop_presets(bones: Sequence[str] | None = None, selected_part: str
             'id': 'look_at_cursor',
             'category': 'interact',
             'logicCompatible': True,
+            'matchedBones': [head] if has_head else [],
+            'warning': '' if has_head else f'Fallback bone: {head}',
             'titleKey': 'workshop.preset.lookAt.title',
             'descKey': 'workshop.preset.lookAt.desc',
             'tags': ['LookAt', 'Live Preview'],
@@ -360,6 +381,8 @@ def list_workshop_presets(bones: Sequence[str] | None = None, selected_part: str
             'id': 'leg_colliders',
             'category': 'physics',
             'logicCompatible': True,
+            'matchedBones': [thigh_l, calf_l, thigh_r, calf_r] if has_legs else [],
+            'warning': '' if has_legs else 'Fallback Bip001 thigh/calf bones',
             'titleKey': 'workshop.preset.legColliders.title',
             'descKey': 'workshop.preset.legColliders.desc',
             'tags': ['Collider', 'Anti-Clip'],

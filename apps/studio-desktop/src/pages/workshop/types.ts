@@ -13,12 +13,15 @@ export type WorkshopOutlineTab = 'parts' | 'bones' | 'effects';
 
 export interface WorkshopPartInfo {
   id: string;
+  sceneName?: string;
+  displayLabel?: string;
   meshId: string;
   meshPath: string;
   materialId: string;
   materialPath: string;
   replaceId: string;
   targetAsset: string;
+  lodLevel?: number;
   visibleExpr: string;
   vertices: number;
   triangles: number;
@@ -318,6 +321,8 @@ export interface WorkshopPresetEntry {
   id: string;
   category: string;
   logicCompatible: boolean;
+  matchedBones?: string[];
+  warning?: string;
   titleKey: string;
   descKey: string;
   tags: string[];

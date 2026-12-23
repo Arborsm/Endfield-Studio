@@ -277,22 +277,37 @@ def inspect_workshop_package(pkg_dir: str | Path) -> dict[str, Any]:
             'shapeNames': shape_names,
         }
 
-    # Replace sections -> map part -> target_asset & replace section
-    part_to_replace: dict[str, dict[str, str]] = {}
+    # Replace sections -> map part -> target.asset, replace section, and LOD level
+    part_to_replace: dict[str, dict[str, Any]] = {}
     replaces: list[dict[str, Any]] = []
     for sec in sections:
         if not sec.name.startswith('Replace'):
             continue
-        target_asset = str(sec.kv.get('target_asset') or sec.kv.get('asset') or '').strip()
+        target_asset = str(
+            sec.kv.get('target.asset')
+            or sec.kv.get('target_asset')
+            or sec.kv.get('asset')
+            or ''
+        ).strip()
         raw_parts = str(sec.kv.get('parts') or '')
         part_ids = [p.strip() for p in re.split(r'[\s,]+', raw_parts) if p.strip()]
+        lod_match = re.search(r'(?<![a-z0-9])lod(\d+)(?![a-z0-9])', target_asset, re.IGNORECASE)
+        lod_level = int(lod_match.group(1)) if lod_match else 0
         replaces.append({
             'id': sec.name,
             'targetAsset': target_asset,
+            'lodLevel': lod_level,
             'parts': part_ids,
         })
         for pid in part_ids:
-            part_to_replace.setdefault(pid, {'replaceId': sec.name, 'targetAsset': target_asset})
+            norm_pid = pid if pid.startswith('Part') else f'Part{pid}'
+            info_entry = {
+                'replaceId': sec.name,
+                'targetAsset': target_asset,
+                'lodLevel': lod_level,
+            }
+            part_to_replace.setdefault(pid, info_entry)
+            part_to_replace.setdefault(norm_pid, info_entry)
 
     # Parts
     parts: list[dict[str, Any]] = []
@@ -304,22 +319,38 @@ def inspect_workshop_package(pkg_dir: str | Path) -> dict[str, Any]:
         if ',' in mat_id:
             mat_id = mat_id.split(',', 1)[0].strip()
         visible_expr = str(sec.kv.get('visible') or '').strip()
-        rep_info = part_to_replace.get(sec.name, {})
+        scene_name = sec.name[4:] if sec.name.startswith('Part') and len(sec.name) > 4 else sec.name
+        rep_info = part_to_replace.get(sec.name) or part_to_replace.get(scene_name) or {}
         mesh_info = meshes.get(mesh_id, {})
         mat_info = materials.get(mat_id, {})
+        target_asset = str(rep_info.get('targetAsset') or '')
+        lod_level = int(rep_info.get('lodLevel') or 0)
+        if lod_level == 0:
+            lm = re.search(r'(?<![a-z0-9])lod([1-9]\d*)(?![a-z0-9])', sec.name, re.IGNORECASE)
+            if lm:
+                lod_level = int(lm.group(1))
+        # Build readable slot label from target_asset or materialId
+        slot_src = target_asset or mat_info.get('sourceAsset') or mat_id
+        slot_m = re.search(r'(body|cloth|hairt?|face|eyebrow|eyeshadow|iris|eye|weapon|wpn|acc|skirt|dress|shoe|sock|hat|wing|tail|vfx)(?:_\d+)?', slot_src, re.IGNORECASE)
+        display_label = slot_m.group(0) if slot_m else (target_asset or scene_name)
         parts.append({
             'id': sec.name,
+            'sceneName': scene_name,
+            'displayLabel': display_label,
             'meshId': mesh_id,
             'meshPath': mesh_info.get('path', ''),
             'materialId': mat_id,
             'materialPath': mat_info.get('path', ''),
-            'replaceId': rep_info.get('replaceId', ''),
-            'targetAsset': rep_info.get('targetAsset', ''),
+            'replaceId': str(rep_info.get('replaceId') or ''),
+            'targetAsset': target_asset,
+            'lodLevel': lod_level,
             'visibleExpr': visible_expr,
             'vertices': mesh_info.get('vertices', 0),
             'triangles': mesh_info.get('triangles', 0),
             'shapeNames': mesh_info.get('shapeNames', []),
         })
+    # Sort: LOD0 first, then largest triangle count first so main visible parts appear on top
+    parts.sort(key=lambda p: (p['lodLevel'], -p['triangles'], p['id']))
 
     # Keys & switches & parameters
     keys: list[dict[str, Any]] = []

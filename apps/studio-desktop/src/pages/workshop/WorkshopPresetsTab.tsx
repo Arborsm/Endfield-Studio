@@ -1,16 +1,37 @@
-/** One-click Workshop Recipes / Presets panel. */
+/** One-click Workshop Recipes / Presets panel with matched-bone badges and applied indicator. */
 import { useTranslation } from 'react-i18next';
 import { Button, Text } from '@fluentui/react-components';
 import { StatusPill } from '../../components/StudioPrimitives';
-import type { WorkshopPresetEntry } from './types';
+import type { WorkshopPresetEntry, WorkshopSpec } from './types';
+
+function isPresetApplied(preset: WorkshopPresetEntry, spec: WorkshopSpec): boolean {
+  const p = preset.patch;
+  if (p.glowFlows?.length) {
+    return p.glowFlows.some((g) => spec.glowFlows.some((x) => x.id === g.id));
+  }
+  if (p.interacts?.length) {
+    return p.interacts.some((i) => spec.interacts.some((x) => x.id === i.id));
+  }
+  if (p.lookAts?.length) {
+    return p.lookAts.some((l) => spec.lookAts.some((x) => x.id === l.id));
+  }
+  if (p.colliders?.length) {
+    return p.colliders.some((c) => spec.colliders.some((x) => x.id === c.id));
+  }
+  if (p.dissolve?.enabled) return spec.dissolve.enabled;
+  if (p.weather?.enabled) return spec.weather.enabled;
+  return false;
+}
 
 export function WorkshopPresetsTab({
   presets,
-  selectedPartId,
+  spec,
+  selectedPartLabel,
   onApplyPreset,
 }: {
   presets: WorkshopPresetEntry[];
-  selectedPartId: string;
+  spec: WorkshopSpec;
+  selectedPartLabel: string;
   onApplyPreset: (preset: WorkshopPresetEntry) => void;
 }) {
   const { t } = useTranslation();
@@ -19,47 +40,88 @@ export function WorkshopPresetsTab({
     <div className="ws-panel-stack">
       <div className="ws-panel-intro">
         <strong>{t('workshop.presets.title', '一键配方预设')}</strong>
-        <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
+        <Text size={200} style={{ color: 'var(--studio-text-muted)', lineHeight: 1.45 }}>
           {t(
             'workshop.presets.desc',
-            '自动匹配当前角色骨骼与选中部件，一键生成流光、摸头互动、胸部拖拽物理、视线追踪、换装消融或雨痕湿润。',
+            '先在 3D 模型上点击选中想改造的部件，再套用配方即可立即在视口里看到实时预览。',
           )}
         </Text>
       </div>
 
-      {presets.map((preset) => (
-        <div key={preset.id} className="ws-card">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-            <strong style={{ fontSize: 12.5 }}>{t(preset.titleKey, preset.id)}</strong>
+      {presets.map((preset) => {
+        const applied = isPresetApplied(preset, spec);
+        return (
+          <div key={preset.id} className="ws-card" data-applied={applied ? '1' : undefined}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+              <strong style={{ fontSize: 12.5, lineHeight: 1.35 }}>
+                {t(preset.titleKey, preset.id)}
+              </strong>
+              {applied ? (
+                <StatusPill tone="success" style={{ height: 18, fontSize: 10, flexShrink: 0 }}>
+                  ✓ {t('workshop.presets.appliedShort', '已套用')}
+                </StatusPill>
+              ) : null}
+            </div>
+
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
               {preset.tags.map((tag) => (
-                <StatusPill key={tag} tone={preset.logicCompatible ? 'info' : 'accent'}>
+                <StatusPill
+                  key={tag}
+                  tone={preset.logicCompatible ? 'info' : 'accent'}
+                  style={{ height: 18, fontSize: 10, padding: '0 7px' }}
+                >
                   {tag}
                 </StatusPill>
               ))}
+              {preset.matchedBones && preset.matchedBones.length > 0 ? (
+                <StatusPill tone="success" style={{ height: 18, fontSize: 10, padding: '0 7px' }}>
+                  ✓ {preset.matchedBones.slice(0, 2).join(', ')}
+                </StatusPill>
+              ) : null}
+            </div>
+
+            <Text size={200} style={{ color: 'var(--studio-text-muted)', lineHeight: 1.45 }}>
+              {t(preset.descKey, '')}
+            </Text>
+
+            {preset.warning ? (
+              <Text size={100} style={{ color: '#D97706', lineHeight: 1.35 }}>
+                ⚠ {preset.warning}
+              </Text>
+            ) : null}
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 2 }}>
+              <Text
+                size={100}
+                style={{
+                  color: 'var(--studio-text-muted)',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  minWidth: 0,
+                  flex: 1,
+                }}
+                title={selectedPartLabel}
+              >
+                {preset.category === 'glow' && selectedPartLabel
+                  ? t('workshop.presets.targetPart', '目标部件: {{part}}', { part: selectedPartLabel })
+                  : preset.logicCompatible
+                    ? t('workshop.presets.logicOk', '支持独立 Logic 包导出')
+                    : t('workshop.presets.modOnly', '写入当前模组')}
+              </Text>
+              <Button
+                size="small"
+                appearance={applied ? 'secondary' : 'primary'}
+                onClick={() => onApplyPreset(preset)}
+              >
+                {applied
+                  ? t('workshop.presets.reapply', '重新套用')
+                  : t('workshop.presets.apply', '套用配方')}
+              </Button>
             </div>
           </div>
-          <Text size={200} style={{ color: 'var(--studio-text-muted)', lineHeight: 1.45 }}>
-            {t(preset.descKey, '')}
-          </Text>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <Text size={100} style={{ color: 'var(--studio-text-muted)' }}>
-              {preset.category === 'glow' && selectedPartId
-                ? t('workshop.presets.targetPart', '目标部件: {{part}}', { part: selectedPartId })
-                : preset.logicCompatible
-                  ? t('workshop.presets.logicOk', '支持独立 Logic 包导出')
-                  : t('workshop.presets.modOnly', '写入当前模组')}
-            </Text>
-            <Button
-              size="small"
-              appearance="primary"
-              onClick={() => onApplyPreset(preset)}
-            >
-              {t('workshop.presets.apply', '套用配方')}
-            </Button>
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

@@ -14,11 +14,12 @@ import { call } from '../../rpc/client';
 import { useAppStore } from '../../stores/appStore';
 import { EffScene, type EffSceneHandle } from '../../viewer/EffScene';
 import type { ViewerBonePullRule, ViewerInteractHandle } from '../../viewer/materialBindings';
-import type {
-  WorkshopGizmoSpec,
-  WorkshopGlowPreviewSpec,
-  WorkshopMaterialPreviewSpec,
-  WorkshopPickMode,
+import {
+  normalizeScenePartKey,
+  type WorkshopGizmoSpec,
+  type WorkshopGlowPreviewSpec,
+  type WorkshopMaterialPreviewSpec,
+  type WorkshopPickMode,
 } from '../../viewer/workshopOverlay';
 import { useViewerPackage } from '../viewer/useViewerPackage';
 import { useViewerStageSettings } from '../viewer/useViewerStageSettings';
@@ -82,7 +83,6 @@ export function WorkshopPage() {
   const [selectedPartId, setSelectedPartId] = useState<string>('');
   const [selectedBone, setSelectedBone] = useState<string>('');
   const [selectedInteractId, setSelectedInteractId] = useState<string>('');
-  const [hiddenParts, setHiddenParts] = useState<Record<string, boolean>>({});
   const [previewFlowId, setPreviewFlowId] = useState<string>('');
   const [diffOpen, setDiffOpen] = useState(false);
 
@@ -154,12 +154,12 @@ export function WorkshopPage() {
       if (!trimmed) return;
       setPackageDir(trimmed);
       setInspecting(true);
-      setHiddenParts({});
       setPreviewFlowId('');
       try {
         const inspected = (await call('workshop.inspect', { packageDir: trimmed })) as unknown as WorkshopInspectResult;
         setInfo(inspected);
-        const initialPart = inspected.parts[0]?.id ?? '';
+        const firstLod0 = inspected.parts.find((p) => (p.lodLevel ?? 0) === 0) ?? inspected.parts[0];
+        const initialPart = firstLod0?.id ?? '';
         setSelectedPartId(initialPart);
         const restored = normalizeWorkshopSpec(inspected.savedSpec);
         setSpec(restored);
@@ -195,20 +195,46 @@ export function WorkshopPage() {
     void loadModIntoWorkshop(p, n);
   }, [workshopTarget, setWorkshopTarget, loadModIntoWorkshop]);
 
-  // Sync pick mode + callbacks to <EffScene>
+  // Once Three.js parts & default switch visibility settle, prefer selecting the largest visible LOD0 part
+  useEffect(() => {
+    if (!info || !pkg.parts.length) return;
+    const vis = pkg.partVisibility;
+    const curPart = info.parts.find((p) => p.id === selectedPartId);
+    const curSceneKey = curPart?.sceneName || (selectedPartId ? normalizeScenePartKey(selectedPartId) : '');
+    if (curPart && (!Object.keys(vis).length || vis[curSceneKey] !== false)) {
+      return;
+    }
+    const visibleLod0 = info.parts.find((p) => {
+      if ((p.lodLevel ?? 0) !== 0) return false;
+      const k = p.sceneName || normalizeScenePartKey(p.id);
+      return vis[k] !== false;
+    });
+    if (visibleLod0) {
+      setSelectedPartId(visibleLod0.id);
+    }
+  }, [info, pkg.parts, pkg.partVisibility, selectedPartId]);
+
+  // Sync pick mode + callbacks to <EffScene> (maps sceneName back to INI Part ID!)
   useEffect(() => {
     const handle = sceneHandle.current;
     if (!sceneReady || !handle) return;
     handle.setWorkshopPickMode(pickMode, {
-      onPickPart: (partName) => {
-        setSelectedPartId(partName);
+      onPickPart: (scenePartName) => {
+        const matched = info?.parts.find(
+          (p) =>
+            p.sceneName === scenePartName ||
+            p.id === scenePartName ||
+            normalizeScenePartKey(p.id) === scenePartName,
+        );
+        const resolvedId = matched?.id ?? (scenePartName.startsWith('Part') ? scenePartName : `Part${scenePartName}`);
+        setSelectedPartId(resolvedId);
         setInspectorTab((cur) => (cur === 'presets' ? 'material' : cur));
       },
       onPickBone: (boneName) => {
         setSelectedBone(boneName);
       },
     });
-  }, [sceneReady, pickMode]);
+  }, [sceneReady, pickMode, info]);
 
   // Sync skeleton visibility
   useEffect(() => {
@@ -385,6 +411,20 @@ export function WorkshopPage() {
     return Array.from(set);
   }, [pkg.parts]);
 
+  // Auto-show skeleton when switching to 'bone' pick mode
+  const changePickMode = (next: WorkshopPickMode) => {
+    setPickMode(next);
+    if (next === 'bone') {
+      setShowSkeleton(true);
+    }
+  };
+
+  const selectedPartObj = useMemo(
+    () => info?.parts.find((p) => p.id === selectedPartId) ?? null,
+    [info?.parts, selectedPartId],
+  );
+  const selectedPartLabel = selectedPartObj?.displayLabel || selectedPartId;
+
   const effectCount = countWorkshopEffects(spec);
 
   const INSPECTOR_TABS: ReadonlyArray<[WorkshopInspectorTab, string]> = [
@@ -426,12 +466,11 @@ export function WorkshopPage() {
           ) : null}
         </div>
 
-        {/* Center Tool Modes */}
+        {/* Center Tool Modes (Drag ALWAYS orbits; short-click selects!) */}
         <div className="studio-seg-group" role="group">
           {(
             [
-              ['orbit', t('workshop.tool.orbit', '观察')],
-              ['part', t('workshop.tool.part', '选部件')],
+              ['part', t('workshop.tool.part', '选部件 / 旋转')],
               ['bone', t('workshop.tool.bone', '选骨骼')],
               ['interact', t('workshop.tool.interact', '试拖交互')],
             ] as const
@@ -440,7 +479,7 @@ export function WorkshopPage() {
               key={id}
               type="button"
               className={`studio-seg-btn ${pickMode === id ? 'studio-seg-btn-active' : ''}`}
-              onClick={() => setPickMode(id)}
+              onClick={() => changePickMode(id)}
             >
               {label}
             </button>
@@ -491,13 +530,12 @@ export function WorkshopPage() {
           spec={spec}
           selectedPartId={selectedPartId}
           selectedBone={selectedBone}
-          hiddenParts={hiddenParts}
+          partVisibility={pkg.partVisibility}
           onSelectPart={(pid) => {
             setSelectedPartId(pid);
           }}
-          onTogglePartVisible={(pid, visible) => {
-            setHiddenParts((prev) => ({ ...prev, [pid]: !visible }));
-            sceneHandle.current?.setPartVisible(pid, visible);
+          onTogglePartVisible={(sceneName, visible) => {
+            pkg.togglePart(sceneName, visible);
           }}
           onSelectBone={(bone) => {
             setSelectedBone(bone);
@@ -534,6 +572,34 @@ export function WorkshopPage() {
             </div>
           ) : null}
 
+          {packageDir ? (
+            <div className="ws-cam-bar">
+              {(
+                [
+                  ['full', t('workshop.cam.full', '全身')],
+                  ['upper', t('workshop.cam.bust', '半身')],
+                  ['face', t('workshop.cam.face', '脸部')],
+                ] as const
+              ).map(([preset, lbl]) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className="ws-cam-btn"
+                  onClick={() => sceneHandle.current?.setCameraPreset(preset, true)}
+                >
+                  {lbl}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="ws-cam-btn"
+                onClick={() => sceneHandle.current?.fitView()}
+              >
+                {t('workshop.cam.fit', '复位')}
+              </button>
+            </div>
+          ) : null}
+
           {inspecting || pkg.loading ? (
             <div className="ws-viewport-hud-pill">
               <Spinner size="tiny" />
@@ -543,16 +609,14 @@ export function WorkshopPage() {
             <div className="ws-viewport-hud-pill">
               <span>
                 {pickMode === 'part'
-                  ? t('workshop.hud.pickPart', '点击模型选中部件')
+                  ? t('workshop.hud.pickPart', '左键拖动旋转 · 单击模型选部件 · 右键平移')
                   : pickMode === 'bone'
-                    ? t('workshop.hud.pickBone', '点击骨架选中骨骼')
-                    : pickMode === 'interact'
-                      ? t('workshop.hud.interact', '左键拖动青/金色热区测试 3D 骨骼弹性拖拽')
-                      : t('workshop.hud.orbit', '左键旋转 · 右键平移 · 滚轮缩放')}
+                    ? t('workshop.hud.pickBone', '左键拖动旋转 · 单击骨架选骨骼')
+                    : t('workshop.hud.interact', '左键拖动青/金色热区测试 3D 骨骼弹性拖拽 · 空白处可旋转')}
               </span>
               {selectedPartId ? (
                 <StatusPill tone="accent" style={{ height: 18, fontSize: 10 }}>
-                  {selectedPartId}
+                  {selectedPartLabel}
                 </StatusPill>
               ) : null}
               {selectedBone ? (
@@ -584,22 +648,19 @@ export function WorkshopPage() {
             {inspectorTab === 'presets' ? (
               <WorkshopPresetsTab
                 presets={presets}
-                selectedPartId={selectedPartId}
+                spec={spec}
+                selectedPartLabel={selectedPartLabel}
                 onApplyPreset={(preset) => {
                   const next = mergePresetIntoSpec(spec, preset.patch, selectedPartId);
                   commitSpec(next);
                   toast(t('workshop.presets.applied', '已套用配方：{{title}}', { title: t(preset.titleKey, preset.id) }), 'success');
                   if (preset.category === 'glow') {
-                    setInspectorTab('glow');
                     const firstFlow = preset.patch.glowFlows?.[0]?.id;
                     if (firstFlow) setPreviewFlowId(firstFlow);
                   } else if (preset.category === 'interact') {
-                    setInspectorTab('interact');
                     setPickMode('interact');
-                  } else if (preset.category === 'surface') {
-                    setInspectorTab('surface');
-                  } else if (preset.category === 'physics') {
-                    setInspectorTab('physics');
+                    const firstInt = preset.patch.interacts?.[0]?.id;
+                    if (firstInt) setSelectedInteractId(firstInt);
                   }
                 }}
               />

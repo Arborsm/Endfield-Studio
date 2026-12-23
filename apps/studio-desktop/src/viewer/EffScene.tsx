@@ -581,24 +581,15 @@ export function EffScene({
       onPickPart?: (partName: string) => void;
       onPickBone?: (boneName: string) => void;
     } = {};
+    let pickDownPos: { x: number; y: number; pointerId: number } | null = null;
 
     const onInteractPointerDown = (e: PointerEvent) => {
       if (e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const [nx, ny] = toNdc(e);
-      if (workshopPickMode === 'part') {
-        const hitPart = workshopOverlay.pickPart(nx, ny, studioCam.active, meshes);
-        if (hitPart) {
-          workshopOverlay.setSelectedPart(hitPart, meshes);
-          workshopPickCallbacks.onPickPart?.(hitPart);
-        }
-        return;
-      }
-      if (workshopPickMode === 'bone') {
-        const hitBone = workshopOverlay.pickBone(nx, ny, studioCam.active, stateRef.current?.skeletonRoots ?? []);
-        if (hitBone) {
-          workshopOverlay.setSelectedBone(hitBone);
-          workshopPickCallbacks.onPickBone?.(hitBone);
-        }
+      if (workshopPickMode === 'part' || workshopPickMode === 'bone') {
+        // Record click start WITHOUT blocking OrbitControls so dragging orbits freely
+        // and short clicks (< 6px) select parts or bones seamlessly!
+        pickDownPos = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
         return;
       }
       if (!boneInteract.hasHandles) return;
@@ -631,6 +622,27 @@ export function EffScene({
       }
     };
     const finishInteractDrag = (e: PointerEvent) => {
+      if (pickDownPos && pickDownPos.pointerId === e.pointerId) {
+        const dx = e.clientX - pickDownPos.x;
+        const dy = e.clientY - pickDownPos.y;
+        pickDownPos = null;
+        if (dx * dx + dy * dy <= 36) {
+          const [nx, ny] = toNdc(e);
+          if (workshopPickMode === 'part') {
+            const hitPart = workshopOverlay.pickPart(nx, ny, studioCam.active, meshes);
+            if (hitPart) {
+              workshopOverlay.setSelectedPart(hitPart, meshes);
+              workshopPickCallbacks.onPickPart?.(hitPart);
+            }
+          } else if (workshopPickMode === 'bone') {
+            const hitBone = workshopOverlay.pickBone(nx, ny, studioCam.active, stateRef.current?.skeletonRoots ?? []);
+            if (hitBone) {
+              workshopOverlay.setSelectedBone(hitBone);
+              workshopPickCallbacks.onPickBone?.(hitBone);
+            }
+          }
+        }
+      }
       if (activeDragPointerId !== e.pointerId) return;
       activeDragPointerId = null;
       boneInteract.endDrag();
@@ -1679,7 +1691,7 @@ export function EffScene({
       setWorkshopPickMode: (mode, callbacks) => {
         workshopPickMode = mode;
         workshopPickCallbacks = callbacks ?? {};
-        domEl.style.cursor = mode === 'part' || mode === 'bone' ? 'crosshair' : '';
+        domEl.style.cursor = mode === 'bone' ? 'crosshair' : '';
       },
       setWorkshopSelectedPart: (partName) => {
         workshopOverlay.setSelectedPart(partName, meshes);
