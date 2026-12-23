@@ -405,6 +405,26 @@ def discover_component_entrypoints(
 
     deferred_named_overrides: list[IniSection] = []
 
+    # Pre-scan tier-0 sections that explicitly assign `$\EFMIv1\component_id`
+    # so a standalone non-merged-skeleton `[TextureOverride_ComponentN]` (with
+    # no explicit component_id and a different IB hash, e.g. Zhuang Fangyi's
+    # eye iris `Component6`) never collides with the merged-skeleton component
+    # that explicitly owns `component_id = N` (e.g. `TextureOverride_Component7`
+    # assigning `component_id = 6`).
+    explicit_tier0_hash_by_cid: dict[int, set[str]] = {}
+    for sec in sections:
+        assigned_pre = cid_from_assigns(sec)
+        if assigned_pre is None:
+            continue
+        m_pre = comp_entry_re.fullmatch(sec.name)
+        if m_pre and m_pre.group(2) is not None:
+            continue
+        m_lod_pre = lod_entry_re.fullmatch(sec.name)
+        if m_lod_pre and int(m_lod_pre.group(1)) > 0:
+            continue
+        sec_hash = str(sec.kv.get('hash', '')).strip().lower()
+        explicit_tier0_hash_by_cid.setdefault(assigned_pre, set()).add(sec_hash)
+
     for section in sections:
         cid: int | None = None
         tier = 0
@@ -418,6 +438,16 @@ def discover_component_entrypoints(
             assigned = cid_from_assigns(section)
             if assigned is not None:
                 cid = assigned
+            elif tier == 0 and cid in explicit_tier0_hash_by_cid:
+                sec_hash = str(section.kv.get('hash', '')).strip().lower()
+                claimed_hashes = explicit_tier0_hash_by_cid[cid]
+                if sec_hash and sec_hash not in claimed_hashes:
+                    if (
+                        'match_index_count' in section.kv
+                        and any(run_draw_re.match(r.strip()) for r in section.lines)
+                    ):
+                        deferred_named_overrides.append(section)
+                    continue
         else:
             m_lod = lod_entry_re.fullmatch(section.name)
             if m_lod:
@@ -587,6 +617,8 @@ def discover_component_entrypoints(
             )
             components[next_cid] = comp
             cid_tier[next_cid] = 0
+            if _entry_suppresses_original(section, section_map):
+                comp.taken_over = True
             register_draw_sections(section, next_cid, tier=0)
 
     return components, draw_section_to_cids

@@ -275,6 +275,37 @@ class TextureKindInference:
                             )
             except (OSError, subprocess.SubprocessError, ValueError, pc.WineUnavailableError):
                 res_stats = None
+        if res_stats is None and path.is_file():
+            try:
+                from PIL import Image
+
+                with Image.open(path) as img:
+                    thumb = img.convert('RGBA').resize(
+                        (32, 32), Image.Resampling.BILINEAR
+                    )
+                    im = np.asarray(thumb, dtype=np.float32) / 255.0
+                rgb = im[..., :3]
+                alpha = im[..., 3]
+                opaque_mask = alpha > (16.0 / 255.0)
+                if np.any(opaque_mask):
+                    opaque_rgb = rgb[opaque_mask]
+                    rgb_mean_max = float(opaque_rgb.mean(axis=0).max())
+                    nonzero_ratio = float(
+                        (opaque_rgb.max(axis=-1) > 0.02).mean()
+                    )
+                else:
+                    rgb_mean_max = float(rgb.mean(axis=(0, 1)).max())
+                    nonzero_ratio = float((rgb.max(axis=-1) > 0.02).mean())
+                alpha_mean = float(alpha.mean())
+                trans_alpha_ratio = float((alpha < 0.05).mean())
+                res_stats = (
+                    rgb_mean_max,
+                    nonzero_ratio,
+                    alpha_mean,
+                    trans_alpha_ratio,
+                )
+            except Exception:
+                res_stats = None
         self._srgb_stats_cache[key] = res_stats
         return res_stats
 

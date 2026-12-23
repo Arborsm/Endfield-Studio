@@ -1717,5 +1717,137 @@ filename = Component3_VB2.buf
             counts = [(d.count, d.first) for d in comp.draws]
             self.assertIn((300, 0), counts)
 
+    def test_runtime_pass_classifiers_keep_color_pass_and_drop_shadow_pass(
+        self,
+    ) -> None:
+        """Runtime pass variables ($slot_pass, $efmi_guard_*_pass) must not fold to 0."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'mod.ini').write_text(
+                '[Constants]\n'
+                'global $slot_pass = 0\n'
+                'global $efmi_guard_245997_pass = 0\n'
+                'global $jet_mode_active = 0\n'
+                'global persist $mode = 0\n\n'
+                '[KeyMode]\n'
+                'key = k\n'
+                'type = cycle\n'
+                '$mode = 0,1\n\n'
+                '[CommandListResolvePass]\n'
+                '$slot_pass = 0\n'
+                'if vs == 200\n'
+                '    $slot_pass = 200\n'
+                'elif vs == 202\n'
+                '    $slot_pass = 202\n'
+                'endif\n\n'
+                '[CommandListJetTrigger]\n'
+                '$jet_mode_active = 1\n\n'
+                '[TextureOverride_Component0]\n'
+                'hash = 0f9e1087\n'
+                'match_index_count = 300\n'
+                'handling = skip\n'
+                '$\\EFMIv1\\component_id = 0\n'
+                'CommandList\\EFMIv1\\Callback_Component_DrawCustom = ref CommandList_Draw_Component0\n\n'
+                '[CommandList_Draw_Component0]\n'
+                'run = CommandListResolvePass\n'
+                '$efmi_guard_245997_pass = $slot_pass\n'
+                'ib = ref Resource_IB\n'
+                'vb0 = ref Resource_VB0\n'
+                'if $efmi_guard_245997_pass == 200 || $efmi_guard_245997_pass == 201\n'
+                '    drawindexed = 60, 0, 0\n'
+                'endif\n'
+                'if $efmi_guard_245997_pass == 202 || $efmi_guard_245997_pass == 203\n'
+                '    if $mode == 0\n'
+                '        drawindexed = 120, 60, 0\n'
+                '    endif\n'
+                'endif\n'
+                'if $jet_mode_active == 1\n'
+                '    drawindexed = 90, 180, 0\n'
+                'endif\n\n'
+                '[Resource_IB]\n'
+                'type = Buffer\n'
+                'filename = ib.buf\n'
+                '[Resource_VB0]\n'
+                'type = Buffer\n'
+                'filename = vb0.buf\n',
+                encoding='utf-8',
+            )
+            (root / 'ib.buf').write_bytes(bytes(4096))
+            (root / 'vb0.buf').write_bytes(bytes(4096))
+            parsed = parse_mod(root)
+            counts = [(d.count, d.first) for d in parsed.components[0].draws]
+            # Color pass (202/203) kept; shadow pass (200/201) and transient $jet_mode_active == 1 dropped.
+            self.assertEqual(counts, [(120, 60)])
+
+    def test_standalone_component_override_does_not_collide_with_explicit_component_id(
+        self,
+    ) -> None:
+        """Standalone [TextureOverride_Component6] must not merge into [TextureOverride_Component7] owning component_id=6."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'mod.ini').write_text(
+                '[TextureOverride_Component6]\n'
+                'hash = 0d2ddddc\n'
+                'match_index_count = 1032\n'
+                'handling = skip\n'
+                'run = CommandList_Draw_Component6\n\n'
+                '[TextureOverride_Component7]\n'
+                'hash = a8b9073c\n'
+                'match_index_count = 13452\n'
+                'handling = skip\n'
+                '$\\EFMIv1\\component_id = 6\n'
+                'CommandList\\EFMIv1\\Callback_Component_DrawCustom = ref CommandList_Draw_Component7\n\n'
+                '[CommandList_Draw_Component6]\n'
+                'ib = ref Resource_C6_IB\n'
+                'vb0 = ref Resource_C6_VB0\n'
+                'drawindexedinstanced = 1032, INSTANCE_COUNT, 0, 0, FIRST_INSTANCE\n\n'
+                '[CommandList_Draw_Component7]\n'
+                'ib = ref Resource_C7_IB\n'
+                'vb0 = ref Resource_C7_VB0\n'
+                'drawindexed = 11394, 0, 0\n\n'
+                '[Resource_C6_IB]\ntype = Buffer\nfilename = c6_ib.buf\n'
+                '[Resource_C6_VB0]\ntype = Buffer\nfilename = c6_vb0.buf\n'
+                '[Resource_C7_IB]\ntype = Buffer\nfilename = c7_ib.buf\n'
+                '[Resource_C7_VB0]\ntype = Buffer\nfilename = c7_vb0.buf\n',
+                encoding='utf-8',
+            )
+            for name in ('c6_ib.buf', 'c6_vb0.buf', 'c7_ib.buf', 'c7_vb0.buf'):
+                (root / name).write_bytes(bytes(4096))
+            parsed = parse_mod(root)
+            self.assertEqual(parsed.components[6].hash, 'a8b9073c')
+            self.assertEqual(
+                [(d.count, d.resources.get('ib')) for d in parsed.components[6].draws],
+                [(11394, 'Resource_C7_IB')],
+            )
+            other = [
+                c for cid, c in parsed.components.items()
+                if cid != 6 and c.hash == '0d2ddddc'
+            ]
+            self.assertEqual(len(other), 1)
+            self.assertEqual(
+                [(d.count, d.resources.get('ib')) for d in other[0].draws],
+                [(1032, 'Resource_C6_IB')],
+            )
+
+    def test_sample_dds_rgb_stats_pillow_fallback_classifies_dark_emissive(
+        self,
+    ) -> None:
+        from unittest import mock
+        from PIL import Image
+        from studio.pipeline.efmi.texture_heuristics import TextureKindInference
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dark_path = root / 'sn.png'
+            Image.new('RGBA', (64, 64), (1, 1, 1, 255)).save(dark_path)
+            ti = TextureKindInference(root, {})
+            with mock.patch.object(ti, '_get_texconv', return_value=None):
+                stats = ti.sample_dds_rgb_stats(dark_path)
+            self.assertIsNotNone(stats)
+            rgb_mean_max, nonzero_ratio, alpha_mean, _ = stats
+            self.assertLess(rgb_mean_max, 0.03)
+            self.assertLess(nonzero_ratio, 0.12)
+            self.assertGreater(alpha_mean, 0.9)
+
 if __name__ == '__main__':
     unittest.main()

@@ -1054,15 +1054,18 @@ def _resolve_tracked_conditions(
             continue
         k = str(key)
         cf = k.casefold()
+        leaf_k = '$' + k.rsplit('\\', 1)[-1].lstrip('$')
+        if is_runtime_scope_variable(k) or is_runtime_scope_variable(leaf_k):
+            continue
         is_dynamic = dynamic_cf and (
             cf in dynamic_cf
             or ('$' + k.lstrip('$')).casefold() in dynamic_cf
-            or ('$' + k.rsplit('\\', 1)[-1].lstrip('$')).casefold() in dynamic_cf
+            or leaf_k.casefold() in dynamic_cf
         )
         if not is_dynamic and switch_vars_cf and (
             cf in switch_vars_cf
             or ('$' + k.lstrip('$')).casefold() in switch_vars_cf
-            or ('$' + k.rsplit('\\', 1)[-1].lstrip('$')).casefold() in switch_vars_cf
+            or leaf_k.casefold() in switch_vars_cf
         ):
             continue
         env[k if k.startswith('$') else '$' + k] = value
@@ -1077,6 +1080,9 @@ def _resolve_tracked_conditions(
         # protection to tracked assignments.
         tk = str(key)
         tcf = tk.casefold()
+        leaf_tk = '$' + tk.rsplit('\\', 1)[-1].lstrip('$')
+        if is_runtime_scope_variable(tk) or is_runtime_scope_variable(leaf_tk):
+            continue
         is_switch = bool(switch_vars_cf and (
             tcf in switch_vars_cf
             or ('$' + tk.lstrip('$')).casefold() in switch_vars_cf
