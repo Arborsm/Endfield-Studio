@@ -17,7 +17,9 @@ import { captureBackdrop } from './stageBackdrop';
 import { loadStudioStage } from './studioStage';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ViewerAnimator, type PlaybackState } from './animation';
+import { BoneInteractRuntime } from './boneInteract';
 import { FaceExpressionRig, type WarfarinFaceRigData } from './faceRig';
+import type { ViewerBonePullRule, ViewerInteractHandle } from './materialBindings';
 import {
   applyShadingConfig,
   computeLightDirection,
@@ -226,6 +228,12 @@ export interface EffSceneHandle {
   setFollowClipFace: (enabled: boolean) => void;
   setClipFaceAnim: (animName: string | null) => void;
   setCompanionClip: (clip: THREE.AnimationClip | null, loop?: boolean) => void;
+  setBoneInteractions: (
+    interacts?: ViewerInteractHandle[],
+    pullRules?: ViewerBonePullRule[],
+    vars?: Record<string, number>,
+  ) => void;
+  updateBoneInteractionVars: (vars: Record<string, number>) => void;
 }
 
 function createFloorRingsTexture(lightMode: boolean): THREE.CanvasTexture {
@@ -342,6 +350,9 @@ export function EffScene({
     } | null;
     faceRigData: WarfarinFaceRigData | null;
     faceRig: FaceExpressionRig | null;
+    boneInteract: BoneInteractRuntime;
+    interactDefs?: ViewerInteractHandle[];
+    bonePullRules?: ViewerBonePullRule[];
     shading: EffShadingConfig;
     stage: StageOptions;
     floorMesh: THREE.Mesh;
@@ -518,6 +529,91 @@ export function EffScene({
       centerMark.visible = Boolean(st.stage.orbitCenter);
     };
     const animator = new ViewerAnimator();
+    const boneInteract = new BoneInteractRuntime();
+    const interactIndicatorGeo = new THREE.SphereGeometry(1, 20, 14);
+    const interactIndicatorMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.22,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const interactIndicator = new THREE.Mesh(interactIndicatorGeo, interactIndicatorMat);
+    interactIndicator.visible = false;
+    interactIndicator.renderOrder = 9999;
+    interactIndicator.frustumCulled = false;
+    scene.add(interactIndicator);
+
+    const domEl = renderer.domElement;
+    let activeDragPointerId: number | null = null;
+    let prevControlsEnabled = true;
+    const toNdc = (e: PointerEvent): [number, number] => {
+      const rect = domEl.getBoundingClientRect();
+      const w = Math.max(1, rect.width);
+      const h = Math.max(1, rect.height);
+      return [
+        ((e.clientX - rect.left) / w) * 2 - 1,
+        -(((e.clientY - rect.top) / h) * 2 - 1),
+      ];
+    };
+    const onInteractPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (!boneInteract.hasHandles) return;
+      const [nx, ny] = toNdc(e);
+      if (boneInteract.beginDrag(nx, ny, studioCam.active)) {
+        activeDragPointerId = e.pointerId;
+        prevControlsEnabled = controls.enabled;
+        controls.enabled = false;
+        e.stopPropagation();
+        e.preventDefault();
+        try {
+          domEl.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic events without pointer capture support.
+        }
+        domEl.style.cursor = 'grabbing';
+      }
+    };
+    const onInteractPointerMove = (e: PointerEvent) => {
+      if (!boneInteract.hasHandles) return;
+      const [nx, ny] = toNdc(e);
+      if (activeDragPointerId === e.pointerId && boneInteract.isDragging) {
+        boneInteract.moveDrag(nx, ny, studioCam.active);
+        e.stopPropagation();
+        return;
+      }
+      if (e.buttons === 0) {
+        const over = boneInteract.hover(nx, ny, studioCam.active);
+        domEl.style.cursor = over ? 'grab' : '';
+      }
+    };
+    const finishInteractDrag = (e: PointerEvent) => {
+      if (activeDragPointerId !== e.pointerId) return;
+      activeDragPointerId = null;
+      boneInteract.endDrag();
+      controls.enabled = prevControlsEnabled;
+      try {
+        if (domEl.hasPointerCapture(e.pointerId)) {
+          domEl.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore release errors on detached elements.
+      }
+      const [nx, ny] = toNdc(e);
+      domEl.style.cursor = boneInteract.hover(nx, ny, studioCam.active) ? 'grab' : '';
+    };
+    const onInteractPointerLeave = () => {
+      if (activeDragPointerId === null) {
+        boneInteract.clearHover();
+        domEl.style.cursor = '';
+      }
+    };
+    domEl.addEventListener('pointerdown', onInteractPointerDown, { capture: true });
+    domEl.addEventListener('pointermove', onInteractPointerMove);
+    domEl.addEventListener('pointerup', finishInteractDrag);
+    domEl.addEventListener('pointercancel', finishInteractDrag);
+    domEl.addEventListener('pointerleave', onInteractPointerLeave);
+
     let companionMixer: THREE.AnimationMixer | null = null;
     let companionAction: THREE.AnimationAction | null = null;
     let companionLoop = true;
@@ -551,6 +647,7 @@ export function EffScene({
       faceAxes: null,
       faceRigData: null,
       faceRig: null,
+      boneInteract,
       shading,
       stage,
       floorMesh,
@@ -726,6 +823,7 @@ export function EffScene({
 
       const st = stateRef.current;
       if (st) {
+        st.boneInteract.restoreBeforeAnimation();
         if (motion) {
           motion.tick(Math.min(dt / 1000, 0.1));
         } else {
@@ -781,6 +879,15 @@ export function EffScene({
         }
         if (st.faceRig) {
           st.faceRig.update(dt / 1000, motion?.sourceTime ?? (playback.active ? playback.currentTime : 0), motion?.part.embeddedFace);
+        }
+        st.boneInteract.stepAndApply(Math.min(dt / 1000, 0.05));
+        const ind = st.boneInteract.getIndicatorState();
+        interactIndicator.visible = ind.visible;
+        if (ind.visible) {
+          interactIndicator.position.copy(ind.position);
+          interactIndicator.scale.setScalar(ind.radius);
+          interactIndicatorMat.color.setHex(ind.dragging ? 0xf59e0b : 0x38bdf8);
+          interactIndicatorMat.opacity = ind.dragging ? 0.36 : 0.22;
         }
         const activeMotion = motion;
         const cue =
@@ -1506,10 +1613,39 @@ export function EffScene({
         companionAction.clampWhenFinished = true;
         companionAction.play();
       },
+      setBoneInteractions: (interacts, pullRules, vars) => {
+        const st = stateRef.current;
+        if (!st) {
+          return;
+        }
+        st.interactDefs = interacts;
+        st.bonePullRules = pullRules;
+        if (vars) {
+          st.boneInteract.setVariables(vars);
+        }
+        st.boneInteract.configure(interacts, pullRules, st.skeletonRoots ?? []);
+        if (!st.boneInteract.hasHandles) {
+          interactIndicator.visible = false;
+          domEl.style.cursor = '';
+        }
+      },
+      updateBoneInteractionVars: (vars) => {
+        stateRef.current?.boneInteract.setVariables(vars);
+      },
     });
 
     return () => {
       cancelAnimationFrame(raf);
+      domEl.removeEventListener('pointerdown', onInteractPointerDown, { capture: true });
+      domEl.removeEventListener('pointermove', onInteractPointerMove);
+      domEl.removeEventListener('pointerup', finishInteractDrag);
+      domEl.removeEventListener('pointercancel', finishInteractDrag);
+      domEl.removeEventListener('pointerleave', onInteractPointerLeave);
+      domEl.style.cursor = '';
+      boneInteract.restoreBeforeAnimation();
+      scene.remove(interactIndicator);
+      interactIndicatorGeo.dispose();
+      interactIndicatorMat.dispose();
       softDepth.dispose();
       renderer.domElement.removeEventListener('webglcontextlost', resetTiming);
       resetTiming();
@@ -1610,6 +1746,7 @@ export function EffScene({
     st.eyeClearHairMats.clear();
     st.hairOutlineMats.clear();
     st.partVisibility.clear();
+    st.boneInteract.restoreBeforeAnimation();
     st.faceRig?.dispose();
     st.faceRig = null;
     if (st.skeletonRoots) {
@@ -1924,6 +2061,7 @@ export function EffScene({
     if (st.faceRigData && st.skeletonRootRef) {
       st.faceRig = new FaceExpressionRig(st.faceRigData, st.skeletonRootRef);
     }
+    st.boneInteract.configure(st.interactDefs, st.bonePullRules, st.skeletonRoots ?? []);
     disposeSceneParts(prevParts, parts);
     prevPartsRef.current = parts;
     return () => {

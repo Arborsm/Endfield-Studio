@@ -7,9 +7,52 @@ import { evaluateExpression } from './expression';
 type Variables = Record<string, number>;
 type Setter = (value: number | undefined) => void;
 
+export interface ViewerSpringDef {
+  name: string;
+  input: string;
+  stiffness: number;
+  damping: number;
+  initial: number;
+  min: number;
+  max: number;
+}
+
+export interface ViewerInteractHandle {
+  id: string;
+  name: string;
+  bone: string;
+  offset: [number, number, number];
+  radius: number;
+  boneB?: string;
+  offsetB?: [number, number, number];
+  radiusB?: number;
+  maxDistance: number;
+  springStiffness: number;
+  springDamping: number;
+  dragSpace: string;
+  priority: number;
+  enabled?: string;
+}
+
+export interface ViewerBonePullRule {
+  id: string;
+  interact: string;
+  matchTargets: string[];
+  mode: 'rotate' | 'translate' | 'both';
+  maxAngle: number;
+  maxTranslate: number;
+  weight: string;
+  scale: string;
+  priority: number;
+  when?: string;
+}
+
 export interface ViewerBindings {
   parameters: [string, string][];
   materials: Record<string, { property: string; value: string; part: string; when?: string }[]>;
+  springs?: ViewerSpringDef[];
+  interacts?: ViewerInteractHandle[];
+  bonePullRules?: ViewerBonePullRule[];
 }
 
 type BindingRule = ViewerBindings['materials'][string][number];
@@ -70,6 +113,7 @@ export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
         roleOpacity,
         blendDiffuseAlpha,
         emissionBrightness,
+        emissionColor,
       } = shader.uniforms;
       const props = model.materialProps?.[key];
       if (baseColor?.value?.isVector4) {
@@ -134,6 +178,24 @@ export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
           if (emissionBrightness.value !== next) emissionBrightness.value = next;
         });
       }
+      if (emissionColor?.value?.isVector3 && shader.userData.hasEmission) {
+        for (const [property, axis, idx] of [
+          ['_EmissionColor.r', 'x', 0],
+          ['_EmissionColor.g', 'y', 1],
+          ['_EmissionColor.b', 'z', 2],
+        ] as const) {
+          const ecRule = pickRule(rules, property, part.name);
+          if (ecRule) {
+            const originalLinear = unityColorChannelToLinear(props?.emissionColor?.[idx] ?? 1);
+            register(ecRule, value => {
+              const next = value === undefined
+                ? originalLinear
+                : unityColorChannelToLinear(Math.max(0, value));
+              if (emissionColor.value[axis] !== next) emissionColor.value[axis] = next;
+            });
+          }
+        }
+      }
       const silk = shader.defines.SILK_STOCKINGS === 1;
       const range = shader.uniforms.stockingRange?.value;
       if (silk && range?.isVector2) {
@@ -184,6 +246,16 @@ export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
         vars[name] = evaluateExpression(expression, vars);
       } catch {
         delete vars[name];
+      }
+    }
+    if (bindings.springs) {
+      for (const sp of bindings.springs) {
+        try {
+          const raw = evaluateExpression(sp.input, vars);
+          vars[sp.name] = Math.min(sp.max, Math.max(sp.min, raw));
+        } catch {
+          vars[sp.name] = sp.initial;
+        }
       }
     }
     for (const [key, entry] of writers) {

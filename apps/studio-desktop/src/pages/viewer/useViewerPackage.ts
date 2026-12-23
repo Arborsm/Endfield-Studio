@@ -275,8 +275,9 @@ export function useViewerPackage({
       return;
     }
     const update = runtimeRef.current?.updateBindings?.(vars);
-    if (preserveVisibility && update?.visibilityChanged === false) return;
     const resolved = update?.vars ?? vars;
+    sceneHandle.current?.updateBoneInteractionVars(resolved);
+    if (preserveVisibility && update?.visibilityChanged === false) return;
     const visibility: Record<string, boolean> = {};
     for (const [partName, part] of Object.entries(modelValue.parts)) {
       if (!part.visible) {
@@ -290,7 +291,7 @@ export function useViewerPackage({
       }
     }
     setPartVisibility(visibility);
-  }, []);
+  }, [sceneHandle]);
 
   const loadPresetsForPackage = useCallback((pkgId: string) => {
     try {
@@ -322,6 +323,7 @@ export function useViewerPackage({
       ++diskLodSeqRef.current;
       setDiskLodPending(null);
       resetPlaybackForNewPackage();
+      sceneHandle.current?.setBoneInteractions(undefined, undefined);
       setModel(null);
       const fallbackLabel =
         displayLabel ||
@@ -575,6 +577,11 @@ export function useViewerPackage({
         }
 
         setFirstRenderMs(performance.now() - startedAt);
+        sceneHandle.current?.setBoneInteractions(
+          result.viewerBindings?.interacts,
+          result.viewerBindings?.bonePullRules,
+          initialVars,
+        );
         evaluateAll(initialVars, result);
         requestAnimationFrame(() => {
           if (request === packageRequestRef.current) {

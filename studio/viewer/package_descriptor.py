@@ -223,6 +223,8 @@ def _parse_rule_assignment(line: str) -> tuple[str, str] | None:
                 return ('_BaseColor', rhs)
             if channel in ('r', 'g', 'b'):
                 return (f'_BaseColor.{channel}', rhs)
+        if prop == '_EmissionColor' and channel in ('r', 'g', 'b'):
+            return (f'_EmissionColor.{channel}', rhs)
         return None
     if kind == 'float' and not channel and prop in _SUPPORTED_FLOAT_PROPS:
         return (prop, rhs)
@@ -330,12 +332,58 @@ def _parse_rule_do(do_body: str) -> list[tuple[str, str, str]]:
     return results
 
 
+_PULL_CMD_RE = re.compile(
+    r'^pull\s+(?:interact\.|Interact)([A-Za-z0-9_]+)(?:\s+(.*))?$',
+    re.IGNORECASE,
+)
+
+
+def _parse_pull_options(rest: str) -> dict[str, str]:
+    """Parse ``weight=<expr> scale=<expr>`` tokens from a ``do=pull`` command."""
+    opts: dict[str, str] = {}
+    if not rest:
+        return opts
+    matches = list(re.finditer(r'\b(weight|scale)\s*=\s*', rest, re.IGNORECASE))
+    for i, m in enumerate(matches):
+        key = m.group(1).lower()
+        val_start = m.end()
+        val_end = matches[i + 1].start() if i + 1 < len(matches) else len(rest)
+        val = rest[val_start:val_end].strip()
+        if val:
+            opts[key] = val
+    return opts
+
+
+def _parse_float_field(fields: dict[str, str], key: str, default: float) -> float:
+    raw = (fields.get(key) or '').strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+def _parse_vec3_field(fields: dict[str, str], key: str) -> list[float]:
+    raw = (fields.get(key) or '').strip()
+    if not raw:
+        return [0.0, 0.0, 0.0]
+    nums = _csv_numbers(raw)
+    if len(nums) >= 3:
+        return [float(nums[0]), float(nums[1]), float(nums[2])]
+    return [0.0, 0.0, 0.0]
+
+
 def _viewer_bindings(sections: dict[str, dict[str, str]]) -> dict[str, Any]:
-    """Expose scalar INI script expressions only. No command, animation or script execution."""
-    if _parse_script_version(sections) < 1:
+    """Expose scalar INI script expressions, 1D springs, and mod-scoped 3D bone interactions."""
+    script_version = _parse_script_version(sections)
+    if script_version < 1:
         return {}
-    derived = {}
+    derived: dict[str, str] = {}
     bindings: dict[str, list[dict[str, str]]] = {}
+    springs: list[dict[str, Any]] = []
+    interacts: list[dict[str, Any]] = []
+    bone_pull_rules: list[dict[str, Any]] = []
     for name, fields in sections.items():
         if name.startswith('Parameter'):
             value = fields.get('value')
@@ -344,6 +392,51 @@ def _viewer_bindings(sections: dict[str, dict[str, str]]) -> dict[str, Any]:
             var = fields.get('variable', '')
             if re.fullmatch(r'\$[A-Za-z_]\w*', var, re.ASCII):
                 derived[var[1:]] = value
+        elif name.startswith('Spring') and script_version >= 3:
+            var = (fields.get('variable') or '').strip()
+            inp = (fields.get('input') or '').strip()
+            if not inp or not re.fullmatch(r'\$[A-Za-z_]\w*', var, re.ASCII):
+                continue
+            springs.append({
+                'name': var[1:],
+                'input': inp,
+                'stiffness': _parse_float_field(fields, 'stiffness', 90.0),
+                'damping': _parse_float_field(fields, 'damping', 14.0),
+                'initial': _parse_float_field(
+                    fields, 'initial', _parse_float_field(fields, 'default', 0.0)
+                ),
+                'min': _parse_float_field(fields, 'min', 0.0),
+                'max': _parse_float_field(fields, 'max', 1.0),
+            })
+        elif name.startswith('Interact') and len(name) > 8 and script_version >= 3:
+            if fields.get('scope', '').strip().lower() == 'global':
+                continue
+            bone = (fields.get('bone') or fields.get('bone_a') or '').strip()
+            if not bone:
+                continue
+            bone_b = (fields.get('bone_b') or '').strip()
+            entry: dict[str, Any] = {
+                'id': name,
+                'name': name[8:],
+                'bone': bone,
+                'offset': _parse_vec3_field(
+                    fields, 'offset_a' if 'offset_a' in fields else 'offset'
+                ),
+                'radius': _parse_float_field(fields, 'radius', 0.08),
+                'maxDistance': _parse_float_field(fields, 'max_distance', 0.15),
+                'springStiffness': _parse_float_field(fields, 'spring_stiffness', 140.0),
+                'springDamping': _parse_float_field(fields, 'spring_damping', 16.0),
+                'dragSpace': (fields.get('drag_space') or 'actor').strip().lower() or 'actor',
+                'priority': int(_parse_float_field(fields, 'priority', 0.0)),
+            }
+            if bone_b:
+                entry['boneB'] = bone_b
+                entry['offsetB'] = _parse_vec3_field(fields, 'offset_b')
+                entry['radiusB'] = _parse_float_field(fields, 'radius_b', entry['radius'])
+            enabled = (fields.get('enabled') or '').strip()
+            if enabled:
+                entry['enabled'] = enabled
+            interacts.append(entry)
         elif name.startswith('Binding'):
             value = fields.get('value')
             if not value:
@@ -361,6 +454,8 @@ def _viewer_bindings(sections: dict[str, dict[str, str]]) -> dict[str, Any]:
                     bound_prop = f'_BaseColor.{channel}'
                 else:
                     continue
+            elif target == 'material.color' and prop == '_EmissionColor' and channel in ('r', 'g', 'b'):
+                bound_prop = f'_EmissionColor.{channel}'
             elif target == 'material.float' and not channel and prop in _SUPPORTED_FLOAT_PROPS:
                 bound_prop = prop
             else:
@@ -374,11 +469,36 @@ def _viewer_bindings(sections: dict[str, dict[str, str]]) -> dict[str, Any]:
                 continue
             if fields.get('on', '').strip():
                 continue
-            material = fields.get('target', '').strip()
-            if not _is_valid_material_target(material, sections):
-                continue
+            target_raw = fields.get('target', '').strip()
             do_body = (fields.get('do') or '').strip()
             if not do_body:
+                continue
+            if target_raw == 'game.character.bone_pose' and script_version >= 3:
+                pull_match = _PULL_CMD_RE.match(' '.join(do_body.split()))
+                match_target = (fields.get('match.target') or '').strip()
+                if pull_match and match_target:
+                    targets = [t.strip() for t in re.split(r'[,\n]+', match_target) if t.strip()]
+                    inline_opts = _parse_pull_options(pull_match.group(2) or '')
+                    mode = (fields.get('pull.mode') or 'rotate').strip().lower()
+                    if mode not in ('rotate', 'translate', 'both'):
+                        mode = 'rotate'
+                    pull_entry: dict[str, Any] = {
+                        'id': name,
+                        'interact': pull_match.group(1),
+                        'matchTargets': targets,
+                        'mode': mode,
+                        'maxAngle': _parse_float_field(fields, 'pull.max_angle', 25.0),
+                        'maxTranslate': _parse_float_field(fields, 'pull.max_translate', 0.05),
+                        'weight': inline_opts.get('weight') or (fields.get('pull.weight') or '1').strip(),
+                        'scale': inline_opts.get('scale') or (fields.get('pull.scale') or '1').strip(),
+                        'priority': int(_parse_float_field(fields, 'priority', 0.0)),
+                    }
+                    when_guard = (fields.get('when') or '').strip()
+                    if when_guard:
+                        pull_entry['when'] = when_guard
+                    bone_pull_rules.append(pull_entry)
+                continue
+            if not _is_valid_material_target(target_raw, sections):
                 continue
             outer_guard = _combine_guards(
                 fields.get('enabled', ''),
@@ -387,14 +507,14 @@ def _viewer_bindings(sections: dict[str, dict[str, str]]) -> dict[str, Any]:
             part_name = _normalize_part_name(fields.get('part', ''))
             for prop, expr, inner_guard in _parse_rule_do(do_body):
                 guard = _combine_guards(outer_guard, inner_guard)
-                entry: dict[str, str] = {
+                entry = {
                     'property': prop, 'value': expr, 'part': part_name,
                 }
                 if guard:
                     entry['when'] = guard
-                bindings.setdefault(material, []).append(entry)
+                bindings.setdefault(target_raw, []).append(entry)
 
-    if not derived and not bindings:
+    if not derived and not bindings and not springs and not interacts and not bone_pull_rules:
         return {}
     # References can precede their declarations. Leave unresolved cycles unbound.
     order = TopologicalSorter({
@@ -409,7 +529,14 @@ def _viewer_bindings(sections: dict[str, dict[str, str]]) -> dict[str, Any]:
         ready = order.get_ready()
         parameters.extend((key, derived[key]) for key in ready)
         order.done(*ready)
-    return {'viewerBindings': {'parameters': parameters, 'materials': bindings}}
+    vb: dict[str, Any] = {'parameters': parameters, 'materials': bindings}
+    if springs:
+        vb['springs'] = springs
+    if interacts:
+        vb['interacts'] = interacts
+    if bone_pull_rules:
+        vb['bonePullRules'] = bone_pull_rules
+    return {'viewerBindings': vb}
 
 
 def _csv_numbers(raw: str) -> list[int | float]:

@@ -307,6 +307,65 @@ describe('EFF material bindings', () => {
     expect(a.metallicOverride.value).toBe(-1);
     expect(a.smoothnessOverride.value).toBe(-1);
   });
+
+  it('evaluates [Spring*] variables and drives _EmissionColor RGB gated on _UseEmission', () => {
+    const emissionTex = new THREE.Texture();
+    const model: PackageModel = {
+      id: 'v3-spring-emission', format: '3', rootId: '', packageDir: '', constants: {}, meshes: {},
+      skeletons: {}, meshMeta: {}, textures: {}, materials: {}, materialPayloads: {},
+      keySwitches: [], shapeControls: [],
+      materialProps: {
+        GlowMat: { useEmission: true, emissionColor: [0.1, 0.2, 0.3, 1] },
+        FaceMat: { useEmission: false, emissionColor: [1, 1, 1, 1] },
+      },
+      parts: {
+        GlowPart: { mesh: 'M', materialSlot: '0', material: 'GlowMat', visible: '' },
+        FacePart: { mesh: 'M', materialSlot: '0', material: 'FaceMat', visible: '' },
+      },
+      viewerBindings: {
+        parameters: [],
+        springs: [
+          { name: 'spring_r', input: '$raw * 2', stiffness: 90, damping: 14, initial: 0.25, min: 0, max: 1 },
+        ],
+        materials: {
+          GlowMat: [
+            { property: '_EmissionColor.r', value: '$spring_r', part: '' },
+            { property: '_EmissionColor.g', value: '0.5', part: '' },
+            { property: '_EmissionColor.b', value: '0.25', part: '' },
+          ],
+          FaceMat: [
+            { property: '_EmissionColor.r', value: '1', part: '' },
+          ],
+        },
+      },
+    };
+    const glowMat = createEffToonMaterial({
+      role: 'cloth', lighting: LIINO_LIGHTING, diffuse: null, light: null, ramp: null, sdf: null,
+      emissionMap: emissionTex, useEmission: true, emissionColor: [0.1, 0.2, 0.3, 1],
+    });
+    const faceMat = createEffToonMaterial({
+      role: 'face', lighting: LIINO_LIGHTING, diffuse: null, light: null, ramp: null, sdf: null,
+      emissionMap: emissionTex, useEmission: false, emissionColor: [1, 1, 1, 1],
+    });
+    const parts = [
+      { name: 'GlowPart', materialSlotCount: 1, geometry: new THREE.BufferGeometry(), materials: [glowMat] },
+      { name: 'FacePart', materialSlotCount: 1, geometry: new THREE.BufferGeometry(), materials: [faceMat] },
+    ];
+    const update = bindViewerMaterials(model, parts)!;
+    const res = update({ raw: 0.8 });
+    // Spring clamps 0.8 * 2 = 1.6 -> 1.0
+    expect(res.vars.spring_r).toBeCloseTo(1.0);
+    expect(glowMat.uniforms.emissionColor.value.x).toBeCloseTo(unityColorChannelToLinear(1.0));
+    expect(glowMat.uniforms.emissionColor.value.y).toBeCloseTo(unityColorChannelToLinear(0.5));
+    expect(glowMat.uniforms.emissionColor.value.z).toBeCloseTo(unityColorChannelToLinear(0.25));
+    // Face without _UseEmission stays untouched.
+    expect(faceMat.uniforms.emissionColor.value.x).toBeCloseTo(unityColorChannelToLinear(1.0));
+
+    // Missing input falls back to spring.initial (0.25).
+    const res2 = update({});
+    expect(res2.vars.spring_r).toBeCloseTo(0.25);
+    expect(glowMat.uniforms.emissionColor.value.x).toBeCloseTo(unityColorChannelToLinear(0.25));
+  });
 });
 
 describe('rebuilding material bindings', () => {

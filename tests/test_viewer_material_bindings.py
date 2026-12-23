@@ -163,7 +163,7 @@ class ViewerMaterialBindingTests(unittest.TestCase):
                 'target': 'MaterialGlow',
                 'do': (
                     'target.float._UseEmission = 1\n'
-                    'target.color._EmissionColor.r = 0.5\n'
+                    'target.color._OutlineColor.r = 0.5\n'
                     'target.float._UnknownProp = 2'
                 ),
             },
@@ -379,3 +379,93 @@ class ViewerMaterialBindingTests(unittest.TestCase):
                 {'property': '_Smoothness', 'value': 'clamp($smooth, 0, 1)', 'part': ''},
             ],
         )
+
+    def test_v3_emission_color_springs_interacts_and_bone_pull_rules(self):
+        sections = {
+            'Mod': {'script_version': '3'},
+            'MaterialGlow': {},
+            'SpringLag': {
+                'variable': '$lag_glow',
+                'input': '$raw_glow * 2',
+                'stiffness': '120',
+                'damping': '16',
+                'initial': '0.25',
+                'min': '0',
+                'max': '1',
+            },
+            'RuleEmissionRgb': {
+                'target': 'MaterialGlow',
+                'do': (
+                    'target.color._EmissionColor.r = $lag_glow\n'
+                    'target.color._EmissionColor.g = 0.5\n'
+                    'target.color._EmissionColor.b = 0.25'
+                ),
+            },
+            'InteractEfmiChestL': {
+                'bone': 'xiong_L_0_skin_jnt',
+                'offset': '0.0,0.01,0.02',
+                'radius': '0.07',
+                'max_distance': '0.08',
+                'spring_stiffness': '150',
+                'spring_damping': '12',
+                'drag_space': 'actor',
+                'priority': '10',
+                'enabled': '$chest_drag_enabled',
+            },
+            'InteractGlobalIgnored': {
+                'scope': 'global',
+                'bone': 'xiong_R_0_skin_jnt',
+            },
+            'RuleEfmiPullChestL': {
+                'target': 'game.character.bone_pose',
+                'match.target': '**/xiong_L_0_skin_jnt',
+                'pull.mode': 'both',
+                'pull.max_angle': '16',
+                'pull.max_translate': '0.025',
+                'priority': '10',
+                'do': 'pull interact.EfmiChestL weight=$chest_drag_enabled scale=$chest_drag_strength',
+            },
+            'RuleGlobalPullIgnored': {
+                'scope': 'global',
+                'target': 'game.character.bone_pose',
+                'match.target': '**/xiong_R_0_skin_jnt',
+                'do': 'pull interact.EfmiChestL weight=1',
+            },
+        }
+        vb = _viewer_bindings(sections)['viewerBindings']
+        self.assertEqual(
+            vb['materials']['MaterialGlow'],
+            [
+                {'property': '_EmissionColor.r', 'value': '$lag_glow', 'part': ''},
+                {'property': '_EmissionColor.g', 'value': '0.5', 'part': ''},
+                {'property': '_EmissionColor.b', 'value': '0.25', 'part': ''},
+            ],
+        )
+        self.assertEqual(
+            vb['springs'],
+            [{
+                'name': 'lag_glow',
+                'input': '$raw_glow * 2',
+                'stiffness': 120.0,
+                'damping': 16.0,
+                'initial': 0.25,
+                'min': 0.0,
+                'max': 1.0,
+            }],
+        )
+        self.assertEqual(len(vb['interacts']), 1)
+        self.assertEqual(vb['interacts'][0]['name'], 'EfmiChestL')
+        self.assertEqual(vb['interacts'][0]['bone'], 'xiong_L_0_skin_jnt')
+        self.assertEqual(vb['interacts'][0]['offset'], [0.0, 0.01, 0.02])
+        self.assertAlmostEqual(vb['interacts'][0]['radius'], 0.07)
+        self.assertEqual(vb['interacts'][0]['enabled'], '$chest_drag_enabled')
+
+        self.assertEqual(len(vb['bonePullRules']), 1)
+        pull = vb['bonePullRules'][0]
+        self.assertEqual(pull['interact'], 'EfmiChestL')
+        self.assertEqual(pull['matchTargets'], ['**/xiong_L_0_skin_jnt'])
+        self.assertEqual(pull['mode'], 'both')
+        self.assertAlmostEqual(pull['maxAngle'], 16.0)
+        self.assertAlmostEqual(pull['maxTranslate'], 0.025)
+        self.assertEqual(pull['weight'], '$chest_drag_enabled')
+        self.assertEqual(pull['scale'], '$chest_drag_strength')
