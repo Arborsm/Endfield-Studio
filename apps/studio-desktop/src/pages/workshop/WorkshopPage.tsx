@@ -7,9 +7,9 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Spinner, Text } from '@fluentui/react-components';
-import { FolderIcon, RefreshIcon, WorkshopIcon } from '../../components/Icons';
-import { StatusPill, StudioSelect } from '../../components/StudioPrimitives';
+import { Button } from '@fluentui/react-components';
+import { FolderIcon, RefreshIcon, ViewerIcon, WorkshopIcon } from '../../components/Icons';
+import { StatusPill } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
 import { useAppStore } from '../../stores/appStore';
 import { EffScene, type EffSceneHandle } from '../../viewer/EffScene';
@@ -21,8 +21,11 @@ import {
   type WorkshopMaterialPreviewSpec,
   type WorkshopPickMode,
 } from '../../viewer/workshopOverlay';
+import '../viewer/viewer.css';
+import { useViewerCatalog } from '../viewer/useViewerCatalog';
 import { useViewerPackage } from '../viewer/useViewerPackage';
 import { useViewerStageSettings } from '../viewer/useViewerStageSettings';
+import { ViewerEntryModal } from '../viewer/ViewerEntryModal';
 import { WorkshopAudioSwitchTab } from './WorkshopAudioSwitchTab';
 import { WorkshopDiffModal } from './WorkshopDiffModal';
 import { WorkshopGlowTab } from './WorkshopGlowTab';
@@ -44,11 +47,6 @@ import {
 } from './types';
 import './workshop.css';
 
-interface InstalledModOption {
-  label: string;
-  path: string;
-}
-
 function parseStaticColor(raw?: string): [number, number, number, number] | null {
   if (!raw) return null;
   const nums = raw.split(',').map((s) => Number(s.trim()));
@@ -68,7 +66,7 @@ export function WorkshopPage() {
   const [sceneReady, setSceneReady] = useState(false);
 
   const [packageDir, setPackageDir] = useState<string>('');
-  const [installedMods, setInstalledMods] = useState<InstalledModOption[]>([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [inspecting, setInspecting] = useState(false);
   const [info, setInfo] = useState<WorkshopInspectResult | null>(null);
   const [presets, setPresets] = useState<WorkshopPresetEntry[]>([]);
@@ -117,39 +115,8 @@ export function WorkshopPage() {
     setSpec(next);
   };
 
-  const stage = useViewerStageSettings(sceneHandle, undefined);
-  const noop = useCallback(() => undefined, []);
-  const pkg = useViewerPackage({
-    sceneHandle,
-    effects: true,
-    potential: false,
-    showProps: false,
-    applyActorLighting: stage.applyActorLighting,
-    resetPlaybackForNewPackage: noop,
-    loadActorMotionAndFace: noop,
-    cancelClipRequests: noop,
-    onPackageDirResolved: noop,
-    onClosePicker: noop,
-    onOpenPicker: noop,
-  });
-
-  // Discover installed EFF mods for quick picker dropdown
-  useEffect(() => {
-    call('library.scan', {})
-      .then((res) => {
-        const list: InstalledModOption[] = [];
-        for (const m of res.entries ?? []) {
-          if (m.path) {
-            list.push({ label: m.folder_name || m.path, path: m.path });
-          }
-        }
-        setInstalledMods(list);
-      })
-      .catch(() => undefined);
-  }, []);
-
-  const loadModIntoWorkshop = useCallback(
-    async (dir: string, nameHint?: string) => {
+  const inspectWorkshopDir = useCallback(
+    async (dir: string) => {
       const trimmed = dir.trim();
       if (!trimmed) return;
       setPackageDir(trimmed);
@@ -175,15 +142,64 @@ export function WorkshopPage() {
       } finally {
         setInspecting(false);
       }
+    },
+    [toast],
+  );
 
-      // Load into shared Three.js <EffScene>
-      void pkg.loadPackage(
+  const closePicker = useCallback(() => setPickerOpen(false), []);
+  const openPicker = useCallback(() => setPickerOpen(true), []);
+
+  const stage = useViewerStageSettings(sceneHandle, undefined);
+  const noop = useCallback(() => undefined, []);
+  const pkg = useViewerPackage({
+    sceneHandle,
+    effects: true,
+    potential: false,
+    showProps: false,
+    applyActorLighting: stage.applyActorLighting,
+    resetPlaybackForNewPackage: noop,
+    loadActorMotionAndFace: noop,
+    cancelClipRequests: noop,
+    onPackageDirResolved: (resolvedDir) => {
+      void inspectWorkshopDir(resolvedDir);
+    },
+    onClosePicker: closePicker,
+    onOpenPicker: openPicker,
+  });
+
+  const catalog = useViewerCatalog({
+    loadPackage: pkg.loadPackage,
+    onError: (msg) => toast(msg, 'error'),
+  });
+
+  // Filter catalog to EFF mods (Workshop edits EFF Format 3 packages)
+  const workshopPickerProps = useMemo(() => {
+    const effOnly = catalog.pickerProps.packages.filter(
+      (p) =>
+        p.source !== 'efmi' &&
+        p.source !== 'bem' &&
+        p.source !== 'official' &&
+        p.ecosystem !== 'efmi' &&
+        p.ecosystem !== 'bem',
+    );
+    return {
+      ...catalog.pickerProps,
+      packages: effOnly,
+    };
+  }, [catalog.pickerProps]);
+
+  const loadModIntoWorkshop = useCallback(
+    async (dir: string, nameHint?: string) => {
+      const trimmed = dir.trim();
+      if (!trimmed) return;
+      setPickerOpen(false);
+      await pkg.loadPackage(
         { path: trimmed },
         undefined,
         nameHint || trimmed.split(/[\\/]/).pop() || 'Mod',
       );
     },
-    [pkg, toast],
+    [pkg],
   );
 
   // Consume workshopTarget handoff from Library / Viewer / Queue
@@ -446,22 +462,25 @@ export function WorkshopPage() {
           <strong style={{ fontSize: 13.5, whiteSpace: 'nowrap' }}>
             {t('workshop.title', '可视化效果工坊')}
           </strong>
-          {installedMods.length > 0 ? (
-            <div style={{ width: 220 }}>
-              <StudioSelect
-                value={packageDir}
-                placeholder={t('workshop.selectInstalledMod', '选择已安装 EFF 模组…')}
-                onChange={(v) => void loadModIntoWorkshop(v)}
-                options={installedMods.map((m) => ({ value: m.path, label: m.label }))}
-              />
-            </div>
-          ) : null}
-          <Button size="small" appearance="secondary" icon={<FolderIcon size={13} />} onClick={() => void browsePackageFolder()}>
+          <Button
+            size="small"
+            appearance="secondary"
+            icon={<ViewerIcon size={13} />}
+            onClick={() => setPickerOpen((v) => !v)}
+          >
+            {info ? info.modName : t('viewer.pickerTitle', '选择模组包')}
+          </Button>
+          <Button
+            size="small"
+            appearance="secondary"
+            icon={<FolderIcon size={13} />}
+            onClick={() => void browsePackageFolder()}
+          >
             {t('workshop.browseMod', '打开目录')}
           </Button>
           {info ? (
             <StatusPill tone="neutral" title={info.packageDir}>
-              {info.modName} · v{Math.max(1, info.scriptVersion)}
+              v{Math.max(1, info.scriptVersion)}
             </StatusPill>
           ) : null}
         </div>
@@ -554,23 +573,22 @@ export function WorkshopPage() {
             }}
           />
 
-          {!packageDir ? (
-            <div className="ws-viewport-empty">
-              <WorkshopIcon size={36} />
-              <strong style={{ fontSize: 16 }}>
-                {t('workshop.emptyTitle', '打开一个 EFF 模组包开始可视化编辑')}
-              </strong>
-              <Text size={200} style={{ color: 'var(--studio-text-muted)', maxWidth: 420, textAlign: 'center' }}>
-                {t(
-                  'workshop.emptyDesc',
-                  '支持实时调材质并绑定 Ins 滑条、3 种流光引擎与遮罩抠图、3D 骨骼拖拽与热区 Gizmo、视线追踪、换装消融、表面雨雪、附加物理胶囊与音效联动。',
-                )}
-              </Text>
-              <Button appearance="primary" icon={<FolderIcon size={14} />} onClick={() => void browsePackageFolder()}>
-                {t('workshop.browseMod', '打开 EFF 模组目录')}
-              </Button>
-            </div>
-          ) : null}
+          <ViewerEntryModal
+            dragOver={catalog.dragOver}
+            loading={pkg.loading || inspecting}
+            loadingTargetName={pkg.loadingTargetName}
+            loadElapsedSec={pkg.loadElapsedSec}
+            loadProgress={pkg.loadProgress}
+            onCancelLoading={pkg.cancelLoading}
+            model={pkg.model}
+            pickerOpen={pickerOpen}
+            onClosePicker={closePicker}
+            pillCls={stage.pillCls}
+            error={pkg.error}
+            onPickFolder={() => void browsePackageFolder()}
+            onRefreshPackages={catalog.refreshPackages}
+            pickerProps={workshopPickerProps}
+          />
 
           {packageDir ? (
             <div className="ws-cam-bar">
@@ -600,12 +618,7 @@ export function WorkshopPage() {
             </div>
           ) : null}
 
-          {inspecting || pkg.loading ? (
-            <div className="ws-viewport-hud-pill">
-              <Spinner size="tiny" />
-              <span>{t('workshop.loadingMod', '正在加载 3D 模型与包结构…')}</span>
-            </div>
-          ) : (
+          {pkg.model && !pkg.loading && !inspecting ? (
             <div className="ws-viewport-hud-pill">
               <span>
                 {pickMode === 'part'
@@ -625,7 +638,7 @@ export function WorkshopPage() {
                 </StatusPill>
               ) : null}
             </div>
-          )}
+          ) : null}
         </main>
 
         {/* Right 7-Tab Inspector */}
