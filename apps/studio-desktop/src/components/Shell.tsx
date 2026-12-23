@@ -486,6 +486,7 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [navigate, setDropProgress, setDropToast, setPendingBemMod, setPendingWorkspaceMod, setViewerTarget]);
 
   const isViewer = pathname === '/viewer';
+  const isWorkshop = pathname === '/workshop';
   const isQueue = pathname === '/queue' || pathname === '/eco/bem/queue';
   const hideChrome = isViewer && viewerFullscreen;
 
@@ -528,7 +529,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <div className={styles.body}>
           <main
             className={
-              isViewer || isQueue
+              isViewer || isWorkshop || isQueue
                 ? `studio-shell-main ${styles.fullBleedContent}`
                 : `studio-shell-main ${styles.content}`
             }

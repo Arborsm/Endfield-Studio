@@ -7,8 +7,17 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@fluentui/react-components';
-import { FolderIcon, RefreshIcon, ViewerIcon, WorkshopIcon } from '../../components/Icons';
+import {
+  Button,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogSurface,
+  DialogTitle,
+  Spinner,
+  Text,
+} from '@fluentui/react-components';
+import { CloseIcon, FolderIcon, RefreshIcon, ViewerIcon, WorkshopIcon } from '../../components/Icons';
 import { StatusPill } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
 import { useAppStore } from '../../stores/appStore';
@@ -22,10 +31,10 @@ import {
   type WorkshopPickMode,
 } from '../../viewer/workshopOverlay';
 import '../viewer/viewer.css';
+import { PackageSelectorContent } from '../viewer/PackagePickerModal';
 import { useViewerCatalog } from '../viewer/useViewerCatalog';
 import { useViewerPackage } from '../viewer/useViewerPackage';
 import { useViewerStageSettings } from '../viewer/useViewerStageSettings';
-import { ViewerEntryModal } from '../viewer/ViewerEntryModal';
 import { WorkshopAudioSwitchTab } from './WorkshopAudioSwitchTab';
 import { WorkshopDiffModal } from './WorkshopDiffModal';
 import { WorkshopGlowTab } from './WorkshopGlowTab';
@@ -83,6 +92,8 @@ export function WorkshopPage() {
   const [selectedInteractId, setSelectedInteractId] = useState<string>('');
   const [previewFlowId, setPreviewFlowId] = useState<string>('');
   const [diffOpen, setDiffOpen] = useState(false);
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(true);
 
   const toast = useCallback(
     (message: string, tone: 'info' | 'success' | 'warning' | 'error' = 'info') => {
@@ -453,30 +464,51 @@ export function WorkshopPage() {
     ['audioSwitch', t('workshop.tab.audioSwitch', '音效开关')],
   ];
 
+  const hasLoadedMod = Boolean(pkg.model || info);
+
   return (
-    <div className="ws-shell">
-      {/* Top Toolbar */}
-      <header className="ws-topbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <WorkshopIcon size={16} />
-          <strong style={{ fontSize: 13.5, whiteSpace: 'nowrap' }}>
-            {t('workshop.title', '可视化效果工坊')}
+    <div className="ws-stage-root" style={{ background: stage.activeBackdrop.css }}>
+      {/* Full-Bleed 3D Stage Canvas (matches 3D Viewer seamlessly) */}
+      <div className="ws-stage-canvas">
+        <EffScene
+          parts={pkg.parts}
+          materials={sceneMaterials}
+          onReady={(handle) => {
+            sceneHandle.current = handle;
+            setSceneReady(true);
+          }}
+        />
+      </div>
+
+      {/* Drag-drop visual frame */}
+      {catalog.dragOver ? (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 12,
+            borderRadius: 16,
+            border: '2.5px dashed #2563EB',
+            backgroundColor: 'rgba(37, 99, 235, 0.12)',
+            zIndex: 50,
+            pointerEvents: 'none',
+          }}
+        />
+      ) : null}
+
+      {/* Floating Frosted Top HUD Bar */}
+      <header className="ws-floating-topbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+          <WorkshopIcon size={15} />
+          <strong style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
+            {t('workshop.title', '工坊')}
           </strong>
           <Button
             size="small"
-            appearance="secondary"
+            appearance={hasLoadedMod ? 'secondary' : 'primary'}
             icon={<ViewerIcon size={13} />}
-            onClick={() => setPickerOpen((v) => !v)}
+            onClick={() => setPickerOpen(true)}
           >
             {info ? info.modName : t('viewer.pickerTitle', '选择模组包')}
-          </Button>
-          <Button
-            size="small"
-            appearance="secondary"
-            icon={<FolderIcon size={13} />}
-            onClick={() => void browsePackageFolder()}
-          >
-            {t('workshop.browseMod', '打开目录')}
           </Button>
           {info ? (
             <StatusPill tone="neutral" title={info.packageDir}>
@@ -485,164 +517,176 @@ export function WorkshopPage() {
           ) : null}
         </div>
 
-        {/* Center Tool Modes (Drag ALWAYS orbits; short-click selects!) */}
-        <div className="studio-seg-group" role="group">
-          {(
-            [
-              ['part', t('workshop.tool.part', '选部件 / 旋转')],
-              ['bone', t('workshop.tool.bone', '选骨骼')],
-              ['interact', t('workshop.tool.interact', '试拖交互')],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className={`studio-seg-btn ${pickMode === id ? 'studio-seg-btn-active' : ''}`}
-              onClick={() => changePickMode(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {hasLoadedMod ? (
+          <>
+            <div className="studio-seg-group" role="group">
+              {(
+                [
+                  ['part', t('workshop.tool.part', '选部件 / 旋转')],
+                  ['bone', t('workshop.tool.bone', '选骨骼')],
+                  ['interact', t('workshop.tool.interact', '试拖交互')],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`studio-seg-btn ${pickMode === id ? 'studio-seg-btn-active' : ''}`}
+                  onClick={() => changePickMode(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
-        {/* Right Actions */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <Button
-            size="small"
-            appearance={showSkeleton ? 'primary' : 'secondary'}
-            onClick={() => setShowSkeleton((v) => !v)}
-          >
-            {t('workshop.toggleSkeleton', '骨架')}
-          </Button>
-          <Button size="small" appearance="secondary" disabled={undoStack.length === 0} onClick={handleUndo}>
-            ↶
-          </Button>
-          <Button size="small" appearance="secondary" disabled={redoStack.length === 0} onClick={handleRedo}>
-            ↷
-          </Button>
-          {packageDir ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+              <div className="ws-cam-inline">
+                {(
+                  [
+                    ['full', t('workshop.cam.full', '全身')],
+                    ['upper', t('workshop.cam.bust', '半身')],
+                    ['face', t('workshop.cam.face', '脸部')],
+                  ] as const
+                ).map(([preset, lbl]) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className="ws-cam-btn"
+                    onClick={() => sceneHandle.current?.setCameraPreset(preset, true)}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="ws-cam-btn"
+                  onClick={() => sceneHandle.current?.fitView()}
+                >
+                  {t('workshop.cam.fit', '复位')}
+                </button>
+              </div>
+              <Button
+                size="small"
+                appearance={showSkeleton ? 'primary' : 'secondary'}
+                onClick={() => setShowSkeleton((v) => !v)}
+              >
+                {t('workshop.toggleSkeleton', '骨架')}
+              </Button>
+              <Button size="small" appearance="secondary" disabled={undoStack.length === 0} onClick={handleUndo}>
+                ↶
+              </Button>
+              <Button size="small" appearance="secondary" disabled={redoStack.length === 0} onClick={handleRedo}>
+                ↷
+              </Button>
+              <Button
+                size="small"
+                appearance={leftOpen ? 'secondary' : 'subtle'}
+                onClick={() => setLeftOpen((v) => !v)}
+                title={t('workshop.outline.parts', '部件')}
+              >
+                {leftOpen ? '◧' : '▭'}
+              </Button>
+              <Button
+                size="small"
+                appearance={rightOpen ? 'secondary' : 'subtle'}
+                onClick={() => setRightOpen((v) => !v)}
+                title={t('workshop.tab.material', '属性')}
+              >
+                {rightOpen ? '◨' : '▭'}
+              </Button>
+              <Button
+                size="small"
+                appearance="primary"
+                disabled={!info}
+                onClick={() => setDiffOpen(true)}
+              >
+                {t('workshop.saveAndValidate', '校验 / 保存 ({{count}})', { count: effectCount })}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <Button
               size="small"
               appearance="secondary"
-              icon={<RefreshIcon size={12} />}
-              onClick={() => void loadModIntoWorkshop(packageDir, info?.modName)}
+              icon={<FolderIcon size={13} />}
+              onClick={() => void browsePackageFolder()}
             >
-              {t('common.refresh', '刷新')}
+              {t('workshop.browseMod', '打开目录')}
             </Button>
-          ) : null}
-          <Button
-            size="small"
-            appearance="primary"
-            disabled={!info}
-            onClick={() => setDiffOpen(true)}
-          >
-            {t('workshop.saveAndValidate', '校验 / 保存 ({{count}})', { count: effectCount })}
-          </Button>
-        </div>
+          </div>
+        )}
       </header>
 
-      {/* Main 3-Column Workbench */}
-      <div className="ws-body">
-        {/* Left Outline */}
-        <WorkshopOutlinePanel
-          info={info}
-          spec={spec}
-          selectedPartId={selectedPartId}
-          selectedBone={selectedBone}
-          partVisibility={pkg.partVisibility}
-          onSelectPart={(pid) => {
-            setSelectedPartId(pid);
-          }}
-          onTogglePartVisible={(sceneName, visible) => {
-            pkg.togglePart(sceneName, visible);
-          }}
-          onSelectBone={(bone) => {
-            setSelectedBone(bone);
-          }}
-          onJumpTab={(tab) => setInspectorTab(tab)}
-        />
+      {/* Centered Welcome CTA Card when no mod is loaded yet */}
+      {!hasLoadedMod && !pkg.loading && !inspecting ? (
+        <div className="ws-welcome-wrap">
+          <div className="ws-welcome-card">
+            <WorkshopIcon size={34} />
+            <strong style={{ fontSize: 16 }}>
+              {t('workshop.emptyTitle', '打开一个 EFF 模组包开始可视化编辑')}
+            </strong>
+            <Text size={200} style={{ color: 'var(--studio-text-muted)', textAlign: 'center', lineHeight: 1.55 }}>
+              {t(
+                'workshop.emptyDesc',
+                '支持实时调材质并绑定 Ins 滑条、3 种流光引擎与遮罩抠图、3D 骨骼拖拽与热区 Gizmo、视线追踪、换装消融、表面雨雪、附加物理胶囊与音效联动。',
+              )}
+            </Text>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center', marginTop: 4 }}>
+              <Button appearance="primary" icon={<ViewerIcon size={14} />} onClick={() => setPickerOpen(true)}>
+                {t('viewer.pickerTitle', '选择模组包')}
+              </Button>
+              <Button appearance="secondary" icon={<FolderIcon size={14} />} onClick={() => void browsePackageFolder()}>
+                {t('workshop.browseMod', '打开 EFF 模组目录')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
-        {/* Center 3D Viewport */}
-        <main className="ws-viewport">
-          <EffScene
-            parts={pkg.parts}
-            materials={sceneMaterials}
-            onReady={(handle) => {
-              sceneHandle.current = handle;
-              setSceneReady(true);
+      {/* Centered Loading Pill */}
+      {pkg.loading || inspecting ? (
+        <div className="ws-loading-overlay">
+          <div className="ws-loading-pill">
+            <Spinner size="tiny" />
+            <span>{pkg.loadingTargetName || t('workshop.loadingMod', '正在加载 3D 模型与包结构…')}</span>
+            {pkg.loading ? (
+              <Button size="small" appearance="subtle" onClick={pkg.cancelLoading}>
+                {t('common.cancel', '取消')}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Floating Left Outline Panel */}
+      {hasLoadedMod && leftOpen ? (
+        <div className="ws-float-left">
+          <WorkshopOutlinePanel
+            info={info}
+            spec={spec}
+            selectedPartId={selectedPartId}
+            selectedBone={selectedBone}
+            partVisibility={pkg.partVisibility}
+            onSelectPart={(pid) => {
+              setSelectedPartId(pid);
+            }}
+            onTogglePartVisible={(sceneName, visible) => {
+              pkg.togglePart(sceneName, visible);
+            }}
+            onSelectBone={(bone) => {
+              setSelectedBone(bone);
+            }}
+            onJumpTab={(tab) => {
+              setInspectorTab(tab);
+              setRightOpen(true);
             }}
           />
+        </div>
+      ) : null}
 
-          <ViewerEntryModal
-            dragOver={catalog.dragOver}
-            loading={pkg.loading || inspecting}
-            loadingTargetName={pkg.loadingTargetName}
-            loadElapsedSec={pkg.loadElapsedSec}
-            loadProgress={pkg.loadProgress}
-            onCancelLoading={pkg.cancelLoading}
-            model={pkg.model}
-            pickerOpen={pickerOpen}
-            onClosePicker={closePicker}
-            pillCls={stage.pillCls}
-            error={pkg.error}
-            onPickFolder={() => void browsePackageFolder()}
-            onRefreshPackages={catalog.refreshPackages}
-            pickerProps={workshopPickerProps}
-          />
-
-          {packageDir ? (
-            <div className="ws-cam-bar">
-              {(
-                [
-                  ['full', t('workshop.cam.full', '全身')],
-                  ['upper', t('workshop.cam.bust', '半身')],
-                  ['face', t('workshop.cam.face', '脸部')],
-                ] as const
-              ).map(([preset, lbl]) => (
-                <button
-                  key={preset}
-                  type="button"
-                  className="ws-cam-btn"
-                  onClick={() => sceneHandle.current?.setCameraPreset(preset, true)}
-                >
-                  {lbl}
-                </button>
-              ))}
-              <button
-                type="button"
-                className="ws-cam-btn"
-                onClick={() => sceneHandle.current?.fitView()}
-              >
-                {t('workshop.cam.fit', '复位')}
-              </button>
-            </div>
-          ) : null}
-
-          {pkg.model && !pkg.loading && !inspecting ? (
-            <div className="ws-viewport-hud-pill">
-              <span>
-                {pickMode === 'part'
-                  ? t('workshop.hud.pickPart', '左键拖动旋转 · 单击模型选部件 · 右键平移')
-                  : pickMode === 'bone'
-                    ? t('workshop.hud.pickBone', '左键拖动旋转 · 单击骨架选骨骼')
-                    : t('workshop.hud.interact', '左键拖动青/金色热区测试 3D 骨骼弹性拖拽 · 空白处可旋转')}
-              </span>
-              {selectedPartId ? (
-                <StatusPill tone="accent" style={{ height: 18, fontSize: 10 }}>
-                  {selectedPartLabel}
-                </StatusPill>
-              ) : null}
-              {selectedBone ? (
-                <StatusPill tone="info" style={{ height: 18, fontSize: 10 }}>
-                  {selectedBone}
-                </StatusPill>
-              ) : null}
-            </div>
-          ) : null}
-        </main>
-
-        {/* Right 7-Tab Inspector */}
-        <aside className="ws-inspector">
+      {/* Floating Right 7-Tab Inspector Panel */}
+      {hasLoadedMod && rightOpen ? (
+        <aside className="ws-float-right">
           <div className="ws-inspector-tabs">
             {INSPECTOR_TABS.map(([id, label]) => (
               <button
@@ -717,7 +761,76 @@ export function WorkshopPage() {
             )}
           </div>
         </aside>
-      </div>
+      ) : null}
+
+      {/* Bottom Floating Interaction Hint Pill */}
+      {hasLoadedMod && !pkg.loading && !inspecting ? (
+        <div className="ws-bottom-hud-pill">
+          <span>
+            {pickMode === 'part'
+              ? t('workshop.hud.pickPart', '左键拖动旋转 · 单击模型选部件 · 右键平移')
+              : pickMode === 'bone'
+                ? t('workshop.hud.pickBone', '左键拖动旋转 · 单击骨架选骨骼')
+                : t('workshop.hud.interact', '左键拖动青/金色热区测试 3D 骨骼弹性拖拽 · 空白处可旋转')}
+          </span>
+          {selectedPartId ? (
+            <StatusPill tone="accent" style={{ height: 18, fontSize: 10 }}>
+              {selectedPartLabel}
+            </StatusPill>
+          ) : null}
+          {selectedBone ? (
+            <StatusPill tone="info" style={{ height: 18, fontSize: 10 }}>
+              {selectedBone}
+            </StatusPill>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* True Popup Dialog for Package Selection (never embedded in a narrow column!) */}
+      <Dialog open={pickerOpen} onOpenChange={(_ev, d) => setPickerOpen(d.open)}>
+        <DialogSurface className="ws-picker-dialog-surface">
+          <DialogBody>
+            <DialogTitle
+              action={
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Button
+                    size="small"
+                    appearance="secondary"
+                    icon={<FolderIcon size={13} />}
+                    onClick={() => void browsePackageFolder()}
+                  >
+                    {t('viewer.pickFolder', '选择文件夹…')}
+                  </Button>
+                  <Button
+                    size="small"
+                    appearance="subtle"
+                    icon={<RefreshIcon size={13} />}
+                    disabled={workshopPickerProps.loadingPackages}
+                    onClick={catalog.refreshPackages}
+                  />
+                  <Button
+                    size="small"
+                    appearance="subtle"
+                    icon={<CloseIcon size={14} />}
+                    onClick={closePicker}
+                  />
+                </div>
+              }
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <ViewerIcon size={18} />
+                {t('viewer.pickerTitle', '选择模组包')}
+              </span>
+            </DialogTitle>
+            <DialogContent className="ws-picker-dialog-body">
+              <PackageSelectorContent
+                {...workshopPickerProps}
+                currentPath={pkg.model?.packageDir}
+              />
+            </DialogContent>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
 
       <WorkshopDiffModal
         open={diffOpen}

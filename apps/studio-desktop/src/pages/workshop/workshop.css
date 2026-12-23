@@ -1,57 +1,182 @@
-/* Endfield Studio Visual Workshop (工坊) Layout & Inspector Styles */
+/* Endfield Studio Visual Workshop (工坊) — Full-Bleed 3D Stage + Floating Frosted Panels + Popup Picker */
 
-.ws-shell {
-  display: flex;
-  flex-direction: column;
+.ws-stage-root {
+  position: relative;
+  width: 100%;
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: var(--studio-bg);
 }
 
-.ws-topbar {
+.ws-stage-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.ws-floating-topbar {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  right: 14px;
+  z-index: 12;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--studio-border);
-  background: color-mix(in srgb, var(--studio-card-bg) 92%, transparent);
-  backdrop-filter: blur(16px);
-  flex-shrink: 0;
+  padding: 7px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--studio-border-strong);
+  background: color-mix(in srgb, var(--studio-card-bg) 84%, transparent);
+  backdrop-filter: blur(20px) saturate(1.3);
+  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.12);
 }
 
-.ws-body {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 274px minmax(0, 1fr) 396px;
-  overflow: hidden;
+.ws-cam-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--studio-border);
+  background: var(--studio-card-subtle);
 }
 
-@media (max-width: 1180px) {
-  .ws-body {
-    grid-template-columns: 220px minmax(0, 1fr) 330px;
-  }
-}
-
-.ws-outline,
-.ws-inspector {
+.ws-float-left,
+.ws-float-right {
+  position: absolute;
+  top: 66px;
+  bottom: 14px;
+  z-index: 10;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  min-width: 0;
-  background: color-mix(in srgb, var(--studio-card-bg) 88%, transparent);
-  backdrop-filter: blur(16px);
+  border-radius: 14px;
+  border: 1px solid var(--studio-border-strong);
+  background: color-mix(in srgb, var(--studio-card-bg) 86%, transparent);
+  backdrop-filter: blur(20px) saturate(1.3);
+  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  box-shadow: 0 12px 34px rgba(15, 23, 42, 0.16);
+  overflow: hidden;
+}
+
+.ws-float-left {
+  left: 14px;
+  width: 268px;
+}
+
+.ws-float-right {
+  right: 14px;
+  width: 382px;
+}
+
+@media (max-width: 1180px) {
+  .ws-float-left {
+    width: 224px;
+  }
+  .ws-float-right {
+    width: 332px;
+  }
 }
 
 .ws-outline {
-  border-right: 1px solid var(--studio-border);
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
 }
 
-.ws-inspector {
-  border-left: 1px solid var(--studio-border);
+.ws-welcome-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  pointer-events: none;
+}
+
+.ws-welcome-card {
+  pointer-events: auto;
+  max-width: 460px;
+  padding: 26px 28px;
+  border-radius: 16px;
+  border: 1px solid var(--studio-border-strong);
+  background: color-mix(in srgb, var(--studio-card-bg) 88%, transparent);
+  backdrop-filter: blur(22px) saturate(1.35);
+  -webkit-backdrop-filter: blur(22px) saturate(1.35);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.ws-loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.ws-loading-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--studio-border-strong);
+  background: color-mix(in srgb, var(--studio-card-bg) 92%, transparent);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
+  font-size: 12.5px;
+}
+
+.ws-bottom-hud-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 9;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--studio-border-strong);
+  background: color-mix(in srgb, var(--studio-card-bg) 86%, transparent);
+  backdrop-filter: blur(14px);
+  font-size: 11.5px;
+  color: var(--studio-text);
+  pointer-events: none;
+  max-width: calc(100% - 700px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-picker-dialog-surface {
+  max-width: 900px !important;
+  width: 88vw !important;
+  max-height: 82vh !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+.ws-picker-dialog-body {
+  min-height: 420px;
+  max-height: 66vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .ws-outline-tabs {
