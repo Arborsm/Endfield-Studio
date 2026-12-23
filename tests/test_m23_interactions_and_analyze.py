@@ -61,6 +61,98 @@ class InteractionDetectionTests(unittest.TestCase):
         self.assertEqual(result['two_d_gui'], ['menu/GUI.ini'])
         self.assertTrue(result['downgrade'])
 
+    def test_cursor_xy_3d_drag_and_bone_pull_emission_passes_ini_check(self):
+        from studio.pipeline.efmi.ini_rules import emit_interaction_pull_rules, upgrade_script_version
+
+        chest = (
+            '[KeyArm]\nkey = VK_MENU\ntype = hold\n$arm = 1\n'
+            '[KeyGrab]\nkey = VK_LBUTTON\ntype = hold\n$mouse = 1\n'
+            '[ResourceState]\ntype = RWBuffer\nformat = R32G32B32A32_FLOAT\narray = 226\n'
+            '[CustomShaderChestVertices]\ncs = Shaders/ChestVertices.hlsl\n'
+            '[Present]\nx93 = cursor_x\ny93 = cursor_y\n'
+            'run = CustomShaderChestVertices\n'
+        )
+        hip = (
+            '[KeyGrab]\nkey = VK_LBUTTON\ntype = hold\n$mouse = 1\n'
+            '[ResourceState]\ntype = RWBuffer\nformat = R32G32B32A32_FLOAT\narray = 226\n'
+            '[CustomShaderHipVertices]\ncs = Shaders/HipVertices.hlsl\n'
+            '[Present]\nx93 = cursor_x\ny93 = cursor_y\n'
+            'run = CustomShaderHipVertices\n'
+        )
+        gain = (
+            '[CustomShaderBustGain]\ncs = Shaders/BustGain.hlsl\n'
+            '[ResourceOut]\ntype = RWStructuredBuffer\n'
+            '[CommandListRun]\nvs-t0 = ref ResourceOut\n'
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            mod_root = root / 'efmi'
+            self._write(mod_root, 'ChestDrag.ini', chest)
+            self._write(mod_root, 'HipDrag.ini', hip)
+            self._write(mod_root, 'Export_Workspace.ini', gain)
+            report = scan_interactions(mod_root)
+            by_file = {i['file']: i for i in report['interactions']}
+            self.assertEqual(by_file['ChestDrag.ini']['region'], 'chest')
+            self.assertEqual(by_file['HipDrag.ini']['region'], 'hip')
+            self.assertEqual(by_file['Export_Workspace.ini']['kind'], 'bone_motion_gain_compute')
+
+            pkg = root / 'eff_pkg'
+            pkg.mkdir()
+            (pkg / 'mod.ini').write_text(
+                '[Mod]\nformat=3\nid=TestGilberta\ncontrols=ini\nscript_version=2\n',
+                encoding='utf-8',
+            )
+            bones = [
+                'Root/Bip001/Bip001_Pelvis',
+                'Root/Bip001/Bip001_Pelvis/Bip001_Spine/Bip001_Spine1/Bip001_Spine2/xiong_L_0_skin_jnt',
+                'Root/Bip001/Bip001_Pelvis/Bip001_Spine/Bip001_Spine1/Bip001_Spine2/xiong_R_0_skin_jnt',
+            ]
+            emitted = emit_interaction_pull_rules(pkg, report, bones)
+            upgrade_script_version(pkg, 3)
+            self.assertEqual(
+                emitted['interacts'],
+                ['InteractEfmiChestL', 'InteractEfmiChestR'],
+            )
+            self.assertEqual(
+                emitted['rules'],
+                ['RuleEfmiPullChestL', 'RuleEfmiPullChestR'],
+            )
+            self.assertTrue(by_file['ChestDrag.ini']['mapped'])
+            self.assertFalse(by_file['HipDrag.ini']['mapped'])
+            chk = analyze.check_ini_rules(pkg)
+            self.assertEqual(chk['status'], 'ok', chk)
+            self.assertEqual(chk['script_version'], 3)
+
+    def test_collect_native_ib_overrides_extracts_conditional_subset_ib(self):
+        from studio.pipeline.efmi.model import IniSection, ResourceDef
+        from studio.pipeline.efmi.postprocess import collect_native_ib_overrides
+
+        sec = IniSection(
+            name='TextureOverrideV19aTailLOD0',
+            kv={'hash': '959671a1', 'match_first_index': '0', 'match_index_count': '7080'},
+            lines=[
+                'hash = 959671a1',
+                'match_first_index = 0',
+                'match_index_count = 7080',
+                'if $\\Menu\\tail_visible == 0',
+                '    this = ResourceV19aTailLOD0Keep',
+                'endif',
+            ],
+        )
+        resources = {
+            'ResourceV19aTailLOD0Keep': ResourceDef(
+                name='ResourceV19aTailLOD0Keep',
+                type='Buffer',
+                format='R32_UINT',
+                filename='TailToggle/959671a1-KeepNativeParts.buf',
+            )
+        }
+        ov = collect_native_ib_overrides([sec], resources, {})
+        self.assertEqual(len(ov), 1)
+        self.assertEqual(ov[0].match_index_count, 7080)
+        self.assertEqual(ov[0].conditions, ('$\\Menu\\tail_visible == 0',))
+        self.assertEqual(ov[0].ib_filename, 'TailToggle/959671a1-KeepNativeParts.buf')
+
     def test_2d_cursor_menu_is_not_a_3d_interaction(self):
         menu = (
             '[KeyMenu]\nkey = VK_LBUTTON\ntype = press\n$down = 1\n\n'

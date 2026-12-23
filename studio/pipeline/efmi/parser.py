@@ -50,6 +50,7 @@ from studio.pipeline.efmi.panel_cycles import panel_float_domains
 from studio.pipeline.efmi.panel_cycles import panel_row_labels_and_couplings
 from studio.pipeline.efmi.postprocess import apply_ib_skip_components
 from studio.pipeline.efmi.postprocess import collapse_uav_only_material_variants
+from studio.pipeline.efmi.postprocess import collect_native_ib_overrides
 from studio.pipeline.efmi.postprocess import filter_non_color_pass_draws
 from studio.pipeline.efmi.postprocess import harvest_command_list_default_textures
 from studio.pipeline.efmi.postprocess import harvest_fallback_component_textures
@@ -888,6 +889,9 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
     conditional_texture_overrides = extract_conditional_texture_overrides(
         all_sections, resources, all_known_switches, dynamic_variables
     )
+    native_ib_overrides = collect_native_ib_overrides(
+        all_sections, resources, components
+    )
 
     uav_variants_collapsed = collapse_uav_only_material_variants(
         components, resources, key_swaps=key_swaps, defaults=defaults
@@ -920,6 +924,9 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
                 referenced_vars.add(alias_val[0])
     for ov in conditional_texture_overrides:
         for cc in ov.get('conditions', ()):
+            referenced_vars.update(re.findall(r'\$[\\\w]+', cc))
+    for nib in native_ib_overrides:
+        for cc in nib.conditions:
             referenced_vars.update(re.findall(r'\$[\\\w]+', cc))
 
     float_cf = {k.casefold() for k in float_key_swaps}
@@ -986,6 +993,7 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         time_variables=scan_time_variables(all_sections),
         float_key_swaps=float_key_swaps,
         conditional_texture_overrides=conditional_texture_overrides,
+        native_ib_overrides=native_ib_overrides,
         shape_controls=shape_controls,
         shader_variants={
             'collapsed': collapsed_variants,

@@ -151,6 +151,20 @@ class ComponentDef:
 
 
 @dataclass
+class NativeIbOverride:
+    """Conditional or unconditional ``this = <ResourceIB>`` override on a native mesh."""
+
+    section: str
+    hash: str
+    match_first_index: int
+    match_index_count: int
+    conditions: tuple[str, ...]
+    ib_resource: str
+    ib_filename: str
+    ib_format: str = 'R32_UINT'
+
+
+@dataclass
 class ParsedMod:
     """Complete semantic representation of a parsed EFMI/XXMI mod root."""
 
@@ -189,6 +203,7 @@ class ParsedMod:
     conditional_texture_overrides: list[dict[str, Any]] = field(
         default_factory=list
     )
+    native_ib_overrides: list[NativeIbOverride] = field(default_factory=list)
     shape_controls: dict[str, Any] = field(default_factory=dict)
     # What ``command_parser.drop_shader_variant_draws`` removed, for the
     # conversion report.  ``collapsed``: one row per draw merged into another

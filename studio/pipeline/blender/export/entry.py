@@ -57,6 +57,8 @@ from studio.pipeline.blender.export.naming import conditional_texture_name  # no
 from studio.pipeline.blender.export.naming import cutout_variant_name  # noqa: E402
 from studio.pipeline.blender.export.naming import diffuse_variant_name  # noqa: E402
 from studio.pipeline.blender.export.naming import disjunction_box_name  # noqa: E402
+from studio.pipeline.blender.export.naming import material_pass_name  # noqa: E402
+from studio.pipeline.blender.export.naming import native_ib_variant_name  # noqa: E402
 from studio.pipeline.blender.export.naming import unculled_source_name  # noqa: E402
 from studio.pipeline.blender.export.naming import vanilla_fallback_name  # noqa: E402
 from studio.pipeline.blender.export.resource_ids import least_texture_template_patch  # noqa: E402
@@ -978,6 +980,7 @@ def main(argv: list[str] | None = None) -> int:
     has_non_geom_work = bool(
         slot_map.get('texture_sections')
         or slot_map.get('conditional_texture_sections')
+        or slot_map.get('native_ib_overrides')
         or any(
             v.get('ib_skip_only') or v.get('texture_only_passthrough')
             for v in components.values()
@@ -1134,6 +1137,9 @@ def main(argv: list[str] | None = None) -> int:
     ] + [
         str(obj.get('efmi_colour_conditions_json', '') or '')
         for obj in all_reconstructed
+    ] + [
+        combine_conditions(item.get('conditions') or ())
+        for item in (slot_map.get('native_ib_overrides') or ())
     ]
     synthesized_persist = synthesize_persist_switch_domains(
         condition_texts,
@@ -3211,6 +3217,173 @@ def main(argv: list[str] | None = None) -> int:
                     switchable[dup.name] = _box_to_assignment(box)
                 cond_passthrough_objects.append(dup)
 
+    # Conditional native IB subset overrides (e.g. Tail_Toggle.ini ``this = KeepNativeParts.buf``):
+    # clone the official LOD0 mesh into a degenerate-culled subset copy for the
+    # override condition and an unmodified copy for its complement, expanding
+    # any extra renderer material passes (such as hair_01 + hairt_01).
+    native_ib_override_reports: list[dict[str, Any]] = []
+    for nib_item in (slot_map.get('native_ib_overrides') or ()):
+        off_name = str(nib_item.get('official_name') or '').strip()
+        if not off_name:
+            continue
+        try:
+            obj = find_official(off_name)
+        except RuntimeError:
+            continue
+        if obj in occupied:
+            continue
+        ib_rel = str(nib_item.get('ib_path') or '').replace('\\', '/').strip()
+        ib_file = (mod_root / ib_rel) if ib_rel else None
+        if ib_file is None or not ib_file.is_file():
+            continue
+        ib_fmt = str(nib_item.get('ib_format') or 'R32_UINT').upper()
+        ib_dtype = np.uint16 if ib_fmt == 'R16_UINT' else np.uint32
+        raw_indices = np.fromfile(str(ib_file), dtype=ib_dtype)
+        tri_count = len(raw_indices) // 3
+        if tri_count <= 0:
+            continue
+        tris = raw_indices[: tri_count * 3].reshape(-1, 3)
+        nondeg = (tris[:, 0] != tris[:, 1]) & (tris[:, 1] != tris[:, 2]) & (tris[:, 0] != tris[:, 2])
+        keep_tri_set = {
+            tuple(sorted((int(a), int(b), int(c))))
+            for a, b, c in tris[nondeg]
+        }
+        if not keep_tri_set:
+            continue
+
+        n_polys = len(obj.data.polygons)
+        if n_polys <= 0:
+            continue
+        poly_verts = np.empty(n_polys * 3, dtype=np.int32)
+        obj.data.polygons.foreach_get('vertices', poly_verts)
+        poly_verts = poly_verts.reshape(n_polys, 3)
+        keep_mask = np.fromiter(
+            (
+                tuple(sorted((int(a), int(b), int(c)))) in keep_tri_set
+                for a, b, c in poly_verts
+            ),
+            dtype=bool,
+            count=n_polys,
+        )
+        kept_polys = int(keep_mask.sum())
+        if kept_polys <= 0 or kept_polys == n_polys:
+            continue
+
+        cond_expr = combine_conditions(nib_item.get('conditions') or ())
+        if use_efmi_switches and cond_expr:
+            subset_boxes = disjoint_condition_boxes(
+                cond_expr,
+                switch_domains,
+                defaults=efmi_defaults,
+                dynamic=dynamic_variables,
+                toggle_aliases=toggle_aliases,
+                persist_variables=persist_variables,
+                float_switch_domains=float_switch_domains,
+                time_variables=time_variables,
+            )
+            if subset_boxes is None:
+                subset_boxes = [{}]
+            full_boxes = subtract_condition_boxes([{}], subset_boxes, switch_domains)
+        else:
+            subset_boxes = [{}]
+            full_boxes = []
+
+        if not subset_boxes:
+            continue
+
+        from studio.pipeline.blender.export.materials import renderer_material_pass_slots
+
+        submesh_count = len(nib_item.get('official_submeshes') or [])
+        pass_slots = renderer_material_pass_slots(
+            submesh_count, len(obj.material_slots), 0
+        )
+
+        def _append_with_passes(base_obj: Any, box: Box) -> list[str]:
+            names: list[str] = []
+            if box:
+                switchable[base_obj.name] = _box_to_assignment(box)
+            cond_passthrough_objects.append(base_obj)
+            names.append(base_obj.name)
+            for p_slot in pass_slots[1:]:
+                if p_slot >= len(base_obj.data.materials) or base_obj.data.materials[p_slot] is None:
+                    continue
+                p_dup = base_obj.copy()
+                p_dup.data = base_obj.data.copy()
+                p_dup.name = material_pass_name(base_obj.name, p_slot)
+                derived_copies.append(
+                    {'kind': 'mpass', 'source': base_obj.name, 'index': p_slot, 'object': p_dup.name}
+                )
+                p_dup.data.polygons.foreach_set(
+                    'material_index',
+                    np.full(len(p_dup.data.polygons), p_slot, dtype=np.int32),
+                )
+                link_col = (
+                    base_obj.users_collection[0]
+                    if base_obj.users_collection
+                    else bpy.context.scene.collection
+                )
+                link_col.objects.link(p_dup)
+                p_dup.hide_render = False
+                try:
+                    p_dup.hide_set(False)
+                except RuntimeError:
+                    pass
+                if box:
+                    switchable[p_dup.name] = _box_to_assignment(box)
+                cond_passthrough_objects.append(p_dup)
+                names.append(p_dup.name)
+            return names
+
+        occupied.add(obj)
+        created_objs: list[str] = []
+        v_counter = 0
+        for box in subset_boxes:
+            sub_name = native_ib_variant_name(obj.name, v_counter)
+            v_counter += 1
+            sub_obj = build_culled_blender_object(bpy, obj, keep_mask, sub_name)
+            derived_copies.append(
+                {'kind': 'nib', 'source': obj.name, 'index': v_counter - 1, 'object': sub_obj.name}
+            )
+            sub_obj['efmi_conditional_passthrough'] = True
+            created_objs.extend(_append_with_passes(sub_obj, box))
+        for box in full_boxes:
+            full_name = native_ib_variant_name(obj.name, v_counter)
+            v_counter += 1
+            full_obj = obj.copy()
+            full_obj.data = obj.data.copy()
+            full_obj.name = full_name
+            derived_copies.append(
+                {'kind': 'nib', 'source': obj.name, 'index': v_counter - 1, 'object': full_obj.name}
+            )
+            full_obj['efmi_conditional_passthrough'] = True
+            link_col = (
+                obj.users_collection[0]
+                if obj.users_collection
+                else bpy.context.scene.collection
+            )
+            link_col.objects.link(full_obj)
+            full_obj.hide_render = False
+            try:
+                full_obj.hide_set(False)
+            except RuntimeError:
+                pass
+            created_objs.extend(_append_with_passes(full_obj, box))
+        native_ib_override_reports.append({
+            'section': nib_item.get('section'),
+            'official_name': off_name,
+            'condition': cond_expr,
+            'total_polys': n_polys,
+            'kept_polys': kept_polys,
+            'objects': created_objs,
+        })
+        print(
+            'NATIVE_IB_OVERRIDE',
+            off_name,
+            f'kept={kept_polys}/{n_polys}',
+            f'objects={len(created_objs)}',
+            cond_expr,
+        )
+
     switch_objects = bound + cond_passthrough_objects
     switch_info = (
         create_efmi_switch_collections(
@@ -3727,6 +3900,13 @@ def main(argv: list[str] | None = None) -> int:
     if any(dedupe_reports.get(key) for key in ('meshes', 'materials', 'parts')):
         print('RESOURCE_DEDUPE', dedupe_reports)
 
+    def _interactions() -> dict[str, Any]:
+        from studio.pipeline.efmi.interactions import scan_interactions
+
+        return scan_interactions(mod_root)
+
+    interaction_report = _stage('interactions', _interactions, {})
+
     def _ini_rules() -> dict[str, Any]:
         import io as _io
         from studio.pipeline.efmi.ini_rules import (
@@ -3781,6 +3961,8 @@ def main(argv: list[str] | None = None) -> int:
             surface_rules=surface_rules,
             synthesize_rain_controls='--synthesize-rain-controls' in args,
             dissolve_transitions=dissolve_transitions,
+            interaction_report=interaction_report,
+            official_bone_paths=slot_map.get('official_bone_paths') or [],
         )
 
     ini_rules_report = _stage('ini_rules', _ini_rules, {})
@@ -3859,16 +4041,11 @@ def main(argv: list[str] | None = None) -> int:
         if driven_shape_channels and switch_info
         else []
     )
-    def _interactions() -> dict[str, Any]:
-        from studio.pipeline.efmi.interactions import scan_interactions
-
-        return scan_interactions(mod_root)
-
-    interaction_report = _stage('interactions', _interactions, {})
     print('INTERACTIONS', len(interaction_report.get('interactions') or []))
     report = {
         'bone_slot_map': str(map_path),
         'interactions': interaction_report,
+        'native_ib_overrides': native_ib_override_reports,
         'ini_rules': ini_rules_report,
         'bindings': bindings,
         'material_assignments': material_reports,

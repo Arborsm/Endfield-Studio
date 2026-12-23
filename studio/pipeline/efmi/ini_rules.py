@@ -26,6 +26,7 @@ __all__ = [
     'apply_ini_rules',
     'build_logic_dissolve_ini',
     'emit_dissolve_spring_rules',
+    'emit_interaction_pull_rules',
     'emit_logic_character_surface_sections',
     'emit_surface_rules',
     'detect_surface_rules',
@@ -690,6 +691,170 @@ def _existing_material_properties(
     return claimed
 
 
+def emit_interaction_pull_rules(
+    package_dir: Path,
+    interaction_report: dict[str, Any] | None,
+    official_bone_paths: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """Emit EFF v2.0.32+ ``script_version=3`` ``[Interact*]`` + ``do=pull`` rules.
+
+    Maps detected EFMI 3D mouse drag INIs (e.g. ``ChestDrag.ini``) onto native
+    ``scope=mod`` ``[Interact*]`` handles and ``target=game.character.bone_pose``
+    ``do=pull`` rules when dedicated left/right bones exist on the character's
+    official skeleton.  Regions without dedicated bones (e.g. ``HipDrag.ini`` on
+    characters without buttock bones) remain unmapped and are explicitly noted.
+    """
+    from studio.pipeline.efmi.interactions import match_interaction_bones
+
+    path = Path(package_dir) / 'mod.ini'
+    if not path.is_file() or not interaction_report:
+        return {'interacts': [], 'rules': [], 'parameters': []}
+    bones = list(official_bone_paths or ())
+    if not bones:
+        return {'interacts': [], 'rules': [], 'parameters': []}
+
+    order, sections = _parse_ini_sections(path)
+    used_vars = _existing_variables(sections)
+    emitted_interacts: list[str] = []
+    emitted_rules: list[str] = []
+    emitted_params: list[str] = []
+    emitted_regions: set[str] = set()
+    ui_group = 'UIEfmiInteractionControls'
+    ui_order = 0
+    modified = False
+
+    for item in interaction_report.get('interactions') or ():
+        if not isinstance(item, dict) or item.get('kind') != '3d_mouse_drag_compute':
+            continue
+        region = str(item.get('region') or 'unknown')
+        matched = match_interaction_bones(region, bones)
+        if not matched:
+            item['mapped'] = False
+            item['mapped_note'] = (
+                f'no dedicated {region} bones found in official skeleton; '
+                f'per-vertex soft-body drag omitted'
+            )
+            continue
+        if region in emitted_regions:
+            item['mapped'] = True
+            continue
+        emitted_regions.add(region)
+        region_title = region.capitalize()
+
+        en_var = f'$efmi_{region}_drag_enabled'
+        w_var = f'$efmi_{region}_drag_weight'
+        if en_var.casefold() not in used_vars:
+            used_vars.add(en_var.casefold())
+            p_en = _unique_name(sections, f'ParameterEfmi_{region}_drag_enabled')
+            _append_section(order, sections, p_en, [
+                f'variable={en_var}',
+                'type=bool',
+                'default=true',
+                'persist=true',
+                'public=true',
+                f'label={region_title} Drag',
+            ])
+            emitted_params.append(p_en)
+        if w_var.casefold() not in used_vars:
+            used_vars.add(w_var.casefold())
+            p_w = _unique_name(sections, f'ParameterEfmi_{region}_drag_weight')
+            _append_section(order, sections, p_w, [
+                f'variable={w_var}',
+                'type=float',
+                'default=1',
+                'min=0',
+                'max=1',
+                'persist=true',
+                'public=true',
+                f'label={region_title} Drag Strength',
+            ])
+            emitted_params.append(p_w)
+
+        if ui_group not in sections:
+            _append_section(order, sections, ui_group, [
+                'type=group',
+                'label=3D Interactions',
+                'expanded=true',
+            ])
+        ui_en = _unique_name(sections, f'UIEfmiParam_{region}_drag_enabled')
+        _append_section(order, sections, ui_en, [
+            'type=checkbox',
+            f'parent={ui_group}',
+            f'variable={en_var}',
+            f'order={ui_order}',
+            f'label={region_title} Drag',
+        ])
+        ui_order += 1
+        ui_w = _unique_name(sections, f'UIEfmiParam_{region}_drag_weight')
+        _append_section(order, sections, ui_w, [
+            'type=slider',
+            f'parent={ui_group}',
+            f'variable={w_var}',
+            f'order={ui_order}',
+            f'label={region_title} Drag Strength',
+        ])
+        ui_order += 1
+
+        stiffness = float((item.get('spring_params') or {}).get('stiffness') or 140.0)
+        damping = float((item.get('spring_params') or {}).get('damping') or 16.0)
+        stiffness = max(20.0, min(500.0, stiffness))
+        damping = max(4.0, min(80.0, damping))
+
+        item_interacts: list[str] = []
+        item_rules: list[str] = []
+        for side, bone_path in matched:
+            leaf = bone_path.rsplit('/', 1)[-1]
+            parent_leaf = bone_path.rsplit('/', 2)[-2] if '/' in bone_path else ''
+            match_sel = f'**/{parent_leaf}/{leaf}' if parent_leaf else leaf
+            interact_sec = _unique_name(sections, f'InteractEfmi{region_title}{side}')
+            interact_short = interact_sec[len('Interact'):]
+            _append_section(order, sections, interact_sec, [
+                'scope=mod',
+                f'bone={leaf}',
+                'radius=0.075',
+                'button=left',
+                'require_cursor=true',
+                'capture=drag',
+                'drag_space=actor',
+                'max_distance=0.10',
+                f'spring_stiffness={stiffness:g}',
+                f'spring_damping={damping:g}',
+                f'enabled={en_var}',
+            ])
+            emitted_interacts.append(interact_sec)
+            item_interacts.append(interact_sec)
+
+            rule_sec = _unique_name(sections, f'RuleEfmiPull{region_title}{side}')
+            _append_section(order, sections, rule_sec, [
+                'scope=mod',
+                'target=game.character.bone_pose',
+                f'match.target={match_sel}',
+                'phase=post_cloth',
+                'pull.mode=both',
+                'pull.max_angle=25',
+                'pull.max_translate=0.04',
+                f'when={en_var}',
+                f'do=pull interact.{interact_short} weight=clamp({w_var}, 0, 1)',
+            ])
+            emitted_rules.append(rule_sec)
+            item_rules.append(rule_sec)
+            modified = True
+
+        item['mapped'] = True
+        item['mappable'] = True
+        item['mapped_bones'] = [b for _s, b in matched]
+        item['emitted_interacts'] = item_interacts
+        item['emitted_rules'] = item_rules
+
+    if modified:
+        _write_ini_sections(path, order, sections)
+    return {
+        'interacts': emitted_interacts,
+        'rules': emitted_rules,
+        'parameters': emitted_params,
+    }
+
+
 def apply_ini_rules(
     package_dir: Path,
     *,
@@ -702,6 +867,8 @@ def apply_ini_rules(
     surface_rules: list[SurfaceRuleSpec] | None = None,
     synthesize_rain_controls: bool = False,
     dissolve_transitions: bool = False,
+    interaction_report: dict[str, Any] | None = None,
+    official_bone_paths: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Write all generated INI rules into an exported package.
 
@@ -965,8 +1132,21 @@ def apply_ini_rules(
     dissolve_report = {'springs': [], 'rules': []}
     if dissolve_transitions:
         dissolve_report = emit_dissolve_spring_rules(package_dir)
+    interact_report = {'interacts': [], 'rules': [], 'parameters': []}
+    if interaction_report and official_bone_paths:
+        interact_report = emit_interaction_pull_rules(
+            package_dir, interaction_report, official_bone_paths
+        )
     # Upgrade only when actually required by emitted v3 syntax.
-    required = 3 if (surface_report.get('rules') or dissolve_report.get('springs')) else 0
+    required = (
+        3
+        if (
+            surface_report.get('rules')
+            or dissolve_report.get('springs')
+            or interact_report.get('interacts')
+        )
+        else 0
+    )
     if required:
         upgrade_script_version(package_dir, required)
     order, sections = _parse_ini_sections(path)
@@ -977,5 +1157,6 @@ def apply_ini_rules(
         'variables': var_map,
         'surface': surface_report,
         'dissolve': dissolve_report,
+        'interactions': interact_report,
         'script_version': current_sv,
     }

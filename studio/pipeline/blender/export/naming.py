@@ -89,6 +89,11 @@ def conditional_texture_name(source: str, index: int) -> str:
     return derived_name(source, f'__ctex_{index}')
 
 
+def native_ib_variant_name(source: str, index: int) -> str:
+    """Return the name of conditional native-IB variant ``index`` (>= 0) of object ``source``."""
+    return derived_name(source, f'__nib_{index}')
+
+
 def unculled_source_name(source: str) -> str:
     """Return the name the uncut source of a culled cutout variant is moved to."""
     return derived_name(source, '__unculled_src')

@@ -1057,6 +1057,76 @@ def build_bone_slot_map(
         ),
         default=0,
     )
+
+    # Record official skeleton bone paths (for EFF v3 [Interact*] / bone_pose matching).
+    official_bone_paths = sorted({
+        path
+        for mesh in meshes
+        if mesh.get('lod') == 0
+        for path in (mesh.get('bone_paths') or mesh.get('bone_index_paths') or [])
+        if path
+    })
+    if not official_bone_paths:
+        official_bone_paths = sorted({
+            path
+            for mesh in meshes
+            for path in (mesh.get('bone_paths') or mesh.get('bone_index_paths') or [])
+            if path
+        })
+    result['official_bone_paths'] = official_bone_paths
+
+    # Match conditional native IB subset overrides (e.g. Tail_Toggle.ini)
+    # against official meshes, deduplicating higher LODs when LOD0 is present.
+    native_ib_matches: list[dict[str, Any]] = []
+    claimed_targets_cf = {
+        str(entry.get('official_name') or '').casefold()
+        for entry in result['components'].values()
+        if entry.get('official_name')
+    }
+    raw_nib_entries: list[tuple[str, int, dict[str, Any]]] = []
+    for nib in getattr(parsed, 'native_ib_overrides', None) or ():
+        dummy = type('NibComp', (), {'match_index_count': nib.match_index_count})()
+        matched_mesh, matched_sub, matched_slot = _match_mesh(dummy, meshes)
+        if matched_mesh is None:
+            continue
+        off_name = str(matched_mesh.get('name') or '')
+        if off_name.casefold() in claimed_targets_cf:
+            continue
+        fam = _FAMILY_RE.sub('', Path(matched_mesh['file']).stem)
+        lod = int(matched_mesh.get('lod', 0))
+        switch_vars = sorted({
+            var
+            for cond in nib.conditions
+            for var in re.findall(r'\$[\\\w]+', cond)
+        })
+        raw_nib_entries.append((
+            fam,
+            lod,
+            {
+                'section': nib.section,
+                'hash': nib.hash,
+                'official_name': off_name,
+                'mesh': matched_mesh['file'],
+                'matched_lod': lod,
+                'official_submeshes': matched_mesh.get('submeshes', []),
+                'matched_submesh': matched_sub,
+                'material_slot': 0 if matched_slot is None else matched_slot,
+                'conditions': list(nib.conditions),
+                'ib_resource': nib.ib_resource,
+                'ib_path': nib.ib_filename,
+                'ib_format': nib.ib_format,
+                'switch_variables': switch_vars,
+            },
+        ))
+    best_lod_by_fam: dict[str, int] = {}
+    for fam, lod, _item in raw_nib_entries:
+        if fam not in best_lod_by_fam or lod < best_lod_by_fam[fam]:
+            best_lod_by_fam[fam] = lod
+    for fam, lod, item in raw_nib_entries:
+        if lod == best_lod_by_fam.get(fam):
+            native_ib_matches.append(item)
+    if native_ib_matches:
+        result['native_ib_overrides'] = native_ib_matches
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8'

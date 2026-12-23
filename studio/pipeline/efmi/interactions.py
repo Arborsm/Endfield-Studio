@@ -1,18 +1,24 @@
-"""Detect EFMI mouse interaction INIs and classify them for the report.
+"""Detect EFMI mouse interaction / bone-motion INIs and map supported primitives.
 
-EFF has 2D Ins panels (2D GUI overlays never map) and 3D pointer interaction
-primitives (``[Interact*]`` / ``do=pull``).  EFMI mods instead implement 3D
-soft-body drags with custom HLSL compute shaders that rewrite vertex buffers;
-those cannot be translated into a character replacement Mod directly, so this
-module reports them as structured downgrades.
+EFF v2.0.32+ (``script_version=3``) supports mod-scoped 3D bone-drag handles
+(``[Interact*]`` + ``target=game.character.bone_pose`` ``do=pull``) with built-in
+second-order spring bounce-back.  When an EFMI 3D drag INI targets an anatomical
+region that has dedicated left/right bones on the character's official skeleton
+(e.g. ``xiong_L_0_skin_jnt`` / ``xiong_R_0_skin_jnt``, ``breast_L_01_jnt`` /
+``breast_R_01_jnt``, ``L_breast_01_jnt`` / ``R_breast_01_jnt``), the exporter
+can emit native EFF v3 ``[Interact*]`` + ``do=pull`` rules directly inside the
+character replacement Mod.  Regions without dedicated bones (e.g. vertex-level
+hip/buttock soft-body drags) and runtime bone-matrix gain shaders (``BustGain``,
+which correspond to EFF's separate ``type=logic`` ``[ClothProfile*]`` packs)
+are reported as structured downgrades.
 """
 from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
-__all__ = ['scan_interactions']
+__all__ = ['scan_interactions', 'match_interaction_bones']
 
 _SECTION_RE = re.compile(r'^\[([^\]]+)\][ \t]*$', re.MULTILINE)
 _CS_RE = re.compile(r'^\s*cs\s*=\s*(.+?)\s*$', re.MULTILINE | re.IGNORECASE)
@@ -26,6 +32,59 @@ _SPRING_RE = re.compile(
     r'\b(spring[_-]?(?:stiffness|damping|strength)|stiffness|damping)\b\s*=\s*([-+0-9.eE]+)',
     re.IGNORECASE,
 )
+
+# Official skeleton bone patterns for dedicated interactive body regions.
+# Deliberately never matches Pelvis/Spine/Thigh to avoid dragging the whole body.
+_CHEST_LEFT_RE = re.compile(
+    r'(?:^|/)(xiong_l_0_skin_jnt|l_breast_01_jnt|breast_l_01_jnt|l_chest_01_jnt|chest_l_01_jnt)$',
+    re.IGNORECASE,
+)
+_CHEST_RIGHT_RE = re.compile(
+    r'(?:^|/)(xiong_r_0_skin_jnt|r_breast_01_jnt|breast_r_01_jnt|r_chest_01_jnt|chest_r_01_jnt)$',
+    re.IGNORECASE,
+)
+_HIP_LEFT_RE = re.compile(
+    r'(?:^|/)(butt_l_0?1?_?(?:skin_)?jnt|l_butt_0?1?_?(?:skin_)?jnt|tun_l_0?1?_?(?:skin_)?jnt|l_hip_soft_01_jnt)$',
+    re.IGNORECASE,
+)
+_HIP_RIGHT_RE = re.compile(
+    r'(?:^|/)(butt_r_0?1?_?(?:skin_)?jnt|r_butt_0?1?_?(?:skin_)?jnt|tun_r_0?1?_?(?:skin_)?jnt|r_hip_soft_01_jnt)$',
+    re.IGNORECASE,
+)
+
+
+def _infer_region(rel_path: str, scripts: Sequence[str], section_names: Sequence[str]) -> str:
+    hay = ' '.join([rel_path, *scripts, *section_names]).casefold()
+    if any(tok in hay for tok in ('chest', 'breast', 'bust', 'boob', 'xiong')):
+        return 'chest'
+    if any(tok in hay for tok in ('hip', 'butt', 'glute', 'tun')):
+        return 'hip'
+    return 'unknown'
+
+
+def match_interaction_bones(
+    region: str,
+    official_bone_paths: Sequence[str],
+) -> list[tuple[str, str]]:
+    """Return ``[(side_tag, bone_path), ...]`` for dedicated interactive bones.
+
+    Only returns dedicated soft-tissue bones (never ``Bip001_Pelvis`` /
+    ``Bip001_Spine*`` / ``Bip001_*_Thigh``).
+    """
+    if region == 'chest':
+        left_re, right_re = _CHEST_LEFT_RE, _CHEST_RIGHT_RE
+    elif region == 'hip':
+        left_re, right_re = _HIP_LEFT_RE, _HIP_RIGHT_RE
+    else:
+        return []
+    found: list[tuple[str, str]] = []
+    left = next((p for p in official_bone_paths if left_re.search(p.replace('\\', '/'))), None)
+    right = next((p for p in official_bone_paths if right_re.search(p.replace('\\', '/'))), None)
+    if left:
+        found.append(('L', left.replace('\\', '/')))
+    if right:
+        found.append(('R', right.replace('\\', '/')))
+    return found
 
 
 def _sections(text: str) -> dict[str, str]:
@@ -42,17 +101,20 @@ def _is_2d_gui(text: str, sections: dict[str, str]) -> bool:
     low = text.casefold()
     if 'draw_2d.hlsl' in low:
         return True
-    # Pure ``cursor_x``/``cursor_y`` panel buttons are 2D GUI even when no
-    # draw_2d shader string survives in the trimmed package.
     has_window = 'cursor_window_x' in low or 'cursor_window_y' in low
     has_2d_cursor = bool(re.search(r'\bcursor_[xy]\b', low))
     has_cs = any(_CS_RE.search(body) for body in sections.values())
     return has_2d_cursor and not has_window and not has_cs
 
 
-def _detect_3d_file(text: str, sections: dict[str, str]) -> dict[str, Any] | None:
+def _detect_3d_file(rel: str, text: str, sections: dict[str, str]) -> dict[str, Any] | None:
     low = text.casefold()
-    if 'cursor_window_x' not in low and 'cursor_window_y' not in low:
+    has_cursor = (
+        'cursor_window_x' in low
+        or 'cursor_window_y' in low
+        or bool(re.search(r'\bcursor_[xy]\b', low))
+    )
+    if not has_cursor:
         return None
     cs_lines = []
     for body in sections.values():
@@ -76,9 +138,15 @@ def _detect_3d_file(text: str, sections: dict[str, str]) -> dict[str, Any] | Non
     })
     if not buttons and 'vk_lbutton' not in low and 'vk_rbutton' not in low:
         return None
-    # The deformation must rewrite a vertex buffer (RWBuffer / vb0 / deform).
+    # The deformation must rewrite a vertex buffer (RWBuffer / vb0 / deform / vertices).
     writes_vertices = (
-        'rwbuffer' in low and ('vb0' in low or 'position' in low or 'deform' in low)
+        ('rwbuffer' in low or 'rwstructuredbuffer' in low)
+        and (
+            'vb0' in low
+            or 'position' in low
+            or 'deform' in low
+            or any('vert' in s.casefold() for s in cs_lines)
+        )
     )
     if not writes_vertices:
         return None
@@ -99,11 +167,14 @@ def _detect_3d_file(text: str, sections: dict[str, str]) -> dict[str, Any] | Non
     interactive_sections = sorted(
         name for name, body in sections.items()
         if 'cursor_window_' in body.casefold()
+        or bool(re.search(r'\bcursor_[xy]\b', body, re.IGNORECASE))
         or 'vb0' in body.casefold()
         or _CS_RE.search(body)
     )
+    region = _infer_region(rel, cs_lines, interactive_sections)
     return {
         'kind': '3d_mouse_drag_compute',
+        'region': region,
         'buttons': buttons,
         'keys': sorted(set(key_lines)),
         'scripts': sorted(set(cs_lines)),
@@ -111,17 +182,58 @@ def _detect_3d_file(text: str, sections: dict[str, str]) -> dict[str, Any] | Non
         'sections': interactive_sections,
         'spring_params': springs,
         'mappable': False,
+        'bone_pull_candidate': region in ('chest', 'hip'),
+        'mapped': False,
         'downgrade': (
             '3D mouse drag uses a custom HLSL compute shader rewriting vertex '
-            'buffers; EFF [Interact*] (scope=mod, script_version=3) drives '
-            'blend shapes/material uniforms and do=pull is type=logic+skeleton, '
-            'so the per-vertex soft-body deformation is reported, not mapped'
+            'buffers; EFF v2.0.32+ [Interact*] + target=game.character.bone_pose '
+            '(do=pull, scope=mod, script_version=3) approximates bone-driven drag '
+            'when dedicated left/right bones exist on the official skeleton'
+        ),
+    }
+
+
+def _detect_bone_motion_gain(rel: str, text: str, sections: dict[str, str]) -> dict[str, Any] | None:
+    low = text.casefold()
+    cs_lines = [
+        match.group(1).strip()
+        for body in sections.values()
+        for match in _CS_RE.finditer(body)
+        if match.group(1).strip()
+    ]
+    gain_scripts = [
+        s for s in cs_lines
+        if any(tok in s.casefold() for tok in ('bustgain', 'breastgain', 'jiggle', 'bounce'))
+    ]
+    if not gain_scripts:
+        return None
+    if 'vs-t0' not in low and 'rwstructuredbuffer' not in low:
+        return None
+    return {
+        'kind': 'bone_motion_gain_compute',
+        'region': _infer_region(rel, gain_scripts, list(sections.keys())),
+        'buttons': [],
+        'keys': [],
+        'scripts': sorted(set(gain_scripts)),
+        'buffers': [],
+        'sections': sorted(
+            name for name, body in sections.items()
+            if any(g.casefold() in body.casefold() for g in gain_scripts)
+        ),
+        'spring_params': {},
+        'mappable': False,
+        'mapped': False,
+        'downgrade': (
+            'Runtime bone-matrix motion amplifier (e.g. BustGain.hlsl) cannot be '
+            'embedded inside a character replacement Mod; EFF v2.0.37 provides '
+            'native secondary breast physics via a separate type=logic '
+            '[ClothProfile*] Mod (e.g. EFF-Functions/Secondary-Physics)'
         ),
     }
 
 
 def scan_interactions(mod_root: Path) -> dict[str, Any]:
-    """Return structured 3D interaction downgrades and 2D GUI evidence."""
+    """Return structured 3D interaction detections and 2D GUI evidence."""
     root = Path(mod_root)
     interactions: list[dict[str, Any]] = []
     two_d: list[str] = []
@@ -136,12 +248,17 @@ def scan_interactions(mod_root: Path) -> dict[str, Any]:
             continue
         sections = _sections(text)
         rel = path.relative_to(root).as_posix()
-        found = _detect_3d_file(text, sections)
+        found = _detect_3d_file(rel, text, sections)
         if found is not None:
             found['file'] = rel
             interactions.append(found)
-        elif _is_2d_gui(text, sections):
-            two_d.append(rel)
+        else:
+            gain = _detect_bone_motion_gain(rel, text, sections)
+            if gain is not None:
+                gain['file'] = rel
+                interactions.append(gain)
+            elif _is_2d_gui(text, sections):
+                two_d.append(rel)
     downgrades = [
         f"{item['file']}: {item['kind']} ({item['downgrade']})"
         for item in interactions

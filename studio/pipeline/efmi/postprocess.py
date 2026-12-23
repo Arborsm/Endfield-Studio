@@ -17,6 +17,7 @@ from studio.pipeline.efmi.material_setters import _strip_outer_parens
 from studio.pipeline.efmi.model import ComponentDef
 from studio.pipeline.efmi.model import DrawRange
 from studio.pipeline.efmi.model import IniSection
+from studio.pipeline.efmi.model import NativeIbOverride
 from studio.pipeline.efmi.model import ResourceDef
 from studio.pipeline.efmi.rabbitfx_slots import handoff_kind
 from studio.pipeline.efmi.texture_hash import _parse_texture_override_bindings
@@ -1016,3 +1017,129 @@ def collapse_uav_only_material_variants(
         'collapsed_draws': collapsed_draws,
         'dropped_variables': dropped_variables,
     }
+
+
+_THIS_ASSIGN_RE = re.compile(r'^this\s*=\s*(?:ref\s+|res\s+|reference\s+)?(\S+)\s*$', re.I)
+
+
+def collect_native_ib_overrides(
+    sections: list[IniSection],
+    resources: Mapping[str, ResourceDef],
+    components: Mapping[int, ComponentDef],
+) -> list[NativeIbOverride]:
+    """Collect ``[TextureOverride*]`` sections that swap a native IB via ``this = <Resource>``.
+
+    Targets mods such as ``Tail_Toggle.ini`` that keep native vertex buffers,
+    skeleton, and materials untouched and conditionally replace only the index
+    buffer with a degenerate-culled subset IB (e.g. ``KeepNativeParts.buf``).
+    Sections already claimed by draw-carrying components or ``this = null``
+    skips are ignored.
+    """
+    claimed_hashes = {
+        (comp.hash or '').strip().lower()
+        for comp in components.values()
+        if comp.hash and (comp.draws or comp.ib_skip_only)
+    }
+    res_by_cf = {k.casefold(): v for k, v in resources.items()}
+    overrides: list[NativeIbOverride] = []
+    seen: set[tuple[str, int, str, tuple[str, ...]]] = set()
+
+    for sec in sections:
+        if not sec.name.lower().startswith('textureoverride'):
+            continue
+        sec_hash = (sec.kv.get('hash') or '').strip().lower()
+        ic_raw = (sec.kv.get('match_index_count') or '').strip()
+        if not sec_hash or not ic_raw or sec_hash in claimed_hashes:
+            continue
+        try:
+            ic_val = int(ic_raw)
+        except ValueError:
+            continue
+        if ic_val <= 0:
+            continue
+        try:
+            first_val = int((sec.kv.get('match_first_index') or '0').strip() or 0)
+        except ValueError:
+            first_val = 0
+
+        # Skip sections that do custom draw calls or explicit handling = skip.
+        low_lines = [ln.strip().lower() for ln in sec.lines]
+        if any(
+            ln.startswith(('drawindexed', 'draw ='))
+            or re.match(r'^handling\s*=\s*skip\b', ln)
+            for ln in low_lines
+        ):
+            continue
+
+        # Walk simple if / elif / else / endif condition stack.
+        stack: list[tuple[list[str], str | None]] = []
+
+        def _active_conds() -> tuple[str, ...]:
+            out: list[str] = []
+            for prior, current in stack:
+                for p in prior:
+                    out.append(f'!({p})')
+                if current:
+                    out.append(current)
+            return tuple(out)
+
+        for raw_line in sec.lines:
+            line = raw_line.split(';', 1)[0].strip()
+            if not line:
+                continue
+            low = line.lower()
+            if low.startswith(('if ', 'if\t', 'if(')):
+                cond = line[2:].strip()
+                stack.append(([], cond))
+                continue
+            if low.startswith(('elif ', 'elif\t', 'elif(')) or low.startswith(('else if ', 'else if(')):
+                if stack:
+                    prior, prev = stack[-1]
+                    if prev:
+                        prior = [*prior, prev]
+                    cond = line[4:].strip() if low.startswith('elif') else line[7:].strip()
+                    stack[-1] = (prior, cond)
+                continue
+            if low == 'else':
+                if stack:
+                    prior, prev = stack[-1]
+                    if prev:
+                        prior = [*prior, prev]
+                    stack[-1] = (prior, None)
+                continue
+            if low == 'endif':
+                if stack:
+                    stack.pop()
+                continue
+            m = _THIS_ASSIGN_RE.match(line)
+            if not m:
+                continue
+            res_name = m.group(1).strip()
+            if res_name.lower() == 'null':
+                continue
+            rdef = resources.get(res_name) or res_by_cf.get(res_name.casefold())
+            if rdef is None or not rdef.normalized_filename:
+                continue
+            fmt = (rdef.format or '').strip().upper()
+            fname = rdef.normalized_filename
+            if fmt not in ('R32_UINT', 'R16_UINT') and not fname.lower().endswith(('.buf', '.ib')):
+                continue
+            ib_fmt = 'R16_UINT' if fmt == 'R16_UINT' else 'R32_UINT'
+            conds = _active_conds()
+            key = (sec_hash, ic_val, fname, conds)
+            if key in seen:
+                continue
+            seen.add(key)
+            overrides.append(
+                NativeIbOverride(
+                    section=sec.name,
+                    hash=sec_hash,
+                    match_first_index=first_val,
+                    match_index_count=ic_val,
+                    conditions=conds,
+                    ib_resource=rdef.name,
+                    ib_filename=fname,
+                    ib_format=ib_fmt,
+                )
+            )
+    return overrides
