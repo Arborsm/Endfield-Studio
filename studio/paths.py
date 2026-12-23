@@ -1,6 +1,6 @@
 """Runtime installation-layout helpers shared by source and frozen builds.
 
-Three kinds of roots exist (see docs/studio-tauri-rewrite-plan.md section 6):
+Three kinds of roots exist:
 
 - ``resource_root()``: read-only program resources (``studio/`` scripts,
   ``locales/``, ``config/``, ``assets/``, bundled docs and plugin files).

@@ -170,9 +170,9 @@ pnpm --dir apps/studio-installer run installer:build
 
 ## Technical Documentation
 
-- **Architecture & Installer**: [Multi-Ecosystem Architecture](docs/ecosystem-architecture.md) · [Windows Custom Installer](docs/installer.md) · [Three-Ecosystem Survey](docs/endfield-studio-ecosystem-survey.md)
+- **Architecture & Installer**: [Multi-Ecosystem Architecture](docs/ecosystem-architecture.md) · [Windows Custom Installer](docs/installer.md)
 - **Conversion**: [EFMI → EFF Pipeline](docs/conversion-pipeline.md) · [EFMI Input Format](docs/efmi-input-format.md) · [BEM Pure-Python Pipeline](docs/bem-pipeline.md)
-- **Viewer & Platform**: [3D Viewer Notes](docs/ardelia-viewer.md) · [Linux & Wine Guide](docs/linux.md) · [Sample Status](docs/sample-status.md)
+- **Viewer & Platform**: [3D Viewer Guide](docs/viewer.md) · [Linux & Wine Guide](docs/linux.md) · [Sample Status](docs/sample-status.md)
 - **Other**: [In-Game Switcher Guide](plugins/eff-mod-switcher/README.md) · [Changelog](CHANGELOG.md)
 
 ## License & Credits
