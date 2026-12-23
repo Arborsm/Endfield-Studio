@@ -17,6 +17,11 @@ from studio.pipeline.efmi.model import ComponentDef
 from studio.pipeline.efmi.model import ConditionExpr
 from studio.pipeline.efmi.model import DrawRange
 from studio.pipeline.efmi.model import IniSection
+from studio.pipeline.efmi.pass_eval import (
+    MAIN_COLOR_PASS,
+    PassPartialEvaluator,
+    is_non_main_pass_condition,
+)
 from studio.pipeline.efmi.rabbitfx_slots import LIBRARY_SLOT_KINDS, handoff_kind
 from studio.pipeline.efmi.visibility import default_condition_visible
 from studio.pipeline.efmi.visibility import is_runtime_scope_variable
@@ -951,32 +956,8 @@ def _filter_user_conditions(
 
 
 def is_non_lod0_branch(stack: list[str]) -> bool:
-    """Return True when ``stack`` can only execute at a reduced LOD (LOD1+).
-
-    Handles ``$lod_level``, ``$lod_detected``, and ``$mesh_lod`` (including
-    ``elif`` / ``else`` negations such as ``!($mesh_lod == 0)``).
-    """
-    lod_var_re = re.compile(r'\$(?:lod_level|lod_detected|mesh_lod)\b', re.IGNORECASE)
-    lod_zero_re = re.compile(
-        r'\$(?:lod_level|lod_detected|mesh_lod)\s*==\s*0\b', re.IGNORECASE
-    )
-    for cond in stack:
-        text = cond.strip()
-        if not lod_var_re.search(text):
-            continue
-        for conjunct in _split_top_and(text):
-            c = _strip_parens(conjunct)
-            if not lod_var_re.search(c):
-                continue
-            if c.startswith('!'):
-                inner = _strip_parens(c[1:])
-                if lod_zero_re.fullmatch(inner):
-                    return True
-                continue
-            if lod_zero_re.fullmatch(c):
-                continue
-            return True
-    return False
+    """Return True when ``stack`` is unreachable in the LOD0 main colour pass."""
+    return any(is_non_main_pass_condition(str(cond)) for cond in stack)
 
 
 _PASS_GUARD_COND_RE = re.compile(
@@ -1126,33 +1107,7 @@ def _resolve_tracked_conditions(
     return kept, False
 
 
-def _is_shadow_only_guard(cond: str) -> bool:
-    """Return True when ``cond`` marks a shadow/depth-only render pass.
-
-    Covers ``o0 === null`` (no colour target), ``rt_width == rt_height``
-    (square render targets are shadow maps in EFMI dumper passes) and
-    ``*->Format == DXGI_FORMAT_D16_UNORM`` (depth-buffer passes such as
-    white-shadow casts).  Each ``&&`` conjunct is checked individually and
-    negated forms (``!(od->Format == DXGI_FORMAT_D16_UNORM)``) are ignored —
-    they assert the colour pass, not the shadow pass.
-    """
-    for conjunct in _split_top_and(str(cond)):
-        c = _strip_parens(conjunct.strip())
-        negated = c.startswith('!')
-        if negated:
-            c = _strip_parens(c[1:].strip())
-        low = c.lower()
-        if 'o0 === null' in low:
-            if not negated:
-                return True
-            continue
-        if negated:
-            continue
-        if re.fullmatch(r'rt_width\s*==\s*rt_height', low):
-            return True
-        if re.fullmatch(r'[a-z0-9_.\[\]]+->format\s*==\s*dxgi_format_d16_unorm', low):
-            return True
-    return False
+_is_shadow_only_guard = is_non_main_pass_condition
 
 
 class TextureHelperTracer:
@@ -1726,6 +1681,12 @@ def collect_component_draws(
         active_cutouts: list[tuple[tuple[str, ...], str]] = []
         variables: dict[str, int] = {}
         variable_branches = VariableStateTracker(variables, branches, defaults)
+        pass_eval = PassPartialEvaluator(
+            pass_ctx=MAIN_COLOR_PASS,
+            defaults=defaults,
+            symbolic_vars=protected_cf,
+            dynamic_vars=dynamic_cf,
+        )
         seen_draws: set[tuple] = set()
         # Hand-offs to effect libraries seen since the previous draw, newest
         # per ``(kind)`` last: ``(file, section, line, kind, resource)``.
@@ -1767,8 +1728,17 @@ def collect_component_draws(
             else:
                 current_texture_refs.pop(removed_kind, None)
 
-        def _set_cutout(cond_tuple: tuple[str, ...], res_name: str) -> None:
+        def _set_cutout(
+            cond_tuple: tuple[str, ...],
+            res_name: str,
+            raw_conds: Iterable[str] | None = None,
+        ) -> None:
             nonlocal active_cutouts
+            if not pass_eval.is_active:
+                return
+            check_conds = branches.conditions if raw_conds is None else raw_conds
+            if any(is_non_main_pass_condition(c) for c in check_conds):
+                return
             rd = resources.get(res_name)
             if rd is None or not rd.normalized_filename:
                 return
@@ -1784,8 +1754,16 @@ def collect_component_draws(
             ]
             active_cutouts.append((norm_tuple, res_name))
 
-        def _clear_cutouts(cond_tuple: tuple[str, ...]) -> None:
+        def _clear_cutouts(
+            cond_tuple: tuple[str, ...],
+            raw_conds: Iterable[str] | None = None,
+        ) -> None:
             nonlocal active_cutouts
+            if not pass_eval.is_active:
+                return
+            check_conds = branches.conditions if raw_conds is None else raw_conds
+            if any(is_non_main_pass_condition(c) for c in check_conds):
+                return
             if not cond_tuple:
                 active_cutouts = []
 
@@ -1834,7 +1812,7 @@ def collect_component_draws(
             helper_sec: IniSection, depth: int = 0
         ) -> None:
             nonlocal cutout_selected_res, current_texture_refs
-            if depth > 6:
+            if depth > 6 or not pass_eval.is_active:
                 return
             h_branches = BranchTracker()
             for index, h_raw in enumerate(helper_sec.lines):
@@ -1843,19 +1821,31 @@ def collect_component_draws(
                     continue
                 hlow = hst.lower()
                 if hlow.startswith('if '):
-                    h_branches.push_if(hst[3:].strip())
+                    cond_h = hst[3:].strip()
+                    h_branches.push_if(cond_h)
+                    pass_eval.push_if(cond_h)
                     continue
                 if hlow.startswith('elif '):
-                    h_branches.next_elif(hst[5:].strip())
+                    cond_h = hst[5:].strip()
+                    h_branches.next_elif(cond_h)
+                    pass_eval.next_elif(cond_h)
                     continue
                 if hlow.startswith('else if '):
-                    h_branches.next_elif(hst[8:].strip())
+                    cond_h = hst[8:].strip()
+                    h_branches.next_elif(cond_h)
+                    pass_eval.next_elif(cond_h)
                     continue
                 if hlow == 'else':
                     h_branches.next_else()
+                    pass_eval.next_else()
                     continue
                 if hlow.startswith('endif'):
                     h_branches.pop_endif()
+                    pass_eval.pop_endif()
+                    continue
+                if not pass_eval.is_active:
+                    continue
+                if pass_eval.assign_line(hst):
                     continue
                 full_conds = branches.conditions + h_branches.conditions
                 user_conds = _filter_user_conditions(full_conds, dynamic_cf)
@@ -1872,10 +1862,10 @@ def collect_component_draws(
                     rhs_tok = ca.group(2)
                     if rhs_tok.lower() == 'null':
                         cutout_selected_res = None
-                        _clear_cutouts(user_conds)
+                        _clear_cutouts(user_conds, full_conds)
                     elif rhs_tok in resources and resources[rhs_tok].normalized_filename:
                         cutout_selected_res = rhs_tok
-                        _set_cutout(user_conds, rhs_tok)
+                        _set_cutout(user_conds, rhs_tok, full_conds)
                     continue
 
                 sub_run = re.fullmatch(r'run\s*=\s*(\S+)', hst, re.IGNORECASE)
@@ -1909,7 +1899,7 @@ def collect_component_draws(
                     rname = tx.group(2)
                     _record_handoff(helper_sec, index, k, rname, h_branches.conditions)
                     if k == 'FXMap' and _is_cutout_resource(rname):
-                        _set_cutout(user_conds, rname)
+                        _set_cutout(user_conds, rname, full_conds)
                     elif (
                         k not in _HANDOFF_ONLY_KINDS
                         and not _is_backup_or_null_resource(rname)
@@ -1937,7 +1927,7 @@ def collect_component_draws(
                     ):
                         if slot_tok in _CUTOUT_SLOTS:
                             if rhs_cf != 'null':
-                                _clear_cutouts(user_conds)
+                                _clear_cutouts(user_conds, full_conds)
                             continue
                         restored = slot_backups.get(rhs_cf)
                         old = current_ps_slots.pop(slot_tok, None)
@@ -1950,10 +1940,10 @@ def collect_component_draws(
                     if slot_tok in _CUTOUT_SLOTS:
                         if rhs_cf.endswith('cutoutselected'):
                             if not active_cutouts and cutout_selected_res:
-                                _set_cutout(user_conds, cutout_selected_res)
+                                _set_cutout(user_conds, cutout_selected_res, full_conds)
                             continue
                         if _is_cutout_resource(rhs_tok, slot_tok):
-                            _set_cutout(user_conds, rhs_tok)
+                            _set_cutout(user_conds, rhs_tok, full_conds)
                         continue
                     if slot_tok in RABBITFX_OWNED_SLOTS:
                         # A slot RabbitFX owns: its meaning is the library's
@@ -2020,8 +2010,10 @@ def collect_component_draws(
 
             if low_code.startswith('if '):
                 outer_conds = branches.conditions
+                cond_expr = code[3:].strip()
                 variable_branches.push_if()
-                branches.push_if(code[3:].strip())
+                branches.push_if(cond_expr)
+                pass_eval.push_if(cond_expr)
                 tex_stack.append(
                     _TexBranchFrame(
                         outer_conditions=outer_conds,
@@ -2041,13 +2033,11 @@ def collect_component_draws(
                 continue
             if low_code.startswith('elif ') or low_code.startswith('else if '):
                 rhs_cond = code[5:].strip() if low_code.startswith('elif ') else code[8:].strip()
+                arm_was_active = pass_eval.is_active
                 if tex_stack and branches:
                     cur_cond = branches.conditions[-1]
-                    tex_stack[-1].record_arm(cur_cond, branches.frames[-1][1], current_ps_slots)
-                    if (
-                        not _is_shadow_only_guard(cur_cond)
-                        and not is_non_lod0_branch(branches.conditions)
-                    ):
+                    if arm_was_active:
+                        tex_stack[-1].record_arm(cur_cond, branches.frames[-1][1], current_ps_slots)
                         if (
                             pending_ttl_first is not None
                             and pending_ttl_count is not None
@@ -2088,15 +2078,14 @@ def collect_component_draws(
                     ) = tex_stack[-1].saved_ttl
                 variable_branches.switch_arm()
                 branches.next_elif(rhs_cond)
+                pass_eval.next_elif(rhs_cond)
                 continue
             if low_code == 'else':
+                arm_was_active = pass_eval.is_active
                 if tex_stack and branches:
                     cur_cond = branches.conditions[-1]
-                    tex_stack[-1].record_arm(cur_cond, branches.frames[-1][1], current_ps_slots)
-                    if (
-                        not _is_shadow_only_guard(cur_cond)
-                        and not is_non_lod0_branch(branches.conditions)
-                    ):
+                    if arm_was_active:
+                        tex_stack[-1].record_arm(cur_cond, branches.frames[-1][1], current_ps_slots)
                         if (
                             pending_ttl_first is not None
                             and pending_ttl_count is not None
@@ -2138,51 +2127,50 @@ def collect_component_draws(
                     ) = tex_stack[-1].saved_ttl
                 variable_branches.switch_arm()
                 branches.next_else()
+                pass_eval.next_else()
                 continue
             if low_code.startswith('endif'):
+                arm_was_active = pass_eval.is_active
                 variable_branches.pop_endif()
+                pass_eval.pop_endif()
                 guard = branches.frames[-1][1] if branches else ''
                 last_cond = branches.pop_endif()
                 if tex_stack:
                     frame = tex_stack.pop()
-                    if last_cond:
+                    if last_cond and arm_was_active:
                         frame.record_arm(last_cond, guard, current_ps_slots)
                         full_last = [*frame.outer_conditions, last_cond]
                         if (
-                            not _is_shadow_only_guard(last_cond)
-                            and not is_non_lod0_branch(full_last)
+                            pending_ttl_first is not None
+                            and pending_ttl_count is not None
+                            and (pending_ttl_first, pending_ttl_count)
+                            != (frame.saved_ttl[0], frame.saved_ttl[1])
                         ):
-                            if (
-                                pending_ttl_first is not None
-                                and pending_ttl_count is not None
-                                and (pending_ttl_first, pending_ttl_count)
-                                != (frame.saved_ttl[0], frame.saved_ttl[1])
-                            ):
-                                frame.ttl_arms.append((
-                                    last_cond,
-                                    (
-                                        pending_ttl_first,
-                                        pending_ttl_count,
-                                        pending_ttl_alpha,
-                                        pending_ttl_alpha_expr,
-                                        pending_ttl_mask_channel,
-                                    ),
-                                ))
-                            if default_condition_visible(
-                                full_last,
-                                defaults,
-                                dynamic_set,
-                            ):
-                                if frame.default_ttl is None:
-                                    frame.default_ttl = (
-                                        pending_ttl_first,
-                                        pending_ttl_count,
-                                        pending_ttl_alpha,
-                                        pending_ttl_alpha_expr,
-                                        pending_ttl_mask_channel,
-                                    )
-                                if frame.default_res is None:
-                                    frame.default_res = dict(current_resources)
+                            frame.ttl_arms.append((
+                                last_cond,
+                                (
+                                    pending_ttl_first,
+                                    pending_ttl_count,
+                                    pending_ttl_alpha,
+                                    pending_ttl_alpha_expr,
+                                    pending_ttl_mask_channel,
+                                ),
+                            ))
+                        if default_condition_visible(
+                            full_last,
+                            defaults,
+                            dynamic_set,
+                        ):
+                            if frame.default_ttl is None:
+                                frame.default_ttl = (
+                                    pending_ttl_first,
+                                    pending_ttl_count,
+                                    pending_ttl_alpha,
+                                    pending_ttl_alpha_expr,
+                                    pending_ttl_mask_channel,
+                                )
+                            if frame.default_res is None:
+                                frame.default_res = dict(current_resources)
                     if not frame.had_draw and frame.ttl_arms:
                         distinct_ttl = {
                             (t[0], t[1])
@@ -2295,6 +2283,13 @@ def collect_component_draws(
                             )
                 continue
 
+            if not pass_eval.is_active:
+                continue
+
+            # Propagate concrete/finite-set variable assignments (including
+            # variable-to-variable copies such as `$efmi_guard_*_pass = $slot_pass`).
+            pass_eval.assign_line(code)
+
             condition_stack = branches.conditions
 
             bkp = backup_from_ps_re.match(code)
@@ -2330,10 +2325,10 @@ def collect_component_draws(
                 rhs_tok = ca.group(2)
                 if rhs_tok.lower() == 'null':
                     cutout_selected_res = None
-                    _clear_cutouts(user_conds)
+                    _clear_cutouts(user_conds, condition_stack)
                 elif rhs_tok in resources and resources[rhs_tok].normalized_filename:
                     cutout_selected_res = rhs_tok
-                    _set_cutout(user_conds, rhs_tok)
+                    _set_cutout(user_conds, rhs_tok, condition_stack)
                 continue
 
             bind = re.match(
@@ -2700,6 +2695,12 @@ def collect_component_draws(
                     if (
                         target_sec is not None
                         and not has_ext_draws
+                        and pass_eval.exec_pure_state_helper(target_sec, section_map)
+                    ):
+                        continue
+                    if (
+                        target_sec is not None
+                        and not has_ext_draws
                         and (
                             any(
                                 tok in helper_low
@@ -2817,10 +2818,6 @@ def collect_component_draws(
 
             for tf in tex_stack:
                 tf.had_draw = True
-            if is_non_lod0_branch(condition_stack):
-                continue
-            if any(_is_shadow_only_guard(c) for c in condition_stack):
-                continue
             if count <= 3:
                 comp.degenerate_draw_count += 1
                 continue
@@ -2833,7 +2830,19 @@ def collect_component_draws(
             )
             if _dead_branch:
                 continue
-            conditions = _strip_pass_guard_conditions(conditions)
+            simplified_conds: list[str] = []
+            for c in conditions:
+                verdict, residual = pass_eval.simplify_condition(c)
+                if verdict is False:
+                    _dead_branch = True
+                    break
+                if verdict is True:
+                    continue
+                if residual:
+                    simplified_conds.append(residual)
+            if _dead_branch:
+                continue
+            conditions = _strip_pass_guard_conditions(simplified_conds)
             draw_resources = dict(current_resources)
             draw_textures = dict(current_texture_refs)
             draw_cutouts = list(active_cutouts)
@@ -3017,6 +3026,14 @@ def replay_external_draws(
             local_variables, local_branches, defaults_map,
             assigned_on_path=inherited_parameters,
         )
+        local_pass_eval = PassPartialEvaluator(
+            pass_ctx=MAIN_COLOR_PASS,
+            defaults=defaults_map,
+            symbolic_vars=replay_switch_cf,
+            dynamic_vars=dynamic_cf,
+            initial_vars=local_variables,
+            proven_vars=inherited_parameters,
+        )
         ps_any_re = re.compile(
             rf'^(ps-t(?:\d+|\[[^\]]+\]))\s*=\s*{_REF_KW}(Resource[^\s;]+)',
             re.IGNORECASE,
@@ -3100,25 +3117,37 @@ def replay_external_draws(
                 )
 
             if low_code.startswith('if '):
+                cond_expr = code[3:].strip()
                 local_variable_branches.push_if()
-                local_branches.push_if(code[3:].strip())
+                local_branches.push_if(cond_expr)
+                local_pass_eval.push_if(cond_expr)
                 continue
             if low_code.startswith('elif '):
+                cond_expr = code[5:].strip()
                 local_variable_branches.switch_arm()
-                local_branches.next_elif(code[5:].strip())
+                local_branches.next_elif(cond_expr)
+                local_pass_eval.next_elif(cond_expr)
                 continue
             if low_code.startswith('else if '):
+                cond_expr = code[8:].strip()
                 local_variable_branches.switch_arm()
-                local_branches.next_elif(code[8:].strip())
+                local_branches.next_elif(cond_expr)
+                local_pass_eval.next_elif(cond_expr)
                 continue
             if low_code == 'else':
                 local_variable_branches.switch_arm()
                 local_branches.next_else()
+                local_pass_eval.next_else()
                 continue
             if low_code.startswith('endif'):
                 local_variable_branches.pop_endif()
                 local_branches.pop_endif()
+                local_pass_eval.pop_endif()
                 continue
+
+            if not local_pass_eval.is_active:
+                continue
+            local_pass_eval.assign_line(code)
 
             local_conditions = local_branches.conditions
 
@@ -3280,17 +3309,25 @@ def replay_external_draws(
                 ttl_mask_channel = None
 
             conditions = prefix_conditions + local_conditions
-            if is_non_lod0_branch(conditions):
-                continue
-            if any(_is_shadow_only_guard(c) for c in conditions):
-                continue
             conditions, _dead_branch = _resolve_tracked_conditions(
                 conditions, local_variables, defaults_map, replay_switch_cf,
                 dynamic_cf, local_variable_branches.assigned_on_path,
             )
             if _dead_branch:
                 continue
-            conditions = _strip_pass_guard_conditions(conditions)
+            simplified_ext: list[str] = []
+            for c in conditions:
+                verdict, residual = local_pass_eval.simplify_condition(c)
+                if verdict is False:
+                    _dead_branch = True
+                    break
+                if verdict is True:
+                    continue
+                if residual:
+                    simplified_ext.append(residual)
+            if _dead_branch:
+                continue
+            conditions = _strip_pass_guard_conditions(simplified_ext)
             if count <= 3:
                 target_comp.degenerate_draw_count += 1
                 continue

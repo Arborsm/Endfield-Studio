@@ -427,6 +427,7 @@ def discover_component_entrypoints(
 
     for section in sections:
         cid: int | None = None
+        explicit_cid: int | None = None
         tier = 0
         m = comp_entry_re.fullmatch(section.name)
         if m:
@@ -438,6 +439,7 @@ def discover_component_entrypoints(
             assigned = cid_from_assigns(section)
             if assigned is not None:
                 cid = assigned
+                explicit_cid = assigned
             elif tier == 0 and cid in explicit_tier0_hash_by_cid:
                 sec_hash = str(section.kv.get('hash', '')).strip().lower()
                 claimed_hashes = explicit_tier0_hash_by_cid[cid]
@@ -453,12 +455,14 @@ def discover_component_entrypoints(
             if m_lod:
                 tier = int(m_lod.group(1))
                 cid = cid_from_assigns(section)
+                explicit_cid = cid
             elif entry_name_re.fullmatch(section.name):
                 m_entry = re.fullmatch(
                     r'TextureOverrideEntry(\d+)(?:_\d+)?', section.name, re.I
                 )
                 tier = int(m_entry.group(1)) if m_entry else 0
                 cid = cid_from_assigns(section)
+                explicit_cid = cid
             elif numbered_name_re.fullmatch(section.name):
                 direct_cid = cid_from_assigns(section)
                 if direct_cid is not None:
@@ -469,6 +473,7 @@ def discover_component_entrypoints(
                     # so their `Callback_Component_DrawCustom` targets are
                     # mapped exactly like named entry-point sections.
                     cid = direct_cid
+                    explicit_cid = direct_cid
                 else:
                     for raw in section.lines:
                         pm = post_run_re.match(raw.strip())
@@ -539,6 +544,8 @@ def discover_component_entrypoints(
             continue
         cid_tier[cid] = tier
         comp = components.setdefault(cid, ComponentDef(cid))
+        if explicit_cid is not None:
+            comp.merged_skeleton_id = explicit_cid
         if _entry_suppresses_original(section, section_map):
             taken_over_cids.add(cid)
         commands = [

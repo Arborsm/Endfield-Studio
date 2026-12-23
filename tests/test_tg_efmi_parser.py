@@ -1849,5 +1849,56 @@ filename = Component3_VB2.buf
             self.assertLess(nonzero_ratio, 0.12)
             self.assertGreater(alpha_mean, 0.9)
 
+    def test_outline_only_pass_203_cutout_mask_does_not_override_color_cutout(
+        self,
+    ) -> None:
+        """Outline-only ($efmi_guard_*_pass == 203) cutout masks must never punch holes in colour geometry."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'mod.ini').write_text(
+                '[Constants]\n'
+                'global $slot_pass = 0\n'
+                'global $efmi_guard_245997_pass = 0\n'
+                'global persist $cheongsam_mode = -1\n'
+                'global persist $stockings_mode = 2\n'
+                'global persist $swapvar_toggle_breast = 0\n\n'
+                '[KeyCheongsam]\nkey = 1\ntype = cycle\n$cheongsam_mode = -1,0\n'
+                '[KeyStockings]\nkey = 2\ntype = cycle\n$stockings_mode = -1,0,1,2\n\n'
+                '[TextureOverride_Component4]\n'
+                'hash = fe47dc61\n'
+                'match_index_count = 300\n'
+                'handling = skip\n'
+                '$\\EFMIv1\\component_id = 4\n'
+                'CommandList\\EFMIv1\\Callback_Component_DrawCustom = ref CommandList_Draw_Component4\n\n'
+                '[CommandList_Draw_Component4]\n'
+                '$efmi_guard_245997_pass = $slot_pass\n'
+                'ib = ref Resource_IB\n'
+                'vb0 = ref Resource_VB0\n'
+                'if $cheongsam_mode == -1 && $stockings_mode == 2\n'
+                '    ps-t116 = ResourceFXMap_body8\n'
+                '    ResourceCutoutSelected = ref ResourceCutout_FXMap_body8\n'
+                'endif\n'
+                'if $efmi_guard_245997_pass == 203 && $cheongsam_mode == -1 && $swapvar_toggle_breast < 1\n'
+                '    ps-t116 = ResourceZfOutlineMask_body8\n'
+                '    ResourceCutoutSelected = ref ResourceCutout_ZfOutlineMask_body8\n'
+                'endif\n'
+                'drawindexed = 300, 0, 0\n\n'
+                '[ResourceCutoutSelected]\n'
+                '[ResourceFXMap_body8]\nfilename = body8.dds\n'
+                '[ResourceCutout_FXMap_body8]\nfilename = cutout_body8.dds\n'
+                '[ResourceZfOutlineMask_body8]\nfilename = outline_body8.dds\n'
+                '[ResourceCutout_ZfOutlineMask_body8]\nfilename = cutout_outline_body8.dds\n'
+                '[Resource_IB]\ntype = Buffer\nfilename = ib.buf\n'
+                '[Resource_VB0]\ntype = Buffer\nfilename = vb0.buf\n',
+                encoding='utf-8',
+            )
+            for name in ('ib.buf', 'vb0.buf', 'body8.dds', 'cutout_body8.dds', 'outline_body8.dds', 'cutout_outline_body8.dds'):
+                (root / name).write_bytes(bytes(512))
+            parsed = parse_mod(root)
+            cutouts = [res for _, res in parsed.components[4].draws[0].cutout_refs]
+            self.assertIn('ResourceCutout_FXMap_body8', cutouts)
+            self.assertNotIn('ResourceCutout_ZfOutlineMask_body8', cutouts)
+            self.assertNotIn('ResourceZfOutlineMask_body8', cutouts)
+
 if __name__ == '__main__':
     unittest.main()

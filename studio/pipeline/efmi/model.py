@@ -117,6 +117,9 @@ class ComponentDef:
     """Parsed EFMI/XXMI target component and its reconstructed or skipped draws."""
 
     component_id: int
+    # Explicit `$\EFMIv1\component_id` (MergedSkeleton slot index) when the
+    # entry point declares one; ``None`` for standalone non-merged overrides.
+    merged_skeleton_id: int | None = None
     hash: str | None = None
     match_index_count: int | None = None
     match_first_index: int | None = None

@@ -19,15 +19,12 @@ from studio.pipeline.efmi.model import DrawRange
 from studio.pipeline.efmi.model import IniSection
 from studio.pipeline.efmi.model import NativeIbOverride
 from studio.pipeline.efmi.model import ResourceDef
+from studio.pipeline.efmi.pass_eval import is_non_main_pass_condition
 from studio.pipeline.efmi.rabbitfx_slots import handoff_kind
 from studio.pipeline.efmi.texture_hash import _parse_texture_override_bindings
 from studio.pipeline.efmi.texture_hash import is_unmodified_texture_dump
 from studio.pipeline.efmi.texture_hash import official_texture_hashes
 
-_NON_COLOR_PASS_RE = re.compile(
-    r'(?:\bvs\b|\$\w*pass\b)\s*==\s*20[0145]\b', re.IGNORECASE
-)
-_COLOR_PASS_RE = re.compile(r'\b20[23]\b')
 _TEX_PROP_RE = re.compile(r'^texture\.(\w+)\s*=\s*(\S+)\s*$')
 _HASH_IN_FILENAME_RE = re.compile(r'\bt=([0-9a-f]{8})\b', re.IGNORECASE)
 
@@ -607,28 +604,13 @@ def resolve_skeleton_layout(
 
 
 def filter_non_color_pass_draws(components: dict[int, ComponentDef]) -> None:
-    """Drop VELO CrossIB provider shadow/depth/outline-only draws."""
-
-    def _is_non_color_pass_condition(cond: str) -> bool:
-        if '!=' in cond:
-            return False
-        low = cond.lower()
-        if 'pass' not in low and 'vs' not in low:
-            return False
-        if not _NON_COLOR_PASS_RE.search(cond):
-            return False
-        if _COLOR_PASS_RE.search(cond):
-            return False
-        return True
-
+    """Drop non-main-colour-pass draws via the unified pass partial evaluator."""
     for comp in components.values():
         if comp.draws:
             comp.draws = [
                 d
                 for d in comp.draws
-                if not any(
-                    _is_non_color_pass_condition(c) for c in d.conditions
-                )
+                if not any(is_non_main_pass_condition(c) for c in d.conditions)
             ]
 
 
