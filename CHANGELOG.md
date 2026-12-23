@@ -4,10 +4,17 @@
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-23
+
 ### 新增与优化
 - **统一着色器数据流分析、能力规划与离线烘焙（M25）**：
   - 以 HLSL 优先 + DXBC 补充的统一 IR 与逐通道（`.x/.y/.z/.w`）数据流分析（`studio/pipeline/efmi/shader_ir/`）、跨 Pass 资源依赖图（`pass_graph.py`）、官方 `.mat` 能力/EFFMAT 白名单校验（`official_mat_caps.py`）、遮罩直方图门禁 + 可选 `d3dcompiler_47` / 非循环离屏 D3D11 UV 评估探针（`shader_probe.py`）与四级能力规划器（`effect_planner.py`），全面替代旧版 9 桶正则分类器 `shader_classify.py`；新增内置适配器 `effect_diagnostics` 输出结构化非静默降级诊断，新增纯 NumPy 离线烘焙与壳体原语（`export/effect_bake.py`）及 CrossIB 骨架分类/缺骨权重回退（`raw_crossib.py`）。
   - **运行时 UAV 材质分支折叠、无效果开关剪枝与 CS 连续材质滑条**：解析期折叠仅在磁盘贴图与无文件 `mode = uav` 运行时目标之间切换的重复分支（`postprocess.py::collapse_uav_only_material_variants`），导出收尾精确剪枝对任意状态均无可见性影响的死开关与冗余 Part（`resource_dedupe.py::prune_noop_switches`），并将识别到的均匀染色/光影 2D `RWTexture2D` 计算着色器经新适配器 `cs_material_controls` 导出为 EFF Format 3 原生连续滑条（`[ParameterEfmi_*]` / `[UIEfmiParam_*]` / `[RuleEfmiParam_*]` 绑定 `_BaseColor.{r,g,b}`、`_Metallic`、`_Smoothness`）并支持离线预设烘焙。
+- **EFF v3 3D 骨骼拖拽交互、弹簧与条件原生 IB 子集切换**：
+  - EFMI 3D 鼠标软体拖拽（如胸部拖拽 compute shader）自动导出为 EFF v3 `[Interact*]` + `target=game.character.bone_pose`（`do=pull`、`scope=mod`、`script_version=3`）近似交互，并支持条件原生 IB 子集开关（如尾部开关）。
+  - 3D 查看器同步实装实时 3D 骨骼拖拽（`boneInteract.ts`）、`[Spring*]` 弹簧平滑回弹，以及 `_BaseColor.{r,g,b}`、`_Metallic`、`_Smoothness` 与 `_EmissionColor.{r,g,b}` 实时滑条预览。
+- **转换队列批量与单项结构化导出总结**：
+  - 新增 `studio/core/conversion_summary.py` 与队列导出总结面板（`QueueExportSummary.tsx`），汇总批量与单项转换的成功/失败/取消统计、耗时、产出网格/材质/贴图/开关与资源去重节省、触发适配器状态（`body_base` / `rabbitfx_textures` / `cs_material_controls` / `effect_diagnostics` 等）、导出特性（Feat）徽章、着色器/交互降级诊断、保留原版部件与失败根因摘录，支持筛选与一键复制 Markdown 总结。
 - **Linux 原生 `.NET 10` 离线本地动画解码与一键 `.NET 10` 运行时安装**：
   - `studio/core/animestudio_runtime.py` 支持探测本机/托管 Linux `.NET 10` CoreCLR 与原生 `libAnimeStudio.ACL.DB.so`（新增编译脚本 `scripts/build_acl_db_linux.sh`，并接入 `packaging/build_tauri_release.sh`），离线加载本地游戏 VFS 的 ACL 动画；缺失运行时时自动回退在线源并防止将本地动画 ID 误发至 Warfarin。
   - 新增 `studio/deps/dotnet.py` 与「设置 → 生态」一键安装入口（`deps.installDotnet` / `hostDotnet`），支持一键拉取并校验 Microsoft `.NET 10` Wine 桌面运行时（供 AnimeStudio 使用）与 Linux 本机 CoreCLR 运行时。
@@ -19,6 +26,9 @@
 - **输出目录保护、覆盖前备份与转换报告增强**：导出前通过 `outguard.py` 拦截系统/仓库/已安装包目录（已安装于 `plugin/mods` 或 `plugin/mod_library` 的包必须显式传 `--force-out` 且覆盖前自动整体备份至 `<plugin>/_studio_backups/`）；`conversion-report.json` 补全 `resource_dedupe`、`interactions`、`ini_rules` 与 `texture_colorspace`。
 
 ### 修复
+- **启动游戏优先唤起官方启动器**：`studio/ecosystems/efmi/launcher.py` 自动探测鹰角官方启动器 / GRYPHLINK `Launcher.exe`（支持相对游戏目录、Windows 注册表与 UAC 提权回退），避免直接拉起 `Endfield.exe` 触发客户端「请从官方启动器启动」校验提示；未检测到官方启动器时仍回退直接启动 `Endfield.exe`。
+- **贴图 UV 重排与查看器 BC5 法线解码 `0x80070032` 修复**：`texconv -ft png` 显式传入 `R8G8B8A8_UNORM` / `R8G8B8A8_UNORM_SRGB`（`texconv_png_decode_format`），解决 WIC PNG 编码器拒写双通道 `BC5_UNORM` / `R8G8_UNORM` 贴图的问题。
+- **统一主颜色 Pass 三值部分求值器与多组件/轮廓遮罩隔离**：新增 `studio/pipeline/efmi/pass_eval.py` 替代零散正则过滤，修复运行时 pass 守卫被误折叠为 0、独立 `ComponentN` 与显式 `component_id` 冲突（解耦 `merged_skeleton_id`）及轮廓 pass 裁剪遮罩串入主颜色渲染造成胸部空洞的问题；补充 Pillow DDS 统计回退与 UAV 折叠缓冲校验。
 - **可复现命名与稳定资源 ID**：导出阶段副本对象统一由 `export/naming.py::derived_name` 命名并保留完整后缀，材质段写内容摘要 `eiem_native_id`，贴图按内容摘要命名，开关变量按 `sha256(源目录 \0 变量名)[:16]` 确定性生成；资源去重改为按完整段 ID 检查引用，不再遗留无人使用的材质段。
 - **贴图语义与色彩空间修复**：修复 `null`/条件贴图绑定向默认态串色并优先使用显式 EFFMAT 编辑；支持命名空间别名换装贴图（`ref Resource\Ns\...`）；Linux 上 `texconv.exe` 像素探针统一经 Wine 运行；导出收尾使 `[Texture*]` 的 `linear=` 与 DDS 头声明的色彩空间一致；支持 INI 与磁盘文件名大小写差异匹配；缺失贴图告警细分具体原因。
 - **几何、UV 通道、法线与骨骼匹配修复**：
