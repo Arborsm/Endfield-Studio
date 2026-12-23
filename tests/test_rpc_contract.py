@@ -118,11 +118,11 @@ class ViewerMaterialPropsTest(unittest.TestCase):
         props = _extract_material_props({
             'glow_on': (
                 f'format=EFFMAT\nfloat._UseEmission=1\nvalue4._EmissionColor=1,1,1,1\n'
-                f'keyword._EMISSION=1\n# EFF_MATERIAL_IMPORT {vanilla_off}\n'
+                f'keyword._EMISSION=1\n;EFF_MATERIAL_IMPORT={vanilla_off}\n'
             ),
             'glow_off': (
                 f'format=EFFMAT\nfloat._UseEmission=0\nkeyword._EMISSION=0\n'
-                f'# EFF_MATERIAL_IMPORT {vanilla_on}\n'
+                f';EFF_MATERIAL_IMPORT={vanilla_on}\n'
             ),
         })
         self.assertTrue(props['glow_on']['useEmission'])

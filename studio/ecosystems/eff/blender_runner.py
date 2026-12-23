@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import contextlib
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -10,14 +11,34 @@ from typing import Any
 
 from studio import platform_compat as pc
 from studio.ecosystems.eff.source_gen import run_subprocess
-from studio.paths import app_root, data_file, resolve_deps_dir
+from studio.paths import app_root, resolve_deps_dir
 
 DEFAULT_BLENDER = Path('C:/Program Files/Blender Foundation/Blender 5.2/blender.exe')
 
 
 def rel_or_abs(value: str | Path, base: Path | None = None) -> Path:
     """Resolve a path relative to ``base`` (or CWD) unless already absolute."""
-    p = Path(str(value)).expanduser()
+    raw = str(value).strip()
+    if not pc.NATIVE_WINDOWS and pc.is_windows_drive_path(raw):
+        roots: list[Path] = [base or Path.cwd(), app_root()]
+        try:
+            from studio.core.settings import load_settings
+            from studio.paths import data_root
+
+            roots.append(data_root())
+            saved_game = str(load_settings().get('game_dir') or '').strip()
+            if saved_game:
+                roots.append(Path(saved_game).expanduser())
+        except (ImportError, OSError, TypeError, ValueError):
+            pass
+        resolved = pc.resolve_host_path(raw, fallback_roots=roots)
+        if resolved is not None:
+            return resolved
+        raise ValueError(
+            f'Windows path cannot be used directly on this platform: {raw!r}. '
+            'Update the path (for example install_dir / --install) to a local Linux path.'
+        )
+    p = Path(raw).expanduser()
     if p.is_absolute():
         return p
     return ((base or Path.cwd()) / p).resolve()
@@ -45,11 +66,12 @@ def parse_switch_assignments(
 
 
 def default_addon_parent() -> Path:
-    """Return the default ``addons`` parent directory containing ``EFF_Blender``."""
-    bundled = data_file('addon-scripts', 'addons')
-    if (bundled / 'EFF_Blender').is_dir():
-        return bundled
-    return pc.user_blender_scripts_dir() / 'addons'
+    """Return the first ``addons`` parent directory that contains ``EFF_Blender``."""
+    deps = resolve_deps_dir()
+    for addon_dir in pc.eff_addon_dir_candidates(deps, app_root()):
+        if (addon_dir / '__init__.py').is_file():
+            return addon_dir.parent
+    return deps / 'addon-scripts' / 'addons'
 
 
 def default_blender(root: Path | None = None) -> Path:
@@ -72,6 +94,44 @@ def blender_scripts_root(addon_path: str | Path | None = None) -> Path | None:
     return None
 
 
+def addon_parent_dir(addon_path: str | Path | None = None) -> Path:
+    """Return the directory to put on ``sys.path`` so ``import EFF_Blender`` works.
+
+    *addon_path* may be the ``EFF_Blender`` directory itself or any parent of
+    it (an ``addons`` dir, a Blender ``scripts`` dir, or a custom location).
+    """
+    path = Path(addon_path).resolve() if addon_path else default_addon_parent()
+    if path.name.lower() == 'eff_blender' and (path / '__init__.py').is_file():
+        return path.parent
+    if (path / 'EFF_Blender' / '__init__.py').is_file():
+        return path
+    # A Blender ``scripts`` directory (or any parent of an add-on directory):
+    # look one level down in the directories Blender itself scans.
+    for child in ('addons', 'addons_core'):
+        candidate = path / child
+        if (candidate / 'EFF_Blender' / '__init__.py').is_file():
+            return candidate
+    raise FileNotFoundError(
+        f'no EFF_Blender add-on found in {path} (or its addons / addons_core subdirectory)'
+    )
+
+
+def put_eff_addon_on_path(addon_path: str | Path | None = None) -> Path:
+    """Make the add-on at *addon_path* (or ``EFF_ADDON_DIR``) importable.
+
+    Blender only discovers ``addons`` directories on its own; an add-on the
+    user copied elsewhere (for example a Blender ``addons_core`` directory, or
+    a custom path chosen in the dependency page) is put on ``sys.path``
+    explicitly so the running export uses exactly the copy the dependency page
+    validated.
+    """
+    configured = addon_path or os.environ.get('EFF_ADDON_DIR') or None
+    parent = addon_parent_dir(configured)
+    if str(parent) not in sys.path:
+        sys.path.insert(0, str(parent))
+    return parent
+
+
 def load_bpy_with_eff(addon_path: str | Path | None = None):
     """Import ``bpy`` in-process and ensure ``EFF_Blender`` operators are registered."""
     try:
@@ -92,14 +152,11 @@ def load_bpy_with_eff(addon_path: str | Path | None = None):
         except AttributeError:
             return False
 
-    parent = Path(addon_path).resolve() if addon_path else default_addon_parent()
-    if parent.name.lower() == 'eff_blender':
-        parent = parent.parent
-    if parent.is_dir() and str(parent) not in sys.path:
-        sys.path.insert(0, str(parent))
+    parent = put_eff_addon_on_path(addon_path)
 
     try:
         import addon_utils
+
         addon_utils.enable('EFF_Blender')
     except Exception:  # noqa: BLE001 - Broad catch: fall back to direct register()
         pass

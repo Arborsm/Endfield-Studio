@@ -1,7 +1,23 @@
 """Runtime helper for enabling/importing the EFF_Blender addon in headless runs."""
+import os
+
+from studio.ecosystems.eff.blender_runner import put_eff_addon_on_path
+
 
 def ensure_eff_addon():
     import bpy
+    path_error: FileNotFoundError | None = None
+    explicit_addon = (os.environ.get('EFF_ADDON_DIR') or '').strip()
+    try:
+        put_eff_addon_on_path(explicit_addon or None)
+    except FileNotFoundError as exc:
+        if explicit_addon:
+            raise RuntimeError(
+                'EFF_Blender addon is not importable; install it for Blender 5.2, '
+                'or point the EFF_Blender path in Dependencies at the EFF_Blender folder '
+                f'(searched: {exc})'
+            ) from exc
+        path_error = exc
     try:
         import addon_utils
 
@@ -12,9 +28,11 @@ def ensure_eff_addon():
     try:
         import EFF_Blender
     except ImportError as exc:
+        detail = f' (searched: {path_error})' if path_error is not None else ''
         raise RuntimeError(
-            'EFF_Blender addon is not importable; install it for Blender 5.2 '
-            'or provide a bundled addon-scripts/addons/EFF_Blender directory'
+            'EFF_Blender addon is not importable; install it for Blender 5.2, '
+            'or point the EFF_Blender path in Dependencies at the EFF_Blender folder'
+            f'{detail}'
         ) from exc
 
     def ops_ready() -> bool:

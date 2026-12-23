@@ -27,6 +27,7 @@ from studio.pipeline.efmi.model import IniSection
 from studio.pipeline.efmi.postprocess import is_polluted_binding
 from studio.pipeline.efmi.rabbitfx_slots import HANDOFF_KEYS, LIBRARY_SLOT_KINDS, handoff_kind
 from studio.pipeline.efmi.rabbitfx_slots import is_library_slot
+from studio.pipeline.efmi.pass_eval import simplify_main_pass_condition
 from studio.pipeline.efmi.visibility import default_condition_visible
 from studio.pipeline.efmi.visibility import is_runtime_scope_variable
 
@@ -498,6 +499,18 @@ def parse_raw_crossib_components(
             # one-armed or two-armed conditional buffer swaps.
             cond_choices: dict[str, list[tuple[str, str]]] = {}
 
+            def _default_branch_visible(conds: list[str]) -> bool:
+                simplified: list[str] = []
+                for c in conds:
+                    verdict, residual = simplify_main_pass_condition(str(c))
+                    if verdict is False:
+                        return False
+                    if verdict is True:
+                        continue
+                    if residual:
+                        simplified.append(residual)
+                return default_condition_visible(simplified, defaults, dynamic_set)
+
             def _full_conditions() -> list[str]:
                 return prefix_conditions + local_branches.conditions
 
@@ -611,8 +624,8 @@ def parse_raw_crossib_components(
                             f = frame_stack[-1]
                             cur_c = local_branches.conditions[-1]
                             f[3].append((cur_c, dict(f[4])))
-                            if not _is_shadow_only_guard(cur_c) and default_condition_visible(
-                                _full_conditions(), defaults, dynamic_set
+                            if not _is_shadow_only_guard(cur_c) and _default_branch_visible(
+                                _full_conditions()
                             ):
                                 f[12] = (
                                     pending_ttl_first,
@@ -643,8 +656,8 @@ def parse_raw_crossib_components(
                             f = frame_stack[-1]
                             cur_c = local_branches.conditions[-1]
                             f[3].append((cur_c, dict(f[4])))
-                            if not _is_shadow_only_guard(cur_c) and default_condition_visible(
-                                _full_conditions(), defaults, dynamic_set
+                            if not _is_shadow_only_guard(cur_c) and _default_branch_visible(
+                                _full_conditions()
                             ):
                                 f[12] = (
                                     pending_ttl_first,
@@ -695,11 +708,7 @@ def parse_raw_crossib_components(
                                 if (
                                     default_ttl is None
                                     and not _is_shadow_only_guard(closing)
-                                    and default_condition_visible(
-                                        [*outer_c, closing],
-                                        defaults,
-                                        dynamic_set,
-                                    )
+                                    and _default_branch_visible([*outer_c, closing])
                                 ):
                                     default_ttl = (
                                         pending_ttl_first,
@@ -732,9 +741,7 @@ def parse_raw_crossib_components(
                                     # in that enclosing block only executes when
                                     # ``outer_c`` is already true, so judge the
                                     # default arm by ``arm_cond`` alone.
-                                    if default_condition_visible(
-                                        [arm_cond], defaults, dynamic_set
-                                    ):
+                                    if _default_branch_visible([arm_cond]):
                                         for dk, dv in delta.items():
                                             if dv:
                                                 merged[dk] = dv

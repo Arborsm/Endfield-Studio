@@ -285,6 +285,46 @@ class GameDiscoveryTests(_FakePrefixCase):
         self.assertIn(deps / 'animestudio' / 'AnimeStudio.GUI.exe', animestudio)
         addons = [Path(p) for p in pc.addon_parent_candidates(deps, self.tmp / 'root')]
         self.assertIn(deps / 'addon-scripts' / 'addons', addons)
+        # An add-on manually copied into a portable Blender install is found too.
+        scripts = deps / 'blender' / '5.2' / 'scripts'
+        self.assertIn(scripts / 'addons', addons)
+        self.assertIn(scripts / 'addons_core', addons)
+
+    def test_eff_addon_dir_candidates_cover_every_install_layout(self) -> None:
+        deps = self.tmp / 'deps'
+        root = self.tmp / 'root'
+        saved = {'eff_addon_path': str(self.tmp / 'custom' / 'EFF_Blender')}
+        env = {'EFMI_EFF_ADDON': str(self.tmp / 'from-env'), 'BLENDER_USER_SCRIPTS': ''}
+        with mock.patch.dict(pc.os.environ, env, clear=False), \
+                mock.patch('studio.core.settings.load_settings', return_value=saved):
+            dirs = pc.eff_addon_dir_candidates(deps, root)
+        # Env override, then the saved dependency-page path, then the Studio install,
+        # then a manually copied add-on in a Blender install.
+        self.assertEqual(dirs[0], self.tmp / 'from-env' / 'EFF_Blender')
+        self.assertEqual(dirs[1], self.tmp / 'custom' / 'EFF_Blender')
+        self.assertEqual(dirs[2], deps / 'addon-scripts' / 'addons' / 'EFF_Blender')
+        self.assertIn(deps / 'blender' / '5.2' / 'scripts' / 'addons_core' / 'EFF_Blender', dirs)
+        self.assertEqual(len(dirs), len(set(dirs)))
+
+    def test_resolve_host_path_maps_shared_mount_and_rejects_unmapped_windows_drive(self) -> None:
+        from studio.ecosystems.eff.blender_runner import rel_or_abs
+
+        mount = self.tmp / 'ntfs-mount'
+        lib = mount / 'Games' / 'GRYPHLINK' / 'games' / 'Arknights Endfield' / 'plugin' / 'mod_library'
+        workspace = mount / 'Arbor' / 'repo'
+        lib.mkdir(parents=True)
+        workspace.mkdir(parents=True)
+        win_path = r'E:\Games\GRYPHLINK\games\Arknights Endfield\plugin\mod_library'
+        with mock.patch.object(pc, 'NATIVE_WINDOWS', False):
+            self.assertTrue(pc.is_windows_drive_path(win_path))
+            resolved = pc.resolve_host_path(win_path, fallback_roots=(workspace,), prefix=self.prefix)
+            self.assertEqual(resolved, lib.resolve())
+            self.assertEqual(rel_or_abs(win_path, base=workspace), lib.resolve())
+            self.assertIsNone(
+                pc.resolve_host_path(r'Q:\NoSuchDrive\plugin\mod_library', fallback_roots=(workspace,), prefix=self.prefix)
+            )
+            with self.assertRaisesRegex(ValueError, 'Windows path'):
+                rel_or_abs(r'Q:\NoSuchDrive\plugin\mod_library', base=workspace)
 
 
 class HostLayoutTests(unittest.TestCase):

@@ -35,20 +35,11 @@ def _load_eiem_format() -> Any:
 
         return eiem_format
     except ImportError:
-        candidates: list[Path] = []
-        for env_key in ('EFF_ADDON_DIR', 'EFF_ADDON'):
-            val = os.environ.get(env_key, '').strip()
-            if val:
-                p = Path(val)
-                candidates.extend([p, p / 'EFF_Blender', p / 'addons' / 'EFF_Blender'])
-        bus = os.environ.get('BLENDER_USER_SCRIPTS', '').strip()
-        if bus:
-            candidates.append(Path(bus) / 'addons' / 'EFF_Blender')
-        candidates.extend([
-            _deps_dir(_data_root()) / 'addon-scripts' / 'addons' / 'EFF_Blender',
-            ROOT / 'addon-scripts' / 'addons' / 'EFF_Blender',
-            ROOT / 'reference' / 'upstream' / 'EFF-blender',
-        ])
+        from studio import platform_compat as pc
+
+        candidates = pc.eff_addon_dir_candidates(_deps_dir(_data_root()), ROOT)
+        # The upstream git checkout is a source-tree-only fallback.
+        candidates.append(ROOT / 'reference' / 'upstream' / 'EFF-blender')
         for cand in candidates:
             if (cand / 'eiem_format.py').is_file():
                 resolved = str(cand.resolve())

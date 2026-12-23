@@ -307,6 +307,13 @@ def to_windows_path(value: os.PathLike | str | None,
     return 'Z:\\' + path.as_posix().lstrip('/').replace('/', '\\')
 
 
+def is_windows_drive_path(value: os.PathLike | str | None) -> bool:
+    """Return True when *value* begins with a Windows drive prefix (``C:\\`` or ``C:/``)."""
+    if value is None:
+        return False
+    return bool(_DRIVE_PATH_RE.match(str(value).strip()))
+
+
 def to_host_path(value: os.PathLike | str | None,
                  prefix: os.PathLike | str | None = None) -> Path | None:
     """Translate a Windows path (``Z:\\home\\x``) back into a host path."""
@@ -328,6 +335,58 @@ def to_host_path(value: os.PathLike | str | None,
     if letter == 'c':
         return (wine_prefix(prefix) / 'drive_c' / tail).resolve()
     return Path(raw)
+
+
+def resolve_host_path(
+    value: os.PathLike | str | None,
+    *,
+    fallback_roots: Iterable[os.PathLike | str] = (),
+    prefix: os.PathLike | str | None = None,
+) -> Path | None:
+    """Resolve a host or Windows drive path into a usable local path.
+
+    On native Windows this simply returns ``Path(value).expanduser()``.
+    On Linux/macOS, Windows drive paths (e.g. from a ``gui-settings.json``
+    shared with Windows on a dual-boot NTFS partition) are translated via
+    Wine's drive map first, and otherwise matched against ancestor mount roots
+    of *fallback_roots* (such as ``cwd``, ``data_root`` or ``game_dir``).
+    Returns ``None`` if a Windows drive path cannot be mapped on this host.
+    """
+    if value is None:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    if NATIVE_WINDOWS or not is_windows_drive_path(raw):
+        return Path(raw).expanduser()
+    mapped = to_host_path(raw, prefix=prefix)
+    if mapped is not None and mapped.is_absolute():
+        return mapped
+    match = re.match(r'^[A-Za-z]:[\\/](.+)$', raw)
+    if not match:
+        return None
+    tail = Path(match.group(1).replace('\\', '/').lstrip('/'))
+    seen_ancestors: set[Path] = set()
+    for root in fallback_roots:
+        if not root:
+            continue
+        try:
+            base = Path(root).expanduser().resolve()
+        except OSError:
+            continue
+        for anc in (base, *base.parents):
+            if anc in seen_ancestors or anc == anc.parent:
+                continue
+            seen_ancestors.add(anc)
+            candidate = anc / tail
+            try:
+                if candidate.exists():
+                    return candidate.resolve()
+                if tail.parent != Path('.') and candidate.parent.is_dir():
+                    return candidate.resolve()
+            except OSError:
+                continue
+    return None
 
 
 def translate_arg(value: Any, prefix: os.PathLike | str | None = None,
@@ -631,12 +690,65 @@ def addon_parent_candidates(deps_dir: os.PathLike | str | None = None,
         seen.add(key)
         candidates.append(candidate)
 
-    add((os.environ.get('EFMI_EFF_ADDON') or '').strip() or None)
+    raw_env = (os.environ.get('EFMI_EFF_ADDON') or '').strip()
+    if raw_env:
+        env_path = Path(raw_env).expanduser()
+        add(env_path.parent if env_path.name.lower() == 'eff_blender' else env_path)
     for base in (deps_dir, root):
         if not base:
             continue
         add(Path(base) / 'addon-scripts' / 'addons')
     add(user_blender_scripts_dir(version) / 'addons')
+    # An add-on manually copied into a portable Blender install (either the
+    # user-add-on dir or Blender's bundled ``addons_core``) is a valid source
+    # for the pure-Python modules that export, Auto-LOD and atlas repacking read.
+    for blender_exe in blender_candidates(deps_dir, root):
+        scripts = Path(blender_exe).expanduser().parent / version / 'scripts'
+        add(scripts / 'addons')
+        add(scripts / 'addons_core')
+    return candidates
+
+
+def eff_addon_dir_candidates(deps_dir: os.PathLike | str | None = None,
+                             root: os.PathLike | str | None = None,
+                             version: str = '5.2') -> list[Path]:
+    """Every ``EFF_Blender`` directory Studio may read, most specific first.
+
+    Single lookup for every consumer that loads the add-on's pure-Python
+    modules (export, Auto-LOD, atlas repacking, audits): the ``EFMI_EFF_ADDON``
+    override, a custom path saved in the dependency page, the Studio-managed
+    install, an add-on manually copied into a Blender install, and Blender's
+    per-user add-on dir. Entries are not filtered by existence so callers can
+    report the paths they tried.
+    """
+    candidates: list[Path] = []
+    seen: set[str] = set()
+
+    def add(value: Any) -> None:
+        if not value:
+            return
+        candidate = Path(value).expanduser()
+        if candidate.name.lower() != 'eff_blender':
+            candidate = candidate / 'EFF_Blender'
+        key = str(candidate)
+        if key in seen:
+            return
+        seen.add(key)
+        candidates.append(candidate)
+
+    for env_key in ('EFF_ADDON_DIR', 'EFMI_EFF_ADDON', 'EFF_ADDON'):
+        add((os.environ.get(env_key) or '').strip() or None)
+    try:
+        from studio.core.settings import load_settings
+
+        add((str(load_settings().get('eff_addon_path') or '').strip() or None))
+    except (ImportError, OSError, TypeError, ValueError):
+        pass
+    bus = (os.environ.get('BLENDER_USER_SCRIPTS') or '').strip()
+    if bus:
+        add(Path(bus) / 'addons')
+    for parent in addon_parent_candidates(deps_dir, root, version):
+        add(parent)
     return candidates
 
 

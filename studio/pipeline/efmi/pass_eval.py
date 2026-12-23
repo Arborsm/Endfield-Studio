@@ -156,6 +156,31 @@ def _split_top_and(expr: str) -> list[str]:
     return parts
 
 
+def _split_top_or(expr: str) -> list[str]:
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    idx = 0
+    while idx < len(expr):
+        ch = expr[idx]
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth = max(0, depth - 1)
+        elif depth == 0 and expr.startswith('||', idx):
+            part = expr[start:idx].strip()
+            if part:
+                parts.append(part)
+            idx += 2
+            start = idx
+            continue
+        idx += 1
+    tail = expr[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
 def _parse_expr_ast(expr: str, pass_ctx: PassContext) -> tuple[ast.AST | None, dict[str, str]]:
     """Rewrite a 3DMigoto boolean/numeric expression into a Python AST."""
     text = str(expr or '').strip()
@@ -307,6 +332,11 @@ class PassPartialEvaluator:
                 or nk in self.dynamic_cf
                 or lk in self.dynamic_cf
             ):
+                # Assigned in a conditional/closed caller arm: value at entry
+                # is unknown (Top), so do not fall back to the static default.
+                self.env[nk] = None
+                if lk != nk:
+                    self.env[lk] = None
                 continue
             self.env[nk] = frozenset({val})
             if is_prov:
@@ -526,6 +556,20 @@ class PassPartialEvaluator:
                     return True, ''
                 if ires:
                     return None, f'!({ires})'
+        or_terms = _split_top_or(stripped)
+        if len(or_terms) > 1:
+            kept_or: list[str] = []
+            for term in or_terms:
+                tv, tres = self.simplify_condition(term)
+                if tv is True:
+                    return True, ''
+                if tv is False:
+                    continue
+                if tres:
+                    kept_or.append(tres)
+            if not kept_or:
+                return False, ''
+            return None, ' || '.join(kept_or)
         terms = _split_top_and(stripped)
         if len(terms) <= 1:
             return None, str(expr).strip()
@@ -541,12 +585,15 @@ class PassPartialEvaluator:
             ):
                 kept.append(term)
                 continue
-            tv = self.eval_condition(term)
+            tv, tres = self.simplify_condition(term)
             if tv is False:
                 return False, ''
             if tv is True:
                 continue
-            kept.append(term)
+            if tres:
+                if len(_split_top_or(tres)) > 1:
+                    tres = f'({tres})'
+                kept.append(tres)
         if not kept:
             return True, ''
         return None, ' && '.join(kept)
@@ -783,6 +830,18 @@ class PassPartialEvaluator:
 
 
 _DEFAULT_MAIN_EVAL = PassPartialEvaluator(pass_ctx=MAIN_COLOR_PASS)
+
+
+def simplify_main_pass_condition(
+    cond: str, pass_ctx: PassContext = MAIN_COLOR_PASS
+) -> tuple[bool | None, str]:
+    """Simplify ``cond`` under ``pass_ctx`` (stripping concrete-true ``&&`` / concrete-false ``||`` terms)."""
+    ev = (
+        _DEFAULT_MAIN_EVAL
+        if pass_ctx == MAIN_COLOR_PASS
+        else PassPartialEvaluator(pass_ctx=pass_ctx)
+    )
+    return ev.simplify_condition(cond)
 
 
 def is_non_main_pass_condition(

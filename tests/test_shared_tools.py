@@ -341,6 +341,16 @@ class CancelTests(unittest.TestCase):
                     os.kill(child_pid, 0)
                 except ProcessLookupError:
                     break
+                # In PID-namespace containers/sandboxes init may not reap
+                # orphaned children immediately; a zombie ('Z') is dead.
+                stat_path = Path(f'/proc/{child_pid}/stat')
+                try:
+                    stat = stat_path.read_text(encoding='utf-8')
+                    rparen = stat.rfind(')')
+                    if rparen != -1 and stat[rparen + 2 : rparen + 3] == 'Z':
+                        break
+                except OSError:
+                    break
                 time.sleep(0.05)
             else:
                 self.fail('grandchild survived the process-group kill')

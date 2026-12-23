@@ -113,8 +113,7 @@ def _find_eff_addon_dir(data_root: Path | None = None) -> Path:
         deps_dir = resolve_deps_dir(data_root)
     except (ImportError, OSError, TypeError, ValueError):
         deps_dir = Path(os.environ.get('EFMI2EFF_DEPS_DIR') or (repo_root / 'dependencies'))
-    for parent in pc.addon_parent_candidates(deps_dir, repo_root):
-        candidate = Path(parent) / 'EFF_Blender'
+    for candidate in pc.eff_addon_dir_candidates(deps_dir, repo_root):
         if (candidate / 'eiem_format.py').is_file() and (
             candidate / 'nativepack' / 'author_source.py'
         ).is_file():

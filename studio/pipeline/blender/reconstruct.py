@@ -63,7 +63,18 @@ def parse_args(argv: list[str] | None = None) -> list[Path | None]:
         args = sys.argv[sys.argv.index('--') + 1 :] if '--' in sys.argv else []
     else:
         args = list(argv)
-    positional = [x for x in args if not x.startswith('--')]
+    positional: list[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == '--adapters':
+            i += 2
+            continue
+        if arg.startswith('--'):
+            i += 1
+            continue
+        positional.append(arg)
+        i += 1
     if len(positional) < 4:
         raise SystemExit(
             'usage: studio/pipeline/blender/reconstruct.py -- '
@@ -82,9 +93,14 @@ def parse_adapter_switches(argv: list[str] | None = None) -> dict[str, bool] | N
     else:
         args = list(argv)
     for i, arg in enumerate(args):
+        raw: str | None = None
         if arg == '--adapters' and i + 1 < len(args):
+            raw = args[i + 1]
+        elif arg.startswith('--adapters='):
+            raw = arg.split('=', 1)[1]
+        if raw is not None:
             try:
-                return {str(k): bool(v) for k, v in json.loads(args[i + 1]).items()}
+                return {str(k): bool(v) for k, v in json.loads(raw).items()}
             except (TypeError, ValueError):
                 return None
     return None

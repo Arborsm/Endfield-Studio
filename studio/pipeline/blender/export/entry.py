@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[4]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from studio.ecosystems.eff.blender_runner import put_eff_addon_on_path  # noqa: E402
 from studio.i18n import tr  # noqa: E402
 from studio.pipeline.blender.bone_slots import _load_or_compute_official_texture_hashes  # noqa: E402
 from studio.pipeline.blender.export.bones import json_prop  # noqa: E402
@@ -957,7 +958,24 @@ def main(argv: list[str] | None = None) -> int:
         if not lod_levels:
             raise ValueError('This SiBoss palette was baked for LOD0')
 
-    import EFF_Blender.eiem_blender_addon as addon
+    if 'EFF_Blender' not in sys.modules:
+        try:
+            put_eff_addon_on_path()
+        except FileNotFoundError as exc:
+            if (os.environ.get('EFF_ADDON_DIR') or '').strip():
+                raise RuntimeError(
+                    'EFF_Blender add-on could not be loaded for export. Open Dependencies, '
+                    'set the EFF_Blender path to the EFF_Blender folder (or reinstall it), then retry. '
+                    f'Detail: {exc}'
+                ) from exc
+    try:
+        import EFF_Blender.eiem_blender_addon as addon
+    except ImportError as exc:
+        raise RuntimeError(
+            'EFF_Blender add-on could not be loaded for export. Open Dependencies, '
+            'set the EFF_Blender path to the EFF_Blender folder (or reinstall it), then retry. '
+            f'Detail: {exc}'
+        ) from exc
 
     is_static_package = bool(slot_map.get('is_static_package')) or (
         bool(components)

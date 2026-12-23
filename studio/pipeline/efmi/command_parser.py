@@ -1687,6 +1687,18 @@ def collect_component_draws(
             symbolic_vars=protected_cf,
             dynamic_vars=dynamic_cf,
         )
+
+        def _default_branch_visible(conds: Iterable[str]) -> bool:
+            simplified: list[str] = []
+            for c in conds:
+                verdict, residual = pass_eval.simplify_condition(str(c))
+                if verdict is False:
+                    return False
+                if verdict is True:
+                    continue
+                if residual:
+                    simplified.append(residual)
+            return default_condition_visible(simplified, defaults, dynamic_set)
         seen_draws: set[tuple] = set()
         # Hand-offs to effect libraries seen since the previous draw, newest
         # per ``(kind)`` last: ``(file, section, line, kind, resource)``.
@@ -2054,7 +2066,7 @@ def collect_component_draws(
                                     pending_ttl_mask_channel,
                                 ),
                             ))
-                        if default_condition_visible(branches.conditions, defaults, dynamic_set):
+                        if _default_branch_visible(branches.conditions):
                             tex_stack[-1].default_ttl = (
                                 pending_ttl_first,
                                 pending_ttl_count,
@@ -2102,7 +2114,7 @@ def collect_component_draws(
                                     pending_ttl_mask_channel,
                                 ),
                             ))
-                        if default_condition_visible(branches.conditions, defaults, dynamic_set):
+                        if _default_branch_visible(branches.conditions):
                             tex_stack[-1].default_ttl = (
                                 pending_ttl_first,
                                 pending_ttl_count,
@@ -2156,11 +2168,7 @@ def collect_component_draws(
                                     pending_ttl_mask_channel,
                                 ),
                             ))
-                        if default_condition_visible(
-                            full_last,
-                            defaults,
-                            dynamic_set,
-                        ):
+                        if _default_branch_visible(full_last):
                             if frame.default_ttl is None:
                                 frame.default_ttl = (
                                     pending_ttl_first,
@@ -2227,10 +2235,8 @@ def collect_component_draws(
                         current_ps_slots = dict(frame.saved_ps_slots)
                         merged_aliases = dict(frame.saved_aliases)
                         for arm_cond, delta in frame.alias_arms:
-                            if default_condition_visible(
+                            if _default_branch_visible(
                                 [*frame.outer_conditions, *([arm_cond] if arm_cond else [])],
-                                defaults,
-                                dynamic_set,
                             ):
                                 for ak, av in delta.items():
                                     if av:
@@ -2243,9 +2249,7 @@ def collect_component_draws(
                             full_arm = [*frame.outer_conditions, arm_cond]
                             if is_non_lod0_branch(full_arm):
                                 continue
-                            if default_condition_visible(
-                                full_arm, defaults, dynamic_set
-                            ):
+                            if _default_branch_visible(full_arm):
                                 for dk, dv in delta.items():
                                     if dv:
                                         merged[dk] = dv

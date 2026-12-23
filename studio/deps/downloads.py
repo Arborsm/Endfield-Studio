@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import shutil
 import time
+import urllib.error
 import urllib.request
 import uuid
 import zipfile
@@ -32,52 +34,105 @@ class DownloadMixin:
                 self.log(f'reusing verified download {archive}')
                 return archive
         self.log(f'downloading {name}: {url}')
-        digest = hashlib.sha256()
-        started = time.perf_counter()
-        last_emit = 0.0
-        tmp_part = self.downloads / f'{archive.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.part'
-        req = urllib.request.Request(url, headers={'User-Agent': 'efmi-to-eff-converter/2.0'})
-        try:
-            with urllib.request.urlopen(req, timeout=60) as response, tmp_part.open('wb') as out:
-                total = int(response.headers.get('content-length') or 0)
-                done = 0
-                next_report = 25 * 1024 * 1024
-                emit_progress(stage='download', name=name, done_mb=0.0, total_mb=round(total / 1048576, 1), percent=0, speed_mbps=0.0)
-                while True:
-                    chunk = response.read(512 * 1024)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-                    digest.update(chunk)
-                    done += len(chunk)
-                    now = time.perf_counter()
-                    if now - last_emit >= 0.25 or (total and done >= total):
-                        elapsed = max(0.05, now - started)
-                        speed = (done / 1048576) / elapsed
-                        pct = int(done * 100 / total) if total else -1
-                        emit_progress(
-                            stage='download',
-                            name=name,
-                            done_mb=round(done / 1048576, 1),
-                            total_mb=round(total / 1048576, 1),
-                            percent=pct,
-                            speed_mbps=round(speed, 2),
-                        )
-                        last_emit = now
-                    if done >= next_report:
-                        if total:
-                            self.log(f'{name} download {done / 1048576:.1f}/{total / 1048576:.1f} MB')
-                        else:
-                            self.log(f'{name} download {done / 1048576:.1f} MB')
-                        next_report += 25 * 1024 * 1024
-            actual = digest.hexdigest()
-            if sha256 and actual.lower() != sha256.lower():
-                tmp_part.unlink(missing_ok=True)
-                raise RuntimeError(f'{name} download sha256 mismatch: expected {sha256}, got {actual}')
-            os.replace(tmp_part, archive)
-        except Exception:  # noqa: BLE001 - Broad catch: clean partial download before re-raising
-            tmp_part.unlink(missing_ok=True)
-            raise
+        # A stable .part name lets an interrupted transfer (the Blender zip is
+        # ~400 MB) resume with an HTTP Range request instead of starting over.
+        tmp_part = self.downloads / f'{archive.name}.part'
+        max_retries = 6
+        attempt = 0
+        while True:
+            digest = hashlib.sha256()
+            started = time.perf_counter()
+            last_emit = 0.0
+            offset = tmp_part.stat().st_size if tmp_part.is_file() else 0
+            if offset and sha256:
+                with tmp_part.open('rb') as existing:
+                    for block in iter(lambda: existing.read(1024 * 1024), b''):
+                        digest.update(block)
+                if digest.hexdigest().lower() == sha256.lower():
+                    actual = digest.hexdigest()
+                    os.replace(tmp_part, archive)
+                    break
+                digest = hashlib.sha256()
+            headers = {'User-Agent': 'efmi-to-eff-converter/2.0'}
+            if offset:
+                headers['Range'] = f'bytes={offset}-'
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=60) as response:
+                    content_range = (response.headers.get('content-range') or '').strip()
+                    resumed = (
+                        offset > 0
+                        and getattr(response, 'status', None) == 206
+                        and (not content_range or content_range.lower().startswith(f'bytes {offset}-'))
+                    )
+                    if not resumed:
+                        offset = 0
+                    elif offset:
+                        with tmp_part.open('rb') as existing:
+                            for block in iter(lambda: existing.read(1024 * 1024), b''):
+                                digest.update(block)
+                    length = int(response.headers.get('content-length') or 0)
+                    total = (offset + length) if resumed else length
+                    done = offset
+                    next_report = ((done // (25 * 1024 * 1024)) + 1) * 25 * 1024 * 1024
+                    emit_progress(stage='download', name=name, done_mb=round(done / 1048576, 1), total_mb=round(total / 1048576, 1), percent=int(done * 100 / total) if total else 0, speed_mbps=0.0)
+                    with tmp_part.open('ab' if resumed else 'wb') as out:
+                        while True:
+                            chunk = response.read(512 * 1024)
+                            if not chunk:
+                                break
+                            out.write(chunk)
+                            digest.update(chunk)
+                            done += len(chunk)
+                            now = time.perf_counter()
+                            if now - last_emit >= 0.25 or (total and done >= total):
+                                elapsed = max(0.05, now - started)
+                                speed = ((done - offset) / 1048576) / elapsed
+                                pct = int(done * 100 / total) if total else -1
+                                emit_progress(
+                                    stage='download',
+                                    name=name,
+                                    done_mb=round(done / 1048576, 1),
+                                    total_mb=round(total / 1048576, 1),
+                                    percent=pct,
+                                    speed_mbps=round(speed, 2),
+                                )
+                                last_emit = now
+                            if done >= next_report:
+                                if total:
+                                    self.log(f'{name} download {done / 1048576:.1f}/{total / 1048576:.1f} MB')
+                                else:
+                                    self.log(f'{name} download {done / 1048576:.1f} MB')
+                                next_report += 25 * 1024 * 1024
+                if total and done < total:
+                    raise ConnectionError(f'incomplete download ({done}/{total} bytes)')
+                actual = digest.hexdigest()
+                if sha256 and actual.lower() != sha256.lower():
+                    tmp_part.unlink(missing_ok=True)
+                    raise RuntimeError(f'{name} download sha256 mismatch: expected {sha256}, got {actual}')
+                os.replace(tmp_part, archive)
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code in (401, 403, 404, 410):
+                    tmp_part.unlink(missing_ok=True)
+                    raise RuntimeError(
+                        tr('deps.errors.download_not_available', name=name, code=exc.code, url=url)
+                    ) from exc
+                if exc.code == 416:
+                    # Stale or over-length .part file: discard so the retry starts at byte 0.
+                    tmp_part.unlink(missing_ok=True)
+                failure = exc
+            except (OSError, http.client.HTTPException) as exc:
+                # OSError covers URLError, socket timeouts and connection resets.
+                failure = exc
+            attempt += 1
+            if attempt > max_retries:
+                raise RuntimeError(
+                    tr('deps.errors.download_failed', name=name, attempts=max_retries, error=failure, url=url)
+                ) from failure
+            wait = min(30.0, float(2 ** (attempt - 1)))
+            self.log(tr('deps.warnings.download_retry', name=name, error=failure, attempt=attempt, attempts=max_retries, wait=f'{wait:.0f}'))
+            time.sleep(wait)
         emit_progress(stage='download_done', name=name, percent=100, sha256=actual)
         self.log(f'downloaded {archive} sha256={actual}')
         return archive

@@ -286,8 +286,8 @@ filename = n.dds
 """)
             draws = parse_mod(root).components[0].draws
         self.assertEqual([(d.conditions, d.texture_refs) for d in draws], [
-            (['$lod_level == 0', '$Color == 0'], {'Diffuse': 'ResourceA', 'NormalMap': 'ResourceN'}),
-            (['$lod_level == 0', '$Color == 1'], {'Diffuse': 'ResourceB', 'NormalMap': 'ResourceN'}),
+            (['$Color == 0'], {'Diffuse': 'ResourceA', 'NormalMap': 'ResourceN'}),
+            (['$Color == 1'], {'Diffuse': 'ResourceB', 'NormalMap': 'ResourceN'}),
         ])
 
     def test_direct_sampler_short_role_aliases_and_backup_reset(self):

@@ -12,6 +12,7 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.error
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -170,6 +171,137 @@ class AuditFixTests(unittest.TestCase):
                     resolver.download('Sample', url, sha256='0' * 64)
             self.assertEqual(archive.read_bytes(), good_payload)
             self.assertEqual(list(resolver.downloads.glob('*.part')), [])
+
+    def test_download_resumes_interrupted_transfer_with_range(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            resolver = DependencyResolver(root, interactive=False, assume_yes=True, allow_download=True)
+            url = 'https://example.invalid/sample.zip'
+            payload = b'A' * (600 * 1024)  # larger than one 512 KiB read
+
+            class _CutResponse(_FakeResponse):
+                """Serve one chunk, then drop the connection."""
+
+                def read(self, n: int = -1) -> bytes:
+                    if self._buf.tell() > 0:
+                        raise ConnectionResetError('cut')
+                    return self._buf.read(n)
+
+            class _ResumeResponse(_FakeResponse):
+                status = 206
+
+                def __init__(self, remaining: bytes):
+                    super().__init__(remaining)
+                    self.headers = {'content-length': str(len(remaining))}
+
+            seen_range: list[str | None] = []
+
+            def _open(req, timeout=0):
+                seen_range.append(req.get_header('Range'))
+                if seen_range[-1] is None:
+                    return _CutResponse(payload)
+                offset = int(seen_range[-1].removeprefix('bytes=').rstrip('-'))
+                return _ResumeResponse(payload[offset:])
+
+            with mock.patch('urllib.request.urlopen', side_effect=_open), \
+                    mock.patch('time.sleep') as slept:
+                archive = resolver.download('Sample', url, sha256=hashlib.sha256(payload).hexdigest())
+            self.assertEqual(archive.read_bytes(), payload)
+            self.assertEqual(len(seen_range), 2)
+            self.assertIsNone(seen_range[0])
+            self.assertEqual(seen_range[1], f'bytes={512 * 1024}-')
+            slept.assert_called_once()
+            self.assertEqual(list(resolver.downloads.glob('*.part')), [])
+
+    def test_download_404_reports_unavailable_link_without_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            resolver = DependencyResolver(Path(tmp), interactive=False, assume_yes=True, allow_download=True)
+            error = urllib.error.HTTPError(
+                'https://example.invalid/gone.zip', 404, 'Not Found', {}, io.BytesIO(b'')
+            )
+            with mock.patch('urllib.request.urlopen', side_effect=error) as opened, \
+                    mock.patch('time.sleep') as slept:
+                with self.assertRaisesRegex(RuntimeError, 'HTTP 404'):
+                    resolver.download('Sample', 'https://example.invalid/gone.zip')
+            opened.assert_called_once()
+            slept.assert_not_called()
+
+    def test_download_keeps_part_on_transient_503_and_retry_exhaustion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            resolver = DependencyResolver(Path(tmp), interactive=False, assume_yes=True, allow_download=True)
+            url = 'https://example.invalid/big.zip'
+            payload = b'B' * (600 * 1024)
+
+            class _CutResponse(_FakeResponse):
+                def read(self, n: int = -1) -> bytes:
+                    if self._buf.tell() > 0:
+                        raise ConnectionResetError('drop')
+                    return self._buf.read(n)
+
+            calls = 0
+
+            def _open(req, timeout=0):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    return _CutResponse(payload)
+                raise urllib.error.HTTPError(url, 503, 'Unavailable', {}, io.BytesIO(b''))
+
+            with mock.patch('urllib.request.urlopen', side_effect=_open), \
+                    mock.patch('time.sleep'):
+                with self.assertRaises(RuntimeError):
+                    resolver.download('Sample', url)
+            part = resolver.downloads / 'big.zip.part'
+            self.assertTrue(part.is_file(), 'partial download must be kept for resume after retries exhaust')
+            self.assertEqual(part.stat().st_size, 512 * 1024)
+
+    def test_download_recovers_from_http_416_by_restarting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            resolver = DependencyResolver(Path(tmp), interactive=False, assume_yes=True, allow_download=True)
+            url = 'https://example.invalid/fresh.zip'
+            payload = b'fresh-bytes'
+            resolver.downloads.mkdir(parents=True, exist_ok=True)
+            (resolver.downloads / 'fresh.zip.part').write_bytes(b'x' * 9999)
+
+            seen_range: list[str | None] = []
+
+            def _open(req, timeout=0):
+                seen_range.append(req.get_header('Range'))
+                if seen_range[-1] is not None:
+                    raise urllib.error.HTTPError(url, 416, 'Range Not Satisfiable', {}, io.BytesIO(b''))
+                return _FakeResponse(payload)
+
+            with mock.patch('urllib.request.urlopen', side_effect=_open), \
+                    mock.patch('time.sleep'):
+                archive = resolver.download('Sample', url, sha256=hashlib.sha256(payload).hexdigest())
+            self.assertEqual(archive.read_bytes(), payload)
+            self.assertEqual(seen_range, ['bytes=9999-', None])
+
+    def test_reconstruct_parse_args_ignores_adapters_option_value(self):
+        from studio.pipeline.blender import reconstruct
+
+        adapters_json = json.dumps({'body_base': False, 'rabbitfx_textures': True})
+        argv_no_diffuse = [
+            '/mod', '/out.blend', '/previews', '/manifest.json',
+            '--adapters', adapters_json,
+        ]
+        parsed = reconstruct.parse_args(argv_no_diffuse)
+        self.assertEqual(parsed[:4], [Path('/mod'), Path('/out.blend'), Path('/previews'), Path('/manifest.json')])
+        self.assertIsNone(parsed[4])
+        self.assertEqual(
+            reconstruct.parse_adapter_switches(argv_no_diffuse),
+            {'body_base': False, 'rabbitfx_textures': True},
+        )
+
+        argv_with_diffuse = [
+            '/mod', '/out.blend', '/previews', '/manifest.json', '/diffuse.json',
+            '--adapters', adapters_json,
+        ]
+        self.assertEqual(reconstruct.parse_args(argv_with_diffuse)[4], Path('/diffuse.json'))
+        self.assertEqual(
+            reconstruct.parse_adapter_switches(['/mod', '/out.blend', '/previews', '/manifest.json', f'--adapters={adapters_json}']),
+            {'body_base': False, 'rabbitfx_textures': True},
+        )
 
     # ── 2. Diagnostic ZIP auto-detected game_dir fallback ──
 
