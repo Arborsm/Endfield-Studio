@@ -91,6 +91,8 @@ export interface PackageModel {
   actor?: string;
   charId?: string;
   charDisplay?: string;
+  officialInternal?: string;
+  sourceCharacter?: string;
   rootId: string;
   packageDir: string;
   officialBasePath?: string;

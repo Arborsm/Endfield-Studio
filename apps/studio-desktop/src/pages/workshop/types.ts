@@ -3,6 +3,7 @@
 export type WorkshopInspectorTab =
   | 'presets'
   | 'material'
+  | 'brush'
   | 'glow'
   | 'interact'
   | 'surface'

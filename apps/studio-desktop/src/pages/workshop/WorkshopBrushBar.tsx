@@ -10,12 +10,16 @@ import type { BrushChannel, WorkshopBrushSettings } from '../../viewer/workshopB
 export function WorkshopBrushBar({
   settings,
   paintedCount,
+  totalLayerCount,
   onChange,
+  onOpenLayers,
   onClearChannel,
 }: {
   settings: WorkshopBrushSettings;
   paintedCount: number;
+  totalLayerCount: number;
   onChange: (next: WorkshopBrushSettings) => void;
+  onOpenLayers: () => void;
   onClearChannel: () => void;
 }) {
   const { t } = useTranslation();
@@ -75,9 +79,13 @@ export function WorkshopBrushBar({
           {t('workshop.brush.mirror', '左右镜像')}
         </button>
 
+        <Button size="small" appearance="subtle" onClick={onOpenLayers}>
+          {t('workshop.brush.layersBtn', '图层')} ({totalLayerCount})
+        </Button>
+
         {paintedCount > 0 ? (
           <Button size="small" appearance="subtle" onClick={onClearChannel}>
-            {t('workshop.brush.clear', '清空图层')} ({paintedCount})
+            {t('workshop.brush.clear', '清空当前通道')} ({paintedCount})
           </Button>
         ) : null}
       </div>

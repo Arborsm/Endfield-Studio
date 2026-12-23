@@ -563,6 +563,10 @@ export function useViewerPackage({
 
         const actorHint =
           result.actor ||
+          result.officialInternal ||
+          result.charId ||
+          result.sourceCharacter ||
+          result.baseParts?.actor ||
           Object.values(result.materials ?? {})
             .map((mat) => mat.sourcePath ?? '')
             .join(' ')
@@ -877,6 +881,38 @@ export function useViewerPackage({
     }
   }, [sceneHandle, parts, variables]);
 
+  const reloadActorMotion = useCallback(
+    (fallbackActor?: string) => {
+      const runtime = runtimeRef.current;
+      const currentModel = modelRef.current;
+      if (!runtime || !currentModel) {
+        return;
+      }
+      const actorHint =
+        currentModel.actor ||
+        currentModel.officialInternal ||
+        currentModel.charId ||
+        currentModel.sourceCharacter ||
+        currentModel.baseParts?.actor ||
+        Object.values(currentModel.materials ?? {})
+          .map((mat) => mat.sourcePath ?? '')
+          .join(' ')
+          .match(/actor\/[^/]+\/([a-z0-9_]+)/i)?.[1] ||
+        fallbackActor ||
+        '';
+      if (!actorHint) {
+        return;
+      }
+      const req = packageRequestRef.current;
+      loadActorMotionAndFace(
+        actorHint,
+        runtime.packageSkeletons,
+        () => req === packageRequestRef.current,
+      );
+    },
+    [loadActorMotionAndFace],
+  );
+
   return {
     model,
     loading,
@@ -894,6 +930,7 @@ export function useViewerPackage({
     loadElapsedSec,
     firstRenderMs,
     loadPackage,
+    reloadActorMotion,
     loadDiskLod,
     diskLodPending,
     cancelLoading,

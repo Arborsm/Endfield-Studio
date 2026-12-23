@@ -42,12 +42,15 @@ export function useViewerPlayback({
   effects,
   particles,
   parts,
+  autoPlay = true,
 }: {
   sceneHandle: RefObject<EffSceneHandle | null>;
   shadingRef: RefObject<EffShadingConfig>;
   effects: boolean;
   particles: boolean;
   parts: ScenePart[];
+  /** When false (e.g. Workshop editing mode), clips & face rig load silently without auto-playing. */
+  autoPlay?: boolean;
 }) {
   const { t } = useTranslation();
 
@@ -354,11 +357,13 @@ export function useViewerPlayback({
       if (!actorHint) {
         return;
       }
-      let shouldAutoPlay = true;
-      try {
-        shouldAutoPlay = window.localStorage.getItem('viewer.autoPlayDefaultClip') !== '0';
-      } catch {
-        shouldAutoPlay = true;
+      let shouldAutoPlay = autoPlay;
+      if (shouldAutoPlay) {
+        try {
+          shouldAutoPlay = window.localStorage.getItem('viewer.autoPlayDefaultClip') !== '0';
+        } catch {
+          shouldAutoPlay = true;
+        }
       }
       setLoadingClips(true);
       void Promise.all([
@@ -430,7 +435,7 @@ export function useViewerPlayback({
           }
         });
     },
-    [sceneHandle, shadingRef],
+    [autoPlay, sceneHandle, shadingRef],
   );
 
   const featuredWithCache = useMemo(() => {

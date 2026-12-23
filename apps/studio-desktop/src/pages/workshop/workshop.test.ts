@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { sampleCyclicGradient, WorkshopOverlay } from '../../viewer/workshopOverlay';
+import { DEFAULT_BRUSH_SETTINGS, WorkshopBrushEngine } from '../../viewer/workshopBrush';
 import {
   countWorkshopEffects,
   createEmptyWorkshopSpec,
@@ -460,5 +461,90 @@ describe('3D Gizmo placement & 4-corner LookAt math on Endfield Bip001/xiong rig
     const retargeted = parseAndRetargetRecipe(JSON.stringify(exported), dstInfo, 'PartB_Dress');
     expect(retargeted.materialOverrides[0].partId).toBe('PartB_Dress');
     expect(retargeted.interacts[0].bone).toBe('L_breast_01_jnt');
+  });
+
+  it('preserves immutable original textures across Brush partKey/partId normalization and Undo/Redo', () => {
+    const fakeCtx = {
+      save: () => undefined,
+      restore: () => undefined,
+      clearRect: () => undefined,
+      fillRect: () => undefined,
+      drawImage: () => undefined,
+      beginPath: () => undefined,
+      arc: () => undefined,
+      fill: () => undefined,
+      createRadialGradient: () => ({ addColorStop: () => undefined }),
+      globalCompositeOperation: 'source-over',
+      fillStyle: '',
+    };
+    const origDoc = globalThis.document;
+    (globalThis as unknown as { document: unknown }).document = {
+      createElement: () => ({
+        width: 512,
+        height: 512,
+        getContext: () => fakeCtx,
+        toDataURL: () => 'data:image/png;base64,STROKE_1',
+      }),
+    };
+    try {
+      const origEmissionTex = new THREE.Texture();
+      const origDiffuseTex = new THREE.Texture();
+      const mat = new THREE.ShaderMaterial({
+        uniforms: {
+          diffuseMap: { value: origDiffuseTex },
+          emissionMap: { value: origEmissionTex },
+          materialMap: { value: null },
+          useEmission: { value: 0 },
+          emissionBrightness: { value: 1 },
+          blendDiffuseAlpha: { value: false },
+          alphaTestCutoff: { value: 0 },
+          useMaterialMap: { value: 0 },
+        },
+      });
+      const geo = new THREE.PlaneGeometry(1, 1);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.updateMatrixWorld(true);
+      const meshes = new Map<string, THREE.Mesh>([['C0_body', mesh]]);
+
+      const cam = new THREE.PerspectiveCamera(45, 1, 0.1, 10);
+      cam.position.set(0, 0, 2);
+      cam.lookAt(0, 0, 0);
+      cam.updateMatrixWorld(true);
+      cam.updateProjectionMatrix();
+
+      const brush = new WorkshopBrushEngine();
+      // Stroke 1 paints on scene key 'C0_body'
+      const hit = brush.paintAt(0, 0, cam, meshes, { ...DEFAULT_BRUSH_SETTINGS, channel: 'glow_mask' }, true);
+      expect(hit).toBe('C0_body');
+      expect(mat.uniforms.emissionMap.value).not.toBe(origEmissionTex);
+      expect(mat.uniforms.useEmission.value).toBe(1);
+
+      const committed = brush.endStroke(DEFAULT_BRUSH_SETTINGS);
+      expect(committed?.dataUrl).toBe('data:image/png;base64,STROKE_1');
+
+      // Sync with normalized partId ('PartC0_body') matching the SAME mesh -> must NOT reset or overwrite orig!
+      const normalizedLayer = { ...committed!, id: 'PartC0_body:glow_mask', partId: 'PartC0_body' };
+      const resolveFn = (pid: string, m: Map<string, THREE.Mesh>) =>
+        m.get(pid) ?? m.get(pid.replace(/^Part/, ''));
+      brush.syncFromLayers([normalizedLayer], meshes, resolveFn);
+      expect(mat.uniforms.emissionMap.value).not.toBe(origEmissionTex);
+
+      // Stroke 2 on the same mesh, then Undo back to empty layers -> MUST restore exact origEmissionTex!
+      brush.paintAt(0.1, 0.1, cam, meshes, { ...DEFAULT_BRUSH_SETTINGS, channel: 'glow_mask' }, true);
+      brush.endStroke(DEFAULT_BRUSH_SETTINGS);
+      brush.syncFromLayers([], meshes, resolveFn);
+
+      expect(mat.uniforms.emissionMap.value).toBe(origEmissionTex);
+      expect(mat.uniforms.useEmission.value).toBe(0);
+      expect(mat.uniforms.diffuseMap.value).toBe(origDiffuseTex);
+
+      brush.dispose();
+      geo.dispose();
+      mat.dispose();
+      origEmissionTex.dispose();
+      origDiffuseTex.dispose();
+    } finally {
+      (globalThis as unknown as { document: unknown }).document = origDoc;
+    }
   });
 });

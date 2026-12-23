@@ -7,13 +7,16 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Input, Spinner, Text } from '@fluentui/react-components';
-import { CloseIcon } from '../../components/Icons';
+import { CloseIcon, RefreshIcon } from '../../components/Icons';
 import { StatusPill } from '../../components/StudioPrimitives';
 import type { ClipInfo, PlaybackState } from '../../viewer/animation';
+import type { FeaturedClipGroup } from '../viewer/types';
 import { formatViewerTime } from '../viewer/useViewerPlayback';
 
 export function WorkshopMotionDrawer({
   clips,
+  featuredClips,
+  matchedCharacter,
   selectedClip,
   loadingClips,
   loadingClipFile,
@@ -25,9 +28,12 @@ export function WorkshopMotionDrawer({
   onTogglePause,
   onCycleSpeed,
   onSelectExpression,
+  onRefresh,
   onClose,
 }: {
   clips: ClipInfo[];
+  featuredClips: FeaturedClipGroup[];
+  matchedCharacter: string;
   selectedClip: string;
   loadingClips: boolean;
   loadingClipFile: string;
@@ -39,6 +45,7 @@ export function WorkshopMotionDrawer({
   onTogglePause: () => void;
   onCycleSpeed: () => void;
   onSelectExpression: (name: string) => void;
+  onRefresh: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -58,13 +65,28 @@ export function WorkshopMotionDrawer({
   return (
     <div className="ws-drawer-inner">
       <div className="ws-drawer-head">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
           <strong style={{ fontSize: 12.5 }}>
             {t('workshop.motion.title', '动作与表情试演')}
           </strong>
           {loadingClips ? <Spinner size="extra-tiny" /> : null}
+          {!loadingClips && matchedCharacter ? (
+            <StatusPill tone="neutral" style={{ height: 17, fontSize: 9.5 }}>
+              {matchedCharacter}
+            </StatusPill>
+          ) : null}
         </div>
-        <Button size="small" appearance="subtle" icon={<CloseIcon size={13} />} onClick={onClose} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <Button
+            size="small"
+            appearance="subtle"
+            icon={<RefreshIcon size={12} />}
+            onClick={onRefresh}
+            disabled={loadingClips}
+            title={t('workshop.motion.refresh', '重新检测角色动作库')}
+          />
+          <Button size="small" appearance="subtle" icon={<CloseIcon size={13} />} onClick={onClose} />
+        </div>
       </div>
 
       {/* Compact Playback Transport Bar */}
@@ -120,44 +142,84 @@ export function WorkshopMotionDrawer({
 
       <div className="ws-outline-body">
         {subTab === 'clips' ? (
-          filteredClips.length === 0 ? (
-            <div className="ws-empty-hint">
-              {loadingClips
-                ? t('workshop.motion.loading', '正在索引本地动作库…')
-                : t('workshop.motion.emptyClips', '未检测到可用角色动作（可在设置中配置游戏目录启用离线动作）。')}
+          filteredClips.length === 0 && featuredClips.length === 0 ? (
+            <div className="ws-empty-hint" style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
+              <span>
+                {loadingClips
+                  ? t('workshop.motion.loading', '正在索引本地动作库…')
+                  : t('workshop.motion.emptyClips', '未检测到可用角色动作（可在设置中配置游戏目录启用离线动作）。')}
+              </span>
+              {!loadingClips ? (
+                <Button size="small" appearance="secondary" onClick={onRefresh}>
+                  {t('workshop.motion.retry', '重新检测动作库')}
+                </Button>
+              ) : null}
             </div>
           ) : (
-            filteredClips.slice(0, 80).map((clip) => {
-              const active = clip.file === selectedClip && playback.active;
-              const loading = clip.file === loadingClipFile;
-              return (
-                <button
-                  key={clip.file}
-                  type="button"
-                  className="ws-history-row"
-                  data-current={active ? '1' : undefined}
-                  onClick={() => onPlayClip(clip.file)}
-                >
-                  <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-                    <div className="ws-row-title" title={clip.name}>
-                      {clip.name}
+            <>
+              {!q && featuredClips.length > 0 ? (
+                <div className="ws-motion-featured">
+                  {featuredClips.map((group) => (
+                    <div key={group.id} className="ws-motion-group">
+                      <div className="ws-motion-group-label">{t(group.labelKey, group.id)}</div>
+                      <div className="ws-motion-chip-row">
+                        {group.items.map((item) => {
+                          const active = item.file === selectedClip && playback.active;
+                          const loading = item.file === loadingClipFile;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              className="ws-switch-val-btn"
+                              data-active={active ? '1' : undefined}
+                              onClick={() => onPlayClip(item.file)}
+                            >
+                              {loading ? '…' : t(item.labelKey, item.name)}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <div className="ws-row-sub">{clip.duration ? `${clip.duration.toFixed(1)}s` : clip.file}</div>
-                  </div>
-                  {loading ? (
-                    <Spinner size="extra-tiny" />
-                  ) : active ? (
-                    <StatusPill tone="accent" style={{ height: 17, fontSize: 9.5 }}>
-                      PLAY
-                    </StatusPill>
-                  ) : null}
-                </button>
-              );
-            })
+                  ))}
+                </div>
+              ) : null}
+              {filteredClips.slice(0, 120).map((clip) => {
+                const active = clip.file === selectedClip && playback.active;
+                const loading = clip.file === loadingClipFile;
+                return (
+                  <button
+                    key={clip.file}
+                    type="button"
+                    className="ws-history-row"
+                    data-current={active ? '1' : undefined}
+                    onClick={() => onPlayClip(clip.file)}
+                  >
+                    <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+                      <div className="ws-row-title" title={clip.name}>
+                        {clip.name}
+                      </div>
+                      <div className="ws-row-sub">{clip.duration ? `${clip.duration.toFixed(1)}s` : clip.file}</div>
+                    </div>
+                    {loading ? (
+                      <Spinner size="extra-tiny" />
+                    ) : active ? (
+                      <StatusPill tone="accent" style={{ height: 17, fontSize: 9.5 }}>
+                        PLAY
+                      </StatusPill>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </>
           )
         ) : filteredFaces.length === 0 ? (
-          <div className="ws-empty-hint">
-            {t('workshop.motion.emptyFace', '当前角色暂无可用原生表情。')}
+          <div className="ws-empty-hint" style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
+            <span>{t('workshop.motion.emptyFace', '当前角色暂无可用原生表情。')}</span>
+            {!loadingClips ? (
+              <Button size="small" appearance="secondary" onClick={onRefresh}>
+                {t('workshop.motion.retry', '重新检测表情库')}
+              </Button>
+            ) : null}
           </div>
         ) : (
           <>

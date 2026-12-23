@@ -56,6 +56,7 @@ import { useViewerPlayback } from '../viewer/useViewerPlayback';
 import { useViewerStageSettings } from '../viewer/useViewerStageSettings';
 import { WorkshopAudioSwitchTab } from './WorkshopAudioSwitchTab';
 import { WorkshopBrushBar } from './WorkshopBrushBar';
+import { WorkshopBrushTab } from './WorkshopBrushTab';
 import { WorkshopDiffModal } from './WorkshopDiffModal';
 import { WorkshopGlowTab } from './WorkshopGlowTab';
 import { WorkshopHistoryDrawer } from './WorkshopHistoryDrawer';
@@ -195,6 +196,7 @@ export function WorkshopPage() {
     effects: true,
     particles: false,
     parts: scenePartsSnapshot,
+    autoPlay: false,
   });
 
   const inspectWorkshopDir = useCallback(
@@ -276,6 +278,13 @@ export function WorkshopPage() {
     [toast, t],
   );
 
+  const handlePackageDirResolved = useCallback(
+    (resolvedDir: string) => {
+      void inspectWorkshopDir(resolvedDir);
+    },
+    [inspectWorkshopDir],
+  );
+
   const pkg = useViewerPackage({
     sceneHandle,
     effects: true,
@@ -285,12 +294,31 @@ export function WorkshopPage() {
     resetPlaybackForNewPackage: playback.resetForNewPackage,
     loadActorMotionAndFace: playback.loadActorMotionAndFace,
     cancelClipRequests: playback.cancelClipRequests,
-    onPackageDirResolved: (resolvedDir) => {
-      void inspectWorkshopDir(resolvedDir);
-    },
+    onPackageDirResolved: handlePackageDirResolved,
     onClosePicker: closePicker,
     onOpenPicker: openPicker,
   });
+
+  // Auto-detect actor motions & facial expressions when opening the Motion Drawer on an
+  // already-loaded mod (covers HMR, late mount, or fallback actor resolution).
+  const motionAutoRetryForRef = useRef<string>('');
+  useEffect(() => {
+    if (leftDrawer !== 'motion' || !pkg.model) return;
+    if (playback.loadingClips || playback.clips.length > 0 || playback.faceEmotionNames.length > 0) {
+      return;
+    }
+    const key = pkg.model.packageDir || pkg.model.id;
+    if (motionAutoRetryForRef.current === key) return;
+    motionAutoRetryForRef.current = key;
+    pkg.reloadActorMotion();
+  }, [
+    leftDrawer,
+    pkg.model,
+    pkg.reloadActorMotion,
+    playback.loadingClips,
+    playback.clips.length,
+    playback.faceEmotionNames.length,
+  ]);
 
   useEffect(() => {
     setActiveActor(pkg.model?.actor);
@@ -435,6 +463,28 @@ export function WorkshopPage() {
         return pushHistoryEntry(
           prev,
           { spec: nextSpec, partVisibility: cur.partVisibility },
+          label || t('workshop.history.editGeneric', '更新效果参数'),
+          category,
+          coalesceKey,
+        );
+      });
+    },
+    [t],
+  );
+
+  const commitSpecUpdater = useCallback(
+    (
+      updater: (cur: WorkshopSpec) => WorkshopSpec,
+      label?: string,
+      category: WorkshopHistoryCategory = 'material',
+      coalesceKey?: string,
+    ) => {
+      setCompareOriginal(false);
+      setHistory((prev) => {
+        const cur = getCurrentSnapshot(prev);
+        return pushHistoryEntry(
+          prev,
+          { spec: updater(cur.spec), partVisibility: cur.partVisibility },
           label || t('workshop.history.editGeneric', '更新效果参数'),
           category,
           coalesceKey,
@@ -634,15 +684,17 @@ export function WorkshopPage() {
         );
         const resolvedPartId = matched?.id ?? layer.partId;
         const normalizedLayer = { ...layer, id: `${resolvedPartId}:${layer.channel}`, partId: resolvedPartId };
-        const existing = (spec.paintedTextures ?? []).filter((x) => x.id !== normalizedLayer.id);
-        commitSpec(
-          { ...spec, paintedTextures: [...existing, normalizedLayer] },
+        commitSpecUpdater(
+          (curSpec) => {
+            const existing = (curSpec.paintedTextures ?? []).filter((x) => x.id !== normalizedLayer.id);
+            return { ...curSpec, paintedTextures: [...existing, normalizedLayer] };
+          },
           t('workshop.history.brushStroke', '3D 画笔绘制 ({{ch}})', { ch: layer.channel }),
           'material',
         );
       },
     });
-  }, [sceneReady, pickMode, compareOriginal, mergedInfo, spec, commitSpec, t]);
+  }, [sceneReady, pickMode, compareOriginal, mergedInfo, spec, commitSpec, commitSpecUpdater, t]);
 
   // Skeleton visibility: temporary while pickMode==='bone', or pinned when showSkeleton===true (NEVER leaks!)
   const effectiveSkeleton = !compareOriginal && (showSkeleton || pickMode === 'bone');
@@ -855,6 +907,7 @@ export function WorkshopPage() {
   const INSPECTOR_TABS: ReadonlyArray<[WorkshopInspectorTab, string]> = [
     ['presets', t('workshop.tab.presets', '配方')],
     ['material', t('workshop.tab.material', '材质')],
+    ['brush', t('workshop.tab.brush', '画笔')],
     ['glow', t('workshop.tab.glow', '流光')],
     ['interact', t('workshop.tab.interact', '交互')],
     ['surface', t('workshop.tab.surface', '消融')],
@@ -1010,7 +1063,12 @@ export function WorkshopPage() {
         <WorkshopBrushBar
           settings={brushSettings}
           paintedCount={(spec.paintedTextures ?? []).filter((p) => p.channel === brushSettings.channel).length}
+          totalLayerCount={(spec.paintedTextures ?? []).length}
           onChange={setBrushSettings}
+          onOpenLayers={() => {
+            setRightOpen(true);
+            setInspectorTab('brush');
+          }}
           onClearChannel={() => {
             const kept = (spec.paintedTextures ?? []).filter((p) => p.channel !== brushSettings.channel);
             commitSpec(
@@ -1069,7 +1127,15 @@ export function WorkshopPage() {
             type="button"
             className="ws-rail-btn"
             data-active={pickMode === 'brush' ? '1' : undefined}
-            onClick={() => setPickMode('brush')}
+            onClick={() => {
+              if (pickMode === 'brush') {
+                setPickMode('part');
+              } else {
+                setPickMode('brush');
+                setRightOpen(true);
+                setInspectorTab('brush');
+              }
+            }}
             title={t('workshop.tool.brush', '3D 表面画笔（发光遮罩 / 局部透明 / 涂装 / 金属高光）')}
           >
             <BrushIcon size={16} />
@@ -1203,6 +1269,8 @@ export function WorkshopPage() {
           ) : leftDrawer === 'motion' ? (
             <WorkshopMotionDrawer
               clips={playback.clips}
+              featuredClips={playback.featuredWithCache}
+              matchedCharacter={playback.matchedCharacter}
               selectedClip={playback.selectedClip}
               loadingClips={playback.loadingClips}
               loadingClipFile={playback.loadingClipFile}
@@ -1214,6 +1282,10 @@ export function WorkshopPage() {
               onTogglePause={() => sceneHandle.current?.togglePause()}
               onCycleSpeed={playback.cycleSpeed}
               onSelectExpression={(name) => playback.setSelectedExpression(name || null)}
+              onRefresh={() => {
+                motionAutoRetryForRef.current = '';
+                pkg.reloadActorMotion();
+              }}
               onClose={() => setLeftDrawer('none')}
             />
           ) : (
@@ -1322,6 +1394,48 @@ export function WorkshopPage() {
                     t('workshop.history.editMat', '修改材质: {{part}}', { part: selectedPartLabel || 'Part' }),
                     'material',
                     `mat:${selectedPartId}`,
+                  )
+                }
+              />
+            ) : inspectorTab === 'brush' ? (
+              <WorkshopBrushTab
+                info={mergedInfo}
+                spec={spec}
+                brushActive={pickMode === 'brush'}
+                brushSettings={brushSettings}
+                onToggleBrushMode={() => setPickMode((m) => (m === 'brush' ? 'part' : 'brush'))}
+                onFocusLayer={(partId, channel) => {
+                  setSelectedPartId(partId);
+                  setBrushSettings((prev) => ({ ...prev, channel, eraser: false }));
+                  setPickMode('brush');
+                }}
+                onUpdateLayer={(layerId, patch) =>
+                  commitSpecUpdater(
+                    (curSpec) => ({
+                      ...curSpec,
+                      paintedTextures: (curSpec.paintedTextures ?? []).map((l) =>
+                        l.id === layerId ? { ...l, ...patch } : l,
+                      ),
+                    }),
+                    t('workshop.history.editBrushMode', '调整画笔图层模式'),
+                    'material',
+                  )
+                }
+                onDeleteLayer={(layerId) =>
+                  commitSpecUpdater(
+                    (curSpec) => ({
+                      ...curSpec,
+                      paintedTextures: (curSpec.paintedTextures ?? []).filter((l) => l.id !== layerId),
+                    }),
+                    t('workshop.history.deleteBrushLayer', '删除画笔图层'),
+                    'material',
+                  )
+                }
+                onClearAll={() =>
+                  commitSpec(
+                    { ...spec, paintedTextures: [] },
+                    t('workshop.history.clearAllBrush', '清空全部画笔图层'),
+                    'material',
                   )
                 }
               />

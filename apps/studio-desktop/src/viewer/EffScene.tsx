@@ -602,6 +602,9 @@ export function EffScene({
     let pickDownPos: { x: number; y: number; pointerId: number } | null = null;
     let activeGizmoPointerId: number | null = null;
     let activeBrushPointerId: number | null = null;
+    // Coalesce high-frequency pointermove events (120Hz-1000Hz mice) into the single rAF tick loop!
+    const pendingBrushPointer = { nx: 0, ny: 0, dirty: false, painting: false };
+    let lastBrushHoverAt = 0;
 
     const onInteractPointerDown = (e: PointerEvent) => {
       if (e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -671,9 +674,11 @@ export function EffScene({
       const [nx, ny] = toNdc(e);
       workshopOverlay.setPointerNdc(nx, ny);
       if (workshopPickMode === 'brush') {
-        workshopOverlay.brush.updateCursor(nx, ny, studioCam.active, meshes, workshopBrushSettings);
-        if (activeBrushPointerId === e.pointerId) {
-          workshopOverlay.brush.paintAt(nx, ny, studioCam.active, meshes, workshopBrushSettings, false);
+        pendingBrushPointer.nx = nx;
+        pendingBrushPointer.ny = ny;
+        pendingBrushPointer.painting = activeBrushPointerId === e.pointerId;
+        pendingBrushPointer.dirty = true;
+        if (pendingBrushPointer.painting) {
           e.stopPropagation();
         }
         return;
@@ -696,6 +701,19 @@ export function EffScene({
     };
     const finishInteractDrag = (e: PointerEvent) => {
       if (activeBrushPointerId === e.pointerId) {
+        // Flush any final coalesced paint sample before closing the stroke!
+        if (pendingBrushPointer.dirty && pendingBrushPointer.painting) {
+          pendingBrushPointer.dirty = false;
+          workshopOverlay.brush.paintAt(
+            pendingBrushPointer.nx,
+            pendingBrushPointer.ny,
+            studioCam.active,
+            meshes,
+            workshopBrushSettings,
+            false,
+          );
+        }
+        pendingBrushPointer.painting = false;
         activeBrushPointerId = null;
         controls.enabled = prevControlsEnabled;
         try {
@@ -758,6 +776,7 @@ export function EffScene({
       domEl.style.cursor = boneInteract.hover(nx, ny, studioCam.active) ? 'grab' : '';
     };
     const onInteractPointerLeave = () => {
+      pendingBrushPointer.dirty = false;
       workshopOverlay.brush.hideCursor();
       if (activeDragPointerId === null && activeGizmoPointerId === null && activeBrushPointerId === null) {
         boneInteract.clearHover();
@@ -1050,6 +1069,29 @@ export function EffScene({
         }
         st.boneInteract.stepAndApply(Math.min(dt / 1000, 0.05));
         workshopOverlay.step(Math.min(dt / 1000, 0.05), meshes, st.skeletonRoots ?? []);
+        if (workshopPickMode === 'brush' && pendingBrushPointer.dirty) {
+          if (pendingBrushPointer.painting) {
+            pendingBrushPointer.dirty = false;
+            workshopOverlay.brush.paintAt(
+              pendingBrushPointer.nx,
+              pendingBrushPointer.ny,
+              studioCam.active,
+              meshes,
+              workshopBrushSettings,
+              false,
+            );
+          } else if (now - lastBrushHoverAt >= 28) {
+            pendingBrushPointer.dirty = false;
+            lastBrushHoverAt = now;
+            workshopOverlay.brush.updateCursor(
+              pendingBrushPointer.nx,
+              pendingBrushPointer.ny,
+              studioCam.active,
+              meshes,
+              workshopBrushSettings,
+            );
+          }
+        }
         const ind = st.boneInteract.getIndicatorState();
         interactIndicator.visible = ind.visible;
         if (ind.visible) {
@@ -1804,7 +1846,11 @@ export function EffScene({
       setWorkshopPickMode: (mode, callbacks) => {
         workshopPickMode = mode;
         workshopPickCallbacks = callbacks ?? {};
-        if (mode !== 'brush') workshopOverlay.brush.hideCursor();
+        if (mode !== 'brush') {
+          pendingBrushPointer.dirty = false;
+          pendingBrushPointer.painting = false;
+          workshopOverlay.brush.hideCursor();
+        }
         domEl.style.cursor = mode === 'bone' || mode === 'brush' ? 'crosshair' : '';
       },
       setWorkshopBrushSettings: (settings) => {
