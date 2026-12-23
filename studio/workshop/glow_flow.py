@@ -242,6 +242,8 @@ def build_glow_flow_ini_and_assets(
             f'track.2={v_b}\n'
             f'track.3={v_e}\n'
         )
+        extra_when = str(flow.get('whenExpr') or '').strip()
+        cond_expr = f'{var_on} && ({extra_when}) && animation.sampled({v_r})' if extra_when else f'{var_on} && animation.sampled({v_r})'
         if is_official_base:
             slot_hint = re.sub(r'^base_', '', part_id).strip()
             slot_token = re.sub(r'[^A-Za-z0-9_.-]', '', slot_hint)
@@ -250,7 +252,7 @@ def build_glow_flow_ini_and_assets(
                 f'[RuleWsGlow{fid}]\n'
                 f'target=game.character.renderers\n'
                 f'{where_line}'
-                f'when={var_on} && animation.sampled({v_r})\n'
+                f'when={cond_expr}\n'
                 f'do=\n'
                 f'    target.material.keyword._EMISSION = true\n'
                 f'    target.material.float._UseEmission = 1\n'
@@ -262,7 +264,7 @@ def build_glow_flow_ini_and_assets(
             ini_blocks.append(
                 f'[RuleWsGlow{fid}]\n'
                 f'target={target_ref}\n'
-                f'when={var_on} && animation.sampled({v_r})\n'
+                f'when={cond_expr}\n'
                 f'do=\n'
                 f'    target.material.keyword._EMISSION = true\n'
                 f'    target.material.float._UseEmission = 1\n'

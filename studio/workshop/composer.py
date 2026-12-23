@@ -182,15 +182,16 @@ def _compile_workshop_sections(
                 continue
             part_id = str(ov.get('partId') or '').strip()
             mat_id = str(ov.get('materialId') or '').strip()
+            when_expr = str(ov.get('whenExpr') or '').strip()
             is_official_base = part_id.startswith('base_')
             base_slot_token = re.sub(r'[^A-Za-z0-9_.-]', '', re.sub(r'^base_', '', part_id).strip()) if is_official_base else ''
             if not is_official_base and not mat_id and part_id in parts_by_id:
                 mat_id = parts_by_id[part_id].get('materialId', '')
             mat_info = None if is_official_base else mats_by_id.get(mat_id)
 
-            # Static EFFMAT edits (or native [Rule*] for official unreplaced base_* renderers like hair/face)
+            # Static EFFMAT edits (or conditional/official [Rule*] when whenExpr or base_* is set)
             static_edits = ov.get('staticEdits') if isinstance(ov.get('staticEdits'), dict) else {}
-            if static_edits and is_official_base:
+            if static_edits and (is_official_base or when_expr):
                 do_lines: list[str] = []
                 for k, v in static_edits.items():
                     if v is None:
@@ -205,12 +206,15 @@ def _compile_workshop_sections(
                         bval = 'true' if vs.lower() in ('1', 'true', 'yes', 'on') else 'false'
                         do_lines.append(f'    target.material.keyword.{ks[8:]} = {bval}')
                 if do_lines:
-                    rsid = _slug(f'BaseMat{idx}_{base_slot_token}', 'BaseMat')
-                    where_line = f'where=target.name ~= "*{base_slot_token}*"\n' if base_slot_token else ''
+                    rsid = _slug(f'CondMat{idx}_{base_slot_token or part_id}', 'CondMat')
+                    target_line = 'target=game.character.renderers\n' if is_official_base else f'target={part_id}.material_slots[0]\n'
+                    where_line = f'where=target.name ~= "*{base_slot_token}*"\n' if (is_official_base and base_slot_token) else ''
+                    when_line = f'when={when_expr}\n' if when_expr else ''
                     blocks.append(
                         f'[RuleWs{rsid}]\n'
-                        f'target=game.character.renderers\n'
+                        f'{target_line}'
                         f'{where_line}'
+                        f'{when_line}'
                         f'do=\n' + '\n'.join(do_lines) + '\n'
                     )
             elif static_edits and mat_info and mat_info.get('path'):
@@ -231,6 +235,7 @@ def _compile_workshop_sections(
                 label = str(slider.get('label') or prop).strip()
                 target_ref = 'game.character.renderers' if is_official_base else (f'{part_id}.material_slots[0]' if part_id else mat_id)
                 where_line = f'where=target.name ~= "*{base_slot_token}*"\n' if (is_official_base and base_slot_token) else ''
+                when_line = f'when={when_expr}\n' if when_expr else ''
                 if not target_ref:
                     continue
                 if kind == 'color':
@@ -253,6 +258,7 @@ def _compile_workshop_sections(
                         f'[RuleWs{sid}]\n'
                         f'target={target_ref}\n'
                         f'{where_line}'
+                        f'{when_line}'
                         f'do=target.material.color.{prop} = {vr}, {vg}, {vb}, 1\n'
                     )
                 else:
@@ -276,6 +282,7 @@ def _compile_workshop_sections(
                         f'[RuleWs{sid}]\n'
                         f'target={target_ref}\n'
                         f'{where_line}'
+                        f'{when_line}'
                         f'do=target.material.float.{prop} = {var_name}\n'
                     )
 
@@ -304,6 +311,8 @@ def _compile_workshop_sections(
         label = str(inter.get('label') or iid).strip()
         shape = str(inter.get('shape') or 'sphere').strip().lower()
         var_en = f'$ws_interact_{iid.lower()}_en'
+        inter_when = str(inter.get('whenExpr') or '').strip()
+        cond_en = f'{var_en} && ({inter_when})' if inter_when else var_en
         blocks.append(
             f'[ParameterWsInteract{iid}En]\n'
             f'variable={var_en}\n'
@@ -337,7 +346,7 @@ def _compile_workshop_sections(
             f"spring_stiffness={float(inter.get('springStiffness') or 140):.1f}",
             f"spring_damping={float(inter.get('springDamping') or 16):.1f}",
             f"stroke_decay={float(inter.get('strokeDecay') or 1.0):.2f}",
-            f'enabled={var_en}',
+            f'enabled={cond_en}',
         ])
         blocks.append('\n'.join(lines) + '\n')
 
@@ -355,7 +364,7 @@ def _compile_workshop_sections(
                 f"pull.mode={inter.get('pullMode') or 'rotate'}",
                 f"pull.max_angle={float(inter.get('pullMaxAngle') or 25):.1f}",
                 f"pull.max_translate={float(inter.get('pullMaxTranslate') or 0.08):.3f}",
-                f'when={var_en}',
+                f'when={cond_en}',
                 f"do=pull interact.{iid} weight={float(inter.get('pullWeight') if inter.get('pullWeight') is not None else 1.0):.2f}",
             ])
             blocks.append('\n'.join(pull_lines) + '\n')
@@ -380,6 +389,8 @@ def _compile_workshop_sections(
         src = str(la.get('source') or 'mouse').strip()
         w = float(la.get('weight') if la.get('weight') is not None else 0.65)
         ang = float(la.get('maxAngle') or 25)
+        la_when = str(la.get('whenExpr') or '').strip()
+        la_cond = f'{var_en} && ({la_when})' if la_when else var_en
         blocks.append(
             f'[RuleWsLookAt{lid}]\n'
             f'scope={scope}\n'
@@ -388,7 +399,7 @@ def _compile_workshop_sections(
             f"look.smoothing={float(la.get('smoothing') or 0.18):.2f}\n"
             f"look.distance={float(la.get('distance') or 1.8):.2f}\n"
             f'look.max_angle={ang:.1f}\n'
-            f'when={var_en}\n'
+            f'when={la_cond}\n'
             f'do=look_at {src} weight={w:.2f} max_angle={ang:.1f}\n'
         )
 

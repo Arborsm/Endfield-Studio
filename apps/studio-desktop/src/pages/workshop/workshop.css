@@ -1039,3 +1039,55 @@
   font-size: 12px;
   color: var(--studio-text-muted);
 }
+
+/* Conditional Switch State Picker & Live Switches Drawer */
+.ws-cond-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px dashed var(--studio-border-strong);
+  background: color-mix(in srgb, var(--studio-card-bg) 72%, transparent);
+}
+
+.ws-switch-card {
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--studio-border);
+  background: var(--studio-card-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ws-switch-vals {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.ws-switch-val-btn {
+  min-width: 30px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--studio-border);
+  background: var(--studio-card-bg);
+  color: var(--studio-text);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ws-switch-val-btn:hover {
+  background: var(--studio-card-hover);
+  border-color: var(--studio-border-strong);
+}
+
+.ws-switch-val-btn[data-active='1'] {
+  background: #F2C200;
+  border-color: #D9AD00;
+  color: #111827;
+}

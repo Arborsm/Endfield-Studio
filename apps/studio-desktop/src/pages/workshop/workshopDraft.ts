@@ -15,14 +15,36 @@ export interface WorkshopDraftPayload {
   savedAt: number;
 }
 
-const DRAFT_PREFIX = 'studio.workshop.draft.v1:';
-const LAST_PACKAGE_KEY = 'studio.workshop.lastPackageDir.v1';
+const LEGACY_DRAFT_PREFIX = 'studio.workshop.draft.v1:';
+const DRAFT_PREFIX = 'studio.workshop.draft.v2:';
+const LAST_PACKAGE_KEY = 'studio.workshop.lastPackageDir.v2';
+
+let legacyPurged = false;
+function purgeLegacyDraftsOnce(): void {
+  if (legacyPurged) return;
+  legacyPurged = true;
+  try {
+    const ls = window.localStorage;
+    if (!ls || typeof ls.length !== 'number' || typeof ls.key !== 'function') return;
+    const toRemove: string[] = [];
+    for (let i = 0; i < ls.length; i++) {
+      const k = ls.key(i);
+      if (k && (k.startsWith(LEGACY_DRAFT_PREFIX) || k === 'studio.workshop.lastPackageDir.v1')) {
+        toRemove.push(k);
+      }
+    }
+    for (const k of toRemove) ls.removeItem(k);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function normalizeDraftKey(packageDir: string): string {
   return packageDir.trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 }
 
 export function loadWorkshopDraft(packageDir: string): WorkshopDraftPayload | null {
+  purgeLegacyDraftsOnce();
   const key = normalizeDraftKey(packageDir);
   if (!key) return null;
   try {

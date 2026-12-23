@@ -222,6 +222,8 @@ export class WorkshopOverlay {
   private readonly tmpMid = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpParentWorldQ = new THREE.Quaternion();
+  private readonly tmpParentWorldQInv = new THREE.Quaternion();
   private readonly upAxis = new THREE.Vector3(0, 1, 0);
 
   constructor() {
@@ -355,6 +357,17 @@ export class WorkshopOverlay {
       }
       this.gizmoObjects.push({ spec, meshA, meshB, cyl, mat });
     }
+  }
+
+  /** Return current world positions & radii of active Gizmos (for diagnostics and unit tests). */
+  getGizmoWorldPositions(): Array<{ id: string; position: [number, number, number]; radius: number }> {
+    return this.gizmoObjects
+      .filter((g) => g.meshA.visible)
+      .map((g) => ({
+        id: g.spec.id,
+        position: [g.meshA.position.x, g.meshA.position.y, g.meshA.position.z],
+        radius: g.meshA.scale.x,
+      }));
   }
 
   setMaterialPreview(overrides: WorkshopMaterialPreviewSpec[], meshes: Map<string, THREE.Mesh>): void {
@@ -717,7 +730,10 @@ export class WorkshopOverlay {
       }
     }
 
-    // 5. Live Mouse Cursor Look-At Preview (anchored to rest pose — never accumulates spin!)
+    // 5. Live Mouse Cursor Look-At Preview in WORLD/ACTOR space (converted into bone parent space!)
+    // Applying Euler(pitch, yaw) in bone-local space breaks Bip001_Head because local +X is world +Y.
+    // Computing worldDeltaQ = Euler(pitch, yaw, 0, 'YXZ') around world +Y/+X and transforming via
+    // parentWorldQ^-1 * worldDeltaQ * parentWorldQ * restQ makes all 4 quadrants track the cursor accurately!
     if (this.lookAtPreview && this.lookAtPreview.enabled && rootsArr.length) {
       const bone = findBone(rootsArr, this.lookAtPreview.targetBone);
       if (bone) {
@@ -729,6 +745,9 @@ export class WorkshopOverlay {
         const restQ = this.getRestQuat(bone);
         const maxRad = THREE.MathUtils.degToRad(Math.max(1, Math.min(75, this.lookAtPreview.maxAngle)));
         const weight = Math.max(0, Math.min(1, this.lookAtPreview.weight));
+        // Character faces +Z toward camera:
+        //   pointer right (nx > 0) -> positive yaw around world +Y turns +Z toward +X (viewer right)
+        //   pointer up    (ny > 0) -> negative pitch around world +X tilts +Z toward +Y (viewer up)
         const targetYaw = THREE.MathUtils.clamp(this.pointerNdc.x * maxRad * weight, -maxRad, maxRad);
         const targetPitch = THREE.MathUtils.clamp(
           -this.pointerNdc.y * maxRad * 0.65 * weight,
@@ -738,10 +757,23 @@ export class WorkshopOverlay {
         const alpha = 1 - Math.exp(-dtSec / Math.max(0.03, this.lookAtPreview.smoothing || 0.16));
         this.lookAtCurrentYaw += (targetYaw - this.lookAtCurrentYaw) * alpha;
         this.lookAtCurrentPitch += (targetPitch - this.lookAtCurrentPitch) * alpha;
-        const deltaQ = new THREE.Quaternion().setFromEuler(
+
+        const worldDeltaQ = new THREE.Quaternion().setFromEuler(
           new THREE.Euler(this.lookAtCurrentPitch, this.lookAtCurrentYaw, 0, 'YXZ'),
         );
-        bone.quaternion.copy(restQ).multiply(deltaQ);
+        if (bone.parent) {
+          bone.parent.updateWorldMatrix(true, false);
+          bone.parent.getWorldQuaternion(this.tmpParentWorldQ);
+        } else {
+          this.tmpParentWorldQ.identity();
+        }
+        this.tmpParentWorldQInv.copy(this.tmpParentWorldQ).invert();
+        this.tmpQuat
+          .copy(this.tmpParentWorldQInv)
+          .multiply(worldDeltaQ)
+          .multiply(this.tmpParentWorldQ)
+          .multiply(restQ);
+        bone.quaternion.copy(this.tmpQuat);
         bone.updateMatrixWorld(true);
       }
     }

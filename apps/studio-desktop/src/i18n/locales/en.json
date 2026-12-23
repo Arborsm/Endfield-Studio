@@ -1816,6 +1816,18 @@
       "empty": "This package has no [Key*] switch declarations.",
       "labelPh": "Display Label"
     },
+    "switchesDrawer": {
+      "title": "Mod Switches & States",
+      "reset": "Reset All Switches",
+      "empty": "This mod has no toggleable [Key*] switches or public parameters.",
+      "hint": "Toggling switches updates 3D outfit states live; bind Material, Glow, or Interact cards to any switch state."
+    },
+    "cond": {
+      "label": "Active Condition (Switch State)",
+      "always": "Always Active",
+      "useCurrent": "Lock Current Switch State",
+      "custom": "Custom Expression"
+    },
     "diff": {
       "title": "Validate & Save / INI Diff",
       "modeInplace": "Save In-Place (Hot Reload)",

@@ -4,6 +4,7 @@
 import { useTranslation } from 'react-i18next';
 import { Button, Input, Slider, Switch, Text } from '@fluentui/react-components';
 import { StatusPill, StudioSelect } from '../../components/StudioPrimitives';
+import { WorkshopConditionPicker } from './WorkshopConditionPicker';
 import { WorkshopHelpButton } from './WorkshopHelpButton';
 import type {
   WorkshopFaceRuleSpec,
@@ -37,6 +38,7 @@ export function WorkshopInteractTab({
   spec,
   selectedBone,
   selectedInteractId,
+  variables,
   onSelectInteractId,
   onChangeSpec,
 }: {
@@ -44,6 +46,7 @@ export function WorkshopInteractTab({
   spec: WorkshopSpec;
   selectedBone: string;
   selectedInteractId: string;
+  variables: Record<string, number>;
   onSelectInteractId: (id: string) => void;
   onChangeSpec: (next: WorkshopSpec) => void;
 }) {
@@ -348,6 +351,15 @@ export function WorkshopInteractTab({
                   />
                 </div>
               </div>
+
+              {(info?.keys.length ?? 0) > 0 ? (
+                <WorkshopConditionPicker
+                  value={it.whenExpr}
+                  keys={info?.keys ?? []}
+                  variables={variables}
+                  onChange={(nextWhen) => patchInteract(it.id, { whenExpr: nextWhen || undefined })}
+                />
+              ) : null}
             </div>
           );
         })}

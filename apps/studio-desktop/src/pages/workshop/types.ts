@@ -119,6 +119,8 @@ export interface WorkshopLiveControlSpec {
 export interface WorkshopMaterialOverrideSpec {
   partId: string;
   materialId?: string;
+  /** Optional EFF condition (e.g. "$switch_xxx == 1") so this override only activates in a specific mod state. */
+  whenExpr?: string;
   staticEdits: Record<string, string>;
   liveControls: WorkshopLiveControlSpec[];
 }
@@ -151,6 +153,8 @@ export interface WorkshopGlowFlowSpec {
   brightnessMin: number;
   brightnessMax: number;
   toggleKey: string;
+  /** Optional EFF condition (e.g. "$switch_xxx == 1") gating when this glow flow activates. */
+  whenExpr?: string;
   stops: WorkshopGlowStop[];
   maskTexturePath?: string;
   maskConfig?: WorkshopGlowMaskConfig;
@@ -160,6 +164,8 @@ export interface WorkshopInteractSpec {
   id: string;
   label: string;
   enabled?: boolean;
+  /** Optional EFF condition (e.g. "$switch_xxx == 1") gating when this interact handle is active. */
+  whenExpr?: string;
   scope: 'mod' | 'global';
   shape: 'sphere' | 'capsule';
   bone: string;
@@ -190,6 +196,8 @@ export interface WorkshopLookAtSpec {
   id: string;
   label: string;
   enabled?: boolean;
+  /** Optional EFF condition (e.g. "$switch_xxx == 1") gating when this Look-At rule is active. */
+  whenExpr?: string;
   scope: 'mod' | 'global';
   targetBone: string;
   source: string;

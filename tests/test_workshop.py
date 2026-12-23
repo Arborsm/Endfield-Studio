@@ -81,6 +81,8 @@ def _make_sample_pkg(root: Path) -> None:
         '[ReplaceBody]\n'
         'target_asset=S_actor_test_body_01_lod0\n'
         'parts=PartBody\n\n'
+        '[Constants]\n'
+        '$switch_top=0\n\n'
         '[KeyTop]\n'
         'key=CTRL+SHIFT+1\n'
         'type=cycle\n'
@@ -365,6 +367,42 @@ class WorkshopBackendTests(unittest.TestCase):
             final_ini = ini_p.read_text(encoding='utf-8')
             self.assertEqual(final_ini.count('[InteractAuthorHead]'), 1)
             self.assertEqual(final_ini.count('[RuleAuthorPull]'), 0)
+
+    def test_conditional_when_expr_on_material_glow_and_interact(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td) / 'cond_mod'
+            _make_sample_pkg(pkg)
+            spec = {
+                'materialOverrides': [{
+                    'partId': 'PartBody',
+                    'whenExpr': '$switch_top == 1',
+                    'staticEdits': {'float._EnableDither': '1', 'float._DitherTransparentAlpha': '0.45'},
+                    'liveControls': [],
+                }],
+                'glowFlows': [{
+                    'id': 'CondGlow',
+                    'label': '状态流光',
+                    'mode': 'v3_track',
+                    'partId': 'PartBody',
+                    'whenExpr': '$switch_top == 1',
+                    'duration': 3.0,
+                    'stops': [{'pos': 0.0, 'color': '#ff2a85'}, {'pos': 0.5, 'color': '#00e5ff'}],
+                }],
+                'interacts': [{
+                    'id': 'CondHead',
+                    'label': '状态摸头',
+                    'whenExpr': '$switch_top == 1',
+                    'shape': 'sphere',
+                    'bone': 'Bip001_Head',
+                    'offset': [0.03, 0.0, 0.0],
+                    'radius': 0.13,
+                }],
+            }
+            preview = preview_workshop_diff(pkg, spec, mode='inplace')
+            self.assertTrue(preview['valid'], f"Validation errors: {preview['errors']}")
+            self.assertIn('when=$switch_top == 1', preview['diff'])
+            self.assertIn('($switch_top == 1) && animation.sampled(', preview['diff'])
+            self.assertIn('enabled=$ws_interact_condhead_en && ($switch_top == 1)', preview['diff'])
 
     def test_rpc_registry_exposes_workshop_methods(self) -> None:
         reg = build_registry()

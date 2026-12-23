@@ -12,6 +12,7 @@ import { StatusPill, StudioSelect } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
 import { GradientStopEditor } from './GradientStopEditor';
 import { HotkeyRecorder } from './HotkeyRecorder';
+import { WorkshopConditionPicker } from './WorkshopConditionPicker';
 import { WorkshopHelpButton } from './WorkshopHelpButton';
 import type {
   WorkshopGlowFlowSpec,
@@ -32,6 +33,7 @@ export function WorkshopGlowTab({
   info,
   spec,
   selectedPartId,
+  variables,
   previewFlowId,
   onPreviewFlowId,
   onMaskPreviewUrl,
@@ -41,6 +43,7 @@ export function WorkshopGlowTab({
   info: WorkshopInspectResult | null;
   spec: WorkshopSpec;
   selectedPartId: string;
+  variables: Record<string, number>;
   previewFlowId: string;
   onPreviewFlowId: (id: string) => void;
   onMaskPreviewUrl: (flowId: string, dataUrl: string) => void;
@@ -368,6 +371,16 @@ export function WorkshopGlowTab({
                 />
               </div>
             </div>
+
+            {/* Conditional Switch State Gate */}
+            {(info?.keys.length ?? 0) > 0 ? (
+              <WorkshopConditionPicker
+                value={activeFlow.whenExpr}
+                keys={info?.keys ?? []}
+                variables={variables}
+                onChange={(nextWhen) => patchFlow({ whenExpr: nextWhen || undefined })}
+              />
+            ) : null}
 
             {/* Interactive Gradient Stop Editor (drag pins + editable %) */}
             <GradientStopEditor

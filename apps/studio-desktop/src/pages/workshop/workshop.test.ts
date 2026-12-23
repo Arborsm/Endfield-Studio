@@ -1,5 +1,6 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { sampleCyclicGradient } from '../../viewer/workshopOverlay';
+import { sampleCyclicGradient, WorkshopOverlay } from '../../viewer/workshopOverlay';
 import {
   countWorkshopEffects,
   createEmptyWorkshopSpec,
@@ -266,8 +267,121 @@ describe('workshop hotkey recorder & draft persistence', () => {
 
       clearWorkshopDraft('/mods/Last_Rite');
       expect(loadWorkshopDraft('/mods/Last_Rite')).toBeNull();
+      // Strictly per-mod isolation: saving Mod A never leaks into Mod B
+      saveWorkshopDraft({ packageDir: '/mods/ModA', spec, partVisibility: {}, savedAt: 100 });
+      expect(loadWorkshopDraft('/mods/ModB')).toBeNull();
     } finally {
       Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
     }
+  });
+});
+
+describe('3D Gizmo placement & 4-corner LookAt math on Endfield Bip001/xiong rig', () => {
+  function buildEndfieldRig() {
+    const root = new THREE.Bone();
+    root.name = 'Root';
+
+    // Exact measured Bip001_Head world transform on Last_Rite / Endfield rigs:
+    // pos=(0, 1.4701, -0.0034), +X=(0,1,0) up, +Y=(1,0,0) right, +Z=(0,0,-1) back
+    const head = new THREE.Bone();
+    head.name = 'Bip001_Head';
+    const headMat = new THREE.Matrix4().makeBasis(
+      new THREE.Vector3(0, 1, 0),
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(0, 0, -1),
+    );
+    headMat.setPosition(0, 1.4701, -0.0034);
+    headMat.decompose(head.position, head.quaternion, head.scale);
+    head.userData.effRest = { p: head.position.clone(), q: head.quaternion.clone(), s: head.scale.clone() };
+    root.add(head);
+
+    // Exact measured xiong_L_0_skin_jnt & xiong_R_0_skin_jnt transforms
+    const makeChestBone = (name: string, sign: 1 | -1) => {
+      const b = new THREE.Bone();
+      b.name = name;
+      const xAxis = new THREE.Vector3(0.461 * sign, 0.14, 0.876).normalize();
+      const yAxis = new THREE.Vector3(-0.076 * sign, 0.99, -0.118).normalize();
+      const zAxis = new THREE.Vector3().crossVectors(xAxis, yAxis).normalize();
+      const m = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
+      m.setPosition(0.0368 * sign, 1.2548, 0.0477);
+      m.decompose(b.position, b.quaternion, b.scale);
+      b.userData.effRest = { p: b.position.clone(), q: b.quaternion.clone(), s: b.scale.clone() };
+      root.add(b);
+      return b;
+    };
+    const chestL = makeChestBone('xiong_L_0_skin_jnt', 1);
+    const chestR = makeChestBone('xiong_R_0_skin_jnt', -1);
+    root.updateMatrixWorld(true);
+    return { root, head, chestL, chestR };
+  }
+
+  it('places HeadPat dead-center on head and ChestL/ChestR accurately on each breast without overlap', () => {
+    const { root } = buildEndfieldRig();
+    const overlay = new WorkshopOverlay();
+    overlay.setGizmos([
+      { id: 'HeadPat', kind: 'interact', shape: 'sphere', bone: 'Bip001_Head', offset: [0.03, 0, 0], radius: 0.13 },
+      { id: 'ChestL', kind: 'interact', shape: 'sphere', bone: 'xiong_L_0_skin_jnt', offset: [0.065, 0, 0], radius: 0.068 },
+      { id: 'ChestR', kind: 'interact', shape: 'sphere', bone: 'xiong_R_0_skin_jnt', offset: [0.065, 0, 0], radius: 0.068 },
+    ]);
+    overlay.step(0.016, new Map(), [root]);
+    const byId = new Map(overlay.getGizmoWorldPositions().map((g) => [g.id, g]));
+
+    const headG = byId.get('HeadPat')!;
+    expect(Math.abs(headG.position[0])).toBeLessThan(0.005); // Centered on X (zero sideways drift!)
+    expect(headG.position[1]).toBeCloseTo(1.5, 2);
+
+    const chestLG = byId.get('ChestL')!;
+    const chestRG = byId.get('ChestR')!;
+    // Centered on left (+0.067) & right (-0.067) breast surfaces, z ≈ +0.105
+    expect(chestLG.position[0]).toBeCloseTo(0.067, 2);
+    expect(chestRG.position[0]).toBeCloseTo(-0.067, 2);
+    expect(chestLG.position[2]).toBeGreaterThan(0.095);
+    expect(chestRG.position[2]).toBeGreaterThan(0.095);
+    // Zero overlap between ChestL and ChestR spheres
+    const centerDist = Math.abs(chestLG.position[0] - chestRG.position[0]);
+    expect(centerDist).toBeGreaterThanOrEqual((chestLG.radius + chestRG.radius) * 0.95);
+    overlay.dispose();
+  });
+
+  it('tracks mouse cursor toward ALL FOUR screen corners accurately on rotated Bip001_Head', () => {
+    const { root, head } = buildEndfieldRig();
+    const overlay = new WorkshopOverlay();
+    overlay.setLookAtPreview({
+      enabled: true,
+      targetBone: 'Bip001_Head',
+      maxAngle: 30,
+      weight: 1.0,
+      smoothing: 0.01,
+    });
+
+    // At rest, character face forward (+Z in world) corresponds to local (0, 0, -1) on Bip001_Head
+    const localFaceFwd = new THREE.Vector3(0, 0, -1);
+    const measureFaceDir = (nx: number, ny: number) => {
+      overlay.setPointerNdc(nx, ny);
+      for (let i = 0; i < 12; i++) {
+        overlay.step(0.05, new Map(), [root]);
+      }
+      const worldQ = new THREE.Quaternion();
+      head.getWorldQuaternion(worldQ);
+      return localFaceFwd.clone().applyQuaternion(worldQ);
+    };
+
+    const topRight = measureFaceDir(1, 1);
+    expect(topRight.x).toBeGreaterThan(0.2);
+    expect(topRight.y).toBeGreaterThan(0.15);
+
+    const topLeft = measureFaceDir(-1, 1);
+    expect(topLeft.x).toBeLessThan(-0.2);
+    expect(topLeft.y).toBeGreaterThan(0.15);
+
+    const bottomRight = measureFaceDir(1, -1);
+    expect(bottomRight.x).toBeGreaterThan(0.2);
+    expect(bottomRight.y).toBeLessThan(-0.15);
+
+    const bottomLeft = measureFaceDir(-1, -1);
+    expect(bottomLeft.x).toBeLessThan(-0.2);
+    expect(bottomLeft.y).toBeLessThan(-0.15);
+
+    overlay.dispose();
   });
 });

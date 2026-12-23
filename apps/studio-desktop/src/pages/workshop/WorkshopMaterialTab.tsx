@@ -5,6 +5,7 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Input, Slider, Switch, Text } from '@fluentui/react-components';
 import { StatusPill } from '../../components/StudioPrimitives';
+import { WorkshopConditionPicker } from './WorkshopConditionPicker';
 import { WorkshopHelpButton } from './WorkshopHelpButton';
 import type {
   WorkshopInspectResult,
@@ -48,11 +49,13 @@ export function WorkshopMaterialTab({
   info,
   spec,
   selectedPartId,
+  variables,
   onChangeSpec,
 }: {
   info: WorkshopInspectResult | null;
   spec: WorkshopSpec;
   selectedPartId: string;
+  variables: Record<string, number>;
   onChangeSpec: (next: WorkshopSpec) => void;
 }) {
   const { t } = useTranslation();
@@ -90,7 +93,11 @@ export function WorkshopMaterialTab({
       liveControls: [...existing.liveControls],
     });
     const list = spec.materialOverrides.filter((o) => o.partId !== part.id);
-    if (Object.keys(updated.staticEdits).length > 0 || updated.liveControls.length > 0) {
+    if (
+      Object.keys(updated.staticEdits).length > 0 ||
+      updated.liveControls.length > 0 ||
+      Boolean(updated.whenExpr?.trim())
+    ) {
       list.push(updated);
     }
     onChangeSpec({ ...spec, materialOverrides: list });
@@ -275,6 +282,21 @@ export function WorkshopMaterialTab({
             ? t('workshop.mat.officialBaseNote', '官方原版部件 · 将通过原生 [Rule*] 规则应用材质修改')
             : `${part.id} · ${part.materialId || '—'}`}
         </Text>
+
+        {/* Conditional Activation by Mod Switch State */}
+        {(info?.keys.length ?? 0) > 0 ? (
+          <WorkshopConditionPicker
+            value={override?.whenExpr}
+            keys={info?.keys ?? []}
+            variables={variables}
+            onChange={(nextWhen) =>
+              updateOverride((cur) => {
+                cur.whenExpr = nextWhen || undefined;
+                return cur;
+              })
+            }
+          />
+        ) : null}
 
         {/* Part Transparency Mode */}
         <div>

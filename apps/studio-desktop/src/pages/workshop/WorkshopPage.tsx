@@ -22,6 +22,7 @@ import {
   RedoIcon,
   SaveIcon,
   SidebarToggleIcon,
+  SlidersIcon,
   UndoIcon,
   WireframeIcon,
   WorkshopIcon,
@@ -30,6 +31,7 @@ import { StatusPill } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
 import { useAppStore } from '../../stores/appStore';
 import { EffScene, type EffSceneHandle } from '../../viewer/EffScene';
+import { evaluateVisibility } from '../../viewer/expression';
 import type { ViewerBonePullRule, ViewerInteractHandle } from '../../viewer/materialBindings';
 import {
   normalizeScenePartKey,
@@ -53,10 +55,12 @@ import { WorkshopOutlinePanel } from './WorkshopOutlinePanel';
 import { WorkshopPhysicsTab } from './WorkshopPhysicsTab';
 import { WorkshopPresetsTab } from './WorkshopPresetsTab';
 import { WorkshopSurfaceTab } from './WorkshopSurfaceTab';
+import { WorkshopSwitchesDrawer } from './WorkshopSwitchesDrawer';
 import {
   clearWorkshopDraft,
   loadLastWorkshopPackage,
   loadWorkshopDraft,
+  normalizeDraftKey,
   saveLastWorkshopPackage,
   saveWorkshopDraft,
 } from './workshopDraft';
@@ -85,7 +89,7 @@ import {
 } from './types';
 import './workshop.css';
 
-type LeftDrawerMode = 'none' | 'outline' | 'history';
+type LeftDrawerMode = 'none' | 'outline' | 'switches' | 'history';
 
 function deriveBasePartLabel(sceneName: string): string {
   const clean = sceneName.replace(/^base_/, '');
@@ -128,9 +132,8 @@ export function WorkshopPage() {
   const [history, setHistory] = useState<WorkshopHistoryState>(() =>
     createInitialHistory({ spec: createEmptyWorkshopSpec(), partVisibility: {} }),
   );
-  const baselineVisibilityRef = useRef<Record<string, boolean>>({});
-  const visibilitySeededForPkgRef = useRef<string>('');
   const initialPartSeededForPkgRef = useRef<string>('');
+  const activeHistoryDirRef = useRef<string>('');
   const autoRestoreAttemptedRef = useRef(false);
 
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
@@ -175,12 +178,17 @@ export function WorkshopPage() {
     async (dir: string) => {
       const trimmed = dir.trim();
       if (!trimmed) return;
+      // Immediately detach previous mod's history BEFORE changing packageDir so auto-save can NEVER
+      // stamp Mod A's edits into Mod B's draft key during the async inspect roundtrip!
+      activeHistoryDirRef.current = '';
+      setInfo(null);
+      setDraftSavedAt(null);
+      setHistory(createInitialHistory({ spec: createEmptyWorkshopSpec(), partVisibility: {} }));
       setPackageDir(trimmed);
       setInspecting(true);
       setPreviewFlowId('');
       setMaskPreviewUrls({});
       setCompareOriginal(false);
-      visibilitySeededForPkgRef.current = '';
       initialPartSeededForPkgRef.current = '';
       try {
         const inspected = (await call('workshop.inspect', { packageDir: trimmed })) as unknown as WorkshopInspectResult;
@@ -206,6 +214,7 @@ export function WorkshopPage() {
             t('workshop.draft.restoredEntry', '恢复未保存暂存'),
             'init',
           );
+          activeHistoryDirRef.current = trimmed;
           setHistory(h);
           setDraftSavedAt(draft.savedAt);
           toast(t('workshop.draft.restoredToast', '已自动恢复上次暂存的未保存编辑'), 'info');
@@ -213,6 +222,7 @@ export function WorkshopPage() {
           const initialPart = firstLod0?.id ?? '';
           setSelectedPartId(initialPart);
           setDraftSavedAt(null);
+          activeHistoryDirRef.current = trimmed;
           setHistory(
             createInitialHistory(
               { spec: savedBase, partVisibility: {} },
@@ -321,17 +331,16 @@ export function WorkshopPage() {
     };
   }, [info, pkg.parts]);
 
-  // Seed baseline visibility snapshot once per loaded package
+  // Strictly per-mod auto-save draft to localStorage (only when history genuinely belongs to packageDir!)
   useEffect(() => {
-    if (!packageDir || !Object.keys(pkg.partVisibility).length) return;
-    if (visibilitySeededForPkgRef.current === packageDir) return;
-    visibilitySeededForPkgRef.current = packageDir;
-    baselineVisibilityRef.current = { ...pkg.partVisibility };
-  }, [packageDir, pkg.partVisibility]);
-
-  // Auto-save draft to localStorage whenever user makes any edit (spec or partVisibility)
-  useEffect(() => {
-    if (!packageDir || !info) return;
+    if (inspecting || !packageDir || !info) return;
+    const normPkg = normalizeDraftKey(packageDir);
+    if (
+      normalizeDraftKey(info.packageDir) !== normPkg ||
+      normalizeDraftKey(activeHistoryDirRef.current) !== normPkg
+    ) {
+      return;
+    }
     if (history.index === 0) {
       clearWorkshopDraft(packageDir);
       setDraftSavedAt(null);
@@ -350,15 +359,25 @@ export function WorkshopPage() {
     ) {
       setDraftSavedAt(now);
     }
-  }, [packageDir, info, history.index, spec, customVisibility, selectedPartId, inspectorTab]);
+  }, [inspecting, packageDir, info, history.index, spec, customVisibility, selectedPartId, inspectorTab]);
 
-  // Merged effective part visibility (baseline from package + Workshop history overrides)
+  // Evaluate conditional whenExpr against live mod switches/variables
+  const isWhenActive = useCallback(
+    (whenExpr?: string): boolean => {
+      const expr = (whenExpr || '').trim();
+      if (!expr) return true;
+      return evaluateVisibility(expr, pkg.variables);
+    },
+    [pkg.variables],
+  );
+
+  // Merged effective part visibility (live switch-driven pkg.partVisibility + manual Workshop overrides)
   const effectiveVisibility = useMemo(() => {
     if (compareOriginal) {
-      return { ...baselineVisibilityRef.current };
+      return { ...pkg.partVisibility };
     }
-    return { ...baselineVisibilityRef.current, ...customVisibility };
-  }, [compareOriginal, customVisibility]);
+    return { ...pkg.partVisibility, ...customVisibility };
+  }, [compareOriginal, pkg.partVisibility, customVisibility]);
 
   // Apply effectiveVisibility + showMesh to <EffScene> whenever history, compare, or showMesh changes
   useEffect(() => {
@@ -567,7 +586,7 @@ export function WorkshopPage() {
     }
     const gizmos: WorkshopGizmoSpec[] = [];
     for (const it of spec.interacts) {
-      if (it.enabled === false) continue;
+      if (it.enabled === false || !isWhenActive(it.whenExpr)) continue;
       gizmos.push({
         id: it.id,
         kind: 'interact',
@@ -594,7 +613,7 @@ export function WorkshopPage() {
       });
     }
     sceneHandle.current.setWorkshopGizmos(gizmos);
-  }, [sceneReady, spec.interacts, spec.colliders, selectedInteractId, showGizmos, compareOriginal, pkg.parts]);
+  }, [sceneReady, spec.interacts, spec.colliders, selectedInteractId, showGizmos, compareOriginal, isWhenActive, pkg.parts]);
 
   // Live Test-Drag BoneInteractRuntime
   useEffect(() => {
@@ -605,7 +624,7 @@ export function WorkshopPage() {
       return;
     }
     const handles: ViewerInteractHandle[] = spec.interacts
-      .filter((it) => it.enabled !== false)
+      .filter((it) => it.enabled !== false && isWhenActive(it.whenExpr))
       .map((it, idx) => ({
         id: it.id,
         name: it.id,
@@ -622,7 +641,7 @@ export function WorkshopPage() {
         priority: 10 + idx,
       }));
     const pullRules: ViewerBonePullRule[] = spec.interacts
-      .filter((it) => it.enabled !== false && it.pullEnabled)
+      .filter((it) => it.enabled !== false && it.pullEnabled && isWhenActive(it.whenExpr))
       .map((it, idx) => ({
         id: `RuleWsPull${it.id}`,
         interact: it.id,
@@ -634,10 +653,10 @@ export function WorkshopPage() {
         scale: '1',
         priority: 10 + idx,
       }));
-    handle.setBoneInteractions(handles, pullRules, {});
-  }, [sceneReady, pickMode, compareOriginal, spec.interacts, pkg.parts]);
+    handle.setBoneInteractions(handles, pullRules, pkg.variables);
+  }, [sceneReady, pickMode, compareOriginal, spec.interacts, isWhenActive, pkg.variables, pkg.parts]);
 
-  // Live Material Preview (paused when comparing original!)
+  // Live Material Preview (paused when comparing original; respects conditional whenExpr!)
   useEffect(() => {
     const handle = sceneHandle.current;
     if (!sceneReady || !handle) return;
@@ -645,29 +664,31 @@ export function WorkshopPage() {
       handle.setWorkshopMaterialPreview([]);
       return;
     }
-    const previews: WorkshopMaterialPreviewSpec[] = spec.materialOverrides.map((ov) => {
-      const floats: Record<string, number> = {};
-      const colors: Record<string, [number, number, number, number]> = {};
-      for (const [k, v] of Object.entries(ov.staticEdits)) {
-        if (k.startsWith('float.')) {
-          const n = Number(v);
-          if (Number.isFinite(n)) floats[k.slice(6)] = n;
-        } else if (k.startsWith('color.')) {
-          const rgba = parseStaticColor(v);
-          if (rgba) colors[k.slice(6)] = rgba;
+    const previews: WorkshopMaterialPreviewSpec[] = spec.materialOverrides
+      .filter((ov) => isWhenActive(ov.whenExpr))
+      .map((ov) => {
+        const floats: Record<string, number> = {};
+        const colors: Record<string, [number, number, number, number]> = {};
+        for (const [k, v] of Object.entries(ov.staticEdits)) {
+          if (k.startsWith('float.')) {
+            const n = Number(v);
+            if (Number.isFinite(n)) floats[k.slice(6)] = n;
+          } else if (k.startsWith('color.')) {
+            const rgba = parseStaticColor(v);
+            if (rgba) colors[k.slice(6)] = rgba;
+          }
         }
-      }
-      return { partId: ov.partId, floats, colors };
-    });
+        return { partId: ov.partId, floats, colors };
+      });
     handle.setWorkshopMaterialPreview(previews);
-  }, [sceneReady, spec.materialOverrides, compareOriginal, pkg.parts]);
+  }, [sceneReady, spec.materialOverrides, compareOriginal, isWhenActive, pkg.parts]);
 
-  // Live 60fps Glow Preview (paused when comparing original; syncs Mask Extractor preview!)
+  // Live 60fps Glow Preview (paused when comparing original; respects conditional whenExpr & Mask Extractor!)
   useEffect(() => {
     const handle = sceneHandle.current;
     if (!sceneReady || !handle) return;
     const flow = !compareOriginal ? spec.glowFlows.find((g) => g.id === previewFlowId) : undefined;
-    if (!flow) {
+    if (!flow || !isWhenActive(flow.whenExpr)) {
       handle.setWorkshopGlowPreview(null);
       return;
     }
@@ -682,13 +703,15 @@ export function WorkshopPage() {
       useExistingEmissionMap: flow.maskConfig?.mode === 'existing',
     };
     handle.setWorkshopGlowPreview(cfg);
-  }, [sceneReady, spec.glowFlows, previewFlowId, maskPreviewUrls, compareOriginal, pkg.parts]);
+  }, [sceneReady, spec.glowFlows, previewFlowId, maskPreviewUrls, compareOriginal, isWhenActive, pkg.parts]);
 
-  // Live Look-At Preview (paused when comparing original!)
+  // Live Look-At Preview (paused when comparing original; respects conditional whenExpr!)
   useEffect(() => {
     const handle = sceneHandle.current;
     if (!sceneReady || !handle) return;
-    const activeLa = !compareOriginal ? spec.lookAts.find((la) => la.enabled !== false) : undefined;
+    const activeLa = !compareOriginal
+      ? spec.lookAts.find((la) => la.enabled !== false && isWhenActive(la.whenExpr))
+      : undefined;
     if (!activeLa) {
       handle.setWorkshopLookAtPreview(null);
       return;
@@ -700,7 +723,7 @@ export function WorkshopPage() {
       weight: activeLa.weight,
       smoothing: activeLa.smoothing,
     });
-  }, [sceneReady, spec.lookAts, compareOriginal, pkg.parts]);
+  }, [sceneReady, spec.lookAts, compareOriginal, isWhenActive, pkg.parts]);
 
   const browsePackageFolder = async () => {
     const res = await call('app.pickDirectory', {
@@ -968,6 +991,15 @@ export function WorkshopPage() {
           <button
             type="button"
             className="ws-rail-btn"
+            data-active={leftDrawer === 'switches' ? '1' : undefined}
+            onClick={() => setLeftDrawer((d) => (d === 'switches' ? 'none' : 'switches'))}
+            title={t('workshop.switchesDrawer.title', '模组开关与状态')}
+          >
+            <SlidersIcon size={16} />
+          </button>
+          <button
+            type="button"
+            className="ws-rail-btn"
             data-active={leftDrawer === 'history' ? '1' : undefined}
             onClick={() => setLeftDrawer((d) => (d === 'history' ? 'none' : 'history'))}
             title={t('workshop.history.title', '操作历史')}
@@ -977,7 +1009,7 @@ export function WorkshopPage() {
         </nav>
       ) : null}
 
-      {/* On-Demand Left Drawer (Outline OR History — closed by default for huge 3D canvas!) */}
+      {/* On-Demand Left Drawer (Outline OR Switches OR History — closed by default for huge 3D canvas!) */}
       {hasLoadedMod && leftDrawer !== 'none' ? (
         <div className="ws-float-drawer">
           {leftDrawer === 'outline' ? (
@@ -994,6 +1026,15 @@ export function WorkshopPage() {
                 setInspectorTab(tab);
                 setRightOpen(true);
               }}
+            />
+          ) : leftDrawer === 'switches' ? (
+            <WorkshopSwitchesDrawer
+              model={pkg.model}
+              keys={mergedInfo?.keys ?? []}
+              variables={pkg.variables}
+              onSetVariable={pkg.setVariableValue}
+              onResetVariables={pkg.resetVariables}
+              onClose={() => setLeftDrawer('none')}
             />
           ) : (
             <WorkshopHistoryDrawer
@@ -1065,6 +1106,7 @@ export function WorkshopPage() {
                 info={mergedInfo}
                 spec={spec}
                 selectedPartId={selectedPartId}
+                variables={pkg.variables}
                 onChangeSpec={(next) =>
                   commitSpec(
                     next,
@@ -1079,6 +1121,7 @@ export function WorkshopPage() {
                 info={mergedInfo}
                 spec={spec}
                 selectedPartId={selectedPartId}
+                variables={pkg.variables}
                 previewFlowId={previewFlowId}
                 onPreviewFlowId={setPreviewFlowId}
                 onMaskPreviewUrl={(flowId, url) =>
@@ -1100,6 +1143,7 @@ export function WorkshopPage() {
                 spec={spec}
                 selectedBone={selectedBone}
                 selectedInteractId={selectedInteractId}
+                variables={pkg.variables}
                 onSelectInteractId={setSelectedInteractId}
                 onChangeSpec={(next) =>
                   commitSpec(
