@@ -219,6 +219,14 @@ export function WorkshopPage() {
               t('workshop.history.opened', '打开模组: {{name}}', { name: inspected.modName }),
             ),
           );
+          if (inspected.importedFromIni) {
+            toast(
+              t('workshop.importedFromIni', '已从 mod.ini 自动导入 {{count}} 项已有效果，可直接编辑与预览', {
+                count: countWorkshopEffects(savedBase),
+              }),
+              'info',
+            );
+          }
         }
 
         const presetRes = (await call('workshop.listPresets', {
@@ -1040,6 +1048,8 @@ export function WorkshopPage() {
                   if (preset.category === 'glow') {
                     const firstFlow = preset.patch.glowFlows?.[0]?.id;
                     if (firstFlow) setPreviewFlowId(firstFlow);
+                  } else if (preset.category === 'material') {
+                    setInspectorTab('material');
                   } else if (preset.category === 'interact') {
                     setPickMode('interact');
                     setShowGizmos(true);

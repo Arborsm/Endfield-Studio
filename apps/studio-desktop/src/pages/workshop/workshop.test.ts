@@ -104,6 +104,26 @@ describe('workshop state & overlay helpers', () => {
     // Re-applying same preset upserts rather than duplicating
     const remerged = mergePresetIntoSpec(merged, { glowFlows: merged.glowFlows }, 'PartBody');
     expect(remerged.glowFlows).toHaveLength(1);
+
+    // Merging material presets binds selectedPartId and merges staticEdits/liveControls cleanly
+    const withSheer = mergePresetIntoSpec(
+      remerged,
+      {
+        materialOverrides: [
+          {
+            partId: '',
+            staticEdits: { 'float._EnableDither': '1', 'float._DitherTransparentAlpha': '0.48' },
+            liveControls: [
+              { id: 'SheerAlpha', property: '_DitherTransparentAlpha', kind: 'float', label: 'Opacity', min: 0.05, max: 1, default: 0.48 },
+            ],
+          },
+        ],
+      },
+      'PartBody',
+    );
+    expect(withSheer.materialOverrides).toHaveLength(1);
+    expect(withSheer.materialOverrides[0].partId).toBe('PartBody');
+    expect(withSheer.materialOverrides[0].staticEdits['float._DitherTransparentAlpha']).toBe('0.48');
   });
 });
 

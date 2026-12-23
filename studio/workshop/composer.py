@@ -717,12 +717,34 @@ def _compile_workshop_sections(
     }
 
 
+def _strip_named_sections(ini_text: str, section_names: list[str]) -> str:
+    """Remove previously imported original INI sections when Workshop re-emits them."""
+    targets = {str(n).strip() for n in section_names if str(n).strip()}
+    if not targets:
+        return ini_text
+    out_lines: list[str] = []
+    skipping = False
+    for raw in ini_text.splitlines():
+        m = re.match(r'^\s*\[([^\]]+)\]\s*$', raw)
+        if m:
+            sec = m.group(1).strip()
+            skipping = sec in targets
+            if skipping:
+                continue
+        if not skipping:
+            out_lines.append(raw)
+    return '\n'.join(out_lines).strip() + '\n'
+
+
 def _build_next_ini(
     orig_ini_text: str,
     compiled: dict[str, Any],
     spec: dict[str, Any],
 ) -> str:
     cleaned = _strip_workshop_block(orig_ini_text)
+    replaced = spec.get('replacedOriginalSections')
+    if isinstance(replaced, list) and replaced:
+        cleaned = _strip_named_sections(cleaned, replaced)
     if compiled['blocks']:
         cleaned = _ensure_mod_header_script_v3(cleaned)
     cleaned = _patch_existing_keys_and_replaces(

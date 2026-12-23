@@ -165,6 +165,12 @@ interface UniformSnapshot {
   smoothnessOverride?: number;
   matSpecular?: number;
   alphaTestCutoff?: number;
+  roleOpacity?: number;
+  transparent?: boolean;
+  depthWrite?: boolean;
+  workshopRimColor?: THREE.Vector3;
+  workshopRimAmount?: number;
+  workshopRimPow?: number;
 }
 
 export class WorkshopOverlay {
@@ -203,6 +209,7 @@ export class WorkshopOverlay {
   private glowMaskTex: THREE.Texture | null = null;
   private glowMaskUrl = '';
   private glowPhase = 0;
+  private breathElapsed = 0;
   private lookAtPreview: WorkshopLookAtPreviewSpec | null = null;
   private lookAtCurrentYaw = 0;
   private lookAtCurrentPitch = 0;
@@ -412,7 +419,11 @@ export class WorkshopOverlay {
     let snap = this.snapshots.get(mat);
     if (snap) return snap;
     const u = (mat as THREE.ShaderMaterial).uniforms;
-    snap = { hasEmissionUserData: Boolean(mat.userData?.hasEmission) };
+    snap = {
+      hasEmissionUserData: Boolean(mat.userData?.hasEmission),
+      transparent: mat.transparent,
+      depthWrite: mat.depthWrite,
+    };
     if (u) {
       if (u.useEmission) snap.useEmission = Number(u.useEmission.value);
       if (u.emissionMap) snap.emissionMap = u.emissionMap.value as THREE.Texture | null;
@@ -424,6 +435,10 @@ export class WorkshopOverlay {
       if (u.smoothnessOverride) snap.smoothnessOverride = Number(u.smoothnessOverride.value);
       if (u.matSpecular) snap.matSpecular = Number(u.matSpecular.value);
       if (u.alphaTestCutoff) snap.alphaTestCutoff = Number(u.alphaTestCutoff.value);
+      if (u.roleOpacity) snap.roleOpacity = Number(u.roleOpacity.value);
+      if (u.workshopRimColor?.value?.clone) snap.workshopRimColor = u.workshopRimColor.value.clone();
+      if (u.workshopRimAmount) snap.workshopRimAmount = Number(u.workshopRimAmount.value);
+      if (u.workshopRimPow) snap.workshopRimPow = Number(u.workshopRimPow.value);
     }
     this.snapshots.set(mat, snap);
     return snap;
@@ -453,6 +468,19 @@ export class WorkshopOverlay {
         if (u.smoothnessOverride && snap.smoothnessOverride !== undefined) u.smoothnessOverride.value = snap.smoothnessOverride;
         if (u.matSpecular && snap.matSpecular !== undefined) u.matSpecular.value = snap.matSpecular;
         if (u.alphaTestCutoff && snap.alphaTestCutoff !== undefined) u.alphaTestCutoff.value = snap.alphaTestCutoff;
+        if (u.roleOpacity && snap.roleOpacity !== undefined) u.roleOpacity.value = snap.roleOpacity;
+        if (u.workshopRimColor && snap.workshopRimColor && u.workshopRimColor.value?.copy) {
+          u.workshopRimColor.value.copy(snap.workshopRimColor);
+        }
+        if (u.workshopRimAmount && snap.workshopRimAmount !== undefined) u.workshopRimAmount.value = snap.workshopRimAmount;
+        if (u.workshopRimPow && snap.workshopRimPow !== undefined) u.workshopRimPow.value = snap.workshopRimPow;
+        if (snap.transparent !== undefined && mat.transparent !== snap.transparent) {
+          mat.transparent = snap.transparent;
+          mat.needsUpdate = true;
+        }
+        if (snap.depthWrite !== undefined && mat.depthWrite !== snap.depthWrite) {
+          mat.depthWrite = snap.depthWrite;
+        }
       }
     }
   }
@@ -500,13 +528,13 @@ export class WorkshopOverlay {
         }
         if (fl._UseEmission !== undefined) {
           if (fl._UseEmission >= 0.5) {
-            this.enableEmissionForPreview(mat, u);
+            this.enableEmissionForPreview(mat, u, { forceVisibleMap: true });
           } else if (u.useEmission) {
             u.useEmission.value = 0;
           }
         }
         if (col._EmissionColor && u.emissionColor?.value?.isVector3) {
-          this.enableEmissionForPreview(mat, u);
+          this.enableEmissionForPreview(mat, u, { forceVisibleMap: true });
           u.emissionColor.value.set(
             srgbToLinear(col._EmissionColor[0]),
             srgbToLinear(col._EmissionColor[1]),
@@ -514,7 +542,7 @@ export class WorkshopOverlay {
           );
         }
         if (fl._EmissionBrightness !== undefined && u.emissionBrightness) {
-          if (fl._EmissionBrightness > 0) this.enableEmissionForPreview(mat, u);
+          if (fl._EmissionBrightness > 0) this.enableEmissionForPreview(mat, u, { forceVisibleMap: true });
           u.emissionBrightness.value = fl._EmissionBrightness;
         }
         if (fl._Metallic !== undefined) {
@@ -528,7 +556,40 @@ export class WorkshopOverlay {
           u.matSpecular.value = fl._Specular;
         }
         if (fl._AlphaClipThreshold !== undefined && u.alphaTestCutoff) {
-          u.alphaTestCutoff.value = fl._AlphaClipThreshold;
+          u.alphaTestCutoff.value = fl._EnableAlphaTest !== undefined && fl._EnableAlphaTest < 0.5 ? 0 : fl._AlphaClipThreshold;
+        }
+        // Live 3D transparency preview (supports both Dither sheer & Alpha Blend surface transparency)
+        let previewOpacity: number | null = null;
+        if (fl._EnableDither !== undefined && fl._EnableDither >= 0.5 && fl._DitherTransparentAlpha !== undefined) {
+          previewOpacity = Math.max(0.04, Math.min(1, fl._DitherTransparentAlpha));
+        } else if (fl._SurfaceType !== undefined && fl._SurfaceType >= 0.5) {
+          const baseAlpha = col._BaseColor ? col._BaseColor[3] : (u.baseColor?.value?.w ?? 1);
+          previewOpacity = Math.max(0.04, Math.min(1, baseAlpha));
+        }
+        if (previewOpacity !== null && u.roleOpacity) {
+          u.roleOpacity.value = previewOpacity;
+          const isTrans = previewOpacity < 0.995;
+          if (mat.transparent !== isTrans) {
+            mat.transparent = isTrans;
+            mat.needsUpdate = true;
+          }
+          mat.depthWrite = !isTrans;
+        }
+        // Live 3D Stylized Fresnel Rim Glow preview
+        if (fl._EnableStylizedFresnel !== undefined && u.workshopRimAmount) {
+          if (fl._EnableStylizedFresnel >= 0.5) {
+            u.workshopRimAmount.value = Math.max(0, fl._StylizedFresnelAmount ?? 4.0);
+            if (u.workshopRimPow) u.workshopRimPow.value = Math.max(0.25, fl._StylizedFresnelPow ?? 2.2);
+            if (col._StylizedFresnelColor && u.workshopRimColor?.value?.isVector3) {
+              u.workshopRimColor.value.set(
+                srgbToLinear(col._StylizedFresnelColor[0]),
+                srgbToLinear(col._StylizedFresnelColor[1]),
+                srgbToLinear(col._StylizedFresnelColor[2]),
+              );
+            }
+          } else {
+            u.workshopRimAmount.value = 0;
+          }
         }
       }
     }
@@ -632,6 +693,27 @@ export class WorkshopOverlay {
             u.emissionColor.value.set(srgbToLinear(r), srgbToLinear(g), srgbToLinear(b));
           }
         }
+      }
+    }
+
+    // 4b. Live 60fps native Breath Glow pulse for static material overrides with _EmissionAlphaBrightBreath=1
+    this.breathElapsed += dtSec;
+    for (const ov of this.materialOverrides) {
+      const fl = ov.floats ?? {};
+      if ((fl._UseEmission ?? 0) < 0.5 || (fl._EmissionAlphaBrightBreath ?? 0) < 0.5) continue;
+      if (this.glowPreview?.enabled && this.glowPreview.partId === ov.partId) continue;
+      const mesh = resolveMesh(ov.partId, meshes);
+      if (!mesh) continue;
+      const speed = Math.max(0.1, fl._EmissionAlphaBrightBreathSpeed ?? 1.5);
+      const sMin = fl._EmissionAlphaBrightBreathScaleMin ?? 0.45;
+      const sMax = fl._EmissionAlphaBrightBreathScaleMax ?? 1.25;
+      const baseBright = fl._EmissionBrightness ?? 1.5;
+      const wave = 0.5 - 0.5 * Math.cos(this.breathElapsed * speed * Math.PI);
+      const pulsed = baseBright * (sMin + (sMax - sMin) * wave);
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        const u = (mat as THREE.ShaderMaterial).uniforms;
+        if (u?.emissionBrightness) u.emissionBrightness.value = pulsed;
       }
     }
 

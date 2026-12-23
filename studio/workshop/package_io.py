@@ -384,8 +384,9 @@ def inspect_workshop_package(pkg_dir: str | Path) -> dict[str, Any]:
             'uiType': str(sec.kv.get('ui.type') or '').strip(),
         })
 
-    # Existing workshop saved state if any
+    # Existing workshop saved state if any; otherwise reverse-import existing mod.ini effects
     saved_spec: dict[str, Any] | None = None
+    imported_from_ini = False
     state_file = root / WORKSHOP_STATE_FILE
     if state_file.is_file():
         try:
@@ -394,6 +395,12 @@ def inspect_workshop_package(pkg_dir: str | Path) -> dict[str, Any]:
                 saved_spec = loaded
         except (OSError, ValueError):
             saved_spec = None
+    if saved_spec is None:
+        from studio.workshop.importer import import_existing_effects_from_ini
+        imported = import_existing_effects_from_ini(sections, parts)
+        if imported is not None:
+            saved_spec = imported
+            imported_from_ini = True
 
     # Bones sorted (leaf name + full path)
     bones = sorted(bone_set)
@@ -426,6 +433,7 @@ def inspect_workshop_package(pkg_dir: str | Path) -> dict[str, Any]:
         'bones': bones,
         'existingCounts': existing_counts,
         'savedSpec': saved_spec,
+        'importedFromIni': imported_from_ini,
         'backups': list_backup_snapshots(root),
     }
 

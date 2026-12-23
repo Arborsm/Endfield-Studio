@@ -1490,6 +1490,7 @@
     "emptyTitle": "Open an EFF mod package to start visual editing",
     "emptyDesc": "Edit part materials & Ins sliders, build 3-mode Glow Flows with Mask Extractor, place 3D drag handles & colliders with live Gizmos, configure look-at, outfit dissolve, weather wetness, physics, and audio triggers.",
     "loadingMod": "Loading 3D model and package metadata…",
+    "importedFromIni": "Auto-imported {{count}} existing effect(s) from mod.ini for live editing",
     "tool": {
       "orbit": "Orbit",
       "part": "Select / Orbit",
@@ -1651,12 +1652,38 @@
       "legColliders": {
         "title": "👗 Leg Anti-Clip Colliders",
         "desc": "Attaches two-bone thigh/calf capsules visualized live in emerald wireframe."
+      },
+      "sheerTransparent": {
+        "title": "🫧 Sheer / Semi-Transparent Part",
+        "desc": "Enables native Dither transparency (zero sort glitches) on the selected part with a live Ins opacity slider."
+      },
+      "steadyGlow": {
+        "title": "✨ Steady / Breathing Emission Glow",
+        "desc": "Turns on native shader emission with smooth breathing pulse and an in-game Ins brightness slider."
+      },
+      "fresnelRim": {
+        "title": "🌟 Stylized Fresnel Rim Glow",
+        "desc": "Adds native _STYLIZED_FRESNEL edge glow halo around the selected part with live 3D preview."
       }
     },
     "mat": {
       "selectPartHint": "Select a part in the outline or click the 3D model",
       "officialBaseNote": "Official base part · patched live via native EFF [Rule*] rules",
       "resetPart": "Reset Part",
+      "transparencyTitle": "Part Transparency",
+      "modeOpaque": "Opaque",
+      "modeDither": "Dither",
+      "modeBlend": "Sheer",
+      "modeCutout": "Cutout",
+      "opacity": "Opacity",
+      "glowSection": "Emission & Fresnel Rim Glow",
+      "breathGlow": "Native Breath Pulse",
+      "breathSpeed": "Breath Speed",
+      "fresnelTitle": "Stylized Fresnel Rim Glow",
+      "fresnelColor": "Rim Color",
+      "fresnelAmount": "Rim Intensity",
+      "fresnelPow": "Rim Sharpness",
+      "surfaceSection": "Base Tint & Surface",
       "baseColor": "Base Tint (_BaseColor)",
       "baseColorShort": "Tint",
       "useEmission": "Enable Emission (_UseEmission)",

@@ -1490,6 +1490,7 @@
     "emptyTitle": "打开一个 EFF 模组包开始可视化编辑",
     "emptyDesc": "支持实时调材质并绑定 Ins 滑条、3 种流光引擎与遮罩抠图、3D 骨骼拖拽与热区 Gizmo、视线追踪、换装消融、表面雨雪、附加物理胶囊与音效联动。",
     "loadingMod": "正在加载 3D 模型与包结构…",
+    "importedFromIni": "已从 mod.ini 自动导入 {{count}} 项已有效果，可直接编辑与预览",
     "tool": {
       "orbit": "观察",
       "part": "选部件 / 旋转",
@@ -1651,12 +1652,38 @@
       "legColliders": {
         "title": "👗 双腿防穿模碰撞胶囊",
         "desc": "在大腿—小腿自动绑定双骨碰撞胶囊并在 3D 视口翠绿色线框预览。"
+      },
+      "sheerTransparent": {
+        "title": "🫧 部件半透明 / 轻纱透视",
+        "desc": "为选中部件开启原生抖动半透明（不破坏阴影与排序），并附带游戏内 Ins 不透明度实时滑条。"
+      },
+      "steadyGlow": {
+        "title": "✨ 恒定 / 呼吸自发光",
+        "desc": "给选中部件开启原生自发光与平滑呼吸脉冲，附带 Ins 亮度滑条，3D 视口即时预览。"
+      },
+      "fresnelRim": {
+        "title": "🌟 菲涅尔边缘轮廓光",
+        "desc": "使用游戏原生 _STYLIZED_FRESNEL 为选中部件叠加科幻/霓虹边缘轮廓光晕。"
       }
     },
     "mat": {
       "selectPartHint": "请在左侧大纲或在 3D 视口中点击选中一个部件",
       "officialBaseNote": "官方原版部件 · 将通过原生 [Rule*] 规则应用材质修改",
       "resetPart": "重置此部件",
+      "transparencyTitle": "部件透明化效果",
+      "modeOpaque": "不透明",
+      "modeDither": "抖动半透",
+      "modeBlend": "丝纱透明",
+      "modeCutout": "镂空裁剪",
+      "opacity": "不透明度",
+      "glowSection": "自发光与边缘轮廓光",
+      "breathGlow": "原生呼吸脉冲闪烁",
+      "breathSpeed": "呼吸频率",
+      "fresnelTitle": "菲涅尔边缘轮廓光",
+      "fresnelColor": "边缘光颜色",
+      "fresnelAmount": "边缘强度",
+      "fresnelPow": "边缘收窄",
+      "surfaceSection": "染色与表面质感",
       "baseColor": "基础染色 (_BaseColor)",
       "baseColorShort": "主色",
       "useEmission": "启用自发光 (_UseEmission)",

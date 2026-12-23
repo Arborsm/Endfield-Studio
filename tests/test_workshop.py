@@ -299,6 +299,73 @@ class WorkshopBackendTests(unittest.TestCase):
             self.assertIn('where=target.name ~= "*hair_01*"', preview['diff'])
             self.assertIn('target.material.float._Smoothness = 0.9', preview['diff'])
 
+    def test_reverse_import_existing_ini_effects_and_dedupe_on_save(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td) / 'author_mod'
+            _make_sample_pkg(pkg)
+            # Append author-written (non-Workshop) effects directly into mod.ini
+            ini_p = pkg / 'mod.ini'
+            ini_p.write_text(
+                ini_p.read_text(encoding='utf-8')
+                + '\n'
+                + '[InteractAuthorHead]\n'
+                + 'bone=Bip001_Head\n'
+                + 'shape=sphere\n'
+                + 'offset=0,0,0\n'
+                + 'radius=0.15\n'
+                + 'max_distance=0.20\n'
+                + 'spring_stiffness=135\n'
+                + 'spring_damping=15\n'
+                + '\n'
+                + '[RuleAuthorPull]\n'
+                + 'target=game.character.bones\n'
+                + 'match=**/Bip001_Head\n'
+                + 'do=pull(interact=AuthorHead, mode=rotate, max_angle=22)\n'
+                + '\n'
+                + '[ColliderAuthorLeg]\n'
+                + 'shape=capsule\n'
+                + 'bone_a=Bip001_L_Thigh\n'
+                + 'bone_b=Bip001_L_Calf\n'
+                + 'radius_a=0.11\n'
+                + 'radius_b=0.08\n'
+                + '\n'
+                + '[TransitionAuthorDissolve]\n'
+                + 'seconds=0.65\n'
+                + 'edge_color=0.1,0.8,1.0,1.0\n'
+                + 'edge_width=0.09\n'
+                + 'edge_intensity=4.0\n',
+                encoding='utf-8',
+            )
+
+            inspected = inspect_workshop_package(pkg)
+            self.assertTrue(inspected['importedFromIni'])
+            spec = inspected['savedSpec']
+            self.assertIsNotNone(spec)
+            self.assertEqual(len(spec['interacts']), 1)
+            self.assertEqual(spec['interacts'][0]['id'], 'AuthorHead')
+            self.assertTrue(spec['interacts'][0]['pullEnabled'])
+            self.assertAlmostEqual(spec['interacts'][0]['radius'], 0.15, places=3)
+            self.assertEqual(len(spec['colliders']), 1)
+            self.assertTrue(spec['dissolve']['enabled'])
+            self.assertAlmostEqual(spec['dissolve']['seconds'], 0.65, places=2)
+            self.assertIn('InteractAuthorHead', spec['replacedOriginalSections'])
+
+            # Edit radius and save -> original sections should be replaced cleanly without duplication
+            spec['interacts'][0]['radius'] = 0.18
+            preview = preview_workshop_diff(pkg, spec, mode='inplace')
+            self.assertTrue(preview['valid'], f"Validation errors: {preview['errors']}")
+            self.assertIn('-radius=0.15', preview['diff'])
+            self.assertIn('+radius=0.180', preview['diff'])
+            self.assertIn('-[RuleAuthorPull]', preview['diff'])
+            self.assertIn('-[ColliderAuthorLeg]', preview['diff'])
+            self.assertIn('-[TransitionAuthorDissolve]', preview['diff'])
+
+            applied = apply_workshop_spec(pkg, spec, mode='inplace', data_root=Path(td) / 'empty_data')
+            self.assertTrue(applied['ok'], f"Apply failed: {applied}")
+            final_ini = ini_p.read_text(encoding='utf-8')
+            self.assertEqual(final_ini.count('[InteractAuthorHead]'), 1)
+            self.assertEqual(final_ini.count('[RuleAuthorPull]'), 0)
+
     def test_rpc_registry_exposes_workshop_methods(self) -> None:
         reg = build_registry()
         for name in (

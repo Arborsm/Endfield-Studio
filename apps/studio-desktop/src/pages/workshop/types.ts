@@ -102,6 +102,7 @@ export interface WorkshopInspectResult {
   boneLandmarks?: WorkshopBoneLandmarks;
   existingCounts: Record<string, number>;
   savedSpec: WorkshopSpec | null;
+  importedFromIni?: boolean;
   backups: WorkshopBackupInfo[];
 }
 
@@ -315,6 +316,8 @@ export interface WorkshopSpec {
   physicsProfiles: WorkshopPhysicsProfileSpec[];
   audioLinks: WorkshopAudioLinkSpec[];
   switchEdits: WorkshopSwitchEditSpec[];
+  /** Original mod.ini section names reverse-imported into Workshop so saving replaces them cleanly. */
+  replacedOriginalSections?: string[];
   logicModId?: string;
   logicModName?: string;
 }
@@ -392,6 +395,9 @@ export function normalizeWorkshopSpec(raw?: Partial<WorkshopSpec> | null): Works
     physicsProfiles: Array.isArray(raw.physicsProfiles) ? raw.physicsProfiles : [],
     audioLinks: Array.isArray(raw.audioLinks) ? raw.audioLinks : [],
     switchEdits: Array.isArray(raw.switchEdits) ? raw.switchEdits : [],
+    replacedOriginalSections: Array.isArray(raw.replacedOriginalSections)
+      ? raw.replacedOriginalSections
+      : undefined,
     dissolve: { ...base.dissolve, ...(raw.dissolve ?? {}) },
     weather: { ...base.weather, ...(raw.weather ?? {}) },
   };
@@ -404,6 +410,7 @@ export function mergePresetIntoSpec(
 ): WorkshopSpec {
   const next: WorkshopSpec = {
     ...spec,
+    materialOverrides: [...spec.materialOverrides],
     glowFlows: [...spec.glowFlows],
     interacts: [...spec.interacts],
     lookAts: [...spec.lookAts],
@@ -413,6 +420,35 @@ export function mergePresetIntoSpec(
     physicsProfiles: [...spec.physicsProfiles],
     audioLinks: [...spec.audioLinks],
   };
+
+  if (patch.materialOverrides?.length) {
+    for (const incoming of patch.materialOverrides) {
+      const targetPartId = incoming.partId || selectedPartId;
+      if (!targetPartId) continue;
+      const idx = next.materialOverrides.findIndex((x) => x.partId === targetPartId);
+      if (idx >= 0) {
+        const cur = next.materialOverrides[idx];
+        const mergedControls = [...cur.liveControls];
+        for (const ctrl of incoming.liveControls ?? []) {
+          if (!mergedControls.some((c) => c.property === ctrl.property)) {
+            mergedControls.push({ ...ctrl });
+          }
+        }
+        next.materialOverrides[idx] = {
+          ...cur,
+          staticEdits: { ...cur.staticEdits, ...(incoming.staticEdits ?? {}) },
+          liveControls: mergedControls,
+        };
+      } else {
+        next.materialOverrides.push({
+          ...incoming,
+          partId: targetPartId,
+          staticEdits: { ...(incoming.staticEdits ?? {}) },
+          liveControls: (incoming.liveControls ?? []).map((c) => ({ ...c })),
+        });
+      }
+    }
+  }
 
   const upsertById = <T extends { id: string }>(arr: T[], incoming?: T[]) => {
     for (const item of incoming ?? []) {

@@ -1,4 +1,6 @@
-/** Part Material Properties & Live Ins Slider/Color Picker promotion tab. */
+/** Part Material Properties, Transparency (Dither / Alpha Blend / Cutout),
+ * Static/Breath Emission Glow, Stylized Fresnel Rim Glow, and Live Ins Slider promotion tab.
+ */
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Input, Slider, Switch, Text } from '@fluentui/react-components';
@@ -11,6 +13,8 @@ import type {
   WorkshopSpec,
 } from './types';
 
+type OpacityMode = 'opaque' | 'dither' | 'blend' | 'cutout';
+
 function rgbaToHex(rgba?: [number, number, number, number]): string {
   if (!rgba) return '#ffffff';
   const toByte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0');
@@ -19,14 +23,14 @@ function rgbaToHex(rgba?: [number, number, number, number]): string {
 
 function hexToRgbaCsv(hex: string, alpha = 1): string {
   const s = hex.trim().replace(/^#/, '');
-  if (s.length !== 6) return `1, 1, 1, ${alpha}`;
+  if (s.length !== 6) return `1, 1, 1, ${alpha.toFixed(3)}`;
   const r = (Number.parseInt(s.slice(0, 2), 16) / 255).toFixed(3);
   const g = (Number.parseInt(s.slice(2, 4), 16) / 255).toFixed(3);
   const b = (Number.parseInt(s.slice(4, 6), 16) / 255).toFixed(3);
-  return `${r}, ${g}, ${b}, ${alpha}`;
+  return `${r}, ${g}, ${b}, ${alpha.toFixed(3)}`;
 }
 
-const FLOAT_SLIDERS: ReadonlyArray<{
+const SURFACE_SLIDERS: ReadonlyArray<{
   prop: string;
   labelKey: string;
   fallback: string;
@@ -35,11 +39,9 @@ const FLOAT_SLIDERS: ReadonlyArray<{
   step: number;
   def: number;
 }> = [
-  { prop: '_EmissionBrightness', labelKey: 'workshop.mat.emissionBrightness', fallback: '自发光亮度', min: 0, max: 6, step: 0.05, def: 1 },
   { prop: '_Metallic', labelKey: 'workshop.mat.metallic', fallback: '金属度 (_Metallic)', min: 0, max: 1, step: 0.02, def: 0 },
   { prop: '_Smoothness', labelKey: 'workshop.mat.smoothness', fallback: '光滑度 (_Smoothness)', min: 0, max: 1, step: 0.02, def: 0.5 },
   { prop: '_Specular', labelKey: 'workshop.mat.specular', fallback: '高光强度 (_Specular)', min: 0, max: 2, step: 0.05, def: 0.5 },
-  { prop: '_AlphaClipThreshold', labelKey: 'workshop.mat.alphaClip', fallback: 'Alpha 裁剪阈值', min: 0, max: 1, step: 0.02, def: 0.5 },
 ];
 
 export function WorkshopMaterialTab({
@@ -104,23 +106,102 @@ export function WorkshopMaterialTab({
     return def;
   };
 
-  const getColorHex = (prop: string): string => {
+  const getColorRgba = (prop: string, def: [number, number, number, number] = [1, 1, 1, 1]): [number, number, number, number] => {
     const ovStr = override?.staticEdits[`color.${prop}`];
     if (ovStr) {
       const nums = ovStr.split(',').map((x) => Number(x.trim()));
       if (nums.length >= 3 && nums.every(Number.isFinite)) {
-        return rgbaToHex([nums[0], nums[1], nums[2], nums[3] ?? 1]);
+        return [nums[0], nums[1], nums[2], nums[3] ?? 1];
       }
     }
-    return rgbaToHex(mat?.colors[prop]);
+    return mat?.colors[prop] ?? def;
   };
 
+  const getColorHex = (prop: string, def: [number, number, number, number] = [1, 1, 1, 1]): string =>
+    rgbaToHex(getColorRgba(prop, def));
+
+  // Derive active transparency mode from verified shader floats
+  const ditherOn = getFloatVal('_EnableDither', 0) >= 0.5;
+  const surfaceTrans = getFloatVal('_SurfaceType', 0) >= 0.5;
+  const alphaTestOn = getFloatVal('_EnableAlphaTest', 0) >= 0.5;
+  const opacityMode: OpacityMode = ditherOn
+    ? 'dither'
+    : surfaceTrans
+      ? 'blend'
+      : alphaTestOn
+        ? 'cutout'
+        : 'opaque';
+
+  const baseRgba = getColorRgba('_BaseColor');
+  const ditherAlpha = getFloatVal('_DitherTransparentAlpha', 0.5);
+  const alphaClipVal = getFloatVal('_AlphaClipThreshold', 0.5);
+  const activeOpacity = opacityMode === 'dither' ? ditherAlpha : opacityMode === 'blend' ? baseRgba[3] : 1;
+
   const useEmission = getFloatVal('_UseEmission', 0) >= 0.5;
+  const emissionBrightness = getFloatVal('_EmissionBrightness', 1.5);
+  const breathOn = getFloatVal('_EmissionAlphaBrightBreath', 0) >= 0.5;
+  const breathSpeed = getFloatVal('_EmissionAlphaBrightBreathSpeed', 1.5);
+  const fresnelOn = getFloatVal('_EnableStylizedFresnel', 0) >= 0.5;
+  const fresnelAmount = getFloatVal('_StylizedFresnelAmount', 4.0);
+  const fresnelPow = getFloatVal('_StylizedFresnelPow', 2.2);
   const silkOn =
     override?.staticEdits['keyword._SILK_STOCKINGS'] === 'true' ||
     (override?.staticEdits['keyword._SILK_STOCKINGS'] === undefined && Boolean(mat?.keywords._SILK_STOCKINGS));
 
-  const promoteLiveControl = (prop: string, kind: 'float' | 'color', label: string, min = 0, max = 2, def: number | string = 1) => {
+  const setOpacityMode = (mode: OpacityMode) => {
+    updateOverride((cur) => {
+      const e = cur.staticEdits;
+      const curHex = rgbaToHex(baseRgba);
+      if (mode === 'opaque') {
+        e['float._EnableDither'] = '0';
+        e['float._DitherTransparentAlpha'] = '1.000';
+        e['float._SurfaceType'] = '0';
+        e['float._SrcBlend'] = '1';
+        e['float._DstBlend'] = '0';
+        e['float._ZWrite'] = '1';
+        e['float._EnableAlphaTest'] = '0';
+        delete e['render_queue'];
+        if (e['color._BaseColor']) {
+          e['color._BaseColor'] = hexToRgbaCsv(curHex, 1.0);
+        }
+      } else if (mode === 'dither') {
+        e['float._EnableDither'] = '1';
+        e['float._DitherTransparentAlpha'] = (activeOpacity < 0.98 ? activeOpacity : 0.48).toFixed(3);
+        e['float._SurfaceType'] = '0';
+        e['float._SrcBlend'] = '1';
+        e['float._DstBlend'] = '0';
+        e['float._ZWrite'] = '1';
+        delete e['render_queue'];
+      } else if (mode === 'blend') {
+        const nextA = activeOpacity < 0.98 ? activeOpacity : 0.45;
+        e['float._EnableDither'] = '0';
+        e['float._SurfaceType'] = '1';
+        e['float._SrcBlend'] = '5';
+        e['float._DstBlend'] = '10';
+        e['float._AlphaSrcBlend'] = '1';
+        e['float._AlphaDstBlend'] = '10';
+        e['float._ZWrite'] = '0';
+        e['render_queue'] = '3000';
+        e['color._BaseColor'] = hexToRgbaCsv(curHex, nextA);
+      } else if (mode === 'cutout') {
+        e['float._EnableDither'] = '0';
+        e['float._SurfaceType'] = '0';
+        e['float._EnableAlphaTest'] = '1';
+        e['float._AlphaClipThreshold'] = alphaClipVal.toFixed(3);
+        delete e['render_queue'];
+      }
+      return cur;
+    });
+  };
+
+  const promoteLiveControl = (
+    prop: string,
+    kind: 'float' | 'color',
+    label: string,
+    min = 0,
+    max = 2,
+    def: number | string = 1,
+  ) => {
     updateOverride((cur) => {
       if (cur.liveControls.some((c) => c.property === prop)) return cur;
       const slug = `${part.id.replace(/[^A-Za-z0-9]/g, '').slice(-8)}_${prop.replace(/^_/, '')}`;
@@ -128,7 +209,7 @@ export function WorkshopMaterialTab({
         id: slug,
         property: prop,
         kind,
-        label: `${part.id.slice(-10)} ${label}`,
+        label: `${(part.displayLabel || part.id).slice(0, 12)} ${label}`,
         min,
         max,
         default: def,
@@ -147,10 +228,14 @@ export function WorkshopMaterialTab({
 
   return (
     <div className="ws-panel-stack">
+      {/* 1. Part Header + Transparency Card */}
       <div className="ws-card">
         <div className="ws-card-head">
           <div className="ws-card-title-group" style={{ minWidth: 0, flex: 1 }}>
-            <strong style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={part.id}>
+            <strong
+              style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              title={part.id}
+            >
               {part.displayLabel || part.id}
             </strong>
             {part.isOfficialBase ? (
@@ -176,13 +261,341 @@ export function WorkshopMaterialTab({
             </Button>
           ) : null}
         </div>
-        <Text size={100} style={{ color: 'var(--studio-text-muted)', fontFamily: 'Consolas, monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <Text
+          size={100}
+          style={{
+            color: 'var(--studio-text-muted)',
+            fontFamily: 'Consolas, monospace',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
           {part.isOfficialBase
             ? t('workshop.mat.officialBaseNote', '官方原版部件 · 将通过原生 [Rule*] 规则应用材质修改')
             : `${part.id} · ${part.materialId || '—'}`}
         </Text>
 
-        {/* Base & Emission Colors */}
+        {/* Part Transparency Mode */}
+        <div>
+          <span className="ws-field-label" style={{ marginBottom: 4 }}>
+            {t('workshop.mat.transparencyTitle', '部件透明化效果')}
+          </span>
+          <div className="ws-mode-cards" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
+            {(
+              [
+                ['opaque', t('workshop.mat.modeOpaque', '不透明')],
+                ['dither', t('workshop.mat.modeDither', '抖动半透')],
+                ['blend', t('workshop.mat.modeBlend', '丝纱透明')],
+                ['cutout', t('workshop.mat.modeCutout', '镂空裁剪')],
+              ] as const
+            ).map(([m, lbl]) => (
+              <button
+                key={m}
+                type="button"
+                className="ws-mode-card"
+                style={{ textAlign: 'center', alignItems: 'center', padding: '5px 4px' }}
+                data-active={opacityMode === m ? '1' : undefined}
+                onClick={() => setOpacityMode(m)}
+              >
+                <strong>{lbl}</strong>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {opacityMode === 'dither' || opacityMode === 'blend' ? (
+          <div className="ws-slider-block">
+            <div className="ws-field-row">
+              <span className="ws-field-label">{t('workshop.mat.opacity', '不透明度')}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <code className="ws-num-tag">{Math.round(activeOpacity * 100)}%</code>
+                {opacityMode === 'dither' ? (
+                  <Button
+                    size="small"
+                    appearance="subtle"
+                    onClick={() =>
+                      promoteLiveControl(
+                        '_DitherTransparentAlpha',
+                        'float',
+                        t('workshop.mat.opacity', '不透明度'),
+                        0.05,
+                        1,
+                        activeOpacity,
+                      )
+                    }
+                  >
+                    + Ins
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+            <Slider
+              size="small"
+              min={0.05}
+              max={1}
+              step={0.02}
+              value={activeOpacity}
+              onChange={(_e, d) =>
+                updateOverride((cur) => {
+                  if (opacityMode === 'dither') {
+                    cur.staticEdits['float._EnableDither'] = '1';
+                    cur.staticEdits['float._DitherTransparentAlpha'] = d.value.toFixed(3);
+                  } else {
+                    cur.staticEdits['color._BaseColor'] = hexToRgbaCsv(rgbaToHex(baseRgba), d.value);
+                  }
+                  return cur;
+                })
+              }
+            />
+          </div>
+        ) : opacityMode === 'cutout' ? (
+          <div className="ws-slider-block">
+            <div className="ws-field-row">
+              <span className="ws-field-label">{t('workshop.mat.alphaClip', 'Alpha 裁剪阈值')}</span>
+              <code className="ws-num-tag">{alphaClipVal.toFixed(2)}</code>
+            </div>
+            <Slider
+              size="small"
+              min={0.02}
+              max={0.98}
+              step={0.02}
+              value={alphaClipVal}
+              onChange={(_e, d) =>
+                updateOverride((cur) => {
+                  cur.staticEdits['float._EnableAlphaTest'] = '1';
+                  cur.staticEdits['float._AlphaClipThreshold'] = d.value.toFixed(3);
+                  return cur;
+                })
+              }
+            />
+          </div>
+        ) : null}
+      </div>
+
+      {/* 2. Static / Breath Emission Glow & Stylized Fresnel Rim Glow */}
+      <div className="ws-card">
+        <div className="ws-field-row">
+          <strong style={{ fontSize: 12.5 }}>{t('workshop.mat.glowSection', '自发光与边缘轮廓光')}</strong>
+          <Switch
+            checked={useEmission}
+            onChange={(_e, d) =>
+              updateOverride((cur) => {
+                cur.staticEdits['float._UseEmission'] = d.checked ? '1' : '0';
+                cur.staticEdits['keyword._EMISSION'] = d.checked ? 'true' : 'false';
+                if (d.checked && !cur.staticEdits['color._EmissionColor']) {
+                  cur.staticEdits['color._EmissionColor'] = '0.220, 0.741, 0.973, 1';
+                  cur.staticEdits['float._EmissionBrightness'] = '2.000';
+                }
+                return cur;
+              })
+            }
+          />
+        </div>
+
+        {useEmission ? (
+          <>
+            <div className="ws-field-row">
+              <span className="ws-field-label">{t('workshop.mat.emissionColor', '自发光颜色')}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <input
+                  type="color"
+                  className="ws-color-input"
+                  value={getColorHex('_EmissionColor', [0.22, 0.74, 0.97, 1])}
+                  onChange={(e) =>
+                    updateOverride((cur) => {
+                      cur.staticEdits['float._UseEmission'] = '1';
+                      cur.staticEdits['keyword._EMISSION'] = 'true';
+                      cur.staticEdits['color._EmissionColor'] = hexToRgbaCsv(e.target.value, 1);
+                      return cur;
+                    })
+                  }
+                />
+                <Button
+                  size="small"
+                  appearance="secondary"
+                  onClick={() =>
+                    promoteLiveControl(
+                      '_EmissionColor',
+                      'color',
+                      t('workshop.mat.emissionShort', '发光色'),
+                      0,
+                      1,
+                      getColorHex('_EmissionColor', [0.22, 0.74, 0.97, 1]),
+                    )
+                  }
+                >
+                  + Ins
+                </Button>
+              </div>
+            </div>
+
+            <div className="ws-slider-block">
+              <div className="ws-field-row">
+                <span className="ws-field-label">{t('workshop.mat.emissionBrightness', '自发光亮度')}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <code className="ws-num-tag">{emissionBrightness.toFixed(2)}</code>
+                  <Button
+                    size="small"
+                    appearance="subtle"
+                    onClick={() =>
+                      promoteLiveControl(
+                        '_EmissionBrightness',
+                        'float',
+                        t('workshop.mat.emissionBrightness', '自发光亮度'),
+                        0,
+                        6,
+                        emissionBrightness,
+                      )
+                    }
+                  >
+                    + Ins
+                  </Button>
+                </div>
+              </div>
+              <Slider
+                size="small"
+                min={0}
+                max={6}
+                step={0.05}
+                value={emissionBrightness}
+                onChange={(_e, d) =>
+                  updateOverride((cur) => {
+                    cur.staticEdits['float._UseEmission'] = '1';
+                    cur.staticEdits['keyword._EMISSION'] = 'true';
+                    cur.staticEdits['float._EmissionBrightness'] = d.value.toFixed(3);
+                    return cur;
+                  })
+                }
+              />
+            </div>
+
+            <div className="ws-field-row">
+              <span className="ws-field-label">{t('workshop.mat.breathGlow', '原生呼吸脉冲闪烁')}</span>
+              <Switch
+                checked={breathOn}
+                onChange={(_e, d) =>
+                  updateOverride((cur) => {
+                    cur.staticEdits['float._EmissionAlphaBrightBreath'] = d.checked ? '1' : '0';
+                    if (d.checked) {
+                      cur.staticEdits['float._EmissionAlphaBrightBreathSpeed'] = breathSpeed.toFixed(2);
+                      cur.staticEdits['float._EmissionAlphaBrightBreathScaleMin'] = '0.450';
+                      cur.staticEdits['float._EmissionAlphaBrightBreathScaleMax'] = '1.250';
+                    }
+                    return cur;
+                  })
+                }
+              />
+            </div>
+
+            {breathOn ? (
+              <div className="ws-slider-block">
+                <div className="ws-field-row">
+                  <span className="ws-field-label">{t('workshop.mat.breathSpeed', '呼吸频率')}</span>
+                  <code className="ws-num-tag">{breathSpeed.toFixed(1)}×</code>
+                </div>
+                <Slider
+                  size="small"
+                  min={0.2}
+                  max={5}
+                  step={0.1}
+                  value={breathSpeed}
+                  onChange={(_e, d) =>
+                    updateOverride((cur) => {
+                      cur.staticEdits['float._EmissionAlphaBrightBreathSpeed'] = d.value.toFixed(2);
+                      return cur;
+                    })
+                  }
+                />
+              </div>
+            ) : null}
+          </>
+        ) : null}
+
+        {/* Stylized Fresnel Rim Glow */}
+        <div className="ws-field-row" style={{ paddingTop: 4, borderTop: '1px solid var(--studio-border)' }}>
+          <span className="ws-field-label">{t('workshop.mat.fresnelTitle', '菲涅尔边缘轮廓光')}</span>
+          <Switch
+            checked={fresnelOn}
+            onChange={(_e, d) =>
+              updateOverride((cur) => {
+                cur.staticEdits['keyword._STYLIZED_FRESNEL'] = d.checked ? 'true' : 'false';
+                cur.staticEdits['float._EnableStylizedFresnel'] = d.checked ? '1' : '0';
+                if (d.checked && !cur.staticEdits['color._StylizedFresnelColor']) {
+                  cur.staticEdits['color._StylizedFresnelColor'] = '0.376, 0.647, 0.980, 1';
+                  cur.staticEdits['float._StylizedFresnelAmount'] = '4.000';
+                  cur.staticEdits['float._StylizedFresnelPow'] = '2.200';
+                }
+                return cur;
+              })
+            }
+          />
+        </div>
+
+        {fresnelOn ? (
+          <>
+            <div className="ws-field-row">
+              <span className="ws-field-label">{t('workshop.mat.fresnelColor', '边缘光颜色')}</span>
+              <input
+                type="color"
+                className="ws-color-input"
+                value={getColorHex('_StylizedFresnelColor', [0.38, 0.65, 0.98, 1])}
+                onChange={(e) =>
+                  updateOverride((cur) => {
+                    cur.staticEdits['color._StylizedFresnelColor'] = hexToRgbaCsv(e.target.value, 1);
+                    return cur;
+                  })
+                }
+              />
+            </div>
+            <div className="ws-two-col">
+              <div className="ws-slider-block">
+                <div className="ws-field-row">
+                  <span className="ws-field-label">{t('workshop.mat.fresnelAmount', '边缘强度')}</span>
+                  <code className="ws-num-tag">{fresnelAmount.toFixed(1)}</code>
+                </div>
+                <Slider
+                  size="small"
+                  min={0.5}
+                  max={12}
+                  step={0.5}
+                  value={fresnelAmount}
+                  onChange={(_e, d) =>
+                    updateOverride((cur) => {
+                      cur.staticEdits['float._StylizedFresnelAmount'] = d.value.toFixed(2);
+                      return cur;
+                    })
+                  }
+                />
+              </div>
+              <div className="ws-slider-block">
+                <div className="ws-field-row">
+                  <span className="ws-field-label">{t('workshop.mat.fresnelPow', '边缘收窄')}</span>
+                  <code className="ws-num-tag">{fresnelPow.toFixed(1)}</code>
+                </div>
+                <Slider
+                  size="small"
+                  min={0.5}
+                  max={6}
+                  step={0.1}
+                  value={fresnelPow}
+                  onChange={(_e, d) =>
+                    updateOverride((cur) => {
+                      cur.staticEdits['float._StylizedFresnelPow'] = d.value.toFixed(2);
+                      return cur;
+                    })
+                  }
+                />
+              </div>
+            </div>
+          </>
+        ) : null}
+      </div>
+
+      {/* 3. Base Color & Surface PBR */}
+      <div className="ws-card">
+        <strong style={{ fontSize: 12.5 }}>{t('workshop.mat.surfaceSection', '染色与表面质感')}</strong>
+
         <div className="ws-field-row">
           <span className="ws-field-label">{t('workshop.mat.baseColor', '基础染色 (_BaseColor)')}</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -192,7 +605,7 @@ export function WorkshopMaterialTab({
               value={getColorHex('_BaseColor')}
               onChange={(e) =>
                 updateOverride((cur) => {
-                  cur.staticEdits['color._BaseColor'] = hexToRgbaCsv(e.target.value, 1);
+                  cur.staticEdits['color._BaseColor'] = hexToRgbaCsv(e.target.value, baseRgba[3]);
                   return cur;
                 })
               }
@@ -201,52 +614,17 @@ export function WorkshopMaterialTab({
               size="small"
               appearance="secondary"
               onClick={() =>
-                promoteLiveControl('_BaseColor', 'color', t('workshop.mat.baseColorShort', '主色'), 0, 1, getColorHex('_BaseColor'))
+                promoteLiveControl(
+                  '_BaseColor',
+                  'color',
+                  t('workshop.mat.baseColorShort', '主色'),
+                  0,
+                  1,
+                  getColorHex('_BaseColor'),
+                )
               }
             >
-              + {t('workshop.mat.bindIns', '绑定 Ins')}
-            </Button>
-          </div>
-        </div>
-
-        <div className="ws-field-row">
-          <span className="ws-field-label">{t('workshop.mat.useEmission', '启用自发光 (_UseEmission)')}</span>
-          <Switch
-            checked={useEmission}
-            onChange={(_e, d) =>
-              updateOverride((cur) => {
-                cur.staticEdits['float._UseEmission'] = d.checked ? '1' : '0';
-                cur.staticEdits['keyword._EMISSION'] = d.checked ? 'true' : 'false';
-                return cur;
-              })
-            }
-          />
-        </div>
-
-        <div className="ws-field-row">
-          <span className="ws-field-label">{t('workshop.mat.emissionColor', '自发光颜色 (_EmissionColor)')}</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <input
-              type="color"
-              className="ws-color-input"
-              value={getColorHex('_EmissionColor')}
-              onChange={(e) =>
-                updateOverride((cur) => {
-                  cur.staticEdits['float._UseEmission'] = '1';
-                  cur.staticEdits['keyword._EMISSION'] = 'true';
-                  cur.staticEdits['color._EmissionColor'] = hexToRgbaCsv(e.target.value, 1);
-                  return cur;
-                })
-              }
-            />
-            <Button
-              size="small"
-              appearance="secondary"
-              onClick={() =>
-                promoteLiveControl('_EmissionColor', 'color', t('workshop.mat.emissionShort', '发光色'), 0, 1, getColorHex('_EmissionColor'))
-              }
-            >
-              + {t('workshop.mat.bindIns', '绑定 Ins')}
+              + Ins
             </Button>
           </div>
         </div>
@@ -264,14 +642,13 @@ export function WorkshopMaterialTab({
           />
         </div>
 
-        {/* Float Sliders */}
-        {FLOAT_SLIDERS.map((cfg) => {
+        {SURFACE_SLIDERS.map((cfg) => {
           const val = getFloatVal(cfg.prop, cfg.def);
           return (
             <div key={cfg.prop} className="ws-slider-block">
               <div className="ws-field-row">
                 <span className="ws-field-label">{t(cfg.labelKey, cfg.fallback)}</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                   <code className="ws-num-tag">{val.toFixed(2)}</code>
                   <Button
                     size="small"
@@ -293,10 +670,6 @@ export function WorkshopMaterialTab({
                 onChange={(_e, d) =>
                   updateOverride((cur) => {
                     cur.staticEdits[`float.${cfg.prop}`] = d.value.toFixed(3);
-                    if (cfg.prop === '_EmissionBrightness' && d.value > 0) {
-                      cur.staticEdits['float._UseEmission'] = '1';
-                      cur.staticEdits['keyword._EMISSION'] = 'true';
-                    }
                     return cur;
                   })
                 }
@@ -306,7 +679,7 @@ export function WorkshopMaterialTab({
         })}
       </div>
 
-      {/* Bound Live Ins Controls */}
+      {/* 4. Bound Live Ins Controls */}
       <div className="ws-card">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <strong style={{ fontSize: 12.5 }}>
@@ -321,13 +694,13 @@ export function WorkshopMaterialTab({
         ) : (
           override!.liveControls.map((ctrl) => (
             <div key={ctrl.id} className="ws-sub-item">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <StatusPill tone={ctrl.kind === 'color' ? 'accent' : 'info'}>
+              <div className="ws-flex-row">
+                <StatusPill tone={ctrl.kind === 'color' ? 'accent' : 'info'} style={{ flexShrink: 0 }}>
                   {ctrl.kind === 'color' ? 'RGB' : 'Float'}
                 </StatusPill>
                 <Input
                   size="small"
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minWidth: 0 }}
                   value={ctrl.label}
                   onChange={(_e, d) =>
                     updateOverride((cur) => {
@@ -338,7 +711,12 @@ export function WorkshopMaterialTab({
                     })
                   }
                 />
-                <Button size="small" appearance="subtle" onClick={() => removeLiveControl(ctrl.id)}>
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  style={{ minWidth: 26, padding: '0 6px', flexShrink: 0 }}
+                  onClick={() => removeLiveControl(ctrl.id)}
+                >
                   ×
                 </Button>
               </div>

@@ -7,6 +7,10 @@ import type { WorkshopPresetEntry, WorkshopSpec } from './types';
 
 function isPresetApplied(preset: WorkshopPresetEntry, spec: WorkshopSpec): boolean {
   const p = preset.patch;
+  if (p.materialOverrides?.length) {
+    const keys = Object.keys(p.materialOverrides[0]?.staticEdits ?? {});
+    return keys.length > 0 && spec.materialOverrides.some((ov) => keys.every((k) => k in ov.staticEdits));
+  }
   if (p.glowFlows?.length) {
     return p.glowFlows.some((g) => spec.glowFlows.some((x) => x.id === g.id));
   }
@@ -107,7 +111,7 @@ export function WorkshopPresetsTab({
                 }}
                 title={selectedPartLabel}
               >
-                {preset.category === 'glow' && selectedPartLabel
+                {(preset.category === 'glow' || preset.category === 'material') && selectedPartLabel
                   ? t('workshop.presets.targetPart', '目标部件: {{part}}', { part: selectedPartLabel })
                   : preset.logicCompatible
                     ? t('workshop.presets.logicOk', '支持独立 Logic 包导出')

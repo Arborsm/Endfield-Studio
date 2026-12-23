@@ -256,6 +256,9 @@ uniform float useEmission;
 uniform float emissionStrength;
 uniform vec3 emissionColor;
 uniform float emissionBrightness;
+uniform vec3 workshopRimColor;
+uniform float workshopRimAmount;
+uniform float workshopRimPow;
 uniform float useShadowLut;
 uniform float useSpecRamp;
 uniform float useLineMap;
@@ -726,6 +729,10 @@ void main() {
         vec3 emissive = srgbToLinear3(texture2D(emissionMap, vUv).rgb);
         toon += emissive * emissionColor * max(emissionBrightness, 0.0) * emissionStrength;
     }
+    if (workshopRimAmount > 0.001) {
+        float wfFresnel = pow(1.0 - clamp(dot(normalize(n), normalize(v)), 0.0, 1.0), max(workshopRimPow, 0.25));
+        toon += workshopRimColor * wfFresnel * workshopRimAmount * 0.35;
+    }
 
     // Opaque EFF albedo alpha carries lighting/iris masks. Passing it to the
     // transparent WebGL canvas lets the page background bleed through the eyes and skin.
@@ -1056,6 +1063,9 @@ export function createEffToonMaterial(opts: EffToonMaterialOptions): THREE.Shade
       emissionStrength: { value: DEFAULT_SHADING_CONFIG.emissionStrength },
       emissionColor: { value: new THREE.Vector3(ec[0], ec[1], ec[2]) },
       emissionBrightness: { value: opts.emissionBrightness ?? 1.0 },
+      workshopRimColor: { value: new THREE.Vector3(0.38, 0.65, 0.98) },
+      workshopRimAmount: { value: 0 },
+      workshopRimPow: { value: 2.2 },
       useShadowLut: { value: opts.shadowLut ? 1 : 0 },
       useSpecRamp: { value: opts.specRamp ? 1 : 0 },
       useLineMap: { value: opts.lineMap ? 1 : 0 },
