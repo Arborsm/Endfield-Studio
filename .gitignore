@@ -38,6 +38,7 @@ release/
 plugins/eff-mod-switcher/bin/eff_mod_switcher.dll
 studio/native/libAnimeStudio.ACL.DB.so
 studio/native/libAnimeStudio.ACL.DB.dylib
+studio/native/libeff_meshopt.so
 plugins/eff-mod-switcher/bin/*.o
 plugins/eff-mod-switcher/bin/*.obj
 plugins/eff-meshopt/obj/

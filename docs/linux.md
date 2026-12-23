@@ -232,6 +232,18 @@ already set:
   `studio/native/libAnimeStudio.ACL.DB.so` if missing before freezing the
   backend. When either host `.NET 10` or `libAnimeStudio.ACL.DB.so` is absent,
   the 3D Viewer cleanly falls back to online Warfarin clips without failing.
+* **Auto-LOD generation** (the `Mods` library batch tool and the 3D Viewer LOD
+  panel) needs the native meshoptimizer library
+  `studio/native/libeff_meshopt.so`; without it the operation fails with
+  `Native meshoptimizer ... is not available`. Build it once from the vendored
+  sources (only `g++` required):
+
+  ```bash
+  bash plugins/eff-meshopt/build.sh
+  ```
+
+  `packaging/build_tauri_release.sh` builds it automatically if missing before
+  freezing the backend.
 
 * The shared native-tools install is handled **on the host** by
   `studio/deps/native_tools.py`: it fetches the release manifest, downloads the

@@ -77,7 +77,8 @@ def _load_library() -> ctypes.CDLL:
     if path is None:
         raise FileNotFoundError(
             'Native meshoptimizer library (eff_meshopt) not found in studio/native/. '
-            'Run plugins/eff-meshopt/build.bat (Windows) or build.sh (Linux).'
+            'Run plugins/eff-meshopt/build.bat (Windows) or '
+            'bash plugins/eff-meshopt/build.sh (Linux).'
         )
     if _LIB_CACHE is not None and _LIB_PATH_CACHE == path:
         return _LIB_CACHE

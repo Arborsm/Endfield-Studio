@@ -971,7 +971,9 @@ def generate_package_lods(
 
     if not is_meshopt_available():
         raise RuntimeError(
-            'Native meshoptimizer (eff_meshopt.dll / libeff_meshopt.so) is not available.'
+            'Native meshoptimizer (eff_meshopt.dll / libeff_meshopt.so) is not available. '
+            'Build it: plugins/eff-meshopt/build.bat (Windows) or '
+            'bash plugins/eff-meshopt/build.sh (Linux).'
         )
 
     preset_cfg = LOD_PRESETS.get(preset, LOD_PRESETS['quality'])

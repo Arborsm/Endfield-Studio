@@ -195,6 +195,13 @@ main() {
     bash scripts/build_acl_db_linux.sh
   fi
 
+  # Auto-LOD simplifier; built from the vendored meshoptimizer sources (no
+  # submodule needed). Shipped by the freeze specs via studio/native/.
+  if [[ ! -f "studio/native/libeff_meshopt.so" && -x "plugins/eff-meshopt/build.sh" ]]; then
+    echo "=== Building native Linux libeff_meshopt.so ==="
+    bash plugins/eff-meshopt/build.sh
+  fi
+
   if [[ "${skip_freeze}" -eq 0 ]]; then
     echo "=== Freezing studio_backend ==="
     "${py}" -m PyInstaller --noconfirm --clean "${BACKEND_SPEC}"
