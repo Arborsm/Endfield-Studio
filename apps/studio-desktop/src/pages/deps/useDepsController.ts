@@ -14,7 +14,7 @@ import type {
   ModuleUpdateInfo,
   WineStatusInfo,
 } from '../../rpc/schema';
-import { useAppStore } from '../../stores/appStore';
+import { isUpdateModuleRelevant, useAppStore } from '../../stores/appStore';
 import { useJobStore } from '../../stores/jobStore';
 import {
   DEPS_TAB_KEY,
@@ -201,7 +201,9 @@ export function useDepsController() {
     updatesByKey[m.key] = m;
   }
   const studioUpdate = updatesByKey.studio;
-  const totalUpdateCount = (updateReport?.modules ?? []).filter((m) => m.has_update).length;
+  const totalUpdateCount = (updateReport?.modules ?? []).filter(
+    (m) => m.has_update && isUpdateModuleRelevant(m.key, settings),
+  ).length;
 
   const terminalSignature = Object.entries(installJobs)
     .map(([key, jobId]) => `${key}:${jobs[jobId]?.status ?? 'running'}`)

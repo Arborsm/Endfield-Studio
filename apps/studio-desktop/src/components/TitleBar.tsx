@@ -9,6 +9,7 @@ import { call } from '../rpc/client';
 import {
   getEnabledEcosystems,
   isEcosystemEnabled,
+  isUpdateModuleRelevant,
   useAppStore,
 } from '../stores/appStore';
 import { useJobStore } from '../stores/jobStore';
@@ -76,7 +77,9 @@ export function TitleBar() {
   const runningJobs = Object.values(jobs).filter(
     (j) => j.status === 'running' && (j.kind === 'convert' || j.kind === 'bem-convert'),
   ).length;
-  const updateCount = (updateReport?.modules ?? []).filter((m) => m.has_update).length;
+  const updateCount = (updateReport?.modules ?? []).filter(
+    (m) => m.has_update && isUpdateModuleRelevant(m.key, settings),
+  ).length;
   const activeTab = activeTabFromPath(pathname);
 
   const efmiEnabled = isEcosystemEnabled(settings, 'efmi');

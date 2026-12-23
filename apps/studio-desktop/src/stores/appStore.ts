@@ -37,6 +37,23 @@ export function isEcosystemEnabled(
   return getEnabledEcosystems(settings).includes(eco);
 }
 
+const BEM_ONLY_UPDATE_KEYS = new Set(['bem_tools', 'be_runtime']);
+const EFMI_ONLY_UPDATE_KEYS = new Set(['xxmi_launcher', 'efmi_package']);
+
+/** Only count/show update badges for modules belonging to currently enabled ecosystems. */
+export function isUpdateModuleRelevant(
+  moduleKey: string,
+  settings: Record<string, unknown>,
+): boolean {
+  if (BEM_ONLY_UPDATE_KEYS.has(moduleKey)) {
+    return isEcosystemEnabled(settings, 'bem');
+  }
+  if (EFMI_ONLY_UPDATE_KEYS.has(moduleKey)) {
+    return isEcosystemEnabled(settings, 'efmi');
+  }
+  return true;
+}
+
 export interface AppInfo {
   name: string;
   version: string;

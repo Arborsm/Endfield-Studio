@@ -18,7 +18,7 @@ import { ExternalLinkIcon, RefreshIcon } from '../../components/Icons';
 import { StatusPill, StudioCard } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
 import type { UpdateCheckReport } from '../../rpc/schema';
-import { useAppStore } from '../../stores/appStore';
+import { isUpdateModuleRelevant, useAppStore } from '../../stores/appStore';
 
 const useStyles = makeStyles({
   header: {
@@ -41,6 +41,7 @@ export function UpdatesCard() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const backendState = useAppStore((s) => s.backendState);
+  const settings = useAppStore((s) => s.settings);
   const [report, setReport] = useState<UpdateCheckReport | null>(null);
   const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState('');
@@ -61,7 +62,7 @@ export function UpdatesCard() {
     check(false);
   }, [backendState, check]);
 
-  const modules = report?.modules ?? [];
+  const modules = (report?.modules ?? []).filter((m) => isUpdateModuleRelevant(m.key, settings));
   const updates = modules.filter((m) => m.has_update);
 
   return (
