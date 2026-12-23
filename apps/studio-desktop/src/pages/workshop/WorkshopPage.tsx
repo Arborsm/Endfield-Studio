@@ -786,10 +786,12 @@ export function WorkshopPage() {
         </div>
       ) : null}
 
-      {/* True Popup Dialog for Package Selection (never embedded in a narrow column!) */}
+      {/* True Popup Dialog for Package Selection (inherits .wf-viewport tokens for 100% Viewer styling) */}
       <Dialog open={pickerOpen} onOpenChange={(_ev, d) => setPickerOpen(d.open)}>
-        <DialogSurface className="ws-picker-dialog-surface">
-          <DialogBody>
+        <DialogSurface
+          className={`ws-picker-dialog-surface wf-viewport${stage.darkGlass ? ' wf-dark' : ''}`}
+        >
+          <DialogBody className={stage.darkGlass ? 'wf-dark' : undefined}>
             <DialogTitle
               action={
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

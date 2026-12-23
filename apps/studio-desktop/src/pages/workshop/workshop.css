@@ -164,19 +164,28 @@
 }
 
 .ws-picker-dialog-surface {
-  max-width: 900px !important;
+  container-type: normal !important;
+  max-width: 920px !important;
   width: 88vw !important;
-  max-height: 82vh !important;
+  max-height: 84vh !important;
   display: flex !important;
   flex-direction: column !important;
+  background: var(--wf-paper, var(--studio-card-bg)) !important;
+  color: var(--wf-ink, var(--studio-text)) !important;
+  border: 1px solid var(--wf-edge, var(--studio-border)) !important;
 }
 
 .ws-picker-dialog-body {
-  min-height: 420px;
-  max-height: 66vh;
+  min-height: 440px;
+  max-height: 68vh;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+.ws-picker-dialog-body .wf-catalog {
+  flex: 1;
+  min-height: 0;
 }
 
 .ws-outline-tabs {
