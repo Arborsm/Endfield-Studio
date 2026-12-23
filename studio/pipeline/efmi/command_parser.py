@@ -2627,6 +2627,31 @@ def collect_component_draws(
                         else None
                     )
                     if target_sec is not None:
+                        helper_mesh_res = _extract_mesh_buffer_bindings(
+                            target_sec,
+                            section_map,
+                            resolve_pool_copy,
+                            cid,
+                        )
+                        if helper_mesh_res and not any(
+                            _is_shadow_only_guard(c) for c in condition_stack
+                        ):
+                            for _mk, _mr in helper_mesh_res.items():
+                                if not is_non_lod0_branch(condition_stack):
+                                    current_resources[_mk] = _mr
+                                    if (
+                                        not condition_stack
+                                        or default_condition_visible(
+                                            condition_stack, defaults, dynamic_set
+                                        )
+                                    ) and _mk not in comp.resources:
+                                        comp.resources[_mk] = _mr
+                                elif (
+                                    _mk not in current_resources
+                                    and _mk not in comp.resources
+                                ):
+                                    comp.resources[_mk] = _mr
+                                    current_resources[_mk] = _mr
                         # Track mixed-transparency mask helpers
                         # (``ps-t112 = ResourceMask`` bind / ``= ref`` restore)
                         # such as CommandList\ZhuangFangyiMixed\Bind|Restore.
@@ -2902,6 +2927,72 @@ def collect_component_draws(
             comp.ib_skip_only = True
 
     return external_invocations
+
+
+def _extract_mesh_buffer_bindings(
+    section: Any,
+    section_map: Mapping[str, Any] | None,
+    resolve_pool_copy: Callable[[str, int], str | None],
+    cid: int,
+    *,
+    visited: set[int] | None = None,
+    depth: int = 0,
+) -> dict[str, str]:
+    """Collect unconditional ``ib/vb0/vb1/vb2/vb3`` bindings from a mesh-bind helper."""
+    if section is None or depth > 6:
+        return {}
+    if visited is None:
+        visited = set()
+    sec_id = id(section)
+    if sec_id in visited:
+        return {}
+    visited.add(sec_id)
+
+    found: dict[str, str] = {}
+    cond_depth = 0
+    for raw in section.lines:
+        code = raw.partition(';')[0].strip()
+        if not code:
+            continue
+        low = code.lower()
+        if low.startswith('if '):
+            cond_depth += 1
+            continue
+        if low.startswith('endif'):
+            cond_depth = max(0, cond_depth - 1)
+            continue
+        if low.startswith(('elif ', 'else if ')) or low == 'else':
+            continue
+        if cond_depth > 0:
+            continue
+        bind = re.match(
+            rf'^(ib|vb0|vb1|vb2|vb3)\s*=\s*{_REF_KW}(?:(Resource[^\s,;]+)|(Pool\w+)\s*\[[^\]]*\])',
+            code,
+            re.IGNORECASE,
+        )
+        if bind:
+            key = bind.group(1).lower()
+            rname = bind.group(2)
+            if rname is None:
+                rname = resolve_pool_copy(bind.group(3), cid)
+            if rname:
+                found[key] = rname
+            continue
+        sub = re.fullmatch(r'run\s*=\s*(\S+)', code, re.IGNORECASE)
+        if sub and section_map is not None:
+            sub_sec = resolve_section_name(section_map, sub.group(1))
+            if sub_sec is not None:
+                found.update(
+                    _extract_mesh_buffer_bindings(
+                        sub_sec,
+                        section_map,
+                        resolve_pool_copy,
+                        cid,
+                        visited=visited,
+                        depth=depth + 1,
+                    )
+                )
+    return found
 
 
 def replay_external_draws(
@@ -3229,13 +3320,26 @@ def replay_external_draws(
             nested_run = re.fullmatch(r'run\s*=\s*(\S+)', code, re.IGNORECASE)
             if nested_run and not ttl_run_re.match(code):
                 nested_name = nested_run.group(1)
+                nested_sec = resolve_section_name(section_map, nested_name)
                 if (
-                    resolve_section_name(section_map, nested_name) is not None
+                    nested_sec is not None
                     and not any(
                         _is_shadow_only_guard(c)
                         for c in prefix_conditions + local_conditions
                     )
                 ):
+                    nested_mesh_res = _extract_mesh_buffer_bindings(
+                        nested_sec,
+                        section_map,
+                        resolve_pool_copy,
+                        target_component,
+                    )
+                    if nested_mesh_res and not is_non_lod0_branch(
+                        prefix_conditions + local_conditions
+                    ):
+                        for _mk, _mr in nested_mesh_res.items():
+                            target_comp.resources.setdefault(_mk, _mr)
+                            target_resources[_mk] = _mr
                     append_external_draws(
                         nested_name,
                         prefix_conditions + local_conditions,

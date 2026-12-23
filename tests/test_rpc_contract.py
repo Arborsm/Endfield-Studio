@@ -45,6 +45,8 @@ EXPECTED_METHODS = {
     'ecosystem.list', 'ecosystem.status', 'ecosystem.toggleRuntime', 'ecosystem.launchGame',
     'ecosystem.mods.scan', 'ecosystem.mods.toggle', 'ecosystem.mods.delete', 'ecosystem.mods.import',
     'ecosystem.bem.saveSelection', 'ecosystem.convert', 'ecosystem.drop',
+    'workshop.inspect', 'workshop.listPresets', 'workshop.estimateGlow', 'workshop.extractMask',
+    'workshop.previewDiff', 'workshop.apply', 'workshop.listBackups', 'workshop.restoreBackup',
 }
 
 

@@ -158,6 +158,86 @@ class BinaryDecodeTests(unittest.TestCase):
         np.testing.assert_array_equal(out['faces'], [[2, 1, 0]])
         self.assertEqual(len(out['positions']), 3)
 
+    def test_helper_commandlist_mesh_buffer_bindings_and_mid_callback_switch(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'mod.ini').write_text(
+                '\n'.join([
+                    '[Constants]',
+                    'global $mod_enabled = 1',
+                    '',
+                    '[CommandList_BindMeshC0]',
+                    'ib = ref Resource_C0_IB',
+                    'vb0 = ref Resource_C0_VB0',
+                    'vb1 = ref Resource_C0_VB1',
+                    'vb2 = ref Resource_C0_VB2',
+                    '',
+                    '[CommandList_BindMeshC4]',
+                    'ib = ref Resource_C4_IB',
+                    'vb0 = ref Resource_C4_VB0',
+                    'vb1 = ref Resource_C4_VB1',
+                    'vb2 = ref Resource_C4_VB2',
+                    '',
+                    '[CommandList_Draw_Component4]',
+                    'run = CommandList_BindMeshC4',
+                    'drawindexed = 120, 0, 0',
+                    'if rt_width != rt_height',
+                    '    run = CommandList_BindMeshC0',
+                    '    drawindexed = 240, 12, 0',
+                    'endif',
+                    '',
+                    '[TextureOverride_EntryPoint_Component4]',
+                    'hash = fe47dc61',
+                    'match_index_count = 7014',
+                    'if DRAW_TYPE == 4',
+                    '    $\\EFMIv1\\component_id = 4',
+                    '    CommandList\\EFMIv1\\Callback_Component_DrawCustom = ref CommandList_Draw_Component4',
+                    'endif',
+                    '',
+                    '[Resource_C0_IB]',
+                    'type = Buffer',
+                    'format = DXGI_FORMAT_R32_UINT',
+                    'filename = Meshes/C0_IB.buf',
+                    '[Resource_C0_VB0]',
+                    'type = Buffer',
+                    'stride = 16',
+                    'filename = Meshes/C0_VB0.buf',
+                    '[Resource_C0_VB1]',
+                    'type = Buffer',
+                    'stride = 8',
+                    'filename = Meshes/C0_VB1.buf',
+                    '[Resource_C0_VB2]',
+                    'type = Buffer',
+                    'stride = 16',
+                    'filename = Meshes/C0_VB2.buf',
+                    '[Resource_C4_IB]',
+                    'type = Buffer',
+                    'format = DXGI_FORMAT_R32_UINT',
+                    'filename = Meshes/C4_IB.buf',
+                    '[Resource_C4_VB0]',
+                    'type = Buffer',
+                    'stride = 16',
+                    'filename = Meshes/C4_VB0.buf',
+                    '[Resource_C4_VB1]',
+                    'type = Buffer',
+                    'stride = 8',
+                    'filename = Meshes/C4_VB1.buf',
+                    '[Resource_C4_VB2]',
+                    'type = Buffer',
+                    'stride = 16',
+                    'filename = Meshes/C4_VB2.buf',
+                ]),
+                encoding='utf-8',
+            )
+            parsed = emr.parse_mod(root)
+        comp = parsed.components[4]
+        self.assertEqual(comp.resources['ib'], 'Resource_C4_IB')
+        self.assertEqual(comp.resources['vb2'], 'Resource_C4_VB2')
+        self.assertEqual(len(comp.draws), 2)
+        self.assertEqual(comp.draws[0].resources['ib'], 'Resource_C4_IB')
+        self.assertEqual(comp.draws[1].resources['ib'], 'Resource_C0_IB')
+        self.assertEqual(comp.draws[1].resources['vb2'], 'Resource_C0_VB2')
+
 
 if __name__ == '__main__':
     unittest.main()
