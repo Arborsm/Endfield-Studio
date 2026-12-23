@@ -1069,25 +1069,19 @@ export function WorkshopPage() {
         </div>
       ) : null}
 
-      {/* Floating 3D Brush Bar (when 3D Brush tool is active) */}
+      {/* Ultra-slim Floating 3D Brush HUD Pill (centered strictly in free canvas space!) */}
       {hasLoadedMod && !compareOriginal && pickMode === 'brush' ? (
         <WorkshopBrushBar
           settings={brushSettings}
-          paintedCount={(spec.paintedTextures ?? []).filter((p) => p.channel === brushSettings.channel).length}
-          totalLayerCount={(spec.paintedTextures ?? []).length}
+          inspectorShowingBrush={rightOpen && inspectorTab === 'brush'}
+          leftInsetPx={leftDrawer !== 'none' ? 340 : 66}
+          rightInsetPx={rightOpen ? 376 : 16}
           onChange={setBrushSettings}
-          onOpenLayers={() => {
+          onOpenBrushTab={() => {
             setRightOpen(true);
             setInspectorTab('brush');
           }}
-          onClearChannel={() => {
-            const kept = (spec.paintedTextures ?? []).filter((p) => p.channel !== brushSettings.channel);
-            commitSpec(
-              { ...spec, paintedTextures: kept },
-              t('workshop.history.clearBrush', '清空画笔图层'),
-              'material',
-            );
-          }}
+          onExit={() => setPickMode('part')}
         />
       ) : null}
 
@@ -1414,6 +1408,7 @@ export function WorkshopPage() {
                 spec={spec}
                 brushActive={pickMode === 'brush'}
                 brushSettings={brushSettings}
+                onChangeBrushSettings={setBrushSettings}
                 onToggleBrushMode={() => setPickMode((m) => (m === 'brush' ? 'part' : 'brush'))}
                 onSelectToolMode={(toolMode) => {
                   setBrushSettings((prev) => ({ ...prev, toolMode }));
