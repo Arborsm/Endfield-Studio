@@ -455,7 +455,43 @@ def register(registry: dict) -> None:
             raise invalid_params('app.clearCache "buckets" must be a list of bucket IDs')
         return clear_cache_buckets(ctx.data_root, [str(b) for b in buckets] if buckets else None)
 
+    def app_changelog(ctx: ServerContext, params):
+        """Return parsed versioned changelog sections from CHANGELOG.md."""
+        del params
+        from studio.core.changelog import normalize_version, parse_changelog
+        candidates = [
+            ctx.resource_root / 'CHANGELOG.md',
+            Path(__file__).resolve().parents[3] / 'CHANGELOG.md',
+        ]
+        meipass = getattr(sys, '_MEIPASS', None)
+        if meipass:
+            candidates.insert(0, Path(meipass) / 'CHANGELOG.md')
+        raw_text = ''
+        for path in candidates:
+            if path.is_file():
+                try:
+                    raw_text = path.read_text(encoding='utf-8-sig')
+                    break
+                except OSError:
+                    continue
+        sections = []
+        for sec in parse_changelog(raw_text):
+            if normalize_version(sec.version).lower() in {'unreleased', '未发布'}:
+                continue
+            if not sec.body.strip():
+                continue
+            sections.append({
+                'version': sec.version,
+                'date': sec.date,
+                'body': sec.body,
+            })
+        return {
+            'currentVersion': APP_VERSION,
+            'sections': sections,
+        }
+
     registry['app.info'] = app_info
+    registry['app.changelog'] = app_changelog
     registry['app.shutdown'] = app_shutdown
     registry['app.setLanguage'] = app_set_language
     registry['app.checkUpdates'] = app_check_updates

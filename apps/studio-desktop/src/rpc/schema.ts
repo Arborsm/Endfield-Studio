@@ -856,9 +856,21 @@ export interface RpcEndpoint<P, R> {
   result: R;
 }
 
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  body: string;
+}
+
+export interface ChangelogResult {
+  currentVersion: string;
+  sections: ChangelogEntry[];
+}
+
 export interface RpcMethodMap {
   // App & FS
   'app.info': RpcEndpoint<void, AppInfo>;
+  'app.changelog': RpcEndpoint<void, ChangelogResult>;
   'app.shutdown': RpcEndpoint<void, { ok?: boolean }>;
   'app.setLanguage': RpcEndpoint<{ language: string }, { language?: string; ok?: boolean }>;
   'app.checkUpdates': RpcEndpoint<

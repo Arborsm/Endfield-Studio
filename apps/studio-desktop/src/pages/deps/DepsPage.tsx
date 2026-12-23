@@ -9,7 +9,8 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearch } from '@tanstack/react-router';
 import { Button, makeStyles, ProgressBar, Spinner, Switch, Text } from '@fluentui/react-components';
-import { DownloadIcon, ExternalLinkIcon, RefreshIcon } from '../../components/Icons';
+import { DownloadIcon, ExternalLinkIcon, HistoryIcon, RefreshIcon } from '../../components/Icons';
+import { MarkdownView } from '../../components/MarkdownView';
 import { StatusPill, StudioCard } from '../../components/StudioPrimitives';
 import { ECOSYSTEM_SPECS } from '../../ecosystems/registry';
 import type { EcosystemId } from '../../ecosystems/types';
@@ -21,6 +22,7 @@ import {
 import { MigrationBanner } from '../home/MigrationBanner';
 import { LogsPage } from '../logs/LogsPage';
 import { AppearanceTab } from './AppearanceTab';
+import { ChangelogModal } from './ChangelogModal';
 import { DepComponentCard, EcoRuntimePathsCard } from './DepComponentCard';
 import {
   ECO_DEP_CARDS,
@@ -104,6 +106,7 @@ export function DepsPage() {
       : 'eco';
   const [subTab, setSubTab] = useState<SettingsSubTab>(initialTab);
   const [showNotes, setShowNotes] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
 
   useEffect(() => {
     if (
@@ -302,23 +305,19 @@ export function DepsPage() {
               ) : null}
 
               {showNotes && ctl.studioUpdate.notes ? (
-                <pre
-                  style={{
-                    margin: 0,
-                    padding: '9px 11px',
-                    borderRadius: 'var(--studio-r-ctl)',
-                    background: 'var(--studio-card-subtle)',
-                    border: '1px solid var(--studio-border)',
-                    fontSize: 12,
-                    fontFamily: 'inherit',
-                    whiteSpace: 'pre-wrap',
-                    lineHeight: 1.5,
-                    maxHeight: 160,
-                    overflowY: 'auto',
-                  }}
-                >
-                  {ctl.studioUpdate.notes}
-                </pre>
+                <div className="studio-notes-box">
+                  <MarkdownView markdown={ctl.studioUpdate.notes} compact />
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8, paddingTop: 6, borderTop: '1px dashed var(--studio-border)' }}>
+                    <Button
+                      size="small"
+                      appearance="subtle"
+                      icon={<HistoryIcon size={12} />}
+                      onClick={() => setChangelogOpen(true)}
+                    >
+                      {t('deps.viewFullChangelog', '查看全部历史版本日志')}
+                    </Button>
+                  </div>
+                </div>
               ) : null}
             </StudioCard>
           ) : null}
@@ -408,6 +407,14 @@ export function DepsPage() {
               </StatusPill>
             ) : null}
             <div style={{ flex: 1 }} />
+            <Button
+              size="small"
+              appearance="subtle"
+              icon={<HistoryIcon size={13} />}
+              onClick={() => setChangelogOpen(true)}
+            >
+              {t('deps.changelogBtn', '更新日志')}
+            </Button>
             <Button
               size="small"
               icon={
@@ -580,9 +587,19 @@ export function DepsPage() {
           {appInfo ? (
             <StudioCard padding="12px 16px">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
-                  {appInfo.name} v{appInfo.version} · Python {appInfo.python}
-                </Text>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
+                    {appInfo.name} v{appInfo.version} · Python {appInfo.python}
+                  </Text>
+                  <Button
+                    size="small"
+                    appearance="subtle"
+                    icon={<HistoryIcon size={12} />}
+                    onClick={() => setChangelogOpen(true)}
+                  >
+                    {t('deps.changelogBtn', '更新日志')}
+                  </Button>
+                </div>
                 <Text size={200} style={{ color: 'var(--studio-text-muted)', fontFamily: 'Consolas, monospace' }}>
                   {appInfo.dataRoot}
                 </Text>
@@ -593,6 +610,12 @@ export function DepsPage() {
       ) : null}
 
       {subTab === 'logs' ? <LogsPage /> : null}
+
+      <ChangelogModal
+        open={changelogOpen}
+        onClose={() => setChangelogOpen(false)}
+        incomingUpdate={ctl.studioUpdate}
+      />
     </div>
   );
 }

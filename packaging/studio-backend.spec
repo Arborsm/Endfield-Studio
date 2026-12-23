@@ -49,6 +49,9 @@ _extra_hidden = [
     'studio.core.official_sources',
 ]
 _extra_datas = []
+_changelog_file = os.path.join(ROOT, 'CHANGELOG.md')
+if os.path.isfile(_changelog_file):
+    _extra_datas.append((_changelog_file, '.'))
 _native_dir = os.path.join(ROOT, 'studio', 'native')
 if os.path.isdir(_native_dir):
     for _fname in os.listdir(_native_dir):
