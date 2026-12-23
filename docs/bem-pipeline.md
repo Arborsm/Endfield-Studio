@@ -2,6 +2,17 @@
 
 本管线位于 `studio/ecosystems/bem/` 与 `studio/cli/convert_bem.py`（桌面端入口为顶栏「转换」页左上角的 EFF/BEM 引擎切换器，以及模组库卡片菜单的「转换为 BEM」快捷操作；BEM 默认作为实验生态，可在标题栏加载器菜单或「设置 → 生态」开启），**主路径完全不依赖 Blender**，可在数秒内将 EFMI/XXMI 源模组（包括上游 `bem_tool.py` 拒绝的合并骨架 16-bit `vb2` 模组）转换为符合 BEM 1.0 / 1.1 / 1.3 规范的 `.bem` 包。
 
+## 格式依据
+
+- **容器**：40 字节头（magic `BEM\0PKG\0`、major=1、minor=0..6、file_size、manifest_size、payload_count）+ UTF-8 JSON manifest + 每项 32 字节的 payload 目录 + 连续 payload 字节。payload 可为 raw 或 Zstd（独立单帧、无字典），相同字节共享 payload ID，文件上限 2 GiB。等价的 ZIP 变体为根目录 `manifest.json` + `payloads/NNNN.bin`，按魔数 `PK\x03\x04` 自动识别。
+- **包内不带骨架、bindpose 与 Shader**：运行时复用游戏原 Mesh 的 bindpose 和原材质，贴图按 `original_name` 逐字替换。target 契约按角色声明全部部件的 `mesh_name`、`original_index_count`、`bone_names`、`materials`。
+- **顶点流**：按 semantic / format / dimension / stream / offset 声明；蒙皮流只允许三种：stride 4 刚性、stride 12（unorm16 权重 + uint8 索引）、stride 32（float32 权重 + uint32 索引）。
+- **骨骼供体**：网格 palette `bones[]` 条目为 `{component, index, name}`，可跨部件引用供体骨骼。
+- **版本能力**：1.0 固定外观；1.1 组合选项 `option_groups` + `component_rules`；1.2 贴图换色槽、骨骼名别名、32 字节蒙皮；1.3 连续形态 `parameters` + `mesh_deformations`；1.4 显式资源/平台目标、静态武器网格、大招 prefab；1.5 材质属性覆盖、根骨骼位移、动态时钟驱动器；1.6 包内骨架、骨骼增改、动画重定向、原生道具偏移。
+- **规范原文**：见上游仓库 `github.com/Dr-hydra/Better-Endfield` 的 `docs/custom_model/`（`BEM_FORMAT_SPEC.md`、`BEM_V1_4_SPEC.md`、`BEM_V1_6_SPEC.md`）。上游仓库在本机的参考副本位于 `reference/upstream/Better-Endfield/`。
+- **本地克隆**：`work/better-endfield/` 是上游仓库的本地稀疏克隆（本地工件，不入库）；`studio/deps/bem_tools.py` 与 `studio/ecosystems/bem/catalog.py` 把它 `tools/CustomModel/` 下的 `catalog/` 当作开发回退路径。
+- **本项目涉及的版本**：转换输出 BEM 1.0 / 1.1 / 1.3；模组库可编辑 1.5 的 `driver_hotkeys`；查看器可读 1.6 包内骨架（`studio/ecosystems/bem/viewer.py`，无官方角色源时回退到包内骨架或 `catalog/skeletons/<cid>.json`）。
+
 ## 数据流
 
 1. **EFMI 解析与开关/形态分析**：

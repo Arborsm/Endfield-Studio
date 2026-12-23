@@ -1,6 +1,6 @@
 """Newline-delimited JSON-RPC 2.0 framing for the studio backend.
 
-Protocol rules (see docs/studio-tauri-rewrite-plan.md section 3.1):
+Protocol rules:
 
 - One JSON-RPC message per line, UTF-8 encoded, terminated by ``\n``.
 - Nothing else may ever be written to stdout; diagnostics go to stderr or

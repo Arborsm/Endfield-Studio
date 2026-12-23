@@ -1,8 +1,7 @@
 /**
  * Binary reader + EFFMESH decoder, the TypeScript counterpart of upstream
- * `eiem_format.decode_mesh` (format facts documented in
- * docs/studio-tauri-rewrite-plan.md appendix A.3). The decoder is total:
- * trailing bytes or count mismatches throw, never silently pass.
+ * `eiem_format.decode_mesh`. The decoder is total: trailing bytes or count
+ * mismatches throw, never silently pass.
  */
 
 export class BinaryReader {

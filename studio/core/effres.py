@@ -1,11 +1,10 @@
 """Format-3 ``.effres`` envelope/metadata reading for the viewer backend.
 
-This is an independent implementation of the documented envelope layout
-(``docs/studio-tauri-rewrite-plan.md`` appendix A): 72-byte header, SHA256
-raw-digest of the metadata, u64-le/string metadata encoding. It never
-imports the upstream Blender addon — the backend must stay lightweight and
-the full EFFMESH decode is the frontend's job (it Range-reads the author
-snapshot through studiofs).
+This is an independent implementation of the documented envelope layout:
+72-byte header, SHA256 raw-digest of the metadata, u64-le/string metadata
+encoding. It never imports the upstream Blender addon — the backend must stay
+lightweight and the full EFFMESH decode is the frontend's job (it Range-reads
+the author snapshot through studiofs).
 """
 from __future__ import annotations
 

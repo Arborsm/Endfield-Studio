@@ -25,7 +25,7 @@
 - `match_index_count` 是官方 mesh 匹配特征，不是该 Component 全部 draw 的总 index 数；
 - `global $draw_* = 1` 只是初值，默认可见性必须由 `CommandListProcessToggles` 等命令重新计算；
 - 嵌套/外部 CommandList 也要展开，否则会漏 draw；外部 draw 继承调用点的 Component、buffer 和 texture state；
-- 跨 ini 的 namespace 引用（`run = CommandList\<namespace>\<Rest>`，KatTheDev/KatModular 框架的全部 draw 都走这个间接层）按 `CommandList<Rest>` 归一化解析；entry point 发现在全量 section（主 INI + 次级 INI）上进行，run 间接层无 drawindexed 时递归内联解析至 3 层（2026-11-29 修复，Fangyi 样本 1 draw→45 draw）；
+- 跨 ini 的 namespace 引用（`run = CommandList\<namespace>\<Rest>`，KatTheDev/KatModular 框架的全部 draw 都走这个间接层）按 `CommandList<Rest>` 归一化解析；entry point 发现在全量 section（主 INI + 次级 INI）上进行，run 间接层无 drawindexed 时递归内联解析至 3 层；
 - vb0/vb3 绑定到无 filename 的运行时 RW 缓冲（`Pool_*` shape key 池、KatTheDev `*_Morphed` compute 输出，含跨 namespace 引用形式）时回退组件基础 VB0——RW 缓冲由 compute 初始化为基础拷贝，bind pose 正确；
 - 3dmigoto 会加载 mod 目录树里全部 `*.ini`，主 INI 的 `run =` 目标、`Resource` 定义、`[Key*]`/`Constants` 可能在兄弟 ini（如 `Main/Main.ini`、`Resources.ini`、`UI_*.ini`）；解析器合并全部 ini 的 section（主 INI 同名优先，组件入口发现在全量 section 上进行），兄弟 ini 里的 `filename =` 相对其自身目录解析；
 - 同一 Component 内可以在两条 draw 之间重新绑定 buffer/texture，解析和重建必须按 draw 使用 snapshot；材质分支合并（`studio/pipeline/efmi/material_setters.py`）会对合取式去重并剪枝 `G && !G` 矛盾分支，防止多段 `CommandListSuperSet`/`SuperRestore` 引发指数级 draw 爆炸；
@@ -44,7 +44,7 @@
 - `vb0/vb1/vb2` stream 长度可以不同；重建按每条 draw 实际引用的最大 index 校验最短 stream，不能简单要求所有 stream 等长（Si_Ink_Mist Component14 的短袖 UV stream 是合法输入）；
 - 每条 draw 从 `ib[first:first+count]` 提取 compact vertex set；
 - EFMI buffer 的 position/normal 已是游戏 Unity 左手系；导入 Blender 时必须做 X 镜像，导出后才会和官方 `.mesh` 对齐；
-- UV 需要按 Blender/EFF 方向翻转 `v = 1 - v`；
+- UV0 不翻转 V：`studio/pipeline/blender/reconstruct.py` 把 `buffers.py::decode_texcoords` 解出的原生 Unity/D3D11 UV0 原样写入 `UV0` 层（与 `EFF_Blender` 的 `eiem_coordinate_space = 'unity-y-up-left-handed'` 一致，`v = 0` 对应 DDS 第 0 行）；只有网格显式声明 `eiem_coordinate_space == 'Blender'` 时才翻转 V；
 - Blender 5.2 已移除 `mesh.create_normals_split()`；custom normals 必须用 `mesh.normals_split_custom_set_from_vertices()` 写入；
 - 当 VB0 包含打包切线帧（bit 30 标记）时，`studio/pipeline/efmi/buffers.py::sanitize_authored_tangents` 先对每顶点 `SourceNormal` 与 `Tangent` 做 Gram-Schmidt 正交归一化（平行退化切线清零由上游按 UV0 重算），`reconstruct.py` 写入 `Tangent`/`TangentSign`/`SourceNormal` 后立即记录与 `EFF_Blender` 完全同布局（`<I3f` zlib CRC32）的 `eiem_normal_baseline_crc`（`transfer_author_channels` 迁移官方帧后同步更新），使上游 `write_mesh` 命中 `preserve_normals=True` 并无损保留原始八面体法线与切线，避免 Blender `corner_normals` 重编码/细长三角缩放触发 `pack_frames` 精度超限（`tangent_error > 0.015`）；
 - **官方帧迁移（`studio/pipeline/blender/export/materials.py::transfer_author_channels`）**：对 `[Replace]` 目标官方网格，按 1e-5 量化的 (位置, UV0) 键把重建顶点认作某个官方顶点，并把该官方顶点的 `Tangent`/`TangentSign`/`SourceNormal` 写给它（同时写自定义法线并刷新 `eiem_normal_baseline_crc`）；只有唯一键精确命中的顶点占比 ≥ 80% 时才迁移（报告 `channel_transfers[].coverage`/`applied`）。哪个官方顶点算“它自己”由 `match_official_vertices` 决定（报告 `channel_transfers[].matches`）：
@@ -52,15 +52,15 @@
   - `corner`：键出现多次（硬边、双面壳：同一位置和 UV 带不同法线），用它所在三角形的角键（自身键 + 绕序上后两个角的键）在官方网格里找；在场的角必须一致指向同一官方顶点，或指向帧完全相同的几个候选。某个角在官方网格里不存在（作者改了邻接三角形）不算反证；
   - `position`：(位置, UV0) 不命中（作者改了 UV），但该位置上所有官方顶点帧完全相同；
   - 其余顶点不迁移：保留重建时的源法线，切线留零由 EFF_Blender 按 UV0 重算。
-  - **为什么**：M15 之前键重复和 UV 不命中的顶点都取“该位置上第一个官方顶点”，等于把兄弟顶点的帧交给它。语料 19 包里有 9322 个顶点因此拿到与自己官方帧相差 >5° 的法线（离线重放，`work/m15/corpus_transfer_scan.py`）；Moonlit C16（官方 `S_actor_liino_skill_01`，双面壳与硬边）有 300 个，最大 180°。前提：重建网格与官方网格在同一对象空间、做同样的 X 镜像与 V 翻转（绕序因此一致）。
+  - 迁移不会把兄弟顶点的帧交给该顶点：键重复或 UV 不命中的顶点按上面的 `corner` / `position` 规则认定，都不命中时保留源法线、不迁移。前提是重建网格与官方网格在同一对象空间并做同样的 X 镜像。
   - 迁移会覆盖与官方顶点同位置同 UV 的源法线，这是设计：这类顶点的源法线只是官方法线的 10 位八面体重编码，且语料里有两类确定的源数据损坏（见 `docs/efmi-input-format.md` 的 VB0 法线说明）。作者若在不动位置和 UV 的前提下故意改了法线，迁移会把它改回官方值。
 - `studio/pipeline/blender/reconstruct.py` 会在重建阶段自动清洗退化法线、剔除零面积 3D 退化三角形；UV0 按源缓冲区每顶点一个值写入，**不改写任何角的 UV**。`studio/pipeline/blender/export/transfer.py::repair_degenerate_triangles` 在导出前只修上游真正会拒绝的三角形：上游 `EFF_Blender` 给没有可用作者切线的角生成切线时，先用 MikkTSpace，再用该角所在三角形的 float64 UV0 导数（`_recover_zero_uv_tangents`），两者都失败才报错——即 Mikk 帧不可用，且该三角形的 UV0 行列式恰为 0/非有限、或位置叉积恰为 0/非有限（`tangent_stuck_triangles` + `triangles_needing_tangent_repair`，Mikk 帧由 `mesh.calc_tangents` 现算）。只有这些三角形才按 loop 做 1e-4 UV 偏移或 1e-5 顶点偏移（若未改动法线且存在 `SourceNormal`，同步刷新 `eiem_normal_baseline_crc`），日志行仍是 `DEGENERATE_TRIANGLES_REPAIRED <对象> uv=N position=N normals=N`。
-- **为什么不能更宽**：EFF exporter 按角属性（UV、法线、切线）拆顶点，按 loop 写入的 UV 偏移会把该顶点拆成多份。M14 之前重建阶段把 UV 面积 `< 1e-10` 的三角形的两个角替换为第一个角的 UV、导出前又对 `|det| < 1e-8` 的三角形整体偏移，Ardelia 一个包里 36 条 draw 有 17 条被修过（单个 mesh 最多 5008 个三角形），导出顶点比源 draw 最多多 48%（`analyze` 的 `inflation` fail，`ratio_delta` 0.59），同时把细长条带/渐变贴图三角形的真实 UV 替换成一个点。实测（`work/m14/tangent_need.py`，Blender 5.2.5 + 当前 EFF_Blender）两项修补都去掉后 Ardelia 36/36、Si-Dragon 109/109 条 draw 的 `mesh_export_tangents` 全部通过：145 条 draw 里 141 条带作者切线、根本不生成切线，生成切线的 4 条也没有一个角失败。
+- **为什么不能更宽**：EFF exporter 按角属性（UV、法线、切线）拆顶点，按 loop 写入 UV 偏移会把该顶点拆成多份，并把细长条带/渐变贴图三角形的真实 UV 替换成一个点。所以只修 MikkTSpace 与 UV0 导数都失败的三角形，其余三角形保持原样。
 
-- **VB1 的 UV0 之外的通道（M17）**：`buffers.py::decode_texcoords` 按 stride 解出 UV0 之后的通道——stride 12 为 snorm8x4 UV2（4 分量）；stride 16 为第二个 float2，解成 UV1；stride 20 为 float2 UV1 + snorm8x4 UV2。`reconstruct.py` 为每个通道建 `UV<n>` 层（4 分量的另建 `UV<n>_ZW` 点属性），写进 `author_uv_slots_json`/`author_uv_dimensions_json`，EFF_Blender 按这两项导出到 EFFMESH 的对应通道。stride 16 的第二个 float2 是游戏网格的下一个 UV 通道，取决于被替换的官方网格：特效网格（梨诺 `skill_01`、jsspsi `vfxpart_07`、sweetpie `vfxpart_05`）是 UV1，只有 2D UV2、没有 UV1 的网格（typhoea `cloth_01`、chen `cloth_03`）是 UV2。导出阶段 `transfer.py::align_texcoord_channels` 按官方网格的通道布局（`buffers.texcoord_channel_moves`）把它移到 UV2，转换报告 `texcoord_channel_moves` 逐对象列出。没有官方网格可比的对象保持 UV1。依据：与官方 EFFMESH 按 (位置, UV0) 逐顶点比对（`work/m17/scan_official_channels.py`），见 `docs/efmi-input-format.md` 的 VB1 一节。M17 之前只认 stride 12，stride 16/20 的通道全部丢弃：当前代码导出的 21 个 m15/m16 包里 15 个缺通道（`analyze` 的 `uv_channels`，`work/m17/analyze-before/`）。
-- **整条 draw 的帧字全为 0（M17）**：这样的 draw 没有写法线，八面体解码给出的 `(0,0,1)` 与真实法线差约 100°（语料 10 个包、18 条 draw，都是 hairshadow/eyeshadow 叠加层，`buffers.frames_missing`）。`reconstruct.py` 把这些顶点的法线清零，交给上面的退化法线修补，改用几何顶点法线（与官方法线中位差 0.6–5.0°），并打印 `MISSING_NORMAL_FRAMES <对象>: N vertices`、写对象属性 `missing_normal_frames`。官方帧迁移照常覆盖能认出的顶点，所以只有官方网格里认不出的顶点会变：Si Ink Mist 的 `PartC2_Component2` 有 52/300 个，与几何法线的中位差从 92° 变为 0.6°。帧字只有部分为 0 的 draw 仍按原规则解码（语料里没有这种 draw）。
+- **VB1 的 UV0 之外的通道**：`buffers.py::decode_texcoords` 按 stride 解出 UV0 之后的通道——stride 12 为 snorm8x4 UV2（4 分量）；stride 16 为第二个 float2，解成 UV1；stride 20 为 float2 UV1 + snorm8x4 UV2。`reconstruct.py` 为每个通道建 `UV<n>` 层（4 分量的另建 `UV<n>_ZW` 点属性），写进 `author_uv_slots_json`/`author_uv_dimensions_json`，EFF_Blender 按这两项导出到 EFFMESH 的对应通道。stride 16 的第二个 float2 是游戏网格的下一个 UV 通道，取决于被替换的官方网格：特效网格（梨诺 `skill_01`、jsspsi `vfxpart_07`、sweetpie `vfxpart_05`）是 UV1，只有 2D UV2、没有 UV1 的网格（typhoea `cloth_01`、chen `cloth_03`）是 UV2。导出阶段 `transfer.py::align_texcoord_channels` 按官方网格的通道布局（`buffers.texcoord_channel_moves`）把它移到 UV2，转换报告 `texcoord_channel_moves` 逐对象列出。没有官方网格可比的对象保持 UV1。依据是与官方 EFFMESH 按 (位置, UV0) 逐顶点比对，通道含义见 `docs/efmi-input-format.md` 的 VB1 一节；`analyze` 的 `uv_channels` 检查据此判定导出 mesh 是否缺少源 draw 的通道。
+- **整条 draw 的帧字全为 0**：这样的 draw 没有写法线，八面体解码给出的 `(0,0,1)` 与真实法线相差很大（hairshadow/eyeshadow 叠加层会出现这种情况，`buffers.frames_missing`）。`reconstruct.py` 把这些顶点的法线清零，交给上面的退化法线修补，改用几何顶点法线，并打印 `MISSING_NORMAL_FRAMES <对象>: N vertices`、写对象属性 `missing_normal_frames`。官方帧迁移照常覆盖能认出的顶点，所以只有官方网格里认不出的顶点会变成几何法线。帧字只有部分为 0 的 draw 仍按原规则解码。
 
-如果 custom normals 写入失败，Blender 会退化为面法线/自动法线，EFF exporter 会把三角形 corner 全部拆成独立顶点，游戏里表现为硬边、低模四边形。庄方宜脸部修复前导出约 11538 顶点，修复后约 2263 顶点。
+如果 custom normals 写入失败，Blender 会退化为面法线，EFF exporter 会把三角形 corner 全部拆成独立顶点，游戏里表现为硬边、低模四边形。
 
 ## 4. merged skeleton 和 bone_sources
 
@@ -82,16 +82,15 @@
 - 贴图语义分类（`studio/pipeline/efmi/texture_heuristics.py` + `texture_pixels.py`）分三层：①官方后缀体系优先——`_D→Diffuse`、`_N/_HN→NormalMap`、`_P→LightMap`、`_E→Emissive`、`_RD→DiffRamp`、`_RS→SpecRamp`、`_ST→OutlineMask`、`cm_M→SDFMask`、`hl_M→Highlight`、`sw_M→HairBrowMask`、`*_lut*_D→ShadowLut`、`_MRO→MRO`，裸 `_M` 模糊不落定论（对 995 个官方 `.mat` 的 1011 张去重贴图验证，名字层精确率 92.7%，其余主要是官方命名噪声与 `_M` 模糊类）；②linear 容器（`BC7_UNORM`/dxgi 98/bc7-linear 文件名）内用移植自 nahida-desktop 的像素裁决——ramp 形状（宽≥64、高≤8、alpha 左暗右亮）→`DiffRamp`，法线圆盘投票（≥85% 采样落在单位圆盘、平均半径≤0.5）→`NormalMap`，近纯灰（≥98% 像素通道极差≤8）→`Mask`，其余→`LightMap`；像素投票只在 linear 容器内有效，sRGB diffuse 在同样投票下噪声太大（官方 `_D` 语料上 40% 假阳性），不能当无条件分类器；③sRGB 容器走 `_classify_srgb_dds` 的 diffuse/emission/高透明表情 decal（`EmotionMap` 路由至 `_EmotionMap` 且按目标材质槽位存在性过滤；未命中的多组件高透明 `t=` 贴图归类 `DecalOverlay` 跳过）裁决。验证脚本：`scripts/research/validate_texture_classifier.py`（名字层）、`tests/test_texture_pixels.py`（像素层，用官方 PNG 语料）；
 - 加叠 `CustomShader*` 重复绘制去重（`studio/pipeline/efmi/command_parser.py`）：任意 `blend = ADD <src> ONE`（如 `ADD ONE ONE`、`ADD SRC_ALPHA ONE`）的 `CustomShader*` 若与已有 base draw 共享完全相同的 `(ib, first, count)`，有新增 `Emissive` 贴图则折叠到 base draw，纯程序化加叠 pass（无新贴图）直接丢弃，防止导出双层共面实体网格引发 z-fighting；
 - 兄弟 `LOD*.ini` 提供的是官方 LOD 的独立简化替换路径；若其与主 INI 声明同一 Component，转换器优先主 INI 的 LOD0 draw，避免把 LOD1/LOD2 同一几何作为并行 mesh 重复导出；
-- 槽位映射（`bone_slots.match_components`）按索引数把组件配到官方网格：先整网格、后子网格，LOD 由低到高取第一个有精确匹配的层级。降级 LOD 的索引数可能同时等于两个网格族（Typhoeus Nya Tech C12 的 8961 同是 `cloth_04_lod1` 与 `vfxpart_01_lod1`）：此时取另一个组件已无歧义匹配到的那一族，两族都没有或都有时保持包内顺序。之后同族里匹配 LOD 更高的组件按 `lod_tier_duplicates` 丢掉，LOD0 一层展开到全部 LOD。此前 C12 按包内顺序配到 `vfxpart_01_lod1`，导出多出一个用 cloth_04 LOD1 几何替换 `S_actor_Typhoea_vfxpart_01` 的 Replace，蒙皮按 vfxpart_01 的 `tail_M_stone_a_*` 调色板解读；
-- 导出阶段复制 Blender 对象时，副本的名字一律由 `studio/pipeline/blender/export/naming.py` 的 `derived_name(source, suffix, prefix='')` 给出：`prefix + source + suffix`，超过 60 个字符时前缀与后缀完整保留，源名截短并补上 `_<sha256(source)[:10]>`。名字只取决于源对象名、副本种类与序号，不取决于 Blender 里已有哪些对象，所以不会出现 `.001`，Part id（全名的摘要）也不随创建顺序变化。副本种类按创建顺序：析取条件的第 2 个起的盒 `__altN`（`disjunction_box_name`）、渲染器多余的材质 pass `__mpassN`（`material_pass_name`，`N` 是材质槽，`transfer.py`）、TTL 底色状态 `__diffuse_N`（`diffuse_variant_name`）或颜色格 `__cvarN`（`colour_cell_name`，draw 与直通官方对象都用它；同一对象只会走两者之一）、剪裁状态组 `__cutN`（`cutout_variant_name`）、组件回退保留的官方对象 `C<cid>_vanilla_fallback[_N]_<官方名>`（`vanilla_fallback_name`，前缀式）、直通官方对象的条件贴图格 `__ctex_N`（`conditional_texture_name`）、被剔除替代的剪裁源 `__unculled_src`（`unculled_source_name`，随后解除链接，不导出）。每次复制记进转换报告的 `derived_copies`（`kind/source/index/object`，按创建顺序）。M21 之前各种副本各截各的：`__altN` 为 `name[:60 - len(suffix)] + suffix`（72d63e0 之前是 `(name + suffix)[:60]`），`__mpassN` 为 `(name[:60 - len(suffix)] + suffix)[:60]`，`__diffuse_N` 为 `name[:48]`，`__cvarN` 为 `name[:46]`（直通官方对象为 `name[:44]`），`__ctex_N` 为 `name[:44]`，回退副本为整体截到 60，`__cutN` 在 M19 及以前为 `name[:46]`。前若干个字符相同的源因此给出同名副本，Blender 把后建的改成 `….001`（庄方宜墨韵 C0/C4、Endministrator Chromium C0、Si-Dragon C5），几何、可见性、材质不受影响，只有 id。重建阶段按 draw 建的对象名（`reconstruct.safe_name(...)[:58]`）不是副本：同名的 draw 在 INI 的 draw 顺序里得到 `.001`，顺序由源包决定，分析器按同一顺序复现（`blender_unique_names`），本批没有改。60 字符的预算：Blender 5.2 对象名上限 255 字节（`bpy.types.Object` 的 `name.length_max == 256`，实测 256 个字符截成 255），60 个字符即使每个 4 字节也留得下 `.001`；EFF Part id 不受这个长度影响——上游 exporter 对超过 24 个字符（或含 `[A-Za-z0-9_.-]` 以外字符）的名字一律写成 `<14 字符 stem>_<sha256(全名)[:10]>`，运行时对 Part 段名没有长度限制；
+- 槽位映射（`bone_slots.match_components`）按索引数把组件配到官方网格：先整网格、后子网格，LOD 由低到高取第一个有精确匹配的层级。降级 LOD 的索引数可能同时等于两个网格族：此时取另一个组件已无歧义匹配到的那一族，两族都没有或都有时保持包内顺序。之后同族里匹配 LOD 更高的组件按 `lod_tier_duplicates` 丢掉，LOD0 一层展开到全部 LOD；
+- 导出阶段复制 Blender 对象时，副本的名字一律由 `studio/pipeline/blender/export/naming.py` 的 `derived_name(source, suffix, prefix='')` 给出：`prefix + source + suffix`，超过 60 个字符时前缀与后缀完整保留，源名截短并补上 `_<sha256(source)[:10]>`。名字只取决于源对象名、副本种类与序号，不取决于 Blender 里已有哪些对象，所以不会出现 `.001`，Part id（全名的摘要）也不随创建顺序变化。副本种类按创建顺序：析取条件的第 2 个起的盒 `__altN`（`disjunction_box_name`）、渲染器多余的材质 pass `__mpassN`（`material_pass_name`，`N` 是材质槽，`transfer.py`）、TTL 底色状态 `__diffuse_N`（`diffuse_variant_name`）或颜色格 `__cvarN`（`colour_cell_name`，draw 与直通官方对象都用它；同一对象只会走两者之一）、剪裁状态组 `__cutN`（`cutout_variant_name`）、组件回退保留的官方对象 `C<cid>_vanilla_fallback[_N]_<官方名>`（`vanilla_fallback_name`，前缀式）、直通官方对象的条件贴图格 `__ctex_N`（`conditional_texture_name`）、被剔除替代的剪裁源 `__unculled_src`（`unculled_source_name`，随后解除链接，不导出）。每次复制记进转换报告的 `derived_copies`（`kind/source/index/object`，按创建顺序）。名字过长时用源名的摘要区分，前若干个字符相同的源不会给出同名副本。重建阶段按 draw 建的对象名（`reconstruct.safe_name(...)[:58]`）不是副本：同名的 draw 在 INI 的 draw 顺序里得到 `.001`，顺序由源包决定，分析器按同一顺序复现（`blender_unique_names`）。60 字符的预算：Blender 5.2 对象名上限 255 字节（`bpy.types.Object` 的 `name.length_max == 256`，实测 256 个字符截成 255），60 个字符即使每个 4 字节也留得下 `.001`；EFF Part id 不受这个长度影响——上游 exporter 对超过 24 个字符（或含 `[A-Za-z0-9_.-]` 以外字符）的名字一律写成 `<14 字符 stem>_<sha256(全名)[:10]>`，运行时对 Part 段名没有长度限制；
 - 每个 draw 的 polygon `material_index` 使用命中的官方 submesh/material slot，不能统一写 0；
 - `Diffuse → _BaseMap`；仅有 `texture_scale/offset` 元数据不足以证明可导出贴图槽——若材质完全没有任何真实 `eiem_texture.*` 绑定，上游 authoring 没有可复用的贴图模板，应跳过该 override 而不是让整次导出硬失败（Endministrator Chromium 的 hairshadow 即为此类）；
 - 非绘制 helper 中直接绑定最终资源的高槽位（`ps-t60` 以上的非库槽位）会按资源名语义进入同一材质链路，save/restore 包装只恢复状态、不会在 draw 前错误清空绑定；
 - RabbitFX 占用的槽位（`ps-t60/61/70..74`）不再按资源名或像素格式猜语义：解析器把这类绑定，连同 `Resource\RabbitFX\<Name> = ref <Resource>`，记为该 draw 的“交接”（`DrawRange.handoffs`），由 `rabbitfx_textures` 适配器按库声明的槽位含义决定去向（`Diffuse/NormalMap/LightMap/GlowMap→Emissive`）。决定不了的（同一 section 里按开关分支绑定多次、绑定为 `null`、资源没有文件）不决定，该 draw 沿用解析器按分支推出的结果，并在报告里写明原因；
 - 决策以数据形式经对象自定义属性 `efmi_material_decision_json`（与 `efmi_texture_overrides_json` 并列）从重建阶段传到导出阶段，键为 `(component_id, source_index)`。`entry.py` 有决策时对决策覆盖的语义槽优先采用决策，其余槽位与没有决策的 draw 完整沿用原启发式（见下文“贴图决策通道”一节）。
-- `NormalMap → _BumpMap`；donor 无 `_BumpMap` 但有 `_SplitNormalMap` 时使用后者；两者都没有则跳过 normal override 并写 warning；
-- `LightMap → _MetallicGlossMap`，这是当前近似；
-- 贴图像素探针（`texture_heuristics.py` 的 32×32 缩略采样、`textures.py` 的解码/BC7 压缩/转码）经 `platform_compat.run_tool` 调用 `texconv.exe`：Linux 上由 Wine 执行。此前直接 `subprocess.run` 一个 PE 文件，在 Linux 主机上每次都失败并被静默吞掉，解析阶段（在主机 Python 里运行）所有依赖像素的分类都退回到名字/槽号，与 Windows 结果不同；新语料里解析时会调用像素探针的 22 个包有 6 个的贴图分类因此变化（Kay Sugar Rush 37 处、Kay Champagne Tide 20 处、庄方宜墨韵 9 处、Si Ink Mist 4 处、梨诺 爱恋花见 4 处、Arcane Libertas 3 处，例如同一资源同时被当成 `LightMap` 与 `NormalMap`、庄方宜墨韵把发光贴图当成 `_BaseMap`）。导出阶段在 Wine 里的 Windows Blender 中运行，原本就能调用，不受影响；
+- `NormalMap → _BumpMap`，donor 无 `_BumpMap` 但有 `_SplitNormalMap` 时使用后者；两者都没有则跳过 normal override 并写 warning。完整的语义键 → 材质槽映射见下文“有限域布尔可见性求解、动态 UV 裁切、多槽位材质变体与无骨骼静态武器链路”一节的 `color_bindings` 条目；
+- 贴图像素探针（`texture_heuristics.py` 的 32×32 缩略采样、`textures.py` 的解码/BC7 压缩/转码）经 `platform_compat.run_tool` 调用 `texconv.exe`：Linux 上由 Wine 执行。
 - 导出收尾的 `texture_colorspace` 阶段（`package_ini.align_texture_colorspace`，报告键 `texture_colorspace`）让每个 `[Texture*]` 的 `linear=` 与它的 DDS 文件头声明的颜色空间一致。上游 add-on 给新贴图的 `linear=` 抄的是该槽位原官方贴图，运行时又按 `linear=` 设 Texture2D 的 `m_ColorSpace`、按它解码像素（`eiem_demand_texture_build.h`）；EFMI 源里同一张 DDS 按文件格式解码，所以作者存成 `BC7_UNORM_SRGB` 的 `_P` 图（Void Raider Camille）在 EFF 里会被当线性数据读，作者存成 `BC7_UNORM` 的漫反射（伊冯 比基尼丝袜）会被多做一次 sRGB 解码。旧式 FourCC 文件头（`DXT1` 等）不声明颜色空间，不改；
 - EFMI DDS 直接传给上游 exporter，干净的 RGBA8/BC5/BC7 DDS 会字节级 passthrough；若源 Mod 包含 `EFF_Blender` 不接受的 BC1/BC3 (DXT1/DXT5) 等格式，导出前会自动经 `texconv.exe` 转码为 `BC7_UNORM_SRGB`（`_BaseMap`）或 `BC7_UNORM`（法线/光照图）；
 - 导出前会自动过滤未命中当前角色 slot map 的冗余/旧版 Component（仅在全部组件均未命中时报错），并清理共享骨架中不存在的越界/未映射 `vg_*` 顶点组；若过滤后 `bound+hidden_targets` 为空（如 chen_to_enterprise151 这类组件全部未映射或全部判定为未修改），导出阶段直接报 `no exportable EFMI objects` 明确错误，而不是把空对象列表交给上游 exporter 抛 `请选择要导出的 EFF Mesh 或特效`。
@@ -164,7 +163,7 @@ EFMITTL 原本还会按正/背面分层捕获并排序；当前 EFF 单 pass 材
 
 **已知缺口（均未实现，按优先级）**：
 
-1. **`$\EFMITTL\mask_invert` 从未被解析**——`entry.py` 读取 `efmi_ttl_mask_invert`（默认 False），但 `command_parser.py` 没有对应解析代码；使用 invert mask 的 mod 烘焙方向会完全反转（透明↔不透明互换）。修法需沿 `pending_ttl_mask_channel` 的链路补一个并行 pending 变量（涉及 collect/replay 两函数与 if/elif/else 分支的 `saved_ttl`/`default_ttl` 五元组共 8+ 处打包点）。本地语料 2 个 TTL mod 均未使用 invert，故暂未实施。
+1. **`$\EFMITTL\mask_invert` 从未被解析**——`entry.py` 读取 `efmi_ttl_mask_invert`（默认 False），但 `command_parser.py` 没有对应解析代码；使用 invert mask 的 mod 烘焙方向会完全反转（透明↔不透明互换）。修法需沿 `pending_ttl_mask_channel` 的链路补一个并行 pending 变量（涉及 collect/replay 两函数与 if/elif/else 分支的 `saved_ttl`/`default_ttl` 五元组共 8+ 处打包点）。烘焙端已支持 `mask_invert`：`bake_ttl_diffuse`（`export/textures.py`）按 `invert` 反相遮罩，`efmittl_translucency.LIBRARY_PARAMS` 也列出了该参数；但解析器（`command_parser.py` / `raw_crossib.py`）仍不读取它，所以 `MaterialDecision.opacity.mask_invert` 与对象属性 `efmi_ttl_mask_invert` 目前始终是默认值 False。
 2. **`alpha>=1` 无 mask 的边界语义**：TTL 此时是"原样不透明绘制"（含描边、实体阴影、G-buffer），当前链无条件套透明材质——会丢描边（`_EnableOutline=0`）、改排序、阴影变稀。修法：`resolved_ttl_alpha >= 1` 且无 mask 且无 float-switch 驱动时跳过 TTL 透明路径。有 mask 时即使 alpha=1 也必须走透明（mask 逐像素决定）。
 3. **glow 发光模块未解析**：`$\EFMITTL\brightness/hsv/glow_mode` 等输入被完全忽略，可做 Emissive 近似。
 4. **原理性天花板（EFF Format 3 限制）**：逐像素深度排序的多层 OIT 合成、正/背面分别捕获、dithered 阴影衰减均不可复刻；多层静态 render_queue 分层在穿插视角必然错序。
@@ -223,7 +222,7 @@ targets=ReplaceS_actor_zhuangfy_cloth_01_lod0,ReplaceS_actor_zhuangfy_hair_01_lo
 
 限制：physics 只会驱动已经绑到对应物理骨链的顶点。当前泳装上衣/纱裙主要绑在躯干、骨盆、大腿和胸部骨骼上，没有绑 `clothes_base_*` 布料链；因此显式导出 physics 不等于纱裙会自动飘动。要让新衣服有真正布料物理，还需要把服装顶点重新绑到已有物理链，或用 EFF physics authoring 新建/移植布料链。
 
-## 8.9 对象系统贴图 helper 的调用点变量环境求值（Si Ink Mist 类）
+## 8.1 对象系统贴图 helper 的调用点变量环境求值（Si Ink Mist 类）
 
 对象系统 Mod（如 Si Ink Mist）把贴图分发放在**没有 draw 的纯贴图 helper**（如 `CommandList019`）中，按 `$v076/$v077` 等内部分支变量选择 Diffuse/LightMap/NormalMap 三件套；这些变量在调用点（对象臂）逐个赋值。旧的 `_trace_texture_helper` 静态扫描不求值 `if/elif/else` 分支，导致互斥贴图按 first-seen 顺序污染所有 draw——不同对象部件错绑同一套贴图。现在：
 
@@ -233,7 +232,7 @@ ame` → `$name`）；
 - `ps-tN->Format == <num>` 数字 DXGI 格式（83=BC5、98=BC7 linear、99=BC7 sRGB 等）归一化为规范名称参与推断；解析器还会扫描全 INI 统计每个 `ps-t` 槽位的多数票 format，作为无 hint 绑定点的兜底（`TextureKindInference.slot_format_hints`）；
 - `_classify_linear_dds` 的法线判定增加物理约束：切空间法线 xy 通道均值必须接近编码零点 0.5，避免把单通道接近满强度的打包 LightMap 误判为法线。
 
-## 8.10 RabbitFX 跨 IB 双骨骼复制与身份跳板过滤（Last Rite Gratia 类）
+## 8.2 RabbitFX 跨 IB 双骨骼复制与身份跳板过滤（Last Rite Gratia 类）
 
 RabbitFX 框架 Mod 会把同一套视觉几何提供**两套蒙皮拷贝**：body 骨骼版（主 IB，如 65007）与 chain 骨骼版（如 23694，mesh 注释名带 `_chain1`/`_chain2` 后缀）——后者把 blend 权重重映射到布料/链条骨骼 palette，由运行时 compute shader（`CustomShader_RecordBones/RedirectCB1`）驱动布料摆动。两个 buffer 的 position/index 逐字节相同，仅 blend 的骨骼索引不同；在静态转换中 chain 骨骼不存在，两层塌缩为完全重合的重复 shell，渲染上表现为 z-fighting 条纹的「胸骨架」双层壳。此外，跨 IB 机制依赖只有 6–8 个顶点的「身份跳板」占位 mesh（`*_res_copy`，12/6 根 index 的退化三角形）触发重定向，它们不是可见几何。
 
@@ -244,8 +243,6 @@ raw CrossIB 解析后处理（`parse_raw_crossib_components` 尾部）：
 - 日志打印 `CROSSIB_CHAIN_DUPLICATES_DROPPED n IDENTITY_MARKERS_DROPPED m`。
 
 prescan 的三个标签互相独立：`raw_crossib` 只在解析路径为 raw（`ParsedMod.parse_path == 'raw_crossib'`）时出现；`no_merged_skeleton` 只表示骨骼布局；`crossib_text` 只表示 INI 文本里出现 CrossIB 写法。
-
-对 Last Rite Gratia 的效果：meshes 22 → 18（去掉 1 层 chain 皮肤壳 + 3 个身份跳板），皮肤镂空壳恢复单层。
 
 ## 9. 一键转换、三层配置、依赖和 source 生成
 
@@ -289,7 +286,7 @@ CLI 依赖解析规则：
 - 每个 AnimeStudio 导出的 `.eff` source 包写入 `.eff-source-info.json`（AnimeStudio 版本、prefab、导出时间）；批量导出结束后 `inputs/eff-character-sources/.sources-manifest.json` 汇总批次结果。
 - 转换时自动校验 source 版本：缺失标记或 AnimeStudio 版本落后于 `studio/core/source_versions.py` 的最低要求版本视为过期。注意 v1.9.9 的面部 morphMapping 走独立的 `--export-eff-animations` 导出 `.eanim`，不包含在 prefab source 包内；此处的版本门槛是为 source 格式演进准备的防线。CLI 交互模式询问是否重建（默认是），`--yes`/`--non-interactive`（GUI 路径）自动重建；无法定位 prefab 时仅警告并继续使用旧包。`--regenerate-source` 仍可随时强制重建。
 - `scripts/batch/export_characters.py` 是全量维护入口：默认只重建缺失或过期的包，`--force` 强制全量；覆盖 `outputs/reports/character-postmodel-prefabs.json` 清单与本地已有的全部 `.eff`（含 `abilityentity_*` 伴生实体），逐包日志在 `inputs/eff-character-sources/_logs/`。
-- Blender 官方包 `.blend` 缓存（`work/official-blend-cache/<eff>_<mod.ini-mtime>_v<N>.blend`）随 source 重建自然失效，同名旧缓存会被自动清理。写缓存前把所有零使用者的图像设为 fake user：导入器为每个 `[Texture*]` 建一张图，材质绑定按段名引用而不经节点，多数图没有使用者，Blender 存档时会丢掉它们，从缓存加载后导出器找不到这些图，就把官方材质当作改过的写成材质段（M19：Typhoeus Luxuria 冷缓存 0 个、热缓存 3 个材质段）。缓存内容的规则变了就提高 `fast_pipeline._OFFICIAL_CACHE_VERSION`，旧版本缓存会被当作过期清理并重建。
+- Blender 官方包 `.blend` 缓存（`work/official-blend-cache/<eff>_<mod.ini-mtime>_v<N>.blend`）随 source 重建自然失效，同名旧缓存会被自动清理。写缓存前把所有零使用者的图像设为 fake user：导入器为每个 `[Texture*]` 建一张图，材质绑定按段名引用而不经节点，多数图没有使用者，Blender 存档时会丢掉它们，从缓存加载后导出器找不到这些图，就把官方材质当作改过的写成材质段。缓存内容的规则变了就提高 `fast_pipeline._OFFICIAL_CACHE_VERSION`，旧版本缓存会被当作过期清理并重建。
 - 转换产物根目录写入 `.eff-studio-export.json`（Studio 版本、`export_format_version`、source 包与其 AnimeStudio 版本、工具链版本）。Mod 库扫描据此评估每个包：导出格式版本落后为「需重建」(critical)，source 工具版本落后为「建议重建」(info)，桌面端 Mod 库以徽标展示。导出格式出现不兼容变更时递增 `studio/core/export_manifest.py` 的 `EXPORT_FORMAT_VERSION`。
 
 `--work` 保留中间 `.blend`、贴图预览和阶段日志；`--reports` 控制 JSON 报告目录。结束输出 `DONE/WORK/LOGS/REPORTS`。自动化可用 `--yes --non-interactive`；禁止下载用 `--no-download`。
@@ -330,21 +327,21 @@ plugin\mods\zhuangfangyi-efmi-static-test
 [SHAPE-RUNTIME-BIND] part=PartC6_Component6 vertices=0 channels=0 shapeCompatible=1 nativeShapesRetained=1
 ```
 
-通道数 0 意味着所有滑条永远停在权重 0。`--shape-probe` 在导出前把每个带形态键的网格中与顶点 0 共位的整簇顶点平移 1 mm（肉眼不可见，且保持引擎的焊接结果），作者网格因此不再等同官方网格，运行时就会实例化它并注册通道。body_writing 实测（2026-12-05）：`SHAPE-RUNTIME-BIND … vertices=9068 channels=2`，`SHAPE-CAPTURE-WEIGHT channel=Boobsize_6_0 weight=100 / Pregnant_6_1 weight=0`，改 `mod.ini` 里的 `$efmi_shape_boobsize/$efmi_shape_pregnant` 后游戏内网格随之变化。这是首选方案：保留连续滑条。该 Mod 每种 `writing` 状态都自带全身体（`__cvar1..3`），自动补的官方身体底板只会重叠，所以 profile 同时关闭 `body_base`。
+通道数 0 意味着所有滑条永远停在权重 0。`--shape-probe` 在导出前把每个带形态键的网格中与顶点 0 共位的整簇顶点平移 1 mm（肉眼不可见，且保持引擎的焊接结果），作者网格因此不再等同官方网格，运行时就会实例化它并注册通道。这是首选方案：保留连续滑条。该 Mod 每种 `writing` 状态都自带全身体（`__cvar1..3`），自动补的官方身体底板只会重叠，所以 profile 同时关闭 `body_base`。
 
 如果网格在运行时不支持形变（`channels` 仍为 0），才退回 `--bake-shapes`：把每个通道按用户当前 EFMI 权重（优先 `d3dx_user.ini` 的 live persist 值，其次 `[Constants]`/`shape_specs`）累加进顶点并删除形态键与 `[Control*]`/`shape.*`，得到静态默认体型。默认权重为 0 的通道同样移除，插值通道整体跳过。
 
 两者都通过 Mod profile 启用：`body_writing.json` 使用 `{"shape_probe": true, "body_base": false, "bake_shapes": false}`；需要静态版时改成 `{"bake_shapes": true}`。
 
-`"body_base": false` 这个键目前仍然有效，并且仍然必要：`lower_body_coverage` 只有在**每个**开关状态都被作者绘制覆盖、且状态枚举没有截断时才跳过底板，而 profile 的这个设置是不管覆盖情况一律不补。删除它之前要先对 body_writing 实测覆盖判定（见 `converter-architecture-roadmap.md` 第 5 节）。
+"body_base": false` 这个键目前仍然有效，并且仍然必要：`lower_body_coverage` 只有在**每个**开关状态都被作者绘制覆盖、且状态枚举没有截断时才跳过底板，而 profile 的这个设置是不管覆盖情况一律不补。`config/mod-profiles/body_writing.json` 的 `body_base: false` 目前仍被 `resolve_adapter_settings` 与 `fast_pipeline.py` 读取；本机语料库没有该 mod、无法实测覆盖判定，所以暂时保留。删除前要先对它跑一次 `lower_body_coverage` 并确认 `fully_covered` 为真。
 
 ### 导出后适配器与绘制计划（`--adapter`、`adapters` 报告键）
 
-导出收尾的包修补统一登记在 `studio/pipeline/adapters/`：每个适配器声明四件事——`evidence`（它依据的事实）、`preconditions`（运行前提）、`apply`（所做的改动）和报告字段；另有一个可选的第五个钩子 `decide`（该适配器对每条 draw 的贴图结论，见下文“贴图决策通道”）。只有纯 Python 的逻辑才进注册表；需要 Blender 场景的工作（TTL 材质、剪裁、多材质拆分）不属于适配器。目前登记的适配器有四个：`body_base`、`efmittl_translucency`、`rabbitfx_textures`、`zenkashiki_overlay`（`adapter_names()`，按名字排序）。
+导出收尾的包修补统一登记在 `studio/pipeline/adapters/`：每个适配器声明四件事——`evidence`（它依据的事实）、`preconditions`（运行前提）、`apply`（所做的改动）和报告字段；另有一个可选的第五个钩子 `decide`（该适配器对每条 draw 的贴图结论，见下文“贴图决策通道”）。只有纯 Python 的逻辑才进注册表；需要 Blender 场景的工作（TTL 材质、剪裁、多材质拆分）不属于适配器。目前登记的适配器有六个：`body_base`、`cs_material_controls`、`effect_diagnostics`、`efmittl_translucency`、`rabbitfx_textures`、`zenkashiki_overlay`（`studio/pipeline/adapters/__init__.py` 的 `load_adapters` 导入，`adapter_names()` 按名字排序）。
 
 开关是可重复的 `--adapter NAME=on|off`，旧参数保留为等价写法：`--no-body-base` 等同于 `--adapter body_base=off`。`body_base` 的取值按"越具体越优先"合并：显式 `--adapter` > `--no-body-base` > Mod profile（`body_base` 键或 `adapters` 表）> 默认开启。Mod profile 可以用 `"adapters": {"body_base": false}` 表达同样的设置。拼错的适配器名或 `on|off` 以外的值在参数解析阶段报错并列出合法名称。桌面端队列项的 `adapters` 字段按名字排序翻译成 `--adapter`，省略或为空时命令行与不支持该字段时逐字节一致。
 
-默认的单会话管线（`fast_pipeline.py`）与旧的分步管线一样把合并后的开关以 `--adapters JSON` 交给导出器。M17 之前单会话管线只把它交给重建阶段，导出阶段的适配器无论 `--adapter NAME=off` 都照常运行（`body_base` 例外，它另有 `--no-body-base`）；`m17-typhoeus-nya-tech` 带 `--adapter zenkashiki_overlay=off` 导出，报告里该适配器为 `enabled: false`。
+默认的单会话管线（`fast_pipeline.py`）与旧的分步管线一样把合并后的开关以 `--adapters JSON` 交给导出器。
 
 `conversion-report.json` 新增 `adapters` 键，每个适配器一条记录（被关闭的也会列出），字段为：
 
@@ -368,12 +365,12 @@ plugin\mods\zhuangfangyi-efmi-static-test
 
 - 状态空间是用户开关值域的笛卡尔积，来源与导出器一致：`ParsedMod.key_swaps` / `float_key_swaps`，以及被绘制条件比较、但没有 `[Key*]` 绑定的 `persist` 变量（按比较到的值合成值域）。没有任何绘制引用的开关不参与枚举，否则只会把每个状态复制一遍。
 - 条件求值直接复用导出器的有限域求解器 `studio/pipeline/blender/export/conditions.py`（`_EvalContext`，不依赖 `bpy`），没有第二套条件语义。绘制条件里的 `[CommandListProcessToggles]` 别名先替换回它的源表达式再求解：解析器把 `$draw_x = ($a == -1) && ($b == 0)` 折算成的合成变量在 INI 中并无声明，也不受任何开关驱动，只有源表达式才说明作者到底按什么门控。
-- 枚举的开关包括经 `parsed.toggle_aliases` 才能到达的源开关（`draw_plan.alias_reach_conditions`）。解析器的泛化翻译层把任意命令列表里每帧重算的派生 flag 记成 `['expr', ...]` 别名（Si Ink Mist 的 `$v101 = ($v086 == 1)` 写在混淆命名的 `[CommandList023]` 里），求解器会展开它，但文本展开只认 `[CommandListProcessToggles]`；M19 之前 `$v086` 不在状态里，所有状态都停在它的默认值，Si Ink Mist 只有 4 个状态、3 条 draw 被判为永不显示。
+- 枚举的开关包括经 `parsed.toggle_aliases` 才能到达的源开关（`draw_plan.alias_reach_conditions`）。解析器的泛化翻译层把任意命令列表里每帧重算的派生 flag 记成 `['expr', ...]` 别名（Si Ink Mist 的 `$v101 = ($v086 == 1)` 写在混淆命名的 `[CommandList023]` 里），求解器会展开它，但文本展开只认 `[CommandListProcessToggles]`。
 - 运行时门控（`$lod_level`、`$jet_mode_active`、`ps`/`vs` 等）不是用户状态：按求解器的稳态规则折叠，并记录在 `non_user` 里，不参与枚举。求解器无法归约到开关变量的条件按"可见"处理并记入 `runtime_gated_states`——不靠猜测隐藏几何。
 - 墙钟时间别名和 time-gated 帧计数器（`ParsedMod.time_variables`）也不是用户状态；DrawPlan 与导出器共用同一份扫描结果，把动画完成后的稳态比较按同一规则折叠，避免一侧认为恒假、另一侧已经输出几何。
 - 状态数上限默认 200。超出时做确定性抽样（结果可复现，`draw_plan.py::sample_product`），并记录 `truncated` 与 `total_state_count`。样本的顺序是：默认状态排第一（域外默认值吸附到最近的域内值）；其次是让每个开关的每个取值至少出现一次的那几行（上限允许时）；再是全最大、全最小状态；其余预算由一条与总状态数互质的格点走法补满：步长 `g` 是从 ⌊total·(√5−1)/2⌋ 起第一个与 total 互质的整数，全程只用整数运算。因此二值开关不会因为步长被基数整除而在样本里恒定。旧实现按浮点步长取样，总状态数与步长都是 2 的幂时低位开关恒定，全 1 状态缺失。**截断时逐状态的结果只描述被抽样的状态**：`uncovered_states` 为空不代表每个状态都被覆盖；能对全部状态成立的结论是 `ComponentPlan.always_covered`，它来自无条件的绘制而不是抽样结果。
 
-**同范围守卫变体（P0-2，批次 M12：只报告，不合并）**。`studio/pipeline/efmi/guard_variants.py::find_guard_variants` 找出同一组件里 `(first, count)` 与解析载荷都相同、只有 `mesh_name` 和 `conditions` 不同的几组 draw，并且只在把它们分开的条件含有运行时守卫（`$instance_owner`、`od === …`、`$draw_count`、`$v008`、`ps->cb_size`、`$pass_id` 等）时才报告。只由用户开关分开的组是普通的开关变体，不报告。
+**同范围守卫变体（只报告，不合并）**。`studio/pipeline/efmi/guard_variants.py::find_guard_variants` 找出同一组件里 `(first, count)` 与解析载荷都相同、只有 `mesh_name` 和 `conditions` 不同的几组 draw，并且只在把它们分开的条件含有运行时守卫（`$instance_owner`、`od === …`、`$draw_count`、`$v008`、`ps->cb_size`、`$pass_id` 等）时才报告。只由用户开关分开的组是普通的开关变体，不报告。
 
 - **为什么不合并**：守卫区分的是渲染通道、实例或着色器布局，这些是 INI 里决定不了的运行时状态；EFF 没有办法表达这种选择，合并就等于替作者选了一个分支。导出时每个成员都保留，可见性求值与没有报告时完全一样。
 - **报告字段**：`conversion-report.json`（导出报告）和 `analyze` 的结果里都有 `guard_variants`，每个组一行：`component`、`first`、`count`、`members`（每个成员的 `index`、`draw`、`conditions`、`solved_visible`）、`guard_kind`、`relation`、`action`（恒为 `kept_all`）和 `note`。`solved_visible` 是 DrawPlan 是否在某个状态下显示该成员，取不到时为 `null`。`relation` 只按条件文本给出：`mutually_exclusive_branches`（某个成员的条件是另一个成员条件的逐字取反）、`different_pass`（每个成员都受 `$pass_id` 约束）或 `unknown`；它不表示“同一帧内不会都绘制”。导出报告由 `guard_variants.export_report_section` 生成；这个阶段失败时在 `post_export_failures` 里记一条 `{stage: 'guard_variants_report', error}`，导出照常完成。
@@ -381,24 +378,19 @@ plugin\mods\zhuangfangyi-efmi-static-test
 - **`check_overlap`**：每个重叠对多了 `cause` 字段，取值为 `same_range_guard_variant` 或 `disjoint_range_exclusive_branch`；结果里新增 `overlapping_by_cause`，两者之和等于 `overlapping_pairs`。状态判定规则没有变。
 - **调用点参数（`$draw_count` 这类变量）**：一个共享的绘制命令列表（`CommandList\SiStockingsFresnel\Draw`）会被多个调用点以不同的参数复用：调用点在 `run` 之前写入 `$\SiStockingsFresnel\draw_count = N`，被调用的列表既用它做 `drawindexed = $draw_count, $draw_start, 0`，也用它做分支守卫（`if $draw_count == 816`）。`$draw_count` 因此不是可见性开关，而是“这一笔调用画多少索引”的记账量，守卫区分的是不同的调用，不是不同的用户状态。
 
-  - 解析器早就用调用点跟踪到的值替换 `drawindexed` 的参数（同一次调用里 draw 的 `count` 就是 `816` 或 `1351500`），却没有用同一个值求值守卫：这类变量是运行时变量（`dynamic_variables`），条件折叠一律跳过，留给求解器按声明默认值 0 折叠，`$draw_count == 816` 恒假。现在两者用同一个值，**在解析阶段折叠**：`VariableStateTracker.assigned_on_path` 记录“在通往当前行的路径上赋过值”的变量（同一条 `if` 分支内，或分支之前的无条件赋值），回放外部命令列表时随 `run` 一起传入；`_resolve_tracked_conditions` 对这些变量用跟踪到的值折叠，即使它们是运行时变量，并覆盖同叶名的声明默认值。守卫折叠为真则从 `conditions` 去掉，折叠为假则这条 draw 不生成。DrawPlan、导出器和 `analyze` 不需要任何新字段，看到的就是已经决定的条件。
-  - 证明范围（任何一条不满足就按原样保留守卫）：只有路径上的赋值算数——在某个 `if` 臂里赋值、`endif` 之后才 `run` 的，不算（默认状态臂的终值仍会留在跟踪表里，但不再是“已证明”）；一个在分支之前已证明的变量，只要任一臂里又被赋值，`endif` 之后也不再算已证明（Sugar Rush `Kay_Toes_MixedTransparency.ini:262-268`：`local $skin_toe_outline = 0` 后在渲染通道臂里改为 1）；用户开关和 persist 变量永远不被固定（`switch_vars_cf` 中非运行时的名字照旧保护）。目前只在外部命令列表回放（`replay_external_draws`）里使用；组件自身命令列表里的直接 draw 不变。
+  - 解析器用调用点跟踪到的值同时替换 `drawindexed` 的参数并求值守卫，**在解析阶段折叠**：`VariableStateTracker.assigned_on_path` 记录“在通往当前行的路径上赋过值”的变量（同一条 `if` 分支内，或分支之前的无条件赋值），回放外部命令列表时随 `run` 一起传入；`_resolve_tracked_conditions` 对这些变量用跟踪到的值折叠，即使它们是运行时变量，并覆盖同叶名的声明默认值。守卫折叠为真则从 `conditions` 去掉，折叠为假则这条 draw 不生成。DrawPlan、导出器和 `analyze` 不需要任何新字段，看到的就是已经决定的条件。
+  - 证明范围（任何一条不满足就按原样保留守卫）：只有路径上的赋值算数——在某个 `if` 臂里赋值、`endif` 之后才 `run` 的，不算（默认状态臂的终值仍会留在跟踪表里，但不再是“已证明”）；一个在分支之前已证明的变量，只要任一臂里又被赋值，`endif` 之后也不再算已证明（如 `local $skin_toe_outline = 0` 后在渲染通道臂里改为 1）；用户开关和 persist 变量永远不被固定（`switch_vars_cf` 中非运行时的名字照旧保护）。目前只在外部命令列表回放（`replay_external_draws`）里使用；组件自身命令列表里的直接 draw 不变。
   - 回放去重键加入了画出这条 draw 的段名（`pending_name`）。守卫折叠后，同一范围的几个着色器分支（Si-Dragon 的 `CustomShaderPrivateC2`/Forward、`...Transparent` 和 `CommandListDraw` 的直绘回退）条件完全相同，旧的去重键会按先到先得把后两个静默丢掉；现在它们都进入 `drop_shader_variant_draws`，由它合并并逐条记入 `shader_variants.collapsed`。
-  - 结果（解析器逐 draw 对比 HEAD，语料 19 包中只有 3 包变化）：
-    - Si-Dragon（`Si-StockingsFresnel.ini:87-96`，调用点 `Si-NSFW.ini:384/543/870/880/3647/3654`）：121 → 109 条 draw。6 个范围（C2 `14382:816`、C5 `116190:1351500`/`660:714252`/`714912:890400`、C17 `660:714252`/`714912:890400`）各剩一条：`draw_count = 816` 的那一处保留 `CustomShaderPrivateC2`，其余五处保留 `CustomShaderPrivateForward`，条件只剩 `$Socks` 开关。每个范围的 Transparent 与直绘回退在 `shader_variants.collapsed` 各记一行（共 12 行）。`guard_variants` 因而为空：那 6 组只是调用点参数没求值的产物，不是运行时守卫变体。
-    - Ardelia（`Ardelia_MixedTransparency.ini:115` 的 `if $part_id == 5`，调用点 `Ardelia-Summer Flower FA018-NSFW.ini:295/306/317/334/348`）：41 → 36。HEAD 的 5 条 `$part_id == 5` 第二层收集 draw 全部恒隐藏；现在 part 1–4 的调用点折叠为假、不再生成，part 5（裙子）折叠为真后与同段的普通 `CommandListSubmit` 完全相同而去重。可见几何不变。
-    - champagne（`Kay.ini:129-134` 与 `:4447`）：draw 数不变（125）。`$v007` 在 `elif vs->cb_size(0) == 82 && vs->cb_size(3) == 16` 臂里写为 1 后 `run = CommandList071`，那里的 `if $v007` 选择直绘列表；HEAD 按默认值 0 选了另一支（`CustomShader001`–`015`）。现在这 30 条 draw 的段名改为 `CommandList071`，范围与条件不变。
   - 没有捕获到取值的运行时守卫（`$instance_owner`、`od === …`、`ps->cb_size` 等）处理方式不变：求解器把它当作不可判定，几何保持可见。
-- **语料结论**：Sugar Rush 有 1 组（C8 `224610:116208`，三个 draw，`instance_owner` 与 `depth_identity` 守卫，三个成员求解后都可见；Lit 与直绘回退在同一帧里各画一次，合并会丢掉一层），只报告、不合并。Si-Dragon 原先的 6 组在调用点参数求值后不再是守卫变体（见上一条），改由 `shader_variants` 报告。champagne 的 9 对重叠范围不同，属于互斥分支，不是同范围守卫变体。
-  - **已知局限**：`drop_shader_variant_draws` 合并同范围、同条件的着色器分支，前提是这些分支在一帧里只走一支。Si-Dragon 的 C2/Forward、Transparent 和直绘回退由 `ps-t17`/`ps-t20` 贴图格式守卫区分；如果游戏在同一帧里以不同贴图绑定把同一网格各画一遍，合并会少一层。这一点 INI 决定不了，需要游戏内确认。
+- **已知局限**：`drop_shader_variant_draws` 合并同范围、同条件的着色器分支，前提是这些分支在一帧里只走一支。若同一网格的几个分支由 `ps-t*` 贴图格式守卫区分，而游戏在同一帧里以不同贴图绑定把同一网格各画一遍，合并会少一层。这一点 INI 决定不了，需要游戏内确认。
 
-遗留一项，本批次未修：
+已知缺口（未实施）：
 
-- raw 路径的裁切：`RestoreInitialTextures` 和 Clean 不清除已经记录的裁切，直接绑定 `cutoutselected` 也不算作裁切。语料里走 raw 路径又带裁切的实例为 0。修法见 `studio/pipeline/efmi/raw_crossib.py:923-930` 和 `studio/pipeline/efmi/command_parser.py:721-727`。
+- raw 路径的裁切：`RestoreInitialTextures` 和 Clean 不清除已经记录的裁切，直接绑定 `cutoutselected` 也不算作裁切。语料里走 raw 路径又带裁切的实例为 0。修法落在 `studio/pipeline/efmi/raw_crossib.py` 的 `pending_ttl_mask_channel` 传递处与 `studio/pipeline/efmi/command_parser.py` 的 `_is_secondary_filter_slot`。
 
 **`body_base` 的判定**。是否需要素体底板由源 mod 决定，而不是由已导出的包决定：对每个用户开关状态，检查是否有某个作者绘制的最低顶点低于官方身体网格的最低点。DrawPlan 与导出器共用同一套运行时门控折叠规则；因此 DrawPlan 保守保留为可见的几何，就是转换器当前会输出的几何，在覆盖判定里也算覆盖。判定不按 Replace target 排除其他组件：丝袜、腿壳等相邻衣物虽然不是 body mesh 的替换 Part，却正是需要避免重复底板的几何。代价是这个最低-z 启发式很粗：发尾、武器或裙摆垂得足够低时，即使没有真正盖住身体表面，也可能让判定认为已覆盖；目前报告只记录状态/z 区间，不把它当作已证明无误的几何覆盖。全部状态都被覆盖时不再生成底板，报告的 `evidence.lower_body_coverage` 写明状态数与未覆盖状态。只有部分状态未覆盖时才生成，但此时可见条件仍是来源 Part 自身可见条件的补集，并未收窄到未覆盖的状态——因为把状态翻译成 EFF 的 `$switch_N` 表达式需要导出器算出的开关映射，这一限制记录在 `downgrade` 里。底板仍是来源网格的整块复制；当所有未覆盖状态的 z 区间相同，该区间写入 `downgrade`，完整逐状态数据始终在 `evidence.lower_body_coverage.uncovered_z` 里。来源 Part 的贴图与同一目标下多数 Part 的皮肤贴图不一致（例如丝袜）时写入 `warnings`。
 
-**覆盖判定只枚举伸到身体下沿以下的绘制的开关**（M19）。一个状态是否被覆盖只取决于那些最低点低于官方身体下沿的绘制，所以 `lower_body_coverage` 先按 z 区间挑出这些绘制，把源 mod 裁成只含它们的副本（颜色绑定与剪裁引用一并去掉，它们不门控绘制）再建 DrawPlan；其他开关不再把状态数乘到 4096 以上。两份语料 36 个身体判定里 14 个由抽样变为穷尽（Kay Sugar Rush 7549 万个状态只剩 `$Socks` 等 4 个开关的 32 个）。未覆盖状态的“未画到的身体区间”仍按全量计划求：取全量计划里与该状态在这些开关上取值相同的状态，区间取其中最宽的；全量计划被抽样、没有对应状态时不给区间。
+**覆盖判定只枚举伸到身体下沿以下的绘制的开关**。一个状态是否被覆盖只取决于那些最低点低于官方身体下沿的绘制，所以 `lower_body_coverage` 先按 z 区间挑出这些绘制，把源 mod 裁成只含它们的副本（颜色绑定与剪裁引用一并去掉，它们不门控绘制）再建 DrawPlan；其他开关不再把状态数乘到 4096 以上。未覆盖状态的“未画到的身体区间”仍按全量计划求：取全量计划里与该状态在这些开关上取值相同的状态，区间取其中最宽的；全量计划被抽样、没有对应状态时不给区间。
 
 覆盖判定里的 z 区间必须按**每条 draw 当时的资源绑定**计算：`studio/pipeline/efmi/buffers.py::load_draw_mesh_buffers` 会把组件默认 `ib/vb*` 与 draw 前的重绑定合并，而不是只按组件默认 buffer 解码。两条 draw 即使 `(first,count)` 相同，也可能因跨 buffer 重绑定而是不同几何；`body_base` 的内部 z 区间以 draw 序号为键，不能互相覆盖。
 
@@ -406,23 +398,23 @@ plugin\mods\zhuangfangyi-efmi-static-test
 
 效果库适配器对“这张贴图该进哪个材质槽”的结论，经 `studio/pipeline/efmi/material_decisions.py` 的 `MaterialDecision` 传到导出器：
 
-- **数据**：每条被决定的 draw 一份，键为 `(component_id, source_index)`；字段为 `source`（决策来源适配器名）、`textures`（语义键 → 资源名）、`downgrade`（未能映射的交接及原因）、`opacity`（`efmittl_translucency` 给出的透明度：`kind` 取 `static` / `cycle` / `runtime` / `unset`，`alpha` 是 mod 默认值下的烘焙透明度，`mask` / `mask_channel` / `mask_invert`，以及档位所在的 `variable` 和各档取值 `levels`；M23 起还记录连续滑块信息 `slider_var` / `slider_min` / `slider_max` / `slider_default`）、`emission`（M23：`kind` 取 `static` / `toggle` / `slider` / `expr`，含 `brightness`、`variable`、`on_value`、`off_brightness`、`min_value` / `max_value`、`glow_resource` 与 RabbitFX HSV）、`param_rules`（M23：按材质属性绑定的 `MaterialParamRule`，如 `_BaseColor.a` / `_EmissionBrightness` / `_EmissionColor`）、`kind_sources`（`textures` 里的每个语义键、`opacity`、`emission` 与 `param:*` 各自由哪个适配器定下）。决策载荷版本为 3（`DECISION_VERSION = 3`），读取 1/2/3 向后兼容。
+- **数据**：每条被决定的 draw 一份，键为 `(component_id, source_index)`；字段为 `source`（决策来源适配器名）、`textures`（语义键 → 资源名）、`downgrade`（未能映射的交接及原因）、`opacity`（`efmittl_translucency` 给出的透明度：`kind` 取 `static` / `cycle` / `runtime` / `unset`，`alpha` 是 mod 默认值下的烘焙透明度，`mask` / `mask_channel` / `mask_invert`，以及档位所在的 `variable` 和各档取值 `levels`；另记录连续滑块信息 `slider_var` / `slider_min` / `slider_max` / `slider_default`）、`emission`（`kind` 取 `static` / `toggle` / `slider` / `expr`，含 `brightness`、`variable`、`on_value`、`off_brightness`、`min_value` / `max_value`、`glow_resource` 与 RabbitFX HSV）、`param_rules`（按材质属性绑定的 `MaterialParamRule`，如 `_BaseColor.a` / `_EmissionBrightness` / `_EmissionColor`）、`kind_sources`（`textures` 里的每个语义键、`opacity`、`emission` 与 `param:*` 各自由哪个适配器定下）。决策载荷版本为 4（`DECISION_VERSION = 4`），读取 1/2/3 向后兼容。
 - **写入**：`reconstruct.py` / `fast_pipeline.py` 重建每个 draw 的对象时调用 `decide_materials()`，把结果写到 `efmi_material_decision_json`；`--adapter NAME=off` 关掉的适配器不做决策。
 - **消费**：`export/entry.py` 经 `decided_texture_overrides()`（`export/textures.py`）把决策合并进该 draw 的贴图表——决策覆盖的语义槽取决策给出的资源及其文件，其余语义槽保持解析器的绑定。属性缺失、不可读或版本更新时，等同于没有决策。
 - **回退保证**：没有决策的 draw 不进入这段逻辑，导出路径与引入决策之前一致。
-- **多适配器冲突**：同一 draw 被多个适配器决定时，按注册表顺序（适配器名升序）逐个合并；同一个语义槽先到者保留，后来者若给出不同资源则不采用，并在 `downgrade` 里写明它想要的资源与胜出的资源；两者一致则不冲突。各适配器的 `downgrade` 行按同一顺序拼接。M9 起产出决策的是 `rabbitfx_textures` 与 `efmittl_translucency` 两个适配器，同一 draw 两者都决定时即按此顺序合并，合并后决策的 `source` 保留第一个适配器（如 Arcane 的 C3 显示 `efmittl_translucency`）；`source` 只用于快照与报告/警告文本，不驱动导出行为。各语义键和 `opacity` 实际由哪个适配器定下，看 `kind_sources`。`SERENAGILBERTA` 同时命中 RabbitFx 与 Zenkashiki，但 `zenkashiki_overlay` 本批不产决策。
+- **多适配器冲突**：同一 draw 被多个适配器决定时，按注册表顺序（适配器名升序）逐个合并；同一个语义槽先到者保留，后来者若给出不同资源则不采用，并在 `downgrade` 里写明它想要的资源与胜出的资源；两者一致则不冲突。各适配器的 `downgrade` 行按同一顺序拼接。产出决策的是 `rabbitfx_textures` 与 `efmittl_translucency` 两个适配器，同一 draw 两者都决定时即按此顺序合并，合并后决策的 `source` 保留第一个适配器（如 Arcane 的 C3 显示 `efmittl_translucency`）；`source` 只用于快照与报告/警告文本，不驱动导出行为。各语义键和 `opacity` 实际由哪个适配器定下，看 `kind_sources`。`SERENAGILBERTA` 同时命中 RabbitFx 与 Zenkashiki，但 `zenkashiki_overlay` 不产决策。
 
-交接的识别与槽位语义表（批次 M8 起）：
+交接的识别与槽位语义表：
 
 - **单一数据表**：`studio/pipeline/efmi/rabbitfx_slots.py` 是 RabbitFX 槽位语义的唯一出处——`LIBRARY_SLOTS`（库贴图名 → 像素槽）、`LIBRARY_SLOT_KINDS`（直接写 `ps-t60/61/70..74` 的语义）、`HANDOFF_KINDS`（`Resource\(EFMITTL|RabbitFX|RabbitFx)\<Key>` 命名空间键 → 语义，大小写不敏感，为 parser 旧键集与库键集的并集，`HighLightMap`/`Mask` 是 EFMITTL 面板键）。`parser.py`、`postprocess.py`、`command_parser.py`、`raw_crossib.py` 与 `rabbitfx_textures` 适配器全部引用它，不再各持一份。
-- **Raw CrossIB 路径已接入交接**：`raw_crossib.py` 对库占用槽绑定与命名空间绑定按主路径同一套规则记录交接（非 LOD0 分支、shadow-only 守卫）；M23 起 `DiscardMap`/`RainMap`/`FXMap` 也进入 `DrawRange.handoffs`（前两者不写入启发式 `texture_refs`，FXMap 保留既有剪裁 `texture_refs` 路径）。`DiscardMap → _HairBrowMask`（仅源材质声明该槽位时绑定；否则记降级），`RainMap` 无官方材质贴图槽（降级为角色雨雪/湿润 per_draw 通道），`FXMap` 由剪裁管线消费，`DissolveMap → _DissolveTex`。Arcane 的 draw 因此能拿到决策——28/30 条 draw 有决策，其中 26 条只是"同一 kind 在多个开关分支各绑一次，不替作者挑选"的降级说明，2 条裁决结果与解析器原绑定一致，全语料无任何语义槽被改变。
+- **Raw CrossIB 路径已接入交接**：`raw_crossib.py` 对库占用槽绑定与命名空间绑定按主路径同一套规则记录交接（非 LOD0 分支、shadow-only 守卫）；`DiscardMap`/`RainMap`/`FXMap` 也进入 `DrawRange.handoffs`（前两者不写入启发式 `texture_refs`，FXMap 保留既有剪裁 `texture_refs` 路径）。`DiscardMap → _HairBrowMask`（仅源材质声明该槽位时绑定；否则记降级），`RainMap` 无官方材质贴图槽（降级为角色雨雪/湿润 per_draw 通道），`FXMap` 由剪裁管线消费，`DissolveMap → _DissolveTex`。同一 kind 在多个开关分支各绑一次时不替作者挑选，而是在决策的 `downgrade` 里写明。
 - **污染名过滤口径**：`postprocess.is_polluted_binding`（公开函数，`reconstruct.py` 共用）按资源名与其实际加载的文件双重判定，暂存名口径与 `command_parser._is_backup_or_null_resource` 对齐（`backup`/`saved`/`slotentry`/`cutoutselected`，外加 vanilla dump 的 `vanilla_t1\d`）；早期正则里的 `ps-t1\d` 已移除——`ResourceTexture_ps-t13_Body_D` 这类以游戏槽位命名的合法贴图不再被误杀。
 
-### M23 材质数值规则、表面/溶解规则与运行时版本门槛
+### 材质数值规则、表面/溶解规则与运行时版本门槛
 
-- **按包 `script_version`**：不写 v3 语法的包继续 `script_version=2`；新增 `studio/pipeline/efmi/ini_rules.py` 在 `material_repairs` + `resource_dedupe` 之后、`normalize_package_ini` 之前写 INI。纯 A3 材质数值规则（`target=Material…`、`[Parameter*]`、`[UI*]`）保持 `script_version=2`；只有实际写出 `target.per_draw.character_*`、`[Spring*]` 等 v3 语法时才升级到 3。最低运行时为 `EFF v2.0.31`（`EFF_MIN_RUNTIME_VERSION`；支持 script_version 1/2/3，并包含 v2.0.30 #19/#26 冲刺材质控制器同步及 v2.0.30–v2.0.31 #24/#27 崩溃修复）；`EFF_ADDON_INI_SCRIPT_VERSION = 3` 让共享工具链检查要求支持 v3。
+- **按包 `script_version`**：不写 v3 语法的包继续 `script_version=2`；新增 `studio/pipeline/efmi/ini_rules.py` 在 `material_repairs` + `resource_dedupe` 之后、`normalize_package_ini` 之前写 INI。纯 A3 材质数值规则（`target=Material…`、`[Parameter*]`、`[UI*]`）保持 `script_version=2`；只有实际写出 `target.per_draw.character_*`、`[Spring*]` 等 v3 语法时才升级到 3。最低运行时为 `EFF v2.0.37`（`studio/deps/constants.py` 的 `EFF_MIN_RUNTIME_VERSION`；支持 script_version 1/2/3）；`EFF_ADDON_INI_SCRIPT_VERSION = 3` 让共享工具链检查要求支持 v3。
 - **A1 湿润/积雪/淋雨**：作者声明的 weather 变量（`detect_surface_rules`）按 `scope=mod` 写成 `[Rule*]` 的 `target.per_draw.character_wetness|snow|rain = $var`，并按各 Part 写出；EFF 明确禁止角色替换 Mod 使用 `scope=global` / `[CharacterSurface*]` / `[Dissolve*]`。独立 `type=logic` 功能包由 `emit_logic_character_surface_sections()` 生成，不写入角色包。
-- **A2 溶解**：`DissolveMap`/`DissolveTex` 识别并绑定 `texture._DissolveTex`；默认不改变 37 包。`--dissolve-transitions`（或检测到溶解引用）为 Part 写 `script_version=3` 的 `[Spring*]` + `[Rule*]`（`target.material.keyword.VFX_CHARACTER_DISSOLVE`、`_UseDissolve`、`_DissolveScheduleOffset`），并把 Part `visible=` 接到弹簧起始条件；`--emit-dissolve-logic-pack` 另写独立 `type=logic`、`script_version=2` 的 `[RuleOutfitDissolve]` + `[TransitionOutfit]`（`game:assets/` 前缀）伴生包。
+- **A2 溶解**：`DissolveMap`/`DissolveTex` 识别并绑定 `texture._DissolveTex`；`--dissolve-transitions`（或检测到溶解引用）为 Part 写 `script_version=3` 的 `[Spring*]` + `[Rule*]`（`target.material.keyword.VFX_CHARACTER_DISSOLVE`、`_UseDissolve`、`_DissolveScheduleOffset`），并把 Part `visible=` 接到弹簧起始条件；`--emit-dissolve-logic-pack` 另写独立 `type=logic`、`script_version=2` 的 `[RuleOutfitDissolve]` + `[TransitionOutfit]`（`game:assets/` 前缀）伴生包。
 - **A3 材质数值**：RabbitFX `$\RabbitFX\brightness` 捕获四种模式——if/else 双分支开关（Arcane `$glowkey` 10/0）、单分支 GlowMap+静态亮度（Serena `$glowToggle` 50/0）、`$var > 0` 连续滑块（NoM `$SiMD1_Val_A`）、静态亮度（Neurolink 50，写 `eiem_float._EmissionBrightness`）；`$\RabbitFX\h/s/v` 按 RabbitFX.ini 接口读取（静态换算 `_EmissionColor`）。EFMITTL 连续滑块（Arcane `$gauze_op`）在 `OpacityDecision` 记录滑块域并产出 `_BaseColor.a = clamp($efmi_gauze_op / 0.8, 0, 1)` 的 v2 绑定。变量优先复用导出器已发布且**默认值仍等于源默认值**的 `$switch_<hash>`（浮点循环导出为整数索引时不复用）；复用并挂 `[UI*]` 时同步给对应 `[Parameter*]` 补上 `public=true`（满足 `eiem_control_program.h:3787` 公开参数约束）；`[Key*]` 布尔循环使用数值 `0,1`；新增控件进 `[UIEfmiMaterialControls]` 折叠组；同一 `(target, property, component)` 只写一次。`_BaseMap` / `_EmissionMap` 等映射与材质槽见 `export/textures.py`。
 - **贴图资源防护（EFF v2.0.23+）**：`export/textures.py::_dds_is_eff_supported` 对宽或高 `< 4px` 的 BC5/BC7 DDS 返回 `narrow-bc-format`，`ensure_eff_supported_texture` 改为经 texconv 输出 `R8G8B8A8_UNORM_SRGB`（sRGB 槽）或 `R8G8B8A8_UNORM`（linear 槽），避免运行时 `[MOD-DDS-SOURCE-FALLBACK]` 回退原皮；`studio.cli.analyze` 的 `check_textures` 同步把窄边 BC5/BC7 判 `fail`，`check_ini_rules` 校验 `[Rule*]`/`[Spring*]`/`[Interact*]`/`[UI*]` 的 `script_version`、`type=logic`、引用、UI 公开参数/类型约束与无环图、单写入者。
 - **B6 鼠标交互**：`studio/pipeline/efmi/interactions.py` 区分 2D 换装菜单（`draw_2d.hlsl` / `cursor_x/y`）与真正的 3D 逐顶点软体交互（`cursor_window_x/y` + 鼠标 hold + 计算着色器写 `RWBuffer`），后者在 `conversion-report.json` 的 `interactions` 输出结构化降级（按键、脚本、buffer、弹簧参数），默认 Level 1 不改几何。
@@ -435,7 +427,7 @@ RabbitFX 类 Mod 的 `run = CommandList_Draw_ComponentN` 只设置 `Resource\Rab
 
 ### 开关冻结与资源裁剪（`--collapse-switch`）
 
-带几十档贴图选择器的 Mod 会把每个状态都展开成独立的 Part/Mesh/Material（Rossi_Bunny 的 `T`/`$switch_16` 有 40 档，共 2567 个 Part）。如果用户只需要其中一档，可在导出收尾把它冻结：
+带几十档贴图选择器的 Mod 会把每个状态都展开成独立的 Part/Mesh/Material（例如几十档的贴图选择器会为每档各展开一份 Part）。如果用户只需要其中一档，可在导出收尾把它冻结：
 
 ```bash
 python3 -m studio.cli.convert ... \
@@ -445,50 +437,28 @@ python3 -m studio.cli.convert ... \
 
 `--collapse-switch LABEL=VALUE` 在 `studio/pipeline/efmi/switch_collapse.py` 中把变量代入每个 Part 的 `visible` 表达式，删除恒为假的 Part，折叠 `[Replace] parts=` 列表，移除该 `[KeySwitchN]`、`[Constants]` 持久值和 `state.ini` 条目，然后裁剪不再被引用的 Mesh/Material/Texture 段与文件，最后再跑一次资源去重；`mod.ini.off`（模组库禁用包）同样支持，直接就地改写。其余开关、形态滑条和材质绑定保持不变。`--drop-part GLOB` 可额外删除仍指向其他贴图的自动底板（例如 `PartBodyBase_*`）。手工补回贴图时，`[Texture*]` 的 `linear=` 必须与 DDS 像素格式一致：`BC7_UNORM` 用 `linear=true`，`BC7_UNORM_SRGB` 用 `linear=false`；标反会把身体颜色压暗。
 
-Rossi_Bunny 冻结 `T=31`（D8 身体贴图）并移除官方身体底板后：Part 2567 → 109、材质 57 → 18、贴图 50 → 11、包体 729 MB → 100 MB，`T` 开关从面板消失，身体材质固定为 `TextureD8`。需要切换身体贴图时，直接替换 `textures/` 下的 DDS 或在 `[Material*]` 中改 `texture._BaseMap` 即可；完整 40 档版本保留在备份目录。
-
 ### 资源去重（导出收尾）
 
-带几十档贴图选择器和颜色变体的 Mod 会为每个 Part 各写一份 Mesh/Material，即使几何或有效材质完全相同（Rossi_Bunny：2567 Mesh = 94 份几何、2558 Material = 57 份有效材质）。`studio/pipeline/efmi/resource_dedupe.py` 在导出收尾按 Mesh 的 EFFMESH author 快照（加 `skeleton`）与 Material 的 payload + 段内 `texture.*`/属性分组，把多个 Part 重写到同一 `[Mesh*]`/`[Material*]` 段并删除重复 `.effres`；不改变 Part 数量、可见性和材质外观，只减少流式加载与运行时资源准备量。Bunny 包 2.3 GB → 729 MB，首载明显加快；仍保留 4K 贴图，需要进一步压缩可用 `--max-texture-size`（有损）。
+带几十档贴图选择器和颜色变体的 Mod 会为每个 Part 各写一份 Mesh/Material，即使几何或有效材质完全相同。`studio/pipeline/efmi/resource_dedupe.py` 在导出收尾按 Mesh 的 EFFMESH author 快照（加 `skeleton`）与 Material 的 payload + 段内 `texture.*`/属性分组，把多个 Part 重写到同一 `[Mesh*]`/`[Material*]` 段并删除重复 `.effres`；不改变 Part 数量、可见性和材质外观，只减少流式加载与运行时资源准备量。包体和首载时间随之下降；仍保留 4K 贴图，需要进一步压缩可用 `--max-texture-size`（有损）。
 
-每组内容相同的 Mesh、Material 段与内容相同的 Part 保留 id 最小的那个（M21），不再保留 `mod.ini` 里第一个出现的：段序是 EFF_Blender 遇到 Part 的顺序，保留哪个不应取决于它。
+每组内容相同的 Mesh、Material 段与内容相同的 Part 保留 id 最小的那个，而不是 `mod.ini` 里第一个出现的：段序是 EFF_Blender 遇到 Part 的顺序，保留哪个不应取决于它。
 
-导出资源的名字与编号（M21）。`mod.ini` 的段名与文件名由 EFF_Blender 的 Format-3 写出器决定（`author_format3.write_author_mod`、`named_resource_paths`、`_readable_public_ini`），转换器能控制的只有交给它的身份：
+导出资源的名字与编号。`mod.ini` 的段名与文件名由 EFF_Blender 的 Format-3 写出器决定（`author_format3.write_author_mod`、`named_resource_paths`、`_readable_public_ini`），转换器能控制的只有交给它的身份：
 
 - **Material 段**：写出器的 id 是 `Material<eiem_section>`（`eiem_native_export.material_id`，先读 `eiem_native_id`）。转换器复制的材质（`_EFMI_C…`、`_CV<N>`、`_CUTOUT`、`_CT<N>` 等，名字常带 `.001`）继承源材质的 `eiem_section`，于是同 id；写出器给后来的加上 `sha256(来源|Blender 材质名)[:12]`，公开化时又把 12 位以上的十六进制串剥掉、按遇到的顺序编 `_2`、`_3`…，结果随遍历顺序和 `.001` 变。现在导出前 `assign_stable_material_ids`（`entry.py`）对导出对象实际用到的材质按默认 id 分组：只有一个成员的组不动；多个成员的组（以及没有 `eiem_section`、id 来自 Blender 名的材质）每个成员写 `eiem_native_id = <默认 id 去掉生成的十六进制>_<sha256(内容)[:10]>`（`resource_ids.stable_material_ids`），内容是材质的 `eiem_*`/`eff_*` 属性、其中指向文件的值换成文件字节的 SHA-256；同组内容相同的再加上使用它的 `<对象>#<槽>`。10 位十六进制不到公开化剥离的 12 位，id 原样发布。
 - **材质文件名**：写出器按 `sourceAsset`（官方材质资产名）命名，同名的按 `(名字, id)` 排序后编 `_2`、`_3`…（`named_resource_paths`）。id 稳定之后编号只取决于同一官方资产下有哪些材质，不取决于遍历顺序；要让文件名也只取决于自身内容需要写出器改动。
-- **Texture 段与贴图文件名**：Texture id 是 `Texture<图像 eiem_section 或文件名>_<sha256(配置)[:12]>`，公开化剥掉 12 位以上十六进制后同名的按遇到顺序编号；文件名取图像文件名（`_resource_stem` 同样剥掉 12 位以上十六进制），同名的按 `(名字, id)` 排序编号。转换器生成的贴图因此改为 `<种类>_<sha256[:10]>.dds`（`textures.baked_texture_digest`）：剪裁 `Cutout_`（底图字节 SHA-256、遮罩摘要、保留 alpha、sRGB、BC7 共同决定；此前是底图路径与 mtime 的 32 位摘要，被剥离后全部叫 `Cutout`，编号随顺序）、`TTL_` 与 `LayerMix_`（输出字节；此前 64 位）、转码 DDS `<原名>_<10 位>`（原文件字节与目标格式；此前是路径、大小、mtime）。段名与文件名都保留这 10 位，各自唯一，不再编号。作者自己的贴图按作者文件名命名，不变。
-- **开关变量**：`$switch_<16 位>` 原先是 EFF_Blender 每次导出随机生成的 `eiem_control_id`（`eiem_blender_controls.author_identity`）。`create_efmi_switch_collections` 现在为每个开关组写 `eiem_control_id = sha256(源 mod 目录名 \0 EFMI 变量名)[:16]`，同一源开关每次导出得到同一个变量；源 mod 目录名进摘要，两个 mod 的 `$swapkey1` 仍是两个变量。
+- **Texture 段与贴图文件名**：Texture id 是 `Texture<图像 eiem_section 或文件名>_<sha256(配置)[:12]>`，公开化剥掉 12 位以上十六进制后同名的按遇到顺序编号；文件名取图像文件名（`_resource_stem` 同样剥掉 12 位以上十六进制），同名的按 `(名字, id)` 排序编号。转换器生成的贴图因此改为 `<种类>_<sha256[:10]>.dds`（`textures.baked_texture_digest`）：剪裁 `Cutout_`（底图字节 SHA-256、遮罩摘要、保留 alpha、sRGB、BC7 共同决定）、`TTL_` 与 `LayerMix_`（输出字节）、转码 DDS `<原名>_<10 位>`（原文件字节与目标格式）。段名与文件名都保留这 10 位，各自唯一，不再编号。作者自己的贴图按作者文件名命名，不变。
+- **开关变量**：`$switch_<16 位>` 由 `create_efmi_switch_collections` 为每个开关组写 `eiem_control_id = sha256(源 mod 目录名 \0 EFMI 变量名)[:16]`，同一源开关每次导出得到同一个变量；源 mod 目录名进摘要，两个 mod 的 `$swapkey1` 仍是两个变量。
 - **mesh 与骨骼文件名**：mesh 按 Part id（已稳定）命名，骨骼按骨架对象名，不受顺序影响。mesh 文件的字节仍然每次不同：原生段里 `__EFF_PART_<hex>`/`__EFF_SHAPE_<hex>` 标记及由它派生的 64 位十六进制摘要、`eff/<摘要>.ab` 包名和二进制摘要由上游 `eff_author_core.dll` 每次重新生成，作者快照逐字节相同。
-- **长度与字符**：EFF 段名只要求 `[A-Za-z0-9_.-]+`（`author_format3._identifier`，不限长度）；Texture id 的名字部分截到 70 个字符（`_texture_resource_id`），资源文件名截到 96 个字符、Windows 非法字符换成 `_`、避开 `CON`/`COM1` 这类保留名（`_resource_stem`）。本批加的 10 位摘要都在这些范围之内，名字里也没有新的字符种类。运行时对段名只检查前缀（`Material…`、`Texture…`、`Mesh…`，且材质段不能以 `MaterialTrack`/`MaterialAnimation` 开头，`reference/upstream/EFF/src/eiem_author_controls_ini.h`），其余只按段名引用、按 `path=`/`dds=` 打开文件；EFF_Blender 只在导入时对 `TextureT_*` 段名去掉数字后缀（`native_texture_family`），转换器生成的名字不以它开头。
+- **长度与字符**：EFF 段名只要求 `[A-Za-z0-9_.-]+`（`author_format3._identifier`，不限长度）；Texture id 的名字部分截到 70 个字符（`_texture_resource_id`），资源文件名截到 96 个字符、Windows 非法字符换成 `_`、避开 `CON`/`COM1` 这类保留名（`_resource_stem`）。转换器生成的 10 位摘要都在这些范围之内，名字里也没有新的字符种类。运行时对段名只检查前缀（`Material…`、`Texture…`、`Mesh…`，且材质段不能以 `MaterialTrack`/`MaterialAnimation` 开头，`reference/upstream/EFF/src/eiem_author_controls_ini.h`），其余只按段名引用、按 `path=`/`dds=` 打开文件；EFF_Blender 只在导入时对 `TextureT_*` 段名去掉数字后缀（`native_texture_family`），转换器生成的名字不以它开头。
 
-重复的材质段只有在没有任何键值仍按完整 id 引用它时才删除（M20）。此前按子串判断，留下的段名以被删段名开头时（庄方宜墨韵：保留 `MaterialM_actor_zhuangfy_body_01_0_2`、删除 `…_body_01_0`）被删的段被当成仍有引用，留下一个没有 Part 使用的材质段和文件；哪个段留下取决于 `mod.ini` 里的段序，段序又随 Part 名变化。
+重复的材质段只有在没有任何键值仍按完整 id 引用它时才删除。
 
-### 自动 LOD1–3 生成（`meshoptimizer v1.3`）与贴图/UV 图集优化
+### 自动 LOD、官方骨架 sidecar 与 BEM 转换
 
-转换完成后，或对任意已存在的 EFF Format 3 模组包，均可在**免 Blender** 条件下执行以下两项后处理优化：
-
-1. **Format 3 自动 LOD1–3 生成（`studio/ecosystems/eff/lod_generator.py` + `studio/pipeline/shared/meshopt.py`）**：
-   - 调用内置原生库 `studio/native/eff_meshopt.dll`（封装 MIT `zeux/meshoptimizer v1.3`）执行 `meshopt_simplifyWithAttributes` + `LockBorder`，在减面同时保持自定义法线、切线、UV 与 4 骨骼蒙皮权重。
-   - 提供 3 档预设，全局默认 **`quality`（质量：75% / 50% / 28%）**，其余为 `balanced`（均衡：55% / 30% / 15%）与 `performance`（性能：40% / 20% / 10%）；支持脸/眼部拓扑保护（默认开启，直接复用 LOD0）与头发温和减面（默认开启，比例 +20%）。
-   - 生成的新 LOD 网格复用 `eiem_format` + `nativepack` + `eff_author_assets.dll` 写出 Format 3 封套，并通过 `EFF_AuthorAssets_ValidateManifestW` 校验；自动跳过已有作者手工多 LOD（非 auto-lod）的模组，并在 `.studio-lod-backup/` 保留备份支持幂等重生成与一键还原。
-   - CLI 参数：`--auto-lod`、`--auto-lod-preset quality|balanced|performance`、`--auto-lod-no-protect-face`、`--auto-lod-no-protect-hair`；RPC 接口：`eff.lod.{inspect,generate,revert}`。
-2. **贴图显存优化与 UV 图集重排（`studio/ecosystems/eff/atlas_repacker.py` + `studio/core/texture_optimizer.py`）**：
-   - 支持三档策略：`lossless`（原图无损 UV 重排，仅裁剪空白区域并装箱）、`tight4k`（优先 UV 重排，无法压缩至 4K 内时安全缩放至 4K）、`downscale`（直接缩放至 4K / 2K / 1K 上限），并可选补全缺失 Mipmap（修复 `Mip=1` 远景闪烁）与将未压缩 RGBA8 贴图压缩为 BC7/BC5。
-   - 重排前统一按贴图分辨率通过 `_cell_px_for_dim()` 计算位图装箱网格粒度；备份保存至 `.studio-tex-backup/`（同时包含 `textures/` 与 `meshes/`），切换为 `downscale` 或执行还原时会同步恢复网格与贴图，避免 UV 错配。
-   - 模组库「显存优化」工作台（`library.textureDiagnostics` / `library.optimizeTextures`）支持按批次同时执行贴图优化与自动 LOD1–3 生成。
-
-### 官方骨架 sidecar 复制
-
-`studio/ecosystems/eff/post_export.py` 的 `copy_official_skeletons()` 在导出收尾阶段把官方源包的 `skeletons/*.skeleton`（AnimeStudio EFFSKEL rest 层级 sidecar）复制进输出包。**这些文件是 viewer 专用 sidecar，绝不能注册为 `mod.ini` 的 `[Skeleton*]` 区块**（2026-12-04 实机定位）：EFF 运行时的 Format-3 清单解析要求 skeleton 区块携带 `type=skeleton`，且文件本体必须是 kind-8 Format-3 封套（内嵌 id/path/sha256 元数据）——我们复制的是裸 EFFSKEL 负载，任何不符都会在 catalog 构建期让整个 Mod 被 `DEMAND-AUTHOR-MOD-SKIP` 拒载（查看器和切换器 GUI 都不经过该校验，所以表现为"查看器正常、游戏拒绝加载"）。运行时只在 `[Mesh*]` 通过 `skeleton=<id>` 引用且骨架含非 source 新骨时才消费 author skeleton，EFMI 转换两者皆不涉及，注册对游戏毫无收益。viewer 端由 `studio/viewer/package_descriptor.py` 直接扫描 `skeletons/` 目录发现文件，不依赖 INI 注册。
-
-viewer 侧需求不变：重建骨架 rest 依赖该 sidecar 提供无蒙皮权重骨骼（头发/布料物理骨的中间传递环节，如 `hair_L_d_01_jnt`——顶点只绑末端骨，中间骨无逆绑定条目）的 rest 变换；缺失时父链继承断裂，物理骨在动画中滞留 rest 位置，表现为上身/头发大面积"幕布"状拉伸（rest 姿势下不可见，且纯属 viewer 重建路径的问题——游戏内 prefab 自带完整骨架层级）。2026-05-31 Kay Sugar Rush 样本定位并修复，详见 `work/kay-verify/VERIFICATION-RESULTS.md`。`scripts/audit/batch_audit_packages.py` 的静态扫描会对任何缺 `type=skeleton` 的 `[Skeleton*]` 区块报 `SKELETON_REGISTRATION_REJECTS_MOD` 错误。
-
-### 纯 Python BEM 转换
-
-`studio/cli/convert_bem.py` 是不经过 Blender 的 EFMI → BEM 静态转换链路。它先用 BEM catalog 的 hash/index-count 直接匹配原生组件；对 hash 已改变、但由同一原生 index buffer 拆分出的额外套件组件，再用 `match_first_index + match_index_count` 是否恰好无缝覆盖原生 `original_index_count`、以及 merged palette 宽度是否等于原生 `bone_names` 数量来推断骨骼 donor。推断只用于解释 merged-skeleton 全局 slot（例如 Ardelia fur 的 component 12/13），不会把拆分组件错误地当成独立 replacement mesh 输出；若这些拆分组件只有 `count <= 3` 的退化 draw（以 `degenerate_draw_count` 为证据），BEM 目标组件按隐藏处理，而不是错误保留原生 mesh。
-
-材质 Clear/Set 或颜色分支会把同一条 indexed geometry 复制成大量仅贴图/内部材质条件不同的 draw。BEM manifest 不表达这些 shader 级运行时材质变体，因此转换器使用解析器保留的展开前几何条件，把相同 `(first, count, vb0, vb1, vb2, ib)` 的 draw 折叠回一个几何 chunk，并对用户开关 predicate 取精确析取；这既不是按默认状态随便挑一条，也不会改变几何可见性的并集。
+- **自动 LOD1–3 与贴图/UV 图集优化**（免 Blender）：`--auto-lod`、`--auto-lod-preset quality|balanced|performance`、`--auto-lod-no-protect-face`、`--auto-lod-no-protect-hair`（`studio/ecosystems/eff/lod_generator.py` + `studio/pipeline/shared/meshopt.py`，RPC `eff.lod.{inspect,generate,revert}`）；贴图显存优化与 UV 图集重排用 `--optimize-textures` + `--texture-tier lossless|4k|2k|1k`（`studio/ecosystems/eff/atlas_repacker.py` + `studio/core/texture_optimizer.py`，备份在 `.studio-tex-backup/`）。预设比例、脸/头发保护与图集重排细节见仓库根 `AGENTS.md` 的 Auto-LOD 与 VRAM Diagnostics 条目。
+- **官方骨架 sidecar**：`studio/ecosystems/eff/post_export.py` 的 `copy_official_skeletons()` 把官方源包的 `skeletons/*.skeleton` 复制进输出包，供查看器重建骨架 rest（`studio/viewer/package_descriptor.py` 扫描 `skeletons/` 发现它们）。这些文件是 viewer 专用 sidecar，**绝不能注册为 `mod.ini` 的 `[Skeleton*]` 区块**：运行时要求 skeleton 区块带 `type=skeleton` 且文件是 kind-8 Format-3 封套，不符的注册会让整个 Mod 被 `DEMAND-AUTHOR-MOD-SKIP` 拒载（查看器与切换器 GUI 不经该校验，表现为“查看器正常、游戏拒绝加载”）。`scripts/audit/batch_audit_packages.py` 对缺 `type=skeleton` 的 `[Skeleton*]` 报 `SKELETON_REGISTRATION_REJECTS_MOD`。
+- **BEM 转换**：`studio/cli/convert_bem.py` 是不经 Blender 的 EFMI → BEM 静态转换链路，纯 Python 在 Linux 上原生运行；解析、身份匹配、槽位重编码与打包细节见 `docs/bem-pipeline.md`。
 
 ## 11. 验证策略
 
@@ -502,7 +472,44 @@ studio/pipeline/blender/audits/import_geometry.py     # 要求坏顶点/坏权�
 
 同时检查导出的 `mod.ini` 不存在 `F9`/`F10`/`INSERT`/`HOME`/`END` 等全局热键冲突，并在源包有 `.dds` 但导出 0 贴图时发出告警。批量并行转换时应为每个 worker 隔离 `TEMP`/`TMP` 并确保同角色任务落在同一队列或先预热官方 `.blend` 缓存，避免并发读写共享缓存或解包锁。
 
-离线分析器 `python -m studio.cli.analyze` 不启动 Blender，比较源 mod 与导出包；各项判定规则见 `docs/converter-architecture-roadmap.md` 2.3 节。M17 新增 `uv_channels`：导出 mesh 缺少源 draw 的 VB1 带有的 UV 通道（按 `buffers.texcoord_channel_moves` 换算到导出通道号）即 fail；官方网格有而作者缓冲区没有的通道不要求。`textures` 改为检查 Material 的 `texture.<槽>=` 是否指向带文件的 Texture 段（悬空引用、缺文件 fail），并列出源 draw 绑定了但源包里没有文件的贴图（warn，`source_missing_textures`）；原先“源包 `.dds` 资源数 vs 导出 Texture 段数”的比例启发式已删除，它比较的是两个不可比的数（导出的 Texture 段多半是官方 donor 贴图）。
+离线分析器 `python -m studio.cli.analyze` 不启动 Blender，比较源 mod 与导出包，判定规则见下文“离线分析器的判定规则”。`uv_channels`：导出 mesh 缺少源 draw 的 VB1 带有的 UV 通道（按 `buffers.texcoord_channel_moves` 换算到导出通道号）即 fail；官方网格有而作者缓冲区没有的通道不要求。`textures` 检查 Material 的 `texture.<槽>=` 是否指向带文件的 Texture 段（悬空引用、缺文件 fail），并列出源 draw 绑定了但源包里没有文件的贴图（warn，`source_missing_textures`）。
+
+### 离线分析器的判定规则
+
+分析器的各项检查都在 `studio/cli/analyze.py`（纯 Python，不 import `bpy`，CI 可直接运行）。四条不变量：
+
+1. **重合可见**：任一开关态下，同一个 Replace 里不能有两个同时可见的 Part 在该状态画同一段几何。
+2. **开关态对齐**：每个开关态下，导出的 `visible=` 求值结果要和 DrawPlan 的绘制一一对应（适配器额外加的必须在报告里声明）。
+3. **材质合法性**：导出后扫描 `.mat` 的编辑键前缀，只允许运行时接受的种类。
+4. **骨骼/注册**：`[Skeleton*]` 的注册规则、mesh 与 Part 元数据一致。
+
+| 检查 | 落点 | 设计要点 |
+|---|---|---|
+| `switch_alignment`（不变量 2） | `check_switch_alignment` | 两侧各自化成“每个状态一组可见绘制”的集合族再比较，不建立导出变量与源变量的名字映射（导出包不记录 `$switch_<id>` 对应哪个源变量）。源侧与导出侧都先还原 Part 身份：连续版导出器的过长 Part ID 是“可读前缀 + 原 Blender 对象名 SHA-256”，旧版则是长 sanitized 名；Blender 重名 `.001` 后缀参与哈希，材质/多 pass 后缀不参与身份。运行时/时间变量先按与导出器相同的稳态规则折叠；折叠后已经恒真/恒假或可由用户开关决定的绘制仍参与比较。只有仍不可判定的守卫绘制才排除并列在 `excluded_undecided_draws` / `known_limitations` 里——这是比较的局限，不是通过。任一侧抽样时 `sampled` 为真；两侧抽样都保留默认状态，抽样里出现的不一致仍算不一致。未修改且与官方 mesh 完全同面片的绘制：若导出省略替换 Part，则按官方直通处理；若导出了对应 Part，它仍是替换网格，必须参与对齐 |
+| `material_edits`（不变量 3） | `check_material_edits` | 扫描导出包里的 `.mat` 和 `materials/*.effres`（纯文本 `format=EFFMAT` 与 Format-3 kind-2 封装两种写法都读）。键前缀不在 `EFFMAT_EDIT_KINDS` 里的逐文件列出；包里没有材质资源时返回 `skip` |
+| `overlap`（不变量 1） | `check_overlap`，几何由 `load_draw_geometry` 解码 | **在源 mod 上检查**，不在导出包上：只有源 mod 同时知道状态和几何。几何必须按每条 draw 当时的 `ib/vb0/vb1/vb2` 绑定解码，不能按组件默认绑定；同一 `(first,count)` 也可能因跨 buffer 重绑定而是不同绘制，内部键带源 draw 序号。三步：同一 Replace 目标 → z 区间重叠 → 三角形面片证据。共享顶点本身只说明叠加/贴花层复用顶点，报告为非失败的 `shared_vertex_layers`；真正重合要求共享三角形。缺 buffer 时返回 `skip` 并写明原因，不返回“通过” |
+
+`bone_roundtrip` / `coverage` 也按同一坐标系比较：source 与 export 都在同一 EFF 世界轴中，`position_keys` 不给 source 镜像 X；1 mm 量化只是 join key，`coverage` 再由它派生 2 cm 体素。合并骨架 mod 的 VB2 blend index 已经是全局 skeleton slot，不再加组件偏置；非合并骨架仍走 `resolve_draw_bone_offset`。未修改的官方直通几何不因导出包没有复制它而计为 coverage 缺失；但导出包一旦携带对应 Part，就必须计入 coverage 和骨骼检查。`inflation` 不把源 draw 固有的法线/UV 拆分当成导出缺陷：报告同时给出源侧 `source_ratio` 与增量 `ratio_delta`，绝对值高但 delta 为 0 的 mesh 只是保留源拆分。
+
+判定规则（没有放宽任何阈值；每条都有本该失败仍失败的样例，见 `tests/test_analyze_invariants.py` 的 `IdenticalTwinTests`、`PartCopyResolutionTests`、`ParserConsistencyTests`）：
+
+- **官方源按导出目标选**（`resolve_eff_source`）：候选是该角色所有已解包官方源（`inputs/eff-character-sources/` 与 `official_sources.iter_official_source_dirs`），取包含导出 `target.asset` 最多的一个。
+- **`parser_consistency`**：入口段的组件号以段内 `$\EFMIv1\component_id` 赋值为准，段名里的数字其次。同一组件的多个入口段里，只有 `match_index_count` 是导出所用官方源某个网格/子网格索引数的段才是候选，其余列入 `other_source_entries`；候选里命中官方 LOD 最低的是主入口，其次 INI 层级、索引数。组件匹配到降级 LOD 网格时，若同族另有组件匹配更低 LOD，导出器按 `lod_tier_duplicates` 丢掉它（列入 `lod_tier_components`，不判失败）；否则仍是 `reduced_lod_matches` 失败。
+- **Part 身份还原**（`resolve_part_candidates` / `resolve_part_keys`）：除 draw 自己的 Part 外，也认导出器为它做的副本：析取的每个额外盒 `__altN`、渲染器额外材质 pass `__mpassN`、颜色变体格 `__cvarN`。名字过长时 Part id 只剩摘要，只能按同一规则重新生成名字来认；若按规则重生成的名字在几条 draw 间有歧义，不猜：先用共享同一 `mesh=` 的、能唯一认出的其他 Part 收窄，仍不唯一就保留原 id（在 `switch_alignment` 里成为不认识的 Part，`inflation` 只有在所有候选源拆分相同时才判）。
+- **`switch_alignment` 的同面双生**：导出器把三角形、材质、可见性都相同的两条 draw 合成一个 Part。没有自己 Part 的 draw，只有在一个已导出、三角形集合相同、且在 plan 里出现于完全相同状态集合的双生 draw 存在时，才按该双生计（`shown_by_identical_twin`）；双生出现在别的状态、或双生本身被排除在比较之外（运行时守卫、直通），缺的 draw 保留自己的名字并报不匹配。导出器丢掉的降级 LOD 组件的 draw 列入 `omitted_lod_tier_draws`。同一 draw 的副本轮流显示，任一状态下同一材质槽有两个副本同时可见则报 `doubled_parts`。
+
+**不变量 1 的“同一 Replace”需要目标映射**。解析结果里组件只用 hash 指代目标，不记它替换的是哪个官方网格，所以“同一 Replace”这一步要靠 `{组件 id: 官方网格名}` 的映射。映射优先由 `exported_targets` 从**导出包的 `Replace` 段**读出：段的 `target.asset` 是官方网格，`parts` 里的紧凑或旧式 `C<组件 id>_` Part 名给出组件 id。导出省略的未修改组件没有 `Replace` 条目，`overlap_targets` 只为这些缺口回退到 slot map 的 `official_mesh`。没有导出包时第一步退化为“每个组件都和其余所有组件比较”，候选只会变多、不会变少，结果的 `same_replace_grouping` 为假并给出 `targets_known` / `components_with_draws`。因此不变量 1 的完整判定只在“源 mod + 导出包”同时存在时成立；只有源 mod 时得到的是放宽后的候选。
+
+### 回归样本库与快照
+
+快照是回归网：在源 mod 上算出 DrawPlan 与贴图语义的当前输出并存盘，代码改动后重算比对，有差异即报告。
+
+- **样本根**：`EFMI_CORPUS_ROOT`（或 `--corpus-root`）必须指向**解包后的目录**，其下每个样本包一个直接子目录（`write_snapshots` / `compare_snapshots` 只遍历根下的直接子目录）。不能指向压缩包所在的目录：分析器不解压，也不在更深处找包。
+- **快照目录**：DrawPlan 快照在 `tests/fixtures/corpus/`，贴图语义快照在 `tests/fixtures/corpus_textures/`（文件名相同、独立目录、独立版本号 `SNAPSHOT_FORMAT` / `TEXTURE_SNAPSHOT_FORMAT`）。只提交快照，不提交 mod 文件、贴图与 buffer；快照只记录资源名，不记录文件路径。
+- **内容**：DrawPlan 快照含 `draw_plan`（开关域、状态总数、实际状态数、是否抽样、非用户变量、未知变量、默认状态键、始终被覆盖的组件）、`states`（最多 `SNAPSHOT_MAX_STATES` 个状态的可见绘制）、`z_summary`（按每条 draw 自己的 `ib/vb0/vb1/vb2` 绑定解码的 z 区间）、`adapters` 与 `taken_over_components`；同一组件里跨 buffer 重绑定后重复的 `(first,count)` 以 `#<draw 序号>` 消歧。贴图快照含每条 draw 的 `texture_refs`、`cutout_refs`、`ttl`（`ttl_alpha` / `ttl_alpha_expr` / `ttl_mask_channel` 仅在设置时出现）与组件级的 `texture_refs`、`color_bindings`。
+- **子命令**：`python -m studio.cli.analyze --write-snapshots` 覆盖写两个目录的快照；`--check-snapshots` 逐节比对两者，有差异时列出并以退出码 1 结束；找不到样本根时退出码 2。快照在源 mod 上计算，没有导出包和官方网格，所以适配器报告只记录组件是否被接管，不含覆盖判定，也没有任何适配器被实际应用（快照的 `adapters_note` 写明了这一点）。
+- **CI**：`.github/workflows/check.yml` 不设置样本库、不启动 Blender，单独一步运行 `python -m unittest tests.test_analyze_invariants`。没有样本库时比对用例（`SnapshotTests.test_every_stored_snapshot_matches_the_sample_library` 与 `TextureSnapshotTests.test_every_stored_texture_snapshot_matches_the_sample_library`）跳过，快照自身结构的用例照常运行。
+- **空壳快照**：`Mod_xaihi-eff_2` 是误入样本库的 EFF 成品包（`mod.ini` 只有 `[Part…]` / `[Texture…]` / `[Replace…]` 段），EFMI 解析器解析不出任何 draw，它的 DrawPlan 与贴图快照都是空壳，对回归没有贡献。`SnapshotTests.test_every_stored_snapshot_holds_a_mod_with_draws` 与 `TextureSnapshotTests.test_every_stored_texture_snapshot_holds_a_mod_with_draws` 断言无绘制快照名单恰好是 `Mod_xaihi-eff_2`；更换该样本时同步改这两处断言。
 
 ## 12. 当前限制
 
@@ -514,31 +521,14 @@ studio/pipeline/blender/audits/import_geometry.py     # 要求坏顶点/坏权�
 - 深度 pass 与主材质 pass 共用一笔绘制时，若深度分支只绑定底色，且唯一完整的主材质分支以 DXGI 断言绑定同一底色及 P/N，默认导出材质补齐这两张贴图。
 - EFMITTL 透明导出仍是材质近似：alpha 常数、mask channel、lit/unlit 双 pass 和严格排序语义未完整复刻。
 - 对识别到的拆分图集，导出器在重建时把原 UV 换算写入网格，EFMI 预览复用相同的换算和配套贴图。
-### 开关状态与源切线的验证
-
-快速转换与分步重建均按绘制实际解码的基础 VB0 文件选择线性形变。压缩后的网格顶点通过源顶点索引查找位移；跨组件绘制沿用所绑定缓冲的索引空间。方宜有 8 组形变缓冲绑定，其中两个组件共用 Thigh 变量。导出包用 7 个 `[ControlN]` 声明控件，由各 Part 的 `shape.<通道>` 指向相应变量。
-
-验证方宜产物时，先核对控件声明、部件通道和稀疏位移，再检查查看器画面。已解码的 29 个部件含 98 条绑定，每条绑定均有非零、有限且顶点索引有效的位移。查看器按部件应用变量值，在共享几何体上启用相对形变。七个滑杆的画面效果仍待使用修复后的后端复验。
-
-工作台和 Blender 导出器共用开关排序、快捷键分配和值域计算。面板的绘制别名可映射到同一变量的多个状态，导出时同一网格可属于多个状态集合。EFF 插件会重新编号负状态，核验默认态时应同时比对源值、导出值和部件集合。
-
-当面板命令先重置显隐标志、再按两个有限选择器赋值时，解析器按源分支顺序回放，保留后续覆盖。只有可见组合恰好等于两个选择器各自允许值的笛卡尔积，才将其写成 EFF 状态集合的交集。样本 B841EE3125 中，内搭 1 切到 3 会在两个组件间替换网格；核验这类开关应比较可见部件名称集合，单看部件数量会漏掉替换。
-
-对于能识别的计算着色器，CLI 在 Blender 启动前按面板取值组合烘焙漫反射 DDS。身体 UV 叠层按叠层 alpha 与透明度的乘积混合线性 RGB，并保留底图 alpha。导出的材质引用线性纹理。方宜已验证的范围是关闭染色、投影贴花和额外叠层时的四种肤色与六种服装，其中服装 3、4 分别使用黑、白丝袜。
-
-重建时按原始顶点索引提取带打包标志的切线，按位置和法线使用的约定镜像 X，保留源手性。方宜样本修复前在角点 8275 生成零切线，保留源切线后通过 Blender 重导入、几何和骨骼绑定审计。
-
-对于只覆盖纹理的原版部件，导出器按官方纹理段名找到使用该纹理的材质槽。Format 3 的无网格 Part 只接受动画字段，因此有纹理替换的部件连同原版网格一起导出。克隆材质写入网格数据的材质槽；已有重建或隐藏规则的目标不再重复导出。逐绘制纹理绑定优先于全局静态替换。
-
-伊冯样本的 10 个普通纹理目标中，9 个命中官方纹理。产物包含 9 张 DDS，脸部漫反射和高光分别绑定到脸部的 `_BaseMap` 和 `_HighlightMap`，虹膜漫反射绑定到虹膜的 `_BaseMap`。剩余一个哈希未匹配。Blender 重导入 23 个对象，离线审计通过；查看器已验证静态面部，动态表情尚待验证。
-原生匹配段经多级命令调用的索引绘制归属于调用段。解析得到绘制范围只验证网格入口。自定义计算着色器写回 vs-t0 的私有骨骼调色板，需要另行验证与官方骨架的对应关系。
-KatFXMatcap 的 Clear/Set 材质命令可在独立命令列表定义，调用后的连续索引绘制使用其文件贴图。布尔条件控制材质时，导出分别保留启用贴图和回到原材质的状态。
-
-原始 CrossIB 命令中，若简单 if/else 的两侧各有一条实例化绘制，且索引数量、起始索引和基础顶点一致，静态导出只保留一份网格。仅改变实例数量和首实例的判断不生成用户开关。任一几何范围不同则保留分支。
-
-### Alternate character forms
-
-Select `zhuangfangyi_ult` for the Zhuang Fangyi combat prefab. Its LOD0 component 0 and 1 index counts are 8532 and 5088. The normal form uses separate meshes. Select `si_boss` for an authored SiBoss mod with the mapped-bone compute pass. The current converter matches the enemy LOD0 index streams, applies the full mapping tables and authored scale, and bakes four normalized native influences per vertex. Enemy effect renderers sharing a clothing index stream and the other LODs keep their native geometry. Mid and far require their own weight bakes.
+- 线性形变按绘制实际解码的基础 VB0 文件选择：压缩后的网格顶点通过源顶点索引查找位移，跨组件绘制沿用所绑定缓冲的索引空间；同一变量可被多个组件的形变缓冲共用，导出包用 `[ControlN]` 声明控件，各 Part 的 `shape.<通道>` 指向相应变量。
+- 工作台和 Blender 导出器共用开关排序、快捷键分配和值域计算；面板的绘制别名可映射到同一变量的多个状态，导出时同一网格可属于多个状态集合。EFF 插件会重新编号负状态，核验默认态时应同时比对源值、导出值和部件集合。
+- 面板命令先重置显隐标志、再按两个有限选择器赋值时，解析器按源分支顺序回放并保留后续覆盖；只有可见组合恰好等于两个选择器各自允许值的笛卡尔积时，才写成 EFF 状态集合的交集。核验这类开关应比较可见部件名称集合，单看部件数量会漏掉组件间的网格替换。
+- 对能识别的计算着色器，CLI 在 Blender 启动前按面板取值组合烘焙漫反射 DDS；身体 UV 叠层按叠层 alpha 与透明度的乘积混合线性 RGB，并保留底图 alpha，导出的材质引用线性纹理。
+- 重建时按原始顶点索引提取带打包标志的切线，按位置和法线使用的约定镜像 X，保留源手性。
+- 只覆盖纹理的原版部件：导出器按官方纹理段名找到使用该纹理的材质槽。Format 3 的无网格 Part 只接受动画字段，因此有纹理替换的部件连同原版网格一起导出；已有重建或隐藏规则的目标不再重复导出。逐绘制纹理绑定优先于全局静态替换。
+- 自定义计算着色器写回 `vs-t0` 的私有骨骼调色板，它与官方骨架的对应关系尚未验证。
+- 原始 CrossIB 命令中，若简单 `if/else` 两侧各有一条实例化绘制，且索引数量、起始索引和基础顶点一致，静态导出只保留一份网格；仅改变实例数量和首实例的判断不生成用户开关，任一几何范围不同则保留分支。
 
 ### EFMITTL 透明贴图烘焙（无 Pillow 兼容）与浮点循环透明度
 
@@ -558,7 +548,7 @@ Select `zhuangfangyi_ult` for the Zhuang Fangyi combat prefab. Its LOD0 componen
 3. **多槽位复合材质变体、条件哈希替换与自发光激活（`export/textures.py`、`export/entry.py`）**：组件级 `comp.texture_refs` 仅对真正的组件级 `[TextureOverride_Texture*]` 生效，防止单绘制贴图跨分支串色。`color_bindings` 支持复合 `&&` 条件与全槽位覆盖（`Diffuse → _BaseMap`、`NormalMap → _BumpMap`/`_SplitNormalMap`、`LightMap → _MetallicGlossMap`、`HighLightMap → _HighlightMap`/`_LineMap` 且保护 1D `_SpecRampMap` LUT 不被 2D 高光图误覆盖、`Emissive/GlowMap → _EmissionMap`），并在部分状态覆盖时自动保留原材质补集分支；未改动几何的原版部件若命中条件全局哈希替换（`conditional_texture_sections`），自动按互斥开关状态克隆原版 LOD0 网格与材质。绑定非全黑自定义自发光贴图（含同几何范围 `CustomShader_*Emissive*` 叠加 pass 折叠）时自动开启 `eiem_float._UseEmission=1`、`keyword._EMISSION=1` 与非黑 `_EmissionColor`（忽略未修改的全黑原版占位贴图）。
 4. **统一原生 UV 坐标系、像素级 Alpha 裁切与开关驱动形态键绑定（`efmi/buffers.py`、`reconstruct.py`、`export/cutouts.py`、`export/textures.py`、`export/shape_bindings.py`）**：Endfield EFMI `VB1`、`EFFMESH`（`eiem_coordinate_space='unity-y-up-left-handed'`）、`EFF_Blender` `UV0` 与 RabbitFX D3D11 HLSL（`int2(size * uv)`）共用同一原生 Unity/D3D11 UV 空间（`v = 0` 对应 DDS 第 `0` 行），解码与重建链路不再做互相抵消的双重 V 翻转（仅当网格显式声明 `eiem_coordinate_space == 'Blender'` 时才翻转 V）。针对 `ps-t61`/`ps-t116`/`RabbitFX\FXMap`/`Cutout` 遮罩，裁切阶段运行在颜色变体之后，先通过 2D 积分图（SAT）+ 10 点重心与三角形内部像素检验精确判断遮罩是否触及网格（未触及区域零开销跳过，100% 遮蔽状态直接剔除）；对支持原生 GPU 像素级 Alpha 测试的 `HGRP/CharacterNPR` 非皮肤/非丝袜材质，保持网格几何 100% 完整，将遮罩烘焙进内容寻址的 `Cutout_*.dds` `_BaseMap` Alpha 通道（`texconv` BC7 压缩；非 DDS 底图先按 D3D11 行序垂直翻转对齐）并激活 `eiem_float._EnableAlphaTest=1`、`eiem_keyword._ALPHATEST_ON=1` 与对应裁剪阈值/队列（不透明 `2450`，透明保持原队列）；仅对 `_BaseMap.a` 承担皮肤/丝袜着色掩码或非支持 Shader 的材质回退至按原生 UV 采样的无损几何三角形裁切。形态键支持 `max_value > 1.0` 超范围滑条与 `-9999` 哨兵默认值回退；由服装开关自动驱动的防穿模形态键通过 Format-3 计算型 `[ParameterEfmiDriven_*]` 与 `[BindingEfmiDriven_*]` 直接绑定到目标 `Part` 的 `shape.weight`。
 
-**材质自定义属性直通警告（2026-12-04 实机定位）**：`EFF_Blender` 导出器把材质 datablock 上所有 `eiem_*` 自定义属性去前缀后**原样**写入 EFFMAT 编辑文本，不做任何白名单校验；而运行时 EFFMAT 解析器（`eiem_author_material_edits.h`）只接受 `float/int/value4/color/texture_scale/texture_offset/keyword/remove/tag/texture/render_queue` 这些 kind，遇到任何其他键（例如曾用于标注色彩空间的 `linear._BaseMap`）直接抛 `unsupported EFFMAT edit`。该异常在 `PrepareDependencyGroup` 阶段中止整个 prefab 依赖组，游戏回退加载原生资产——表现为 Mod 在日志里正常加载（`DEMAND-TARGET-DISCOVERED` 齐全）但实机完全无效，比 skeleton 注册中毒更隐蔽。材质色彩空间无需也无法在 EFFMAT 标注：DDS 像素格式（`*_SRGB`）和 INI `[Texture*]` 的 `linear=` 键已经承担该语义，且 `linear=false`（sRGB）本就是默认值。`scripts/audit/batch_audit_packages.py` 静态扫描会对材质 effres 内的非法 EFFMAT 键报 `UNSUPPORTED_EFFMAT_EDIT` 错误。
+**材质自定义属性直通警告**：`EFF_Blender` 导出器把材质 datablock 上所有 `eiem_*` 自定义属性去前缀后原样写入 EFFMAT 编辑文本，不做白名单校验，而运行时 EFFMAT 解析器（`eiem_author_material_edits.h`）只接受 `float/int/value4/color/texture_scale/texture_offset/keyword/remove/tag/texture/render_queue` 这些 kind，遇到其他键（例如曾用于标注色彩空间的 `linear._BaseMap`）会抛 `unsupported EFFMAT edit`，并在 `PrepareDependencyGroup` 阶段中止整个 prefab 依赖组——表现为 Mod 在日志里正常加载（`DEMAND-TARGET-DISCOVERED` 齐全）但实机完全无效。材质色彩空间由 DDS 像素格式（`*_SRGB`）与 INI `[Texture*]` 的 `linear=` 键承担，不在 EFFMAT 里标注（`linear=false` 即 sRGB 是默认值）。`scripts/audit/batch_audit_packages.py` 对材质 effres 内的非法 EFFMAT 键报 `UNSUPPORTED_EFFMAT_EDIT`。
 
 ### LOD0 palette order rule (merged skeleton)
 
@@ -573,6 +563,23 @@ silently skips those meshes and mislabels merged slots in donor components
 exposes the mismatch as rigid spikes). Regression: `tests/test_lod_family_regex.py`.
 
 ## 13. 统一着色器数据流分析、能力规划与离线烘焙
+
+### 效果降级策略
+
+EFMI 替换的是 DX11 绘制调用里的像素/顶点着色器；EFF 替换的是 Unity 渲染器和材质，只能用游戏已有的 shader，再改材质参数和 keyword。两边不在同一层，HLSL 没法原样带过去。
+
+样本语料里没有在模型空间改顶点位置的图形管线着色器；顶点变形全部来自计算着色器直接写顶点缓冲（`shapekey_anim_*`、`breast_morph`、`chest_deform*`）。所以这类效果的烘焙目标是**算出来的结果**，而不是移植 shader。例外是轮廓/合成类顶点着色器（`SiOutline_*.hlsl`、`KaySmoothVS_*.asm`）会改写 `SV_Position` 做裁剪空间偏移，属轮廓几何，不算形变（推断）。
+
+| 效果类型 | 例子 | EFF 做法 |
+|---|---|---|
+| 静态贴图技巧 | 剪裁遮罩（`ps-t61`/`ps-t116`）、透明通道、颜色叠加 | 离线烘焙进贴图/网格（部分已实现） |
+| 顶点变形 | 计算着色器写顶点缓冲（形变、简易物理） | 用计算结果烘焙成 shape key / 骨骼动画 |
+| 时间驱动的参数动画 | 呼吸灯、TTL 渐隐、颜色循环、Zenkashiki 叠画 | 映射到游戏 shader 参数（`_EmissionColor`、透明度）；runtime 不能逐帧改时，拆成几个离散档位 |
+| UV 动画 | 流光、滚动纹理 | 游戏材质有 flow/scroll 参数就用，没有就退化为静态帧 |
+| 风格化着色 | 镭射、虹彩、matcap、丝袜透肤 | 借用游戏 shader 的近似功能（`_SilkStockings`、`_MatcapTex`、emission、ramp）；做不到就烘焙进 base color |
+| 全屏/后处理 | 景深、屏幕空间特效、GUI 叠画（`draw_2d.hlsl`） | 放弃，在报告中标注 |
+
+### 着色器数据流分析管线
 
 旧版 9 桶正则分类器 `shader_classify.py` 已由以下纯 Python / NumPy 管线替代，并经第 5 个内置适配器 `effect_diagnostics`（`studio/pipeline/adapters/effect_diagnostics.py`）接入导出报告：
 
@@ -598,4 +605,4 @@ exposes the mismatch as rigid spikes). Regression: `tests/test_lod_family_regex.
   - **导出后无效果开关剪枝（`resource_dedupe.py::prune_noop_switches`）**：在 `dedupe_resource_package` 阶段精确求值每个 `[KeySwitchN]` / `[ControlN]` 的布尔表达式语义；若某个开关对任意其他变量取值组合下所有 Part 的最终可见集合完全无影响，则自动移除该开关、折叠等价冗余 Part 并简化剩余条件表达式。
   - **CS 调色/高光连续滑条映射（`studio/pipeline/adapters/cs_material_controls.py`）**：对识别到的均匀染色/光影 2D `RWTexture2D` 计算着色器（如 `component_color.hlsl`、`component_lightmap.hlsl`），通过 `MaterialDecision.param_rules` 经 `ini_rules.py` 导出为 EFF Format 3 `script_version=2` 原生连续滑条（`[ParameterEfmi_*]` / `[UIEfmiParam_*]` `type=slider` / `[RuleEfmiParam_*]` 绑定 `target.color._BaseColor.{r,g,b}` 与 `target.float._Metallic` / `_Smoothness`），并提供离散预设贴图烘焙原语 `bake_discrete_cs_presets`（回归测试：`tests/test_cs_material_controls.py`、`tests/test_resource_dedupe.py`）。
   - **条件原版 IB 子集替换与 EFF v3 3D 骨骼拖拽映射（`postprocess.py::collect_native_ib_overrides`、`interactions.py`、`ini_rules.py::emit_interaction_pull_rules`）**：识别无自定义 VB、仅通过 `if <cond>: this = <SubsetIB>` 局部裁切原版网格的开关（如 `Tail_Toggle.ini`），直接复制原版 LOD0 网格并按非退化三角形掩码剔除，自动展开多材质 pass 并绑定开关；对检测到的 3D 鼠标软体拖拽 INI（如 `ChestDrag.ini`），当官方骨架存在对应专用左右骨（如 `xiong_L_0_skin_jnt` / `xiong_R_0_skin_jnt`）时自动升级 `script_version=3` 并生成 `scope=mod` 的 `[Interact*]` + `target=game.character.bone_pose`（`do=pull`）规则及 UI 控件；无专用骨骼的区域（如 `HipDrag.ini`）与依赖独立 `type=logic` `[ClothProfile*]` 的骨骼增益着色器（`BustGain.hlsl`）保持非静默诊断。
-  - **主颜色 Pass 统一部分求值器与 Component ID 解耦（`studio/pipeline/efmi/pass_eval.py`、`command_parser.py`、`component_scan.py`、`model.py`）**：用基于有限集合抽象域的三值部分求值器 `PassPartialEvaluator`（目标上下文 `MAIN_COLOR_PASS`: `vs=202, lod=0, DRAW_TYPE=4, has_color_target=True`）替代此前分散在 `command_parser.py`/`postprocess.py` 中的多套事后正则 Pass 过滤；直接执行纯 Pass 分类器 helper（如 `CommandListResolvePass`）并传播变量拷贝（如 `$efmi_guard_*_pass = $slot_pass`），在 `if/elif/else` 入口即剪枝阴影（`200`）、深度（`201`）、纯描边（`203`，如仅清胸部描边的 `ResourceCutout_ZfOutlineMask_*`）与 LOD1+ 分支，同时保持用户开关符号化并简化残余条件（含 `!(...)` 内补集化简）；`ComponentDef.merged_skeleton_id` 与独立非合并骨架覆盖（如 `iris_01`）解耦，避免节名编号与显式 `$\EFMIv1\component_id` 撞号（回归测试：`tests/test_pass_eval.py`、`tests/test_tg_efmi_parser.py`）。
+  - **主颜色 Pass 统一部分求值器与 Component ID 解耦（`studio/pipeline/efmi/pass_eval.py`、`command_parser.py`、`component_scan.py`、`model.py`）**：用基于有限集合抽象域的三值部分求值器 `PassPartialEvaluator`（目标上下文 `MAIN_COLOR_PASS`: `vs=202, lod=0, DRAW_TYPE=4, has_color_target=True`）替代 `command_parser.py`/`postprocess.py` 里分散的事后正则 Pass 过滤；直接执行纯 Pass 分类器 helper（如 `CommandListResolvePass`）并传播变量拷贝（如 `$efmi_guard_*_pass = $slot_pass`），在 `if/elif/else` 入口即剪枝阴影（`200`）、深度（`201`）、纯描边（`203`，如仅清胸部描边的 `ResourceCutout_ZfOutlineMask_*`）与 LOD1+ 分支，同时保持用户开关符号化并简化残余条件（含 `!(...)` 内补集化简）；`ComponentDef.merged_skeleton_id` 与独立非合并骨架覆盖（如 `iris_01`）解耦，避免节名编号与显式 `$\EFMIv1\component_id` 撞号（回归测试：`tests/test_pass_eval.py`、`tests/test_tg_efmi_parser.py`）。

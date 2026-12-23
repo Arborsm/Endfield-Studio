@@ -170,9 +170,9 @@ pnpm --dir apps/studio-installer run installer:build
 
 ## 技术文档
 
-- **架构与安装器**：[多生态架构说明](docs/ecosystem-architecture.md) · [Windows 自定义安装器](docs/installer.md) · [三模组生态调查报告](docs/endfield-studio-ecosystem-survey.md)
+- **架构与安装器**：[多生态架构说明](docs/ecosystem-architecture.md) · [Windows 自定义安装器](docs/installer.md)
 - **转换管线**：[EFMI → EFF 转换流程](docs/conversion-pipeline.md) · [EFMI 输入格式说明](docs/efmi-input-format.md) · [BEM 纯 Python 管线](docs/bem-pipeline.md)
-- **查看器与平台**：[3D 查看器说明](docs/ardelia-viewer.md) · [Linux 与 Wine 指南](docs/linux.md) · [样例验证状态](docs/sample-status.md)
+- **查看器与平台**：[3D 查看器指南](docs/viewer.md) · [Linux 与 Wine 指南](docs/linux.md) · [样例验证状态](docs/sample-status.md)
 - **其他**：[游戏内换装插件说明](plugins/eff-mod-switcher/README.md) · [更新日志（CHANGELOG）](CHANGELOG.md)
 
 ## 许可与致谢
