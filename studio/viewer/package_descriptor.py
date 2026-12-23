@@ -166,6 +166,8 @@ def _parse_script_version(sections: dict[str, dict[str, str]]) -> int:
 _SUPPORTED_FLOAT_PROPS = frozenset({
     '_EmissionBrightness',
     '_Specular',
+    '_Metallic',
+    '_Smoothness',
     '_SilkStockingsSpecularInt',
     '_SilkStockingsMinAffect',
     '_SilkStockingsMaxAffect',
@@ -216,8 +218,11 @@ def _parse_rule_assignment(line: str) -> tuple[str, str] | None:
     if not rhs:
         return None
     if kind == 'color':
-        if prop == '_BaseColor' and channel == 'a':
-            return ('_BaseColor', rhs)
+        if prop == '_BaseColor':
+            if channel == 'a':
+                return ('_BaseColor', rhs)
+            if channel in ('r', 'g', 'b'):
+                return (f'_BaseColor.{channel}', rhs)
         return None
     if kind == 'float' and not channel and prop in _SUPPORTED_FLOAT_PROPS:
         return (prop, rhs)
@@ -347,17 +352,22 @@ def _viewer_bindings(sections: dict[str, dict[str, str]]) -> dict[str, Any]:
             target = fields.get('target')
             prop = fields.get('property', '')
             channel = fields.get('channel', '')
-            if (
-                not _is_valid_material_target(material, sections)
-                or not (
-                    (target == 'material.color' and prop == '_BaseColor' and channel == 'a')
-                    or (target == 'material.float' and not channel and prop in _SUPPORTED_FLOAT_PROPS)
-                )
-            ):
+            if not _is_valid_material_target(material, sections):
+                continue
+            if target == 'material.color' and prop == '_BaseColor':
+                if channel == 'a':
+                    bound_prop = '_BaseColor'
+                elif channel in ('r', 'g', 'b'):
+                    bound_prop = f'_BaseColor.{channel}'
+                else:
+                    continue
+            elif target == 'material.float' and not channel and prop in _SUPPORTED_FLOAT_PROPS:
+                bound_prop = prop
+            else:
                 continue
             part_name = _normalize_part_name(fields.get('part', ''))
             bindings.setdefault(material, []).append({
-                'property': prop, 'value': value, 'part': part_name,
+                'property': bound_prop, 'value': value, 'part': part_name,
             })
         elif name.startswith('Rule'):
             if fields.get('scope', '').strip().lower() == 'global':

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import type { PackageModel } from '../pages/viewer/types';
-import { createEffToonMaterial, LIINO_LIGHTING } from './effToonMaterial';
+import { createEffToonMaterial, LIINO_LIGHTING, unityColorChannelToLinear } from './effToonMaterial';
 import { bindViewerMaterials } from './materialBindings';
 
 function fixture(silkStockings: boolean, transparent = true) {
@@ -275,6 +275,37 @@ describe('EFF material bindings', () => {
     expect(a.matSpecular.value).toBe(1);
     update({ ...input, boost: 0 });
     expect(a.matSpecular.value).toBe(0.25);
+  });
+
+  it('updates _BaseColor RGB channels in linear space plus _Metallic and _Smoothness overrides', () => {
+    const { model, parts, a } = fixture(false, false);
+    model.viewerBindings!.materials.Cloth = [
+      { property: '_BaseColor.r', value: 'clamp($tint_r, 0, 1)', part: '' },
+      { property: '_BaseColor.g', value: 'clamp($tint_g, 0, 1)', part: '' },
+      { property: '_BaseColor.b', value: 'clamp($tint_b, 0, 1)', part: '' },
+      { property: '_Metallic', value: 'clamp($metal, 0, 1)', part: '' },
+      { property: '_Smoothness', value: 'clamp($smooth, 0, 1)', part: '' },
+    ];
+    const update = bindViewerMaterials(model, parts)!;
+    expect(a.metallicOverride.value).toBe(-1);
+    expect(a.smoothnessOverride.value).toBe(-1);
+
+    update({ tint_r: 0.8, tint_g: 0.5, tint_b: 0.25, metal: 0.75, smooth: 0.9 });
+    expect(a.baseColor.value.x).toBeCloseTo(unityColorChannelToLinear(0.8));
+    expect(a.baseColor.value.y).toBeCloseTo(unityColorChannelToLinear(0.5));
+    expect(a.baseColor.value.z).toBeCloseTo(unityColorChannelToLinear(0.25));
+    expect(a.baseColor.value.w).toBeCloseTo(0.9);
+    expect(a.metallicOverride.value).toBeCloseTo(0.75);
+    expect(a.matMetallic.value).toBeCloseTo(0.75);
+    expect(a.smoothnessOverride.value).toBeCloseTo(0.9);
+
+    // Missing inputs restore authored linear baseColor and disable metallic/smoothness overrides.
+    update({});
+    expect(a.baseColor.value.x).toBeCloseTo(unityColorChannelToLinear(0.2));
+    expect(a.baseColor.value.y).toBeCloseTo(unityColorChannelToLinear(0.3));
+    expect(a.baseColor.value.z).toBeCloseTo(unityColorChannelToLinear(0.4));
+    expect(a.metallicOverride.value).toBe(-1);
+    expect(a.smoothnessOverride.value).toBe(-1);
   });
 });
 

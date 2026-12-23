@@ -1,6 +1,7 @@
 import type { ShaderMaterial } from 'three';
 import type { PackageModel } from '../pages/viewer/types';
 import type { ScenePart } from './EffScene';
+import { unityColorChannelToLinear } from './effToonMaterial';
 import { evaluateExpression } from './expression';
 
 type Variables = Record<string, number>;
@@ -60,8 +61,35 @@ export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
       if (!rules) continue;
       const shader = mat as ShaderMaterial;
       if (!shader.isShaderMaterial) continue;
-      const { baseColor, matSpecular, roleOpacity, blendDiffuseAlpha, emissionBrightness } = shader.uniforms;
+      const {
+        baseColor,
+        matSpecular,
+        matMetallic,
+        metallicOverride,
+        smoothnessOverride,
+        roleOpacity,
+        blendDiffuseAlpha,
+        emissionBrightness,
+      } = shader.uniforms;
       const props = model.materialProps?.[key];
+      if (baseColor?.value?.isVector4) {
+        for (const [property, axis, idx] of [
+          ['_BaseColor.r', 'x', 0],
+          ['_BaseColor.g', 'y', 1],
+          ['_BaseColor.b', 'z', 2],
+        ] as const) {
+          const channelRule = pickRule(rules, property, part.name);
+          if (channelRule) {
+            const originalLinear = unityColorChannelToLinear(props?.baseColor?.[idx] ?? 1);
+            register(channelRule, value => {
+              const next = value === undefined
+                ? originalLinear
+                : unityColorChannelToLinear(Math.max(0, value));
+              if (baseColor.value[axis] !== next) baseColor.value[axis] = next;
+            });
+          }
+        }
+      }
       const alpha = pickRule(rules, '_BaseColor', part.name);
       if (alpha && baseColor?.value?.isVector4) {
         const original = props?.baseColor?.[3] ?? 1;
@@ -73,6 +101,27 @@ export function bindViewerMaterials(model: PackageModel, parts: ScenePart[]) {
           if (blendDiffuseAlpha?.value && roleOpacity && roleOpacity.value !== next) {
             roleOpacity.value = next;
           }
+        });
+      }
+      const metallic = pickRule(rules, '_Metallic', part.name);
+      if (metallic && (metallicOverride || matMetallic)) {
+        const original = props?.metallic ?? 0;
+        register(metallic, value => {
+          if (metallicOverride) {
+            const nextOverride = value === undefined ? -1 : value;
+            if (metallicOverride.value !== nextOverride) metallicOverride.value = nextOverride;
+          }
+          if (matMetallic) {
+            const next = value ?? original;
+            if (matMetallic.value !== next) matMetallic.value = next;
+          }
+        });
+      }
+      const smoothness = pickRule(rules, '_Smoothness', part.name);
+      if (smoothness && smoothnessOverride) {
+        register(smoothness, value => {
+          const nextOverride = value === undefined ? -1 : value;
+          if (smoothnessOverride.value !== nextOverride) smoothnessOverride.value = nextOverride;
         });
       }
       const emission = pickRule(rules, '_EmissionBrightness', part.name);

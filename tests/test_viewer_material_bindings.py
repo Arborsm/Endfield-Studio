@@ -56,7 +56,8 @@ class ViewerMaterialBindingTests(unittest.TestCase):
             'MaterialA': {},
             'BindingAlpha': color,
             'BindingSpec': spec,
-            'BindingRed': dict(color, channel='r'),
+            'BindingRed': dict(color, channel='r', value='$tint_r'),
+            'BindingBadChannel': dict(color, channel='w'),
             'BindingUnknown': dict(spec, property='_Other'),
             'BindingMissing': dict(spec, material='MaterialMissing'),
         }
@@ -64,6 +65,7 @@ class ViewerMaterialBindingTests(unittest.TestCase):
             'MaterialA': [
                 {'property': '_BaseColor', 'value': '$opacity', 'part': 'A'},
                 {'property': '_Specular', 'value': '$shine', 'part': ''},
+                {'property': '_BaseColor.r', 'value': '$tint_r', 'part': 'A'},
             ],
         })
         sections['Mod'] = {}
@@ -161,7 +163,7 @@ class ViewerMaterialBindingTests(unittest.TestCase):
                 'target': 'MaterialGlow',
                 'do': (
                     'target.float._UseEmission = 1\n'
-                    'target.color._BaseColor.r = 0.5\n'
+                    'target.color._EmissionColor.r = 0.5\n'
                     'target.float._UnknownProp = 2'
                 ),
             },
@@ -354,5 +356,26 @@ class ViewerMaterialBindingTests(unittest.TestCase):
                 ('$efmi_gauze_op', 'slider', 'Material Controls', 1),
                 ('$efmi_simd1_val_a', 'slider', 'Material Controls', 2),
                 ('$efmi_bool_flag', 'checkbox', 'Material Controls', 3),
+            ],
+        )
+
+    def test_cs_material_control_rgb_metallic_smoothness_rules_extract_bindings(self):
+        sections = {
+            'Mod': {'script_version': '2'},
+            'MaterialHair': {},
+            'RuleR': {'target': 'MaterialHair', 'do': 'target.color._BaseColor.r = clamp($tint_r, 0, 1)'},
+            'RuleG': {'target': 'MaterialHair', 'do': 'target.color._BaseColor.g = clamp($tint_g, 0, 1)'},
+            'RuleB': {'target': 'MaterialHair', 'do': 'target.color._BaseColor.b = clamp($tint_b, 0, 1)'},
+            'RuleM': {'target': 'MaterialHair', 'do': 'target.float._Metallic = clamp($metal, 0, 1)'},
+            'RuleS': {'target': 'MaterialHair', 'do': 'target.float._Smoothness = clamp($smooth, 0, 1)'},
+        }
+        self.assertEqual(
+            _viewer_bindings(sections)['viewerBindings']['materials']['MaterialHair'],
+            [
+                {'property': '_BaseColor.r', 'value': 'clamp($tint_r, 0, 1)', 'part': ''},
+                {'property': '_BaseColor.g', 'value': 'clamp($tint_g, 0, 1)', 'part': ''},
+                {'property': '_BaseColor.b', 'value': 'clamp($tint_b, 0, 1)', 'part': ''},
+                {'property': '_Metallic', 'value': 'clamp($metal, 0, 1)', 'part': ''},
+                {'property': '_Smoothness', 'value': 'clamp($smooth, 0, 1)', 'part': ''},
             ],
         )

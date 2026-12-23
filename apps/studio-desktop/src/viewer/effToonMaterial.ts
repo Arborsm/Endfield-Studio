@@ -10,7 +10,7 @@ import * as THREE from 'three';
 export type ToonRole = 'cloth' | 'skin' | 'face' | 'brow' | 'hair' | 'hairt' | 'eye' | 'fur';
 
 /** Warfarin's material extras store Unity inspector colors in sRGB; shaders receive linear values. */
-function unityColorChannelToLinear(value: number): number {
+export function unityColorChannelToLinear(value: number): number {
   if (value <= 0.04045) {
     return value / 12.92;
   }
@@ -277,6 +277,8 @@ uniform float matShadowSaturation;
 uniform float matSpecular;
 uniform float specRampIridescence;
 uniform float matMetallic;
+uniform float metallicOverride;
+uniform float smoothnessOverride;
 uniform vec3 sdfRimColor;
 #ifdef SILK_STOCKINGS
 uniform vec4 stockingColor;
@@ -603,6 +605,8 @@ void main() {
     float hair = roleHair;
     float eye = roleEye;
     vec4 packedMap = useLightMap > 0.5 ? texture2D(lightMap, vUv) : vec4(matMetallic, 1.0, 1.0, 0.5);
+    if (metallicOverride >= 0.0) packedMap.r = clamp(metallicOverride, 0.0, 1.0);
+    if (smoothnessOverride >= 0.0) packedMap.a = clamp(smoothnessOverride, 0.0, 1.0);
     float occlusion = roleEye > 0.5 ? 1.0 : getShadowMask();
     float rangeBias = -efmiLightArea;
     float surfaceCosine = dot(n, l) + rangeBias;
@@ -680,8 +684,11 @@ void main() {
         }
     } else if (hair > 0.5) {
         #ifdef HAIR_SHINE
+            vec4 hairMask = useLightMap > 0.5 ? packedMap : vec4(1.0);
+            if (metallicOverride >= 0.0) hairMask.r = clamp(metallicOverride, 0.0, 1.0);
+            if (smoothnessOverride >= 0.0) hairMask.a = clamp(smoothnessOverride, 0.0, 1.0);
             if (useHairHighlight > 0.5) toon = shadeHair(toon,shineNormal,v,l,
-                useLightMap > 0.5 ? packedMap : vec4(1.0),highlightLight);
+                hairMask,highlightLight);
         #endif
     } else {
         float roughness = 1.0 - packedMap.a;
@@ -1078,6 +1085,8 @@ export function createEffToonMaterial(opts: EffToonMaterialOptions): THREE.Shade
       matSpecular: { value: opts.specular ?? 1.0 },
       specRampIridescence: { value: opts.specRampIridescence ?? 0.0 },
       matMetallic: { value: opts.metallic ?? 0.0 },
+      metallicOverride: { value: -1.0 },
+      smoothnessOverride: { value: -1.0 },
       sdfRimColor: { value: new THREE.Vector3(sdfRim[0], sdfRim[1], sdfRim[2]) },
       eyeMatcapColor: { value: new THREE.Vector4(...(opts.eyeMatcapColor ?? [0, 0, 0, 1] as const)) },
       eyeMatcapScale: { value: opts.eyeMatcapScale ?? 1 },
