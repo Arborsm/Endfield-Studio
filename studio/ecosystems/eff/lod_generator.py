@@ -2,7 +2,10 @@
 
 Works on any Format 3 EFF mod directory on disk — both as a post-export pass
 in the EFMI -> EFF conversion pipeline and as a standalone one-click optimizer
-for existing EFF mods in the Mod Library — without launching Blender.
+for existing EFF mods in the Mod Library — without a conversion ``.blend``.
+On Windows the whole pass runs in-process. On other hosts the DLL-bound steps
+of stage 3 run inside the Windows Blender through Wine
+(``studio/pipeline/blender/lod_native_pack.py``).
 
 Architecture:
 1. Reads LOD0 ``EFFMESH v6`` author snapshots from ``meshes/*.effres``.
@@ -19,6 +22,7 @@ Architecture:
 """
 from __future__ import annotations
 
+import base64
 import configparser
 import ctypes
 import hashlib
@@ -27,6 +31,7 @@ import json
 import os
 import re
 import struct
+import subprocess
 import sys
 import time
 import types
@@ -184,26 +189,109 @@ def _load_eff_authoring_runtime(data_root: Path | None = None) -> dict[str, Any]
         return mod
 
     eiem_format = _load_mod('_eff_lod_eiem_format', addon_dir / 'eiem_format.py')
-    np_root = addon_dir / 'nativepack'
-    pkg_name = '_eff_lod_nativepack'
-    if pkg_name not in sys.modules:
-        pkg = types.ModuleType(pkg_name)
-        pkg.__path__ = [str(np_root)]
-        sys.modules[pkg_name] = pkg
-    np_modules = {}
-    for mod_name in ('type_tree', 'hashing', 'serialized_file', 'author_source', 'mesh', 'delta_apply'):
-        np_modules[mod_name] = importlib.import_module(f'{pkg_name}.{mod_name}')
+    core_dll = tools_dir / 'nativepack' / 'eff_author_core.dll'
+    assets_dll = tools_dir / 'nativepack' / 'eff_author_assets.dll'
+
+    # The author DLLs (and the nativepack snapshot hashing through bcrypt) are
+    # Windows-only. A PE DLL on a non-Windows host cannot be loaded in-process;
+    # the DLL-bound steps then run inside the Windows Blender through Wine
+    # (``studio/pipeline/blender/lod_native_pack.py``), like the export pipeline.
+    uses_wine = not pc.NATIVE_WINDOWS and pc.is_pe(assets_dll)
+
+    np_modules: dict[str, Any] = {}
+    if not uses_wine:
+        np_root = addon_dir / 'nativepack'
+        pkg_name = '_eff_lod_nativepack'
+        if pkg_name not in sys.modules:
+            pkg = types.ModuleType(pkg_name)
+            pkg.__path__ = [str(np_root)]
+            sys.modules[pkg_name] = pkg
+        for mod_name in ('type_tree', 'hashing', 'serialized_file', 'author_source', 'mesh', 'delta_apply'):
+            np_modules[mod_name] = importlib.import_module(f'{pkg_name}.{mod_name}')
 
     runtime = {
         'addon_dir': addon_dir,
         'tools_dir': tools_dir,
-        'core_dll': tools_dir / 'nativepack' / 'eff_author_core.dll',
-        'assets_dll': tools_dir / 'nativepack' / 'eff_author_assets.dll',
+        'core_dll': core_dll,
+        'assets_dll': assets_dll,
         'eiem_format': eiem_format,
         'nativepack': np_modules,
+        'uses_wine': uses_wine,
     }
     _RUNTIME_CACHE[cache_key] = runtime
     return runtime
+
+
+def _source_manifest_mesh_match_counts(official_source: Path) -> dict[tuple[str, str], int]:
+    """Return Mesh ``(logicalPath, name)`` target -> match count from an official source manifest.
+
+    DLL-free equivalent of ``AuthorSource.find_all('Mesh', path, asset)`` for
+    the planning stage, which only needs to know whether a target is unique.
+    """
+    manifest = json.loads(
+        (Path(official_source) / 'source' / 'manifest.json').read_text(encoding='utf-8-sig')
+    )
+    counts: dict[tuple[str, str], int] = {}
+    for row in manifest.get('resources') or []:
+        if row.get('type') == 'Mesh':
+            key = (str(row.get('logicalPath')), str(row.get('name')))
+            counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def _resolve_blender_for_wine(data_root: Path | None = None) -> Path:
+    """Locate the Windows Blender used to run the DLL-bound Auto-LOD steps under Wine."""
+    from studio.deps.resolver import DependencyResolver
+    from studio.paths import data_root as default_data_root
+
+    resolver = DependencyResolver(
+        data_root or default_data_root(),
+        interactive=False,
+        assume_yes=False,
+        allow_download=False,
+    )
+    return Path(resolver.resolve_blender(None))
+
+
+def _run_native_pack_job(
+    job: dict[str, Any],
+    work_dir: Path,
+    data_root: Path | None = None,
+) -> dict[str, Any]:
+    """Run ``lod_native_pack.py`` in the Windows Blender through Wine and return its result JSON.
+
+    The host never loads the PE author DLLs; Blender does, in the same Wine
+    process model the conversion pipeline already uses.
+    """
+    bridge = pc.BlenderBridge(_resolve_blender_for_wine(data_root))
+    if not bridge.export_capable:
+        raise RuntimeError(pc.export_backend_error(bridge.blender))
+    work_dir.mkdir(parents=True, exist_ok=True)
+    job_path = bridge.write_job_file(work_dir / 'lod-native-pack-job.json', job)
+    result_path = work_dir / 'lod-native-pack-result.json'
+    result_path.unlink(missing_ok=True)
+    script = Path(__file__).resolve().parents[2] / 'pipeline' / 'blender' / 'lod_native_pack.py'
+    argv, env = bridge.command(script, [job_path, result_path], factory=True, cwd=work_dir)
+    proc = subprocess.run(
+        argv,
+        cwd=str(work_dir),
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+    )
+    if not result_path.is_file():
+        raise RuntimeError(
+            f'Auto-LOD native pack did not report a result under Wine (exit {proc.returncode}):\n'
+            f'{(proc.stdout or "")[-3000:]}'
+        )
+    result = json.loads(result_path.read_text(encoding='utf-8'))
+    if not result.get('ok'):
+        raise RuntimeError(f'Auto-LOD native pack failed: {result.get("error")}')
+    return result
 
 
 def _load_assets_dll(path: Path) -> ctypes.CDLL:
@@ -1028,11 +1116,25 @@ def generate_package_lods(
     official_lods, official_mat_bindings = _index_official_lods(official_source)
     runtime = _load_eff_authoring_runtime(data_root=data_root)
     eiem_format = runtime['eiem_format']
+    uses_wine = runtime['uses_wine']
     np_mods = runtime['nativepack']
-    author_core = np_mods['author_source'].AuthorCore(runtime['core_dll'])
-    author_source = np_mods['author_source'].AuthorSource(official_source, author_core)
-    encode_value = np_mods['type_tree'].encode
-    geometry_fields = np_mods['delta_apply'].GEOMETRY_FIELDS
+    if uses_wine:
+        # Planning only needs to know whether an LOD target has exactly one
+        # official Mesh template; that is answerable from the manifest alone.
+        # The DLL-bound template tree / native field encoding / export / validation
+        # run later inside the Windows Blender (``lod_native_pack.py``).
+        template_counts = _source_manifest_mesh_match_counts(official_source)
+
+        def _has_unique_mesh_template(path: str, asset: str) -> bool:
+            return template_counts.get((path, asset), 0) == 1
+    else:
+        author_core = np_mods['author_source'].AuthorCore(runtime['core_dll'])
+        author_source = np_mods['author_source'].AuthorSource(official_source, author_core)
+        encode_value = np_mods['type_tree'].encode
+        geometry_fields = np_mods['delta_apply'].GEOMETRY_FIELDS
+
+        def _has_unique_mesh_template(path: str, asset: str) -> bool:
+            return len(author_source.find_all('Mesh', path, asset)) == 1
 
     # Read each unique LOD0 mesh once
     loaded_meshes: dict[str, dict[str, Any]] = {}
@@ -1109,6 +1211,9 @@ def generate_package_lods(
         return cand
 
     def _register_template(target_path: str, target_asset: str) -> dict[str, Any]:
+        if uses_wine:
+            # Templates are resolved inside the Wine Blender against the DLL-backed source.
+            return {'kind': 'Mesh', 'path': target_path, 'asset': target_asset}
         res = author_source.resolve('Mesh', target_path, target_asset)
         key = ('Mesh', target_path, target_asset)
         if key not in templates_map:
@@ -1172,7 +1277,7 @@ def generate_package_lods(
                 # Another existing Replace rule already owns this LOD target
                 continue
             # Ensure official source actually has a Mesh template for this LOD
-            if len(author_source.find_all('Mesh', lod_path, lod_asset)) != 1:
+            if not _has_unique_mesh_template(lod_path, lod_asset):
                 continue
 
             base_ratio = resolved_ratios.get(lvl, 0.5)
@@ -1247,7 +1352,7 @@ def generate_package_lods(
             claimed_targets.add((lod_path.lower(), lod_asset))
 
             template_res = _register_template(lod_path, lod_asset)
-            template_tree = author_source.tree(template_res)
+            template_tree = None if uses_wine else author_source.tree(template_res)
 
             lod_part_ids: list[str] = []
             for pid, psec, _category, sim_author, _stats in per_part_plan:
@@ -1257,12 +1362,20 @@ def generate_package_lods(
 
                 # Encode editable EFFMESH v7 snapshot (with automatic v6 DLL fallback) & Unity native fields
                 author_bytes = _encode_effmesh_v7(eiem_format, sim_author)
-                native_tree, _precision = np_mods['mesh'].native_mesh(
-                    template_tree, sim_author, lod_asset
-                )
-                field_data = {
-                    field: encode_value(native_tree[field]) for field in geometry_fields
-                }
+                if uses_wine:
+                    # Native fields need the DLL-backed official template; the
+                    # Wine Blender derives them from this snapshot.
+                    field_data = {}
+                    author_data: Any = base64.b64encode(author_bytes).decode('ascii')
+                else:
+                    assert template_tree is not None
+                    native_tree, _precision = np_mods['mesh'].native_mesh(
+                        template_tree, sim_author, lod_asset
+                    )
+                    field_data = {
+                        field: encode_value(native_tree[field]) for field in geometry_fields
+                    }
+                    author_data = author_bytes
                 part_material = _kv(psec, 'material')
 
                 typed_meshes.append(
@@ -1278,7 +1391,7 @@ def generate_package_lods(
                         'bonePaths': list(sim_author.get('bone_paths') or []),
                         'shapeNames': [ch[0] for ch in (sim_author.get('blend_channels') or [])],
                         'fieldData': field_data,
-                        'authorData': author_bytes,
+                        'authorData': author_data,
                     }
                 )
                 generated_files.append(new_rel)
@@ -1355,25 +1468,48 @@ def generate_package_lods(
         # Note: EFF_AuthorAssets_ExportTypedW expects mod.ini to exist (if mod is disabled as mod.ini.off,
         # temporarily expose mod.ini for the native writer and restore mod.ini.off afterward).
         temp_ini_alias: Path | None = None
-        if ini_path.name != 'mod.ini':
+        if ini_path.name != 'mod.ini' and not uses_wine:
             temp_ini_alias = root / 'mod.ini'
             temp_ini_alias.write_bytes(ini_path.read_bytes())
-        try:
-            assets_dll = _load_assets_dll(runtime['assets_dll'])
-            written_files = [root / rel for rel in generated_files]
-            _export_typed_meshes_chunked(
-                assets_dll,
-                mod_id,
-                list(templates_map.values()),
-                typed_meshes,
-                root,
+        written_files = [root / rel for rel in generated_files]
+        if uses_wine:
+            _emit(
+                'write',
+                f'Writing {len(typed_meshes)} Format 3 LOD meshes via Wine Blender '
+                '(eff_author_assets.dll)...',
+                82,
             )
-        finally:
-            if temp_ini_alias is not None and temp_ini_alias.exists():
-                temp_ini_alias.unlink(missing_ok=True)
+            pack_result = _run_native_pack_job(
+                {
+                    'addonDir': str(runtime['addon_dir']),
+                    'toolsDir': str(runtime['tools_dir']),
+                    'sourcePackage': str(official_source),
+                    'modRoot': str(root),
+                    'modId': mod_id,
+                    'meshes': typed_meshes,
+                },
+                root / '.studio-lod-work',
+                data_root=data_root,
+            )
+            valid = int(pack_result.get('validationStatus', -1)) == 0
+            val_msg = str(pack_result.get('validation') or '')
+            _emit('validate', 'Validated generated Format 3 manifest in Wine Blender', 92)
+        else:
+            try:
+                assets_dll = _load_assets_dll(runtime['assets_dll'])
+                _export_typed_meshes_chunked(
+                    assets_dll,
+                    mod_id,
+                    list(templates_map.values()),
+                    typed_meshes,
+                    root,
+                )
+            finally:
+                if temp_ini_alias is not None and temp_ini_alias.exists():
+                    temp_ini_alias.unlink(missing_ok=True)
 
-        _emit('validate', 'Validating generated Format 3 manifest...', 92)
-        valid, val_msg = validate_package_manifest(root, data_root=data_root)
+            _emit('validate', 'Validating generated Format 3 manifest...', 92)
+            valid, val_msg = validate_package_manifest(root, data_root=data_root)
         if not valid:
             raise RuntimeError(f'Manifest validation failed: {val_msg}')
     except Exception:

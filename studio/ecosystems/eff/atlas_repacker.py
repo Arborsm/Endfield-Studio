@@ -1158,6 +1158,11 @@ def _rewrite_meshes_format3(
     runtime: dict[str, Any],
 ) -> None:
     """Re-encode modified ``.effres`` meshes in-place using ``EFF_AuthorAssets_ExportTypedW``."""
+    if runtime.get('uses_wine'):
+        raise RuntimeError(
+            'UV atlas repacking is not available on this host: it needs the Windows-only '
+            'eff_author_assets.dll / eff_author_core.dll in-process. Run it on Windows.'
+        )
     eiem_format = runtime['eiem_format']
     np_mods = runtime['nativepack']
     author_core = np_mods['author_source'].AuthorCore(runtime['core_dll'])

@@ -245,6 +245,15 @@ already set:
   `packaging/build_tauri_release.sh` builds it automatically if missing before
   freezing the backend.
 
+  Simplification and the `mod.ini` rewrite run natively; the remaining steps
+  need EFF's Windows-only author DLLs (`eff_author_core.dll`,
+  `eff_author_assets.dll`) and run inside the Windows Blender through Wine
+  (`studio/pipeline/blender/lod_native_pack.py`), so the Windows portable
+  Blender and the shared native tools must be installed. Loading the PE DLLs
+  in the host process instead fails with `invalid ELF header`.
+* **UV atlas repacking** is not available on Linux: it rewrites meshes with the
+  same author DLLs in-process and reports `UV atlas repacking is not available
+  on this host`. Texture-only optimization and Auto-LOD are unaffected.
 * The shared native-tools install is handled **on the host** by
   `studio/deps/native_tools.py`: it fetches the release manifest, downloads the
   ~93 MB archive with HTTP Range resume, exponential-backoff retries, a

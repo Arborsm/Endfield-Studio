@@ -457,6 +457,7 @@ python3 -m studio.cli.convert ... \
 ### 自动 LOD、官方骨架 sidecar 与 BEM 转换
 
 - **自动 LOD1–3 与贴图/UV 图集优化**（免 Blender）：`--auto-lod`、`--auto-lod-preset quality|balanced|performance`、`--auto-lod-no-protect-face`、`--auto-lod-no-protect-hair`（`studio/ecosystems/eff/lod_generator.py` + `studio/pipeline/shared/meshopt.py`，RPC `eff.lod.{inspect,generate,revert}`）；贴图显存优化与 UV 图集重排用 `--optimize-textures` + `--texture-tier lossless|4k|2k|1k`（`studio/ecosystems/eff/atlas_repacker.py` + `studio/core/texture_optimizer.py`，备份在 `.studio-tex-backup/`）。预设比例、脸/头发保护与图集重排细节见仓库根 `AGENTS.md` 的 Auto-LOD 与 VRAM Diagnostics 条目。
+  Windows 上全程进程内完成；Linux 宿主无法加载 PE 版 author DLL（`invalid ELF header`），因此网格简化与 `mod.ini` 重写仍在本机执行，而官方模板解析、原生字段编码、`.effres` 写入与清单校验通过 Wine 中的 Windows Blender 运行 `studio/pipeline/blender/lod_native_pack.py`（需已安装 Windows 便携版 Blender 与 shared native tools）。
 - **官方骨架 sidecar**：`studio/ecosystems/eff/post_export.py` 的 `copy_official_skeletons()` 把官方源包的 `skeletons/*.skeleton` 复制进输出包，供查看器重建骨架 rest（`studio/viewer/package_descriptor.py` 扫描 `skeletons/` 发现它们）。这些文件是 viewer 专用 sidecar，**绝不能注册为 `mod.ini` 的 `[Skeleton*]` 区块**：运行时要求 skeleton 区块带 `type=skeleton` 且文件是 kind-8 Format-3 封套，不符的注册会让整个 Mod 被 `DEMAND-AUTHOR-MOD-SKIP` 拒载（查看器与切换器 GUI 不经该校验，表现为“查看器正常、游戏拒绝加载”）。`scripts/audit/batch_audit_packages.py` 对缺 `type=skeleton` 的 `[Skeleton*]` 报 `SKELETON_REGISTRATION_REJECTS_MOD`。
 - **BEM 转换**：`studio/cli/convert_bem.py` 是不经 Blender 的 EFMI → BEM 静态转换链路，纯 Python 在 Linux 上原生运行；解析、身份匹配、槽位重编码与打包细节见 `docs/bem-pipeline.md`。
 
