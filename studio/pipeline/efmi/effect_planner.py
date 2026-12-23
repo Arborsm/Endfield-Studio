@@ -530,10 +530,30 @@ def plan_shader_effects(
     depends_on_depth = any(o.depends_on_depth for o in outputs)
 
     is_panel_row = PANEL_RECT_ROW in analysis.ini_params_reads
+    fname_lower = filename.replace('\\', '/').lower()
+    _ui_tokens = ('/menu', 'menu.', '/ui/', 'ui/', '_ui.', 'slider_ui', 'panel', 'draw_2d', 'hud')
+    _non_ui_tokens = ('composite', 'peel', 'shadow', 'post')
+    is_named_ui_panel = (
+        bool(analysis.ini_params_reads)
+        and any(tok in fname_lower for tok in _ui_tokens)
+        and not any(tok in fname_lower for tok in _non_ui_tokens)
+    )
+    paired_with_ui_vs = any(
+        (vs_path := (n.shader_files.get('vs') or ''))
+        and any(tok in vs_path.replace('\\', '/').lower() for tok in ('draw_2d', 'menu', '/ui/', 'panel'))
+        for n in pass_nodes
+    )
     is_ui_panel = (
-        vertex is not None
-        and vertex.position_source == 'full_screen'
-        and is_panel_row
+        (
+            vertex is not None
+            and vertex.position_source == 'full_screen'
+            and (is_panel_row or is_named_ui_panel)
+        )
+        or (
+            vertex is None
+            and has_ps_stage
+            and (paired_with_ui_vs or (is_named_ui_panel and not samples))
+        )
     )
     is_fullscreen_post = (
         vertex is not None
@@ -1317,7 +1337,7 @@ def plan_shader_effects(
             )
 
     # 6. View-angle effects (pure view angle only; speculative override opt-in only).
-    if depends_on_view and not depends_on_depth:
+    if depends_on_view and not depends_on_depth and not is_ui_panel:
         view_props, view_rej, view_feature = _propose_view_angle_candidate(official_caps, target_mat_caps)
         if view_props and allow_experimental_approximations:
             _merge_props(material_props, view_props)
@@ -1363,7 +1383,7 @@ def plan_shader_effects(
             )
 
     # 7. Light-angle / toon shading effects (speculative ramp bake opt-in only).
-    if depends_on_light:
+    if depends_on_light and not is_ui_panel:
         ramp_caps = _pick_caps_for_feature(
             official_caps,
             target_mat_caps,

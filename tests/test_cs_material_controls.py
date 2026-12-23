@@ -88,6 +88,42 @@ class UavVariantFoldingTests(unittest.TestCase):
         self.assertEqual(summary['collapsed_draws'], 0)
         self.assertEqual(len(comp.draws), 2)
 
+    def test_refuses_to_collapse_distinct_index_buffers_sharing_first_count(self):
+        resources = {
+            'ResDiffuse': ResourceDef(name='ResDiffuse', filename='body_d.dds'),
+            'IB_Stocking': ResourceDef(name='IB_Stocking', filename='body_stocking.ib'),
+            'IB_Plain': ResourceDef(name='IB_Plain', filename='body_plain.ib'),
+        }
+        comp = ComponentDef(
+            component_id=4,
+            hash='abcd1234',
+            draws=[
+                DrawRange(
+                    component_id=4,
+                    first=0, count=131100, mesh_name='Body',
+                    commented_vertex_count=40000,
+                    conditions=['$stockings_mode == 0'],
+                    texture_refs={'Diffuse': 'ResDiffuse'},
+                    resources={'ib': 'IB_Stocking', 'vb0': 'VB0'},
+                ),
+                DrawRange(
+                    component_id=4,
+                    first=0, count=131100, mesh_name='Body',
+                    commented_vertex_count=40000,
+                    conditions=['!($stockings_mode == 0)'],
+                    texture_refs={'Diffuse': 'ResDiffuse'},
+                    resources={'ib': 'IB_Plain', 'vb0': 'VB0'},
+                ),
+            ],
+        )
+        summary = collapse_uav_only_material_variants({4: comp}, resources)
+        self.assertEqual(summary['collapsed_draws'], 0)
+        self.assertEqual(len(comp.draws), 2)
+        self.assertEqual(
+            [d.resources['ib'] for d in comp.draws],
+            ['IB_Stocking', 'IB_Plain'],
+        )
+
 
 class PruneNoopSwitchesTests(unittest.TestCase):
     def test_prunes_dead_switch_and_preserves_real_switch(self):

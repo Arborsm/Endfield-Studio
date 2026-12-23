@@ -551,6 +551,31 @@ class CorpusAccuracyRegressionTests(unittest.TestCase):
         self.assertNotIn('alpha_test', kinds)
         self.assertEqual(plan.overall_tier, EffectTier.UNSUPPORTED.value)
 
+    def test_custom_menu_hlsl_using_non87_iniparams_is_ui_panel(self):
+        hlsl = """
+        Texture1D<float4> IniParams : register(t120);
+        struct Varyings { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+        #ifdef VERTEX_SHADER
+        void main(uint id : SV_VertexID, out Varyings o) {
+            float2 uv = float2(id & 1, (id >> 1) & 1);
+            float2 screen = IniParams[91].zw + uv * IniParams[91].xy;
+            o.pos = float4(screen.x * 2 - 1, 1 - screen.y * 2, 0, 1);
+            o.uv = uv;
+        }
+        #endif
+        #ifdef PIXEL_SHADER
+        Texture2D<float4> Thumbnails : register(t100);
+        float4 main(Varyings i) : SV_Target0 {
+            return Thumbnails.Load(int3(i.uv * 128, 0));
+        }
+        #endif
+        """
+        plan = plan_shader_effects(analyze_hlsl(hlsl, filename='UI/Menu.hlsl'))
+        kinds = {c.kind for c in plan.capabilities}
+        self.assertIn('ui_panel', kinds)
+        self.assertNotIn('screen_space_effect', kinds)
+        self.assertNotIn('per_pixel_alpha', kinds)
+
     def test_rwtexture_compute_shader_without_time_is_bakeable_static_color(self):
         hlsl = """
         Texture2D<float4> SrcTex : register(t0);

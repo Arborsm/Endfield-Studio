@@ -919,15 +919,22 @@ def collapse_uav_only_material_variants(
             continue
 
         # Preserve original relative ordering by grouping indices.
+        # Draws with different index/vertex buffer bindings (e.g. an alternate
+        # StockingBody IB sharing the same first/count) represent distinct
+        # geometry and must never be folded together.
         groups: dict[tuple[Any, ...], list[int]] = {}
         for idx, draw in enumerate(comp.draws):
             gkey = (
                 draw.first,
                 draw.count,
                 draw.mesh_name,
+                tuple(sorted(draw.resources.items())),
                 draw.ttl,
                 draw.ttl_alpha,
                 draw.ttl_alpha_expr,
+                draw.ttl_mask_channel,
+                draw.ttl_source,
+                draw.inverse_atlas_uv,
             )
             groups.setdefault(gkey, []).append(idx)
 
