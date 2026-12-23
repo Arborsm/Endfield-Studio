@@ -1484,6 +1484,7 @@
     "browseMod": "打开 EFF 模组目录",
     "pickFolderTitle": "选择 EFF 模组目录",
     "toggleSkeleton": "骨架",
+    "toggleInspector": "展开 / 收起属性面板",
     "saveAndValidate": "校验 / 保存 ({{count}})",
     "emptyTitle": "打开一个 EFF 模组包开始可视化编辑",
     "emptyDesc": "支持实时调材质并绑定 Ins 滑条、3 种流光引擎与遮罩抠图、3D 骨骼拖拽与热区 Gizmo、视线追踪、换装消融、表面雨雪、附加物理胶囊与音效联动。",
@@ -1504,10 +1505,58 @@
       "presets": "配方",
       "material": "材质",
       "glow": "流光",
-      "interact": "3D 交互",
-      "surface": "消融雨雪",
-      "physics": "物理胶囊",
-      "audioSwitch": "音效开关"
+      "interact": "交互",
+      "surface": "消融",
+      "physics": "物理",
+      "audioSwitch": "音效"
+    },
+    "compare": {
+      "aria": "编辑前后对比",
+      "after": "当前编辑",
+      "before": "对比原版",
+      "banner": "正在预览原版外观 (Before) · 所有工坊改动已暂时关闭",
+      "backToEdit": "返回编辑"
+    },
+    "rail": {
+      "aria": "视口工具栏",
+      "outline": "部件 / 骨骼大纲"
+    },
+    "layer": {
+      "hideMesh": "隐藏模型网格",
+      "showMesh": "显示模型网格",
+      "skeleton": "常显 / 隐藏骨架",
+      "wireframe": "叠加线框",
+      "gizmos": "显示 / 隐藏选中框与热区 Gizmo"
+    },
+    "history": {
+      "title": "操作历史",
+      "resetInit": "回到初始状态",
+      "hint": "支持 Ctrl+Z 撤销 / Ctrl+Y 重做，点击任意节点即刻跳转",
+      "opened": "打开模组: {{name}}",
+      "editGeneric": "更新效果参数",
+      "showPart": "显示部件: {{part}}",
+      "hidePart": "隐藏部件: {{part}}",
+      "undoTip": "撤销 (Ctrl+Z)",
+      "redoTip": "重做 (Ctrl+Y)",
+      "resetDone": "已回到打开模组时的初始状态",
+      "applyPreset": "套用配方: {{title}}",
+      "editMat": "修改材质: {{part}}",
+      "editGlow": "调整流光参数",
+      "editInteract": "调整 3D 交互 / 弹簧 / 表情",
+      "editSurface": "调整消融 / 表面雨雪",
+      "editPhysics": "调整物理 / 碰撞胶囊",
+      "editAudioSwitch": "调整音效 / 按键开关",
+      "cat": {
+        "init": "初始",
+        "visibility": "显隐",
+        "material": "材质",
+        "glow": "流光",
+        "interact": "交互",
+        "surface": "表面",
+        "physics": "物理",
+        "audio": "音效",
+        "preset": "配方"
+      }
     },
     "outline": {
       "parts": "部件",
@@ -1650,7 +1699,7 @@
     },
     "interact": {
       "handlesTitle": "3D 骨骼拖拽手柄 ([Interact*] + pull)",
-      "handlesHint": "在 3D 视口可实时看到青色/金色热区球，切换到顶栏「试拖交互」即可直接上手试手感。",
+      "handlesHint": "在 3D 视口可实时看到青色/金色热区球，切换到左侧工具栏「试拖交互」即可直接上手试手感。",
       "defaultHandle": "拖拽手柄",
       "defaultLookAt": "视线跟随鼠标",
       "defaultSpring": "弹簧变量",
@@ -1659,6 +1708,7 @@
       "sphere": "球体",
       "capsule": "双骨胶囊",
       "useSelectedBone": "使用当前选中骨骼: {{bone}}",
+      "offset": "偏移",
       "radius": "命中半径",
       "maxDist": "最大拉距",
       "stiffness": "回弹刚度",

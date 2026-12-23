@@ -1484,6 +1484,7 @@
     "browseMod": "Open EFF Mod Folder",
     "pickFolderTitle": "Select EFF Mod Directory",
     "toggleSkeleton": "Skeleton",
+    "toggleInspector": "Toggle Inspector Panel",
     "saveAndValidate": "Validate / Save ({{count}})",
     "emptyTitle": "Open an EFF mod package to start visual editing",
     "emptyDesc": "Edit part materials & Ins sliders, build 3-mode Glow Flows with Mask Extractor, place 3D drag handles & colliders with live Gizmos, configure look-at, outfit dissolve, weather wetness, physics, and audio triggers.",
@@ -1502,12 +1503,60 @@
     },
     "tab": {
       "presets": "Presets",
-      "material": "Material",
-      "glow": "Glow Flow",
-      "interact": "3D Interact",
-      "surface": "Dissolve/Rain",
-      "physics": "Physics",
-      "audioSwitch": "Audio/Keys"
+      "material": "Mat",
+      "glow": "Glow",
+      "interact": "Drag",
+      "surface": "FX",
+      "physics": "Phys",
+      "audioSwitch": "Audio"
+    },
+    "compare": {
+      "aria": "Before and After Comparison",
+      "after": "Edited",
+      "before": "Original",
+      "banner": "Previewing original appearance (Before) · Workshop overrides temporarily paused",
+      "backToEdit": "Back to Edit"
+    },
+    "rail": {
+      "aria": "Viewport Tool Rail",
+      "outline": "Parts / Bones Outline"
+    },
+    "layer": {
+      "hideMesh": "Hide Character Mesh",
+      "showMesh": "Show Character Mesh",
+      "skeleton": "Pin / Hide Skeleton",
+      "wireframe": "Toggle Wireframe Overlay",
+      "gizmos": "Show / Hide Selection & Gizmos"
+    },
+    "history": {
+      "title": "History",
+      "resetInit": "Reset to Initial State",
+      "hint": "Use Ctrl+Z to undo, Ctrl+Y to redo, or click any step to jump",
+      "opened": "Opened mod: {{name}}",
+      "editGeneric": "Updated effect settings",
+      "showPart": "Show part: {{part}}",
+      "hidePart": "Hide part: {{part}}",
+      "undoTip": "Undo (Ctrl+Z)",
+      "redoTip": "Redo (Ctrl+Y)",
+      "resetDone": "Restored to initial mod state",
+      "applyPreset": "Applied preset: {{title}}",
+      "editMat": "Edited material: {{part}}",
+      "editGlow": "Edited glow flow",
+      "editInteract": "Edited 3D interact / spring / face",
+      "editSurface": "Edited dissolve / surface weather",
+      "editPhysics": "Edited physics / colliders",
+      "editAudioSwitch": "Edited audio / switches",
+      "cat": {
+        "init": "Init",
+        "visibility": "Vis",
+        "material": "Mat",
+        "glow": "Glow",
+        "interact": "Drag",
+        "surface": "FX",
+        "physics": "Phys",
+        "audio": "Audio",
+        "preset": "Preset"
+      }
     },
     "outline": {
       "parts": "Parts",
@@ -1650,7 +1699,7 @@
     },
     "interact": {
       "handlesTitle": "3D Bone Drag Handles ([Interact*] + pull)",
-      "handlesHint": "Cyan/gold Gizmos track live bones; switch to \"Test Drag\" in the toolbar to feel spring drag live.",
+      "handlesHint": "Cyan/gold Gizmos track live bones; switch to \"Test Drag\" in the left tool rail to feel spring drag live.",
       "defaultHandle": "Drag Handle",
       "defaultLookAt": "Cursor Look-At",
       "defaultSpring": "Spring Var",
@@ -1659,6 +1708,7 @@
       "sphere": "Sphere",
       "capsule": "Two-Bone Capsule",
       "useSelectedBone": "Use selected bone: {{bone}}",
+      "offset": "Offset",
       "radius": "Hit Radius",
       "maxDist": "Max Drag Distance",
       "stiffness": "Spring Stiffness",

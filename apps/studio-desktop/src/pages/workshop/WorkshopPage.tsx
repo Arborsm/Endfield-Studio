@@ -1,9 +1,10 @@
 /**
- * Endfield Studio Workshop (工坊) Page:
- * Visual EFF Format 3 editor reusing the Warfarin/Nahida Three.js <EffScene> renderer.
- * - Left: Parts / Bones / Added Effects outline
- * - Center: Live 3D viewport with part/bone picking, 3D sphere/capsule Gizmos, live material/glow/look-at preview & test-drag mode
- * - Right: 7 inspector tabs (Presets, Material & Ins Sliders, Glow Flow + Mask Extractor, 3D Drag/LookAt/Spring/Face, Dissolve & Weather, Physics & Colliders, Audio & Switches)
+ * Endfield Studio Visual Workshop (工坊) — Redesigned Studio-Grade UX:
+ * - Full-bleed 3D stage (75%+ clear canvas) matching 3D Viewer aesthetics
+ * - Minimal 3-zone top bar: Mod Picker popup | Before/After Compare | Undo/Redo/History/Save
+ * - Slim 46px vertical left tool rail (Tools / Display Layers: Mesh, Skeleton, Wireframe, Gizmos / Drawers)
+ * - Full-coverage Undo/Redo History Engine (covers spec edits AND part visibility) + clickable History Timeline
+ * - On-demand left drawer (Outline or History, closed by default to maximize 3D space) + collapsible right inspector
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -17,7 +18,27 @@ import {
   Spinner,
   Text,
 } from '@fluentui/react-components';
-import { CloseIcon, FolderIcon, RefreshIcon, ViewerIcon, WorkshopIcon } from '../../components/Icons';
+import {
+  BoneIcon,
+  CloseIcon,
+  CompareIcon,
+  EyeIcon,
+  EyeOffIcon,
+  FolderIcon,
+  GizmoIcon,
+  HandDragIcon,
+  HistoryIcon,
+  InspectorToggleIcon,
+  PointerIcon,
+  RedoIcon,
+  RefreshIcon,
+  SaveIcon,
+  SidebarToggleIcon,
+  UndoIcon,
+  ViewerIcon,
+  WireframeIcon,
+  WorkshopIcon,
+} from '../../components/Icons';
 import { StatusPill } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
 import { useAppStore } from '../../stores/appStore';
@@ -38,12 +59,25 @@ import { useViewerStageSettings } from '../viewer/useViewerStageSettings';
 import { WorkshopAudioSwitchTab } from './WorkshopAudioSwitchTab';
 import { WorkshopDiffModal } from './WorkshopDiffModal';
 import { WorkshopGlowTab } from './WorkshopGlowTab';
+import { WorkshopHistoryDrawer } from './WorkshopHistoryDrawer';
 import { WorkshopInteractTab } from './WorkshopInteractTab';
 import { WorkshopMaterialTab } from './WorkshopMaterialTab';
 import { WorkshopOutlinePanel } from './WorkshopOutlinePanel';
 import { WorkshopPhysicsTab } from './WorkshopPhysicsTab';
 import { WorkshopPresetsTab } from './WorkshopPresetsTab';
 import { WorkshopSurfaceTab } from './WorkshopSurfaceTab';
+import {
+  canRedoHistory,
+  canUndoHistory,
+  createInitialHistory,
+  getCurrentSnapshot,
+  jumpHistory,
+  pushHistoryEntry,
+  redoHistory,
+  undoHistory,
+  type WorkshopHistoryCategory,
+  type WorkshopHistoryState,
+} from './workshopHistory';
 import {
   countWorkshopEffects,
   createEmptyWorkshopSpec,
@@ -55,6 +89,8 @@ import {
   type WorkshopSpec,
 } from './types';
 import './workshop.css';
+
+type LeftDrawerMode = 'none' | 'outline' | 'history';
 
 function parseStaticColor(raw?: string): [number, number, number, number] | null {
   if (!raw) return null;
@@ -80,20 +116,34 @@ export function WorkshopPage() {
   const [info, setInfo] = useState<WorkshopInspectResult | null>(null);
   const [presets, setPresets] = useState<WorkshopPresetEntry[]>([]);
 
-  const [spec, setSpec] = useState<WorkshopSpec>(() => createEmptyWorkshopSpec());
-  const [undoStack, setUndoStack] = useState<WorkshopSpec[]>([]);
-  const [redoStack, setRedoStack] = useState<WorkshopSpec[]>([]);
+  // Unified full-coverage Undo/Redo History (covers spec + partVisibility!)
+  const [history, setHistory] = useState<WorkshopHistoryState>(() =>
+    createInitialHistory({ spec: createEmptyWorkshopSpec(), partVisibility: {} }),
+  );
+  const baselineVisibilityRef = useRef<Record<string, boolean>>({});
+  const visibilitySeededForPkgRef = useRef<string>('');
 
-  const [inspectorTab, setInspectorTab] = useState<WorkshopInspectorTab>('presets');
+  const currentSnap = getCurrentSnapshot(history);
+  const spec = currentSnap.spec;
+  const customVisibility = currentSnap.partVisibility;
+
+  // Viewport tool & display layer toggles (strictly decoupled!)
   const [pickMode, setPickMode] = useState<WorkshopPickMode>('part');
+  const [showMesh, setShowMesh] = useState(true);
   const [showSkeleton, setShowSkeleton] = useState(false);
+  const [showWireframe, setShowWireframe] = useState(false);
+  const [showGizmos, setShowGizmos] = useState(true);
+  const [compareOriginal, setCompareOriginal] = useState(false);
+
+  // Panels & selections
+  const [leftDrawer, setLeftDrawer] = useState<LeftDrawerMode>('none');
+  const [rightOpen, setRightOpen] = useState(true);
+  const [inspectorTab, setInspectorTab] = useState<WorkshopInspectorTab>('presets');
   const [selectedPartId, setSelectedPartId] = useState<string>('');
   const [selectedBone, setSelectedBone] = useState<string>('');
   const [selectedInteractId, setSelectedInteractId] = useState<string>('');
   const [previewFlowId, setPreviewFlowId] = useState<string>('');
   const [diffOpen, setDiffOpen] = useState(false);
-  const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
 
   const toast = useCallback(
     (message: string, tone: 'info' | 'success' | 'warning' | 'error' = 'info') => {
@@ -102,29 +152,11 @@ export function WorkshopPage() {
     [setDropToast],
   );
 
-  const commitSpec = useCallback((next: WorkshopSpec) => {
-    setSpec((prev) => {
-      setUndoStack((u) => [...u.slice(-29), prev]);
-      setRedoStack([]);
-      return next;
-    });
-  }, []);
+  const closePicker = useCallback(() => setPickerOpen(false), []);
+  const openPicker = useCallback(() => setPickerOpen(true), []);
 
-  const handleUndo = () => {
-    if (!undoStack.length) return;
-    const prev = undoStack[undoStack.length - 1];
-    setUndoStack((u) => u.slice(0, -1));
-    setRedoStack((r) => [...r, spec]);
-    setSpec(prev);
-  };
-
-  const handleRedo = () => {
-    if (!redoStack.length) return;
-    const next = redoStack[redoStack.length - 1];
-    setRedoStack((r) => r.slice(0, -1));
-    setUndoStack((u) => [...u, spec]);
-    setSpec(next);
-  };
+  const stage = useViewerStageSettings(sceneHandle, undefined);
+  const noop = useCallback(() => undefined, []);
 
   const inspectWorkshopDir = useCallback(
     async (dir: string) => {
@@ -133,6 +165,8 @@ export function WorkshopPage() {
       setPackageDir(trimmed);
       setInspecting(true);
       setPreviewFlowId('');
+      setCompareOriginal(false);
+      visibilitySeededForPkgRef.current = '';
       try {
         const inspected = (await call('workshop.inspect', { packageDir: trimmed })) as unknown as WorkshopInspectResult;
         setInfo(inspected);
@@ -140,9 +174,12 @@ export function WorkshopPage() {
         const initialPart = firstLod0?.id ?? '';
         setSelectedPartId(initialPart);
         const restored = normalizeWorkshopSpec(inspected.savedSpec);
-        setSpec(restored);
-        setUndoStack([]);
-        setRedoStack([]);
+        setHistory(
+          createInitialHistory(
+            { spec: restored, partVisibility: {} },
+            t('workshop.history.opened', '打开模组: {{name}}', { name: inspected.modName }),
+          ),
+        );
         const presetRes = (await call('workshop.listPresets', {
           bones: inspected.bones,
           selectedPart: initialPart,
@@ -154,14 +191,9 @@ export function WorkshopPage() {
         setInspecting(false);
       }
     },
-    [toast],
+    [toast, t],
   );
 
-  const closePicker = useCallback(() => setPickerOpen(false), []);
-  const openPicker = useCallback(() => setPickerOpen(true), []);
-
-  const stage = useViewerStageSettings(sceneHandle, undefined);
-  const noop = useCallback(() => undefined, []);
   const pkg = useViewerPackage({
     sceneHandle,
     effects: true,
@@ -183,7 +215,6 @@ export function WorkshopPage() {
     onError: (msg) => toast(msg, 'error'),
   });
 
-  // Filter catalog to EFF mods (Workshop edits EFF Format 3 packages)
   const workshopPickerProps = useMemo(() => {
     const effOnly = catalog.pickerProps.packages.filter(
       (p) =>
@@ -198,6 +229,107 @@ export function WorkshopPage() {
       packages: effOnly,
     };
   }, [catalog.pickerProps]);
+
+  // Seed baseline visibility snapshot once per loaded package
+  useEffect(() => {
+    if (!packageDir || !Object.keys(pkg.partVisibility).length) return;
+    if (visibilitySeededForPkgRef.current === packageDir) return;
+    visibilitySeededForPkgRef.current = packageDir;
+    baselineVisibilityRef.current = { ...pkg.partVisibility };
+  }, [packageDir, pkg.partVisibility]);
+
+  // Merged effective part visibility (baseline from package + Workshop history overrides)
+  const effectiveVisibility = useMemo(() => {
+    if (compareOriginal) {
+      return { ...baselineVisibilityRef.current };
+    }
+    return { ...baselineVisibilityRef.current, ...customVisibility };
+  }, [compareOriginal, customVisibility]);
+
+  // Apply effectiveVisibility + showMesh to <EffScene> whenever history, compare, or showMesh changes
+  useEffect(() => {
+    const handle = sceneHandle.current;
+    if (!sceneReady || !handle || !pkg.parts.length) return;
+    for (const part of pkg.parts) {
+      const vis = effectiveVisibility[part.name] ?? true;
+      handle.setPartVisible(part.name, vis);
+    }
+    handle.setWorkshopMeshesVisible(showMesh);
+  }, [sceneReady, pkg.parts, effectiveVisibility, showMesh]);
+
+  // Commit helpers into unified History Stack
+  const commitSpec = useCallback(
+    (
+      nextSpec: WorkshopSpec,
+      label?: string,
+      category: WorkshopHistoryCategory = 'material',
+      coalesceKey?: string,
+    ) => {
+      setCompareOriginal(false);
+      setHistory((prev) => {
+        const cur = getCurrentSnapshot(prev);
+        return pushHistoryEntry(
+          prev,
+          { spec: nextSpec, partVisibility: cur.partVisibility },
+          label || t('workshop.history.editGeneric', '更新效果参数'),
+          category,
+          coalesceKey,
+        );
+      });
+    },
+    [t],
+  );
+
+  const commitTogglePartVisible = useCallback(
+    (sceneName: string, visible: boolean) => {
+      setCompareOriginal(false);
+      setHistory((prev) => {
+        const cur = getCurrentSnapshot(prev);
+        const nextVis = { ...cur.partVisibility, [sceneName]: visible };
+        const actionLabel = visible
+          ? t('workshop.history.showPart', '显示部件: {{part}}', { part: sceneName })
+          : t('workshop.history.hidePart', '隐藏部件: {{part}}', { part: sceneName });
+        return pushHistoryEntry(
+          prev,
+          { spec: cur.spec, partVisibility: nextVis },
+          actionLabel,
+          'visibility',
+        );
+      });
+    },
+    [t],
+  );
+
+  const handleUndo = useCallback(() => {
+    setCompareOriginal(false);
+    setHistory((prev) => undoHistory(prev));
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setCompareOriginal(false);
+    setHistory((prev) => redoHistory(prev));
+  }, []);
+
+  // Global keyboard shortcuts: Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          handleUndo();
+        } else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) {
+          e.preventDefault();
+          handleRedo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
 
   const loadModIntoWorkshop = useCallback(
     async (dir: string, nameHint?: string) => {
@@ -222,10 +354,10 @@ export function WorkshopPage() {
     void loadModIntoWorkshop(p, n);
   }, [workshopTarget, setWorkshopTarget, loadModIntoWorkshop]);
 
-  // Once Three.js parts & default switch visibility settle, prefer selecting the largest visible LOD0 part
+  // Select largest visible LOD0 part after package settles
   useEffect(() => {
     if (!info || !pkg.parts.length) return;
-    const vis = pkg.partVisibility;
+    const vis = effectiveVisibility;
     const curPart = info.parts.find((p) => p.id === selectedPartId);
     const curSceneKey = curPart?.sceneName || (selectedPartId ? normalizeScenePartKey(selectedPartId) : '');
     if (curPart && (!Object.keys(vis).length || vis[curSceneKey] !== false)) {
@@ -239,13 +371,13 @@ export function WorkshopPage() {
     if (visibleLod0) {
       setSelectedPartId(visibleLod0.id);
     }
-  }, [info, pkg.parts, pkg.partVisibility, selectedPartId]);
+  }, [info, pkg.parts, effectiveVisibility, selectedPartId]);
 
-  // Sync pick mode + callbacks to <EffScene> (maps sceneName back to INI Part ID!)
+  // Sync pick mode
   useEffect(() => {
     const handle = sceneHandle.current;
     if (!sceneReady || !handle) return;
-    handle.setWorkshopPickMode(pickMode, {
+    handle.setWorkshopPickMode(compareOriginal ? 'orbit' : pickMode, {
       onPickPart: (scenePartName) => {
         const matched = info?.parts.find(
           (p) =>
@@ -255,39 +387,54 @@ export function WorkshopPage() {
         );
         const resolvedId = matched?.id ?? (scenePartName.startsWith('Part') ? scenePartName : `Part${scenePartName}`);
         setSelectedPartId(resolvedId);
+        setRightOpen(true);
         setInspectorTab((cur) => (cur === 'presets' ? 'material' : cur));
       },
       onPickBone: (boneName) => {
         setSelectedBone(boneName);
       },
     });
-  }, [sceneReady, pickMode, info]);
+  }, [sceneReady, pickMode, compareOriginal, info]);
 
-  // Sync skeleton visibility
+  // Skeleton visibility: temporary while pickMode==='bone', or pinned when showSkeleton===true (NEVER leaks!)
+  const effectiveSkeleton = !compareOriginal && (showSkeleton || pickMode === 'bone');
   useEffect(() => {
     sceneHandle.current?.setStageOptions({
       studioLight: true,
       showFloorRings: true,
       showGroundShadow: true,
       showGrid: false,
-      skeleton: showSkeleton,
+      skeleton: effectiveSkeleton,
     });
-  }, [sceneReady, showSkeleton]);
+  }, [sceneReady, effectiveSkeleton]);
 
-  // Sync selected part & bone highlight
+  // Wireframe overlay toggle
+  useEffect(() => {
+    sceneHandle.current?.setWireframeOverlay(!compareOriginal && showWireframe);
+  }, [sceneReady, showWireframe, compareOriginal]);
+
+  // Selected part & bone highlight (hidden in Compare Original mode)
   useEffect(() => {
     if (!sceneReady) return;
-    sceneHandle.current?.setWorkshopSelectedPart(selectedPartId || null);
-  }, [sceneReady, selectedPartId, pkg.parts]);
+    sceneHandle.current?.setWorkshopSelectedPart(
+      compareOriginal || !showGizmos ? null : selectedPartId || null,
+    );
+  }, [sceneReady, selectedPartId, compareOriginal, showGizmos, pkg.parts]);
 
   useEffect(() => {
     if (!sceneReady) return;
-    sceneHandle.current?.setWorkshopSelectedBone(selectedBone || null);
-  }, [sceneReady, selectedBone, pkg.parts]);
+    sceneHandle.current?.setWorkshopSelectedBone(
+      compareOriginal || !effectiveSkeleton ? null : selectedBone || null,
+    );
+  }, [sceneReady, selectedBone, compareOriginal, effectiveSkeleton, pkg.parts]);
 
-  // Sync 3D Gizmos for [Interact*] handles & [Collider*] capsules
+  // 3D Gizmos for [Interact*] & [Collider*] (strictly gated by showGizmos && !compareOriginal)
   useEffect(() => {
     if (!sceneReady || !sceneHandle.current) return;
+    if (compareOriginal || !showGizmos) {
+      sceneHandle.current.setWorkshopGizmos([]);
+      return;
+    }
     const gizmos: WorkshopGizmoSpec[] = [];
     for (const it of spec.interacts) {
       if (it.enabled === false) continue;
@@ -317,13 +464,13 @@ export function WorkshopPage() {
       });
     }
     sceneHandle.current.setWorkshopGizmos(gizmos);
-  }, [sceneReady, spec.interacts, spec.colliders, selectedInteractId, pkg.parts]);
+  }, [sceneReady, spec.interacts, spec.colliders, selectedInteractId, showGizmos, compareOriginal, pkg.parts]);
 
-  // Sync live Test-Drag BoneInteractRuntime when in 'interact' mode
+  // Live Test-Drag BoneInteractRuntime
   useEffect(() => {
     const handle = sceneHandle.current;
     if (!sceneReady || !handle) return;
-    if (pickMode !== 'interact' || spec.interacts.length === 0) {
+    if (compareOriginal || pickMode !== 'interact' || spec.interacts.length === 0) {
       handle.setBoneInteractions([], [], {});
       return;
     }
@@ -358,12 +505,16 @@ export function WorkshopPage() {
         priority: 10 + idx,
       }));
     handle.setBoneInteractions(handles, pullRules, {});
-  }, [sceneReady, pickMode, spec.interacts, pkg.parts]);
+  }, [sceneReady, pickMode, compareOriginal, spec.interacts, pkg.parts]);
 
-  // Sync live Material Preview overrides
+  // Live Material Preview (paused when comparing original!)
   useEffect(() => {
     const handle = sceneHandle.current;
     if (!sceneReady || !handle) return;
+    if (compareOriginal) {
+      handle.setWorkshopMaterialPreview([]);
+      return;
+    }
     const previews: WorkshopMaterialPreviewSpec[] = spec.materialOverrides.map((ov) => {
       const floats: Record<string, number> = {};
       const colors: Record<string, [number, number, number, number]> = {};
@@ -379,13 +530,13 @@ export function WorkshopPage() {
       return { partId: ov.partId, floats, colors };
     });
     handle.setWorkshopMaterialPreview(previews);
-  }, [sceneReady, spec.materialOverrides, pkg.parts]);
+  }, [sceneReady, spec.materialOverrides, compareOriginal, pkg.parts]);
 
-  // Sync live 60fps Glow Preview
+  // Live 60fps Glow Preview (paused when comparing original!)
   useEffect(() => {
     const handle = sceneHandle.current;
     if (!sceneReady || !handle) return;
-    const flow = spec.glowFlows.find((g) => g.id === previewFlowId);
+    const flow = !compareOriginal ? spec.glowFlows.find((g) => g.id === previewFlowId) : undefined;
     if (!flow) {
       handle.setWorkshopGlowPreview(null);
       return;
@@ -399,13 +550,13 @@ export function WorkshopPage() {
       stops: flow.stops,
     };
     handle.setWorkshopGlowPreview(cfg);
-  }, [sceneReady, spec.glowFlows, previewFlowId, pkg.parts]);
+  }, [sceneReady, spec.glowFlows, previewFlowId, compareOriginal, pkg.parts]);
 
-  // Sync live Look-At cursor preview
+  // Live Look-At Preview (paused when comparing original!)
   useEffect(() => {
     const handle = sceneHandle.current;
     if (!sceneReady || !handle) return;
-    const activeLa = spec.lookAts.find((la) => la.enabled !== false);
+    const activeLa = !compareOriginal ? spec.lookAts.find((la) => la.enabled !== false) : undefined;
     if (!activeLa) {
       handle.setWorkshopLookAtPreview(null);
       return;
@@ -417,7 +568,7 @@ export function WorkshopPage() {
       weight: activeLa.weight,
       smoothing: activeLa.smoothing,
     });
-  }, [sceneReady, spec.lookAts, pkg.parts]);
+  }, [sceneReady, spec.lookAts, compareOriginal, pkg.parts]);
 
   const browsePackageFolder = async () => {
     const res = await call('app.pickDirectory', {
@@ -438,14 +589,6 @@ export function WorkshopPage() {
     return Array.from(set);
   }, [pkg.parts]);
 
-  // Auto-show skeleton when switching to 'bone' pick mode
-  const changePickMode = (next: WorkshopPickMode) => {
-    setPickMode(next);
-    if (next === 'bone') {
-      setShowSkeleton(true);
-    }
-  };
-
   const selectedPartObj = useMemo(
     () => info?.parts.find((p) => p.id === selectedPartId) ?? null,
     [info?.parts, selectedPartId],
@@ -453,22 +596,21 @@ export function WorkshopPage() {
   const selectedPartLabel = selectedPartObj?.displayLabel || selectedPartId;
 
   const effectCount = countWorkshopEffects(spec);
+  const hasLoadedMod = Boolean(pkg.model || info);
 
   const INSPECTOR_TABS: ReadonlyArray<[WorkshopInspectorTab, string]> = [
     ['presets', t('workshop.tab.presets', '配方')],
     ['material', t('workshop.tab.material', '材质')],
     ['glow', t('workshop.tab.glow', '流光')],
-    ['interact', t('workshop.tab.interact', '3D 交互')],
-    ['surface', t('workshop.tab.surface', '消融雨雪')],
-    ['physics', t('workshop.tab.physics', '物理胶囊')],
-    ['audioSwitch', t('workshop.tab.audioSwitch', '音效开关')],
+    ['interact', t('workshop.tab.interact', '交互')],
+    ['surface', t('workshop.tab.surface', '消融')],
+    ['physics', t('workshop.tab.physics', '物理')],
+    ['audioSwitch', t('workshop.tab.audioSwitch', '音效')],
   ];
-
-  const hasLoadedMod = Boolean(pkg.model || info);
 
   return (
     <div className="ws-stage-root" style={{ background: stage.activeBackdrop.css }}>
-      {/* Full-Bleed 3D Stage Canvas (matches 3D Viewer seamlessly) */}
+      {/* Full-Bleed 3D Stage */}
       <div className="ws-stage-canvas">
         <EffScene
           parts={pkg.parts}
@@ -480,7 +622,6 @@ export function WorkshopPage() {
         />
       </div>
 
-      {/* Drag-drop visual frame */}
       {catalog.dragOver ? (
         <div
           style={{
@@ -495,116 +636,99 @@ export function WorkshopPage() {
         />
       ) : null}
 
-      {/* Floating Frosted Top HUD Bar */}
+      {/* Minimal 3-Zone Top Header Bar */}
       <header className="ws-floating-topbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-          <WorkshopIcon size={15} />
-          <strong style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
-            {t('workshop.title', '工坊')}
-          </strong>
-          <Button
-            size="small"
-            appearance={hasLoadedMod ? 'secondary' : 'primary'}
-            icon={<ViewerIcon size={13} />}
+        <div className="ws-top-zone">
+          <button
+            type="button"
+            className="ws-mod-pill-btn"
             onClick={() => setPickerOpen(true)}
+            title={info?.packageDir || t('viewer.pickerTitle', '选择模组包')}
           >
-            {info ? info.modName : t('viewer.pickerTitle', '选择模组包')}
-          </Button>
-          {info ? (
-            <StatusPill tone="neutral" title={info.packageDir}>
-              v{Math.max(1, info.scriptVersion)}
-            </StatusPill>
-          ) : null}
+            <WorkshopIcon size={14} />
+            <span className="ws-mod-pill-name">
+              {info ? info.modName : t('viewer.pickerTitle', '选择模组包')}
+            </span>
+            {info ? <span className="ws-mod-pill-ver">v{Math.max(1, info.scriptVersion)}</span> : null}
+          </button>
         </div>
 
+        {/* Center: Before / After Compare Switch */}
         {hasLoadedMod ? (
-          <>
-            <div className="studio-seg-group" role="group">
-              {(
-                [
-                  ['part', t('workshop.tool.part', '选部件 / 旋转')],
-                  ['bone', t('workshop.tool.bone', '选骨骼')],
-                  ['interact', t('workshop.tool.interact', '试拖交互')],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={`studio-seg-btn ${pickMode === id ? 'studio-seg-btn-active' : ''}`}
-                  onClick={() => changePickMode(id)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+          <div className="ws-compare-seg" role="group" aria-label={t('workshop.compare.aria', '编辑前后对比')}>
+            <button
+              type="button"
+              className="ws-compare-btn"
+              data-active={!compareOriginal ? '1' : undefined}
+              onClick={() => setCompareOriginal(false)}
+            >
+              {t('workshop.compare.after', '当前编辑')}
+            </button>
+            <button
+              type="button"
+              className="ws-compare-btn"
+              data-active={compareOriginal ? '1' : undefined}
+              onClick={() => setCompareOriginal(true)}
+            >
+              <CompareIcon size={12} />
+              <span>{t('workshop.compare.before', '对比原版')}</span>
+            </button>
+          </div>
+        ) : <div />}
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-              <div className="ws-cam-inline">
-                {(
-                  [
-                    ['full', t('workshop.cam.full', '全身')],
-                    ['upper', t('workshop.cam.bust', '半身')],
-                    ['face', t('workshop.cam.face', '脸部')],
-                  ] as const
-                ).map(([preset, lbl]) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    className="ws-cam-btn"
-                    onClick={() => sceneHandle.current?.setCameraPreset(preset, true)}
-                  >
-                    {lbl}
-                  </button>
-                ))}
+        {/* Right: Undo / Redo / History / Inspector Toggle / Save */}
+        <div className="ws-top-zone">
+          {hasLoadedMod ? (
+            <>
+              <div className="ws-icon-group">
                 <button
                   type="button"
-                  className="ws-cam-btn"
-                  onClick={() => sceneHandle.current?.fitView()}
+                  className="ws-icon-btn"
+                  disabled={!canUndoHistory(history)}
+                  onClick={handleUndo}
+                  title={t('workshop.history.undoTip', '撤销 (Ctrl+Z)')}
                 >
-                  {t('workshop.cam.fit', '复位')}
+                  <UndoIcon size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="ws-icon-btn"
+                  disabled={!canRedoHistory(history)}
+                  onClick={handleRedo}
+                  title={t('workshop.history.redoTip', '重做 (Ctrl+Y)')}
+                >
+                  <RedoIcon size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="ws-icon-btn"
+                  data-active={leftDrawer === 'history' ? '1' : undefined}
+                  onClick={() => setLeftDrawer((d) => (d === 'history' ? 'none' : 'history'))}
+                  title={t('workshop.history.title', '操作历史')}
+                >
+                  <HistoryIcon size={14} />
                 </button>
               </div>
-              <Button
-                size="small"
-                appearance={showSkeleton ? 'primary' : 'secondary'}
-                onClick={() => setShowSkeleton((v) => !v)}
-              >
-                {t('workshop.toggleSkeleton', '骨架')}
-              </Button>
-              <Button size="small" appearance="secondary" disabled={undoStack.length === 0} onClick={handleUndo}>
-                ↶
-              </Button>
-              <Button size="small" appearance="secondary" disabled={redoStack.length === 0} onClick={handleRedo}>
-                ↷
-              </Button>
-              <Button
-                size="small"
-                appearance={leftOpen ? 'secondary' : 'subtle'}
-                onClick={() => setLeftOpen((v) => !v)}
-                title={t('workshop.outline.parts', '部件')}
-              >
-                {leftOpen ? '◧' : '▭'}
-              </Button>
-              <Button
-                size="small"
-                appearance={rightOpen ? 'secondary' : 'subtle'}
+              <button
+                type="button"
+                className="ws-icon-btn"
+                data-active={rightOpen ? '1' : undefined}
                 onClick={() => setRightOpen((v) => !v)}
-                title={t('workshop.tab.material', '属性')}
+                title={t('workshop.toggleInspector', '展开 / 收起属性面板')}
               >
-                {rightOpen ? '◨' : '▭'}
-              </Button>
+                <InspectorToggleIcon size={15} />
+              </button>
               <Button
                 size="small"
                 appearance="primary"
+                icon={<SaveIcon size={13} />}
                 disabled={!info}
                 onClick={() => setDiffOpen(true)}
               >
                 {t('workshop.saveAndValidate', '校验 / 保存 ({{count}})', { count: effectCount })}
               </Button>
-            </div>
-          </>
-        ) : (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            </>
+          ) : (
             <Button
               size="small"
               appearance="secondary"
@@ -613,11 +737,158 @@ export function WorkshopPage() {
             >
               {t('workshop.browseMod', '打开目录')}
             </Button>
-          </div>
-        )}
+          )}
+        </div>
       </header>
 
-      {/* Centered Welcome CTA Card when no mod is loaded yet */}
+      {/* Compare Original Banner */}
+      {hasLoadedMod && compareOriginal ? (
+        <div className="ws-compare-banner">
+          <CompareIcon size={13} />
+          <span>{t('workshop.compare.banner', '正在预览原版外观 (Before) · 所有工坊改动已暂时关闭')}</span>
+          <button
+            type="button"
+            className="ws-compare-exit"
+            onClick={() => setCompareOriginal(false)}
+          >
+            {t('workshop.compare.backToEdit', '返回编辑')}
+          </button>
+        </div>
+      ) : null}
+
+      {/* Slim 46px Left Vertical Tool Rail (Tools | Viewport Layers | Drawers) */}
+      {hasLoadedMod ? (
+        <nav className="ws-tool-rail" aria-label={t('workshop.rail.aria', '视口工具栏')}>
+          {/* Mode Tools */}
+          <button
+            type="button"
+            className="ws-rail-btn"
+            data-active={pickMode === 'part' ? '1' : undefined}
+            onClick={() => setPickMode('part')}
+            title={t('workshop.tool.part', '选部件 / 拖拽旋转视角')}
+          >
+            <PointerIcon size={16} />
+          </button>
+          <button
+            type="button"
+            className="ws-rail-btn"
+            data-active={pickMode === 'bone' ? '1' : undefined}
+            onClick={() => setPickMode('bone')}
+            title={t('workshop.tool.bone', '选骨骼（切离自动关闭临时骨架）')}
+          >
+            <BoneIcon size={16} />
+          </button>
+          <button
+            type="button"
+            className="ws-rail-btn"
+            data-active={pickMode === 'interact' ? '1' : undefined}
+            onClick={() => setPickMode('interact')}
+            title={t('workshop.tool.interact', '试拖交互（拖拽 3D 球体测试手感）')}
+          >
+            <HandDragIcon size={16} />
+          </button>
+
+          <div className="ws-rail-divider" />
+
+          {/* Independent Display Layer Toggles */}
+          <button
+            type="button"
+            className="ws-rail-btn"
+            data-active={showMesh ? '1' : undefined}
+            onClick={() => setShowMesh((v) => !v)}
+            title={showMesh ? t('workshop.layer.hideMesh', '隐藏模型网格') : t('workshop.layer.showMesh', '显示模型网格')}
+          >
+            {showMesh ? <EyeIcon size={16} /> : <EyeOffIcon size={16} />}
+          </button>
+          <button
+            type="button"
+            className="ws-rail-btn"
+            data-active={showSkeleton ? '1' : undefined}
+            onClick={() => setShowSkeleton((v) => !v)}
+            title={t('workshop.layer.skeleton', '常显 / 隐藏骨架')}
+          >
+            <BoneIcon size={15} />
+          </button>
+          <button
+            type="button"
+            className="ws-rail-btn"
+            data-active={showWireframe ? '1' : undefined}
+            onClick={() => setShowWireframe((v) => !v)}
+            title={t('workshop.layer.wireframe', '叠加线框')}
+          >
+            <WireframeIcon size={16} />
+          </button>
+          <button
+            type="button"
+            className="ws-rail-btn"
+            data-active={showGizmos ? '1' : undefined}
+            onClick={() => setShowGizmos((v) => !v)}
+            title={t('workshop.layer.gizmos', '显示 / 隐藏选中框与热区 Gizmo')}
+          >
+            <GizmoIcon size={16} />
+          </button>
+
+          <div className="ws-rail-divider" />
+
+          {/* Left Collapsible Drawers */}
+          <button
+            type="button"
+            className="ws-rail-btn"
+            data-active={leftDrawer === 'outline' ? '1' : undefined}
+            onClick={() => setLeftDrawer((d) => (d === 'outline' ? 'none' : 'outline'))}
+            title={t('workshop.rail.outline', '部件 / 骨骼大纲')}
+          >
+            <SidebarToggleIcon size={16} />
+          </button>
+          <button
+            type="button"
+            className="ws-rail-btn"
+            data-active={leftDrawer === 'history' ? '1' : undefined}
+            onClick={() => setLeftDrawer((d) => (d === 'history' ? 'none' : 'history'))}
+            title={t('workshop.history.title', '操作历史')}
+          >
+            <HistoryIcon size={16} />
+          </button>
+        </nav>
+      ) : null}
+
+      {/* On-Demand Left Drawer (Outline OR History — closed by default for huge 3D canvas!) */}
+      {hasLoadedMod && leftDrawer !== 'none' ? (
+        <div className="ws-float-drawer">
+          {leftDrawer === 'outline' ? (
+            <WorkshopOutlinePanel
+              info={info}
+              spec={spec}
+              selectedPartId={selectedPartId}
+              selectedBone={selectedBone}
+              partVisibility={effectiveVisibility}
+              onSelectPart={(pid) => setSelectedPartId(pid)}
+              onTogglePartVisible={commitTogglePartVisible}
+              onSelectBone={(bone) => setSelectedBone(bone)}
+              onJumpTab={(tab) => {
+                setInspectorTab(tab);
+                setRightOpen(true);
+              }}
+            />
+          ) : (
+            <WorkshopHistoryDrawer
+              history={history}
+              onJump={(idx) => {
+                setCompareOriginal(false);
+                setHistory((prev) => jumpHistory(prev, idx));
+              }}
+              onResetToInit={() => {
+                setCompareOriginal(false);
+                setHistory((prev) => jumpHistory(prev, 0));
+                toast(t('workshop.history.resetDone', '已回到打开模组时的初始状态'), 'info');
+              }}
+              onClose={() => setLeftDrawer('none')}
+            />
+          )}
+        </div>
+      ) : null}
+
+      {/* Centered Welcome Card before a mod is opened */}
       {!hasLoadedMod && !pkg.loading && !inspecting ? (
         <div className="ws-welcome-wrap">
           <div className="ws-welcome-card">
@@ -658,33 +929,7 @@ export function WorkshopPage() {
         </div>
       ) : null}
 
-      {/* Floating Left Outline Panel */}
-      {hasLoadedMod && leftOpen ? (
-        <div className="ws-float-left">
-          <WorkshopOutlinePanel
-            info={info}
-            spec={spec}
-            selectedPartId={selectedPartId}
-            selectedBone={selectedBone}
-            partVisibility={pkg.partVisibility}
-            onSelectPart={(pid) => {
-              setSelectedPartId(pid);
-            }}
-            onTogglePartVisible={(sceneName, visible) => {
-              pkg.togglePart(sceneName, visible);
-            }}
-            onSelectBone={(bone) => {
-              setSelectedBone(bone);
-            }}
-            onJumpTab={(tab) => {
-              setInspectorTab(tab);
-              setRightOpen(true);
-            }}
-          />
-        </div>
-      ) : null}
-
-      {/* Floating Right 7-Tab Inspector Panel */}
+      {/* Right Single Floating Inspector (collapsible for unobstructed 3D editing) */}
       {hasLoadedMod && rightOpen ? (
         <aside className="ws-float-right">
           <div className="ws-inspector-tabs">
@@ -708,16 +953,24 @@ export function WorkshopPage() {
                 spec={spec}
                 selectedPartLabel={selectedPartLabel}
                 onApplyPreset={(preset) => {
+                  const title = t(preset.titleKey, preset.id);
                   const next = mergePresetIntoSpec(spec, preset.patch, selectedPartId);
-                  commitSpec(next);
-                  toast(t('workshop.presets.applied', '已套用配方：{{title}}', { title: t(preset.titleKey, preset.id) }), 'success');
+                  commitSpec(
+                    next,
+                    t('workshop.history.applyPreset', '套用配方: {{title}}', { title }),
+                    'preset',
+                  );
+                  toast(t('workshop.presets.applied', '已套用配方：{{title}}', { title }), 'success');
                   if (preset.category === 'glow') {
                     const firstFlow = preset.patch.glowFlows?.[0]?.id;
                     if (firstFlow) setPreviewFlowId(firstFlow);
                   } else if (preset.category === 'interact') {
                     setPickMode('interact');
+                    setShowGizmos(true);
                     const firstInt = preset.patch.interacts?.[0]?.id;
                     if (firstInt) setSelectedInteractId(firstInt);
+                  } else if (preset.category === 'physics') {
+                    setShowGizmos(true);
                   }
                 }}
               />
@@ -726,7 +979,14 @@ export function WorkshopPage() {
                 info={info}
                 spec={spec}
                 selectedPartId={selectedPartId}
-                onChangeSpec={commitSpec}
+                onChangeSpec={(next) =>
+                  commitSpec(
+                    next,
+                    t('workshop.history.editMat', '修改材质: {{part}}', { part: selectedPartLabel || 'Part' }),
+                    'material',
+                    `mat:${selectedPartId}`,
+                  )
+                }
               />
             ) : inspectorTab === 'glow' ? (
               <WorkshopGlowTab
@@ -735,7 +995,14 @@ export function WorkshopPage() {
                 selectedPartId={selectedPartId}
                 previewFlowId={previewFlowId}
                 onPreviewFlowId={setPreviewFlowId}
-                onChangeSpec={commitSpec}
+                onChangeSpec={(next) =>
+                  commitSpec(
+                    next,
+                    t('workshop.history.editGlow', '调整流光参数'),
+                    'glow',
+                    'glow:edit',
+                  )
+                }
                 onToast={(m) => toast(m, 'info')}
               />
             ) : inspectorTab === 'interact' ? (
@@ -745,48 +1012,100 @@ export function WorkshopPage() {
                 selectedBone={selectedBone}
                 selectedInteractId={selectedInteractId}
                 onSelectInteractId={setSelectedInteractId}
-                onChangeSpec={commitSpec}
+                onChangeSpec={(next) =>
+                  commitSpec(
+                    next,
+                    t('workshop.history.editInteract', '调整 3D 交互 / 弹簧 / 表情'),
+                    'interact',
+                    `interact:${selectedInteractId || 'all'}`,
+                  )
+                }
               />
             ) : inspectorTab === 'surface' ? (
-              <WorkshopSurfaceTab spec={spec} onChangeSpec={commitSpec} />
+              <WorkshopSurfaceTab
+                spec={spec}
+                onChangeSpec={(next) =>
+                  commitSpec(
+                    next,
+                    t('workshop.history.editSurface', '调整消融 / 表面雨雪'),
+                    'surface',
+                    'surface:edit',
+                  )
+                }
+              />
             ) : inspectorTab === 'physics' ? (
               <WorkshopPhysicsTab
                 info={info}
                 spec={spec}
                 selectedBone={selectedBone}
-                onChangeSpec={commitSpec}
+                onChangeSpec={(next) =>
+                  commitSpec(
+                    next,
+                    t('workshop.history.editPhysics', '调整物理 / 碰撞胶囊'),
+                    'physics',
+                    'physics:edit',
+                  )
+                }
               />
             ) : (
-              <WorkshopAudioSwitchTab info={info} spec={spec} onChangeSpec={commitSpec} />
+              <WorkshopAudioSwitchTab
+                info={info}
+                spec={spec}
+                onChangeSpec={(next) =>
+                  commitSpec(
+                    next,
+                    t('workshop.history.editAudioSwitch', '调整音效 / 按键开关'),
+                    'audio',
+                  )
+                }
+              />
             )}
           </div>
         </aside>
       ) : null}
 
-      {/* Bottom Floating Interaction Hint Pill */}
+      {/* Bottom Floating Camera + Selection Capsule */}
       {hasLoadedMod && !pkg.loading && !inspecting ? (
-        <div className="ws-bottom-hud-pill">
-          <span>
-            {pickMode === 'part'
-              ? t('workshop.hud.pickPart', '左键拖动旋转 · 单击模型选部件 · 右键平移')
-              : pickMode === 'bone'
-                ? t('workshop.hud.pickBone', '左键拖动旋转 · 单击骨架选骨骼')
-                : t('workshop.hud.interact', '左键拖动青/金色热区测试 3D 骨骼弹性拖拽 · 空白处可旋转')}
-          </span>
+        <div className="ws-bottom-dock">
+          <div className="ws-cam-inline">
+            {(
+              [
+                ['full', t('workshop.cam.full', '全身')],
+                ['upper', t('workshop.cam.bust', '半身')],
+                ['face', t('workshop.cam.face', '脸部')],
+              ] as const
+            ).map(([preset, lbl]) => (
+              <button
+                key={preset}
+                type="button"
+                className="ws-cam-btn"
+                onClick={() => sceneHandle.current?.setCameraPreset(preset, true)}
+              >
+                {lbl}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="ws-cam-btn"
+              onClick={() => sceneHandle.current?.fitView()}
+            >
+              {t('workshop.cam.fit', '复位')}
+            </button>
+          </div>
           {selectedPartId ? (
-            <StatusPill tone="accent" style={{ height: 18, fontSize: 10 }}>
+            <StatusPill tone="accent" style={{ height: 20, fontSize: 10.5 }}>
               {selectedPartLabel}
             </StatusPill>
           ) : null}
           {selectedBone ? (
-            <StatusPill tone="info" style={{ height: 18, fontSize: 10 }}>
+            <StatusPill tone="info" style={{ height: 20, fontSize: 10.5 }}>
               {selectedBone}
             </StatusPill>
           ) : null}
         </div>
       ) : null}
 
-      {/* True Popup Dialog for Package Selection (inherits .wf-viewport tokens for 100% Viewer styling) */}
+      {/* Centered Popup Package Picker Dialog */}
       <Dialog open={pickerOpen} onOpenChange={(_ev, d) => setPickerOpen(d.open)}>
         <DialogSurface
           className={`ws-picker-dialog-surface wf-viewport${stage.darkGlass ? ' wf-dark' : ''}`}

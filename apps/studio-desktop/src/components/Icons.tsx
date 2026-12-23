@@ -480,3 +480,69 @@ export const VoiceIcon = (p: IconProps) => (
     <path d="M3 10v4m4-7v10m5-14v18m5-15v12m4-9v6" />
   </Svg>
 );
+
+export const UndoIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M9 14L4 9l5-5" />
+    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+  </Svg>
+);
+
+export const RedoIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M15 14l5-5-5-5" />
+    <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+  </Svg>
+);
+
+export const HistoryIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+    <path d="M3 3v5h5" />
+    <path d="M12 7v5l3 2" />
+  </Svg>
+);
+
+export const CompareIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <line x1="12" y1="4" x2="12" y2="20" />
+    <path d="M8 10l-2 2 2 2" />
+    <path d="M16 10l2 2-2 2" />
+  </Svg>
+);
+
+export const PointerIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M5 3l14 8-6.5 1.8L10.5 19 5 3z" />
+  </Svg>
+);
+
+export const BoneIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M17 10c.7-.7 1.69 0 2.5 0a2.5 2.5 0 1 0 0-5 .5.5 0 0 1-.5-.5 2.5 2.5 0 1 0-5 0c0 .81.7 1.8 0 2.5l-7 7c-.7.7-1.69 0-2.5 0a2.5 2.5 0 0 0 0 5c.28 0 .5.22.5.5a2.5 2.5 0 1 0 5 0c0-.81-.7-1.8 0-2.5z" />
+  </Svg>
+);
+
+export const HandDragIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" />
+    <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v6" />
+    <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
+    <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+  </Svg>
+);
+
+export const GizmoIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="7" strokeDasharray="3 2" />
+    <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+  </Svg>
+);
+
+export const InspectorToggleIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <line x1="15" y1="4" x2="15" y2="20" />
+  </Svg>
+);

@@ -6,6 +6,16 @@ import {
   mergePresetIntoSpec,
   normalizeWorkshopSpec,
 } from './types';
+import {
+  canRedoHistory,
+  canUndoHistory,
+  createInitialHistory,
+  getCurrentSnapshot,
+  jumpHistory,
+  pushHistoryEntry,
+  redoHistory,
+  undoHistory,
+} from './workshopHistory';
 
 describe('workshop state & overlay helpers', () => {
   it('samples cyclic gradient stops seamlessly around loop boundaries', () => {
@@ -87,5 +97,91 @@ describe('workshop state & overlay helpers', () => {
     // Re-applying same preset upserts rather than duplicating
     const remerged = mergePresetIntoSpec(merged, { glowFlows: merged.glowFlows }, 'PartBody');
     expect(remerged.glowFlows).toHaveLength(1);
+  });
+});
+
+describe('workshop full-coverage history engine', () => {
+  it('tracks both spec mutations and part visibility toggles across undo, redo, and jump', () => {
+    const baseSpec = createEmptyWorkshopSpec();
+    let h = createInitialHistory({ spec: baseSpec, partVisibility: {} }, 'Init');
+    expect(canUndoHistory(h)).toBe(false);
+    expect(canRedoHistory(h)).toBe(false);
+
+    // 1. Toggle a part off (visibility mutation)
+    h = pushHistoryEntry(
+      h,
+      { spec: baseSpec, partVisibility: { Cloth01: false } },
+      'Hide Cloth01',
+      'visibility',
+      undefined,
+      1000,
+    );
+    expect(canUndoHistory(h)).toBe(true);
+    expect(getCurrentSnapshot(h).partVisibility.Cloth01).toBe(false);
+
+    // 2. Edit material spec while keeping visibility override intact
+    const matSpec = normalizeWorkshopSpec({
+      materialOverrides: [{ partId: 'PartCloth01', staticEdits: { 'float._Metallic': '0.8' }, liveControls: [] }],
+    });
+    h = pushHistoryEntry(
+      h,
+      { spec: matSpec, partVisibility: { Cloth01: false } },
+      'Edit Cloth01 metallic',
+      'material',
+      'mat:PartCloth01',
+      2000,
+    );
+    expect(h.entries).toHaveLength(3);
+
+    // 3. Undo reverts material edit while preserving hidden Cloth01
+    h = undoHistory(h);
+    expect(getCurrentSnapshot(h).spec.materialOverrides).toHaveLength(0);
+    expect(getCurrentSnapshot(h).partVisibility.Cloth01).toBe(false);
+    expect(canRedoHistory(h)).toBe(true);
+
+    // 4. Undo again reverts visibility back to initial state
+    h = undoHistory(h);
+    expect(getCurrentSnapshot(h).partVisibility).toEqual({});
+    expect(canUndoHistory(h)).toBe(false);
+
+    // 5. Redo and direct jump work cleanly
+    h = redoHistory(h);
+    expect(getCurrentSnapshot(h).partVisibility.Cloth01).toBe(false);
+    h = jumpHistory(h, 2);
+    expect(getCurrentSnapshot(h).spec.materialOverrides).toHaveLength(1);
+    expect(canRedoHistory(h)).toBe(false);
+
+    // 6. Branching after undo discards future entries
+    h = undoHistory(h);
+    h = pushHistoryEntry(
+      h,
+      { spec: baseSpec, partVisibility: { Cloth01: true } },
+      'Show Cloth01',
+      'visibility',
+      undefined,
+      3000,
+    );
+    expect(h.entries).toHaveLength(3);
+    expect(canRedoHistory(h)).toBe(false);
+    expect(getCurrentSnapshot(h).partVisibility.Cloth01).toBe(true);
+  });
+
+  it('coalesces rapid slider edits on the same control within the coalesce window', () => {
+    const empty = createEmptyWorkshopSpec();
+    let h = createInitialHistory({ spec: empty, partVisibility: {} }, 'Init');
+
+    const s1 = normalizeWorkshopSpec({ dissolve: { ...empty.dissolve, enabled: true, seconds: 0.4 } });
+    const s2 = normalizeWorkshopSpec({ dissolve: { ...empty.dissolve, enabled: true, seconds: 0.9 } });
+    const s3 = normalizeWorkshopSpec({ dissolve: { ...empty.dissolve, enabled: true, seconds: 1.5 } });
+
+    h = pushHistoryEntry(h, { spec: s1, partVisibility: {} }, 'Surface 0.4', 'surface', 'surface:edit', 1000);
+    h = pushHistoryEntry(h, { spec: s2, partVisibility: {} }, 'Surface 0.9', 'surface', 'surface:edit', 1300);
+    expect(h.entries).toHaveLength(2);
+    expect(getCurrentSnapshot(h).spec.dissolve.seconds).toBeCloseTo(0.9, 5);
+
+    // Outside the 650ms window -> creates a new history entry
+    h = pushHistoryEntry(h, { spec: s3, partVisibility: {} }, 'Surface 1.5', 'surface', 'surface:edit', 2200);
+    expect(h.entries).toHaveLength(3);
+    expect(getCurrentSnapshot(h).spec.dissolve.seconds).toBeCloseTo(1.5, 5);
   });
 });

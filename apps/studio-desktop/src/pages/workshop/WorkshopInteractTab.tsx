@@ -226,6 +226,33 @@ export function WorkshopInteractTab({
                 </Button>
               ) : null}
 
+              <div className="ws-three-col">
+                {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
+                  <div key={axis} className="ws-slider-block">
+                    <div className="ws-field-row">
+                      <span className="ws-field-label">{t('workshop.interact.offset', '偏移')} {axis}</span>
+                      <code className="ws-num-tag">{(it.offset[idx] ?? 0).toFixed(2)}</code>
+                    </div>
+                    <Slider
+                      size="small"
+                      min={-0.3}
+                      max={0.3}
+                      step={0.01}
+                      value={it.offset[idx] ?? 0}
+                      onChange={(_e, d) => {
+                        const nextOff: [number, number, number] = [
+                          it.offset[0] ?? 0,
+                          it.offset[1] ?? 0,
+                          it.offset[2] ?? 0,
+                        ];
+                        nextOff[idx] = d.value;
+                        patchInteract(it.id, { offset: nextOff });
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+
               <div className="ws-two-col">
                 <div className="ws-slider-block">
                   <div className="ws-field-row">

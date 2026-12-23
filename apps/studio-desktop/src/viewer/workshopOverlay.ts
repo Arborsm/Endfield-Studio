@@ -8,6 +8,7 @@
  * - Live mouse-cursor Look-At bone preview (always computes from rest quaternion — never accumulates spin!)
  */
 import * as THREE from 'three';
+import { matchBonePattern } from './boneInteract';
 
 export type WorkshopPickMode = 'orbit' | 'part' | 'bone' | 'interact';
 
@@ -115,29 +116,28 @@ export function sampleCyclicGradient(
   ];
 }
 
-function matchBoneName(bone: THREE.Bone, target: string): boolean {
-  const leaf = target.replace(/\\/g, '/').split('/').pop()?.toLowerCase() ?? '';
-  if (!leaf) return false;
-  const bName = bone.name.toLowerCase();
-  return bName === leaf || bName.endsWith(`/${leaf}`) || bName.includes(leaf);
-}
-
 function findBone(roots: Iterable<THREE.Object3D>, name: string): THREE.Bone | null {
   let exact: THREE.Bone | null = null;
   let fuzzy: THREE.Bone | null = null;
   const leaf = name.replace(/\\/g, '/').split('/').pop()?.toLowerCase() ?? '';
   if (!leaf) return null;
   for (const root of roots) {
-    root.traverse((obj) => {
-      if (!(obj as THREE.Bone).isBone) return;
-      const b = obj as THREE.Bone;
-      const bn = b.name.toLowerCase();
-      if (bn === leaf) {
-        exact = b;
-      } else if (!fuzzy && matchBoneName(b, name)) {
-        fuzzy = b;
+    const walk = (node: THREE.Object3D, prefix: string) => {
+      const seg = node.name || '';
+      const nextPath = prefix && seg ? `${prefix}/${seg}` : (seg || prefix);
+      if ((node as THREE.Bone).isBone) {
+        const b = node as THREE.Bone;
+        if (matchBonePattern(nextPath, name)) {
+          exact = exact ?? b;
+        } else if (!fuzzy && b.name.toLowerCase().includes(leaf)) {
+          fuzzy = b;
+        }
       }
-    });
+      for (const child of node.children) {
+        walk(child, nextPath);
+      }
+    };
+    walk(root, '');
   }
   return exact ?? fuzzy;
 }
@@ -518,7 +518,7 @@ export class WorkshopOverlay {
       this.boneMarker.visible = false;
     }
 
-    // 3. Keep Gizmos attached to live skeleton bones
+    // 3. Keep Gizmos attached to live skeleton bones (updateWorldMatrix matches BoneInteractRuntime exactly)
     for (const g of this.gizmoObjects) {
       const boneA = findBone(rootsArr, g.spec.bone);
       if (!boneA) {
@@ -527,6 +527,7 @@ export class WorkshopOverlay {
         if (g.cyl) g.cyl.visible = false;
         continue;
       }
+      boneA.updateWorldMatrix(true, false);
       const offA = g.spec.offset ?? [0, 0, 0];
       this.tmpA.set(offA[0], offA[1], offA[2]).applyMatrix4(boneA.matrixWorld);
       g.meshA.position.copy(this.tmpA);
@@ -536,6 +537,7 @@ export class WorkshopOverlay {
       if (g.meshB && g.cyl && g.spec.boneB) {
         const boneB = findBone(rootsArr, g.spec.boneB);
         if (boneB) {
+          boneB.updateWorldMatrix(true, false);
           const offB = g.spec.offsetB ?? [0, 0, 0];
           this.tmpB.set(offB[0], offB[1], offB[2]).applyMatrix4(boneB.matrixWorld);
           const rb = Math.max(0.015, g.spec.radiusB ?? g.spec.radius);

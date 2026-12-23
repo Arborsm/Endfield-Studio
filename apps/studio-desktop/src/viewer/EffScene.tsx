@@ -252,6 +252,7 @@ export interface EffSceneHandle {
   setWorkshopMaterialPreview: (overrides: WorkshopMaterialPreviewSpec[]) => void;
   setWorkshopGlowPreview: (glow: WorkshopGlowPreviewSpec | null) => void;
   setWorkshopLookAtPreview: (lookAt: WorkshopLookAtPreviewSpec | null) => void;
+  setWorkshopMeshesVisible: (visible: boolean) => void;
 }
 
 function createFloorRingsTexture(lightMode: boolean): THREE.CanvasTexture {
@@ -1710,6 +1711,20 @@ export function EffScene({
       },
       setWorkshopLookAtPreview: (lookAt) => {
         workshopOverlay.setLookAtPreview(lookAt);
+      },
+      setWorkshopMeshesVisible: (visible) => {
+        for (const [name, mesh] of meshes.entries()) {
+          const allow = visible && (partVisibility.get(name) ?? true);
+          mesh.visible = allow;
+          const ol = outlines.get(name);
+          if (ol) ol.visible = allow;
+          const extras = extraPasses.get(name);
+          if (extras) {
+            for (const ex of extras) ex.visible = allow;
+          }
+          const pre = preDepths.get(name);
+          if (pre) pre.visible = allow;
+        }
       },
     });
 
