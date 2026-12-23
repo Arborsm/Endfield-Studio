@@ -16,7 +16,9 @@
     "bemOverview": "概览与运行时",
     "bemConvert": "BEM 转换",
     "bemLibrary": "BEM 模组库",
-    "workshop": "工坊"
+    "workshop": "工坊",
+    "betaBadge": "测试中",
+    "workshopBetaTip": "可视化效果工坊（测试中）：功能仍在持续完善，写回模组前会自动备份原 mod.ini"
   },
   "shell": {
     "toggleTheme": "切换明暗主题",

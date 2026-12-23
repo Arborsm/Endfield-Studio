@@ -190,6 +190,8 @@ export function TitleBar() {
     label: string;
     Icon: typeof LibraryIcon;
     badge?: number;
+    tag?: string;
+    tooltip?: string;
   }> = [
     { id: 'library', to: '/library', label: t('nav.mods', '模组'), Icon: LibraryIcon },
     {
@@ -200,7 +202,17 @@ export function TitleBar() {
       badge: runningJobs || undefined,
     },
     { id: 'viewer', to: '/viewer', label: t('nav.viewer', '3D 预览'), Icon: ViewerIcon },
-    { id: 'workshop', to: '/workshop', label: t('nav.workshop', '工坊'), Icon: WorkshopIcon },
+    {
+      id: 'workshop',
+      to: '/workshop',
+      label: t('nav.workshop', '工坊'),
+      Icon: WorkshopIcon,
+      tag: t('nav.betaBadge', '测试中'),
+      tooltip: t(
+        'nav.workshopBetaTip',
+        '可视化效果工坊（测试中）：功能仍在持续完善，写回模组前会自动备份原 mod.ini',
+      ),
+    },
     {
       id: 'gamebanana',
       to: '/gamebanana',
@@ -237,7 +249,7 @@ export function TitleBar() {
         </div>
 
         <nav className="studio-nav-capsule" aria-label={t('shell.primaryNav', '主导航')}>
-          {navItems.map(({ id, to, label, Icon, badge }) => {
+          {navItems.map(({ id, to, label, Icon, badge, tag, tooltip }) => {
             const active = activeTab === id;
             return (
               <button
@@ -245,6 +257,7 @@ export function TitleBar() {
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 className={active ? 'studio-nav-btn studio-nav-btn-active' : 'studio-nav-btn'}
+                title={tooltip}
                 onClick={() => {
                   setPopOpen(false);
                   setJobsOpen(false);
@@ -253,6 +266,7 @@ export function TitleBar() {
               >
                 <Icon size={14} />
                 <span>{label}</span>
+                {tag ? <span className="studio-nav-beta">{tag}</span> : null}
                 {badge ? <span className="studio-nav-count">{badge}</span> : null}
               </button>
             );
