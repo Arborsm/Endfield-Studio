@@ -146,8 +146,9 @@ def build_glow_flow_ini_and_assets(
     ]
 
     parts_by_id = {p['id']: p for p in pkg_info.get('parts') or []}
-    part_info = parts_by_id.get(part_id)
-    if not part_info and pkg_info.get('parts'):
+    is_official_base = part_id.startswith('base_')
+    part_info = None if is_official_base else parts_by_id.get(part_id)
+    if not part_info and not is_official_base and pkg_info.get('parts'):
         part_info = pkg_info['parts'][0]
         part_id = part_info['id']
 
@@ -241,17 +242,33 @@ def build_glow_flow_ini_and_assets(
             f'track.2={v_b}\n'
             f'track.3={v_e}\n'
         )
-        target_ref = f'{part_id}.material_slots[0]' if part_id else 'game.character.renderers'
-        ini_blocks.append(
-            f'[RuleWsGlow{fid}]\n'
-            f'target={target_ref}\n'
-            f'when={var_on} && animation.sampled({v_r})\n'
-            f'do=\n'
-            f'    target.material.keyword._EMISSION = true\n'
-            f'    target.material.float._UseEmission = 1\n'
-            f'    target.material.color._EmissionColor = {v_r}, {v_g}, {v_b}, 1\n'
-            f'    target.material.float._EmissionBrightness = {v_e} * {var_br}\n'
-        )
+        if is_official_base:
+            slot_hint = re.sub(r'^base_', '', part_id).strip()
+            slot_token = re.sub(r'[^A-Za-z0-9_.-]', '', slot_hint)
+            where_line = f'where=target.name ~= "*{slot_token}*"\n' if slot_token else ''
+            ini_blocks.append(
+                f'[RuleWsGlow{fid}]\n'
+                f'target=game.character.renderers\n'
+                f'{where_line}'
+                f'when={var_on} && animation.sampled({v_r})\n'
+                f'do=\n'
+                f'    target.material.keyword._EMISSION = true\n'
+                f'    target.material.float._UseEmission = 1\n'
+                f'    target.material.color._EmissionColor = {v_r}, {v_g}, {v_b}, 1\n'
+                f'    target.material.float._EmissionBrightness = {v_e} * {var_br}\n'
+            )
+        else:
+            target_ref = f'{part_id}.material_slots[0]' if part_id else 'game.character.renderers'
+            ini_blocks.append(
+                f'[RuleWsGlow{fid}]\n'
+                f'target={target_ref}\n'
+                f'when={var_on} && animation.sampled({v_r})\n'
+                f'do=\n'
+                f'    target.material.keyword._EMISSION = true\n'
+                f'    target.material.float._UseEmission = 1\n'
+                f'    target.material.color._EmissionColor = {v_r}, {v_g}, {v_b}, 1\n'
+                f'    target.material.float._EmissionBrightness = {v_e} * {var_br}\n'
+            )
         # If user specified a mask texture (or extracted one) for v3_track, bake a single
         # emission mask DDS and patch texture._EmissionMap so non-emissive materials actually glow in-game!
         mat_patches: dict[str, dict[str, str | None]] = {}

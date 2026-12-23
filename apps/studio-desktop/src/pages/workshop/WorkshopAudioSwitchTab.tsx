@@ -4,6 +4,8 @@ import { Button, Input, Slider, Text } from '@fluentui/react-components';
 import { FolderIcon } from '../../components/Icons';
 import { StatusPill, StudioSelect } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
+import { HotkeyRecorder } from './HotkeyRecorder';
+import { WorkshopHelpButton } from './WorkshopHelpButton';
 import type {
   WorkshopAudioLinkSpec,
   WorkshopInspectResult,
@@ -68,11 +70,14 @@ export function WorkshopAudioSwitchTab({
     <div className="ws-panel-stack">
       {/* Audio Linker */}
       <div className="ws-card">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <strong style={{ fontSize: 12.5 }}>
-            {t('workshop.audio.title', '音效 / 语音联动 ([Audio*])')}
-          </strong>
-          <Button size="small" appearance="primary" onClick={() => void addAudio()}>
+        <div className="ws-card-head">
+          <div className="ws-card-title-group">
+            <strong style={{ fontSize: 12.5 }}>
+              {t('workshop.audio.title', '音效 / 语音联动 ([Audio*])')}
+            </strong>
+            <WorkshopHelpButton topic="audio" />
+          </div>
+          <Button size="small" appearance="primary" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} onClick={() => void addAudio()}>
             + {t('workshop.audio.add', '添加音效')}
           </Button>
         </div>
@@ -82,22 +87,23 @@ export function WorkshopAudioSwitchTab({
 
         {spec.audioLinks.map((aud) => (
           <div key={aud.id} className="ws-sub-item">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div className="ws-flex-row">
               <Input
                 size="small"
-                style={{ width: 92 }}
+                style={{ width: 76, flexShrink: 0 }}
                 value={aud.id}
                 onChange={(_e, d) => patchAudio(aud.id, { id: d.value })}
               />
               <Input
                 size="small"
-                style={{ flex: 1 }}
+                style={{ flex: 1, minWidth: 0 }}
                 value={aud.sourcePath}
                 placeholder="path/to/sfx.wav"
                 onChange={(_e, d) => patchAudio(aud.id, { sourcePath: d.value })}
               />
               <Button
                 size="small"
+                style={{ minWidth: 28, padding: '0 6px', flexShrink: 0 }}
                 icon={<FolderIcon size={12} />}
                 onClick={async () => {
                   const res = await call('app.pickFile', {
@@ -110,6 +116,7 @@ export function WorkshopAudioSwitchTab({
               <Button
                 size="small"
                 appearance="subtle"
+                style={{ minWidth: 26, padding: '0 6px', flexShrink: 0 }}
                 onClick={() => onChangeSpec({ ...spec, audioLinks: spec.audioLinks.filter((x) => x.id !== aud.id) })}
               >
                 ×
@@ -155,10 +162,13 @@ export function WorkshopAudioSwitchTab({
 
       {/* Existing Switches / Key Organizer */}
       <div className="ws-card">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <strong style={{ fontSize: 12.5 }}>
-            {t('workshop.switches.title', '已有按键开关与标签编排 ([Key*])')}
-          </strong>
+        <div className="ws-card-head">
+          <div className="ws-card-title-group">
+            <strong style={{ fontSize: 12.5 }}>
+              {t('workshop.switches.title', '已有按键开关与标签编排 ([Key*])')}
+            </strong>
+            <WorkshopHelpButton topic="switches" />
+          </div>
           <StatusPill tone="neutral">{info?.keys.length ?? 0}</StatusPill>
         </div>
         {(info?.keys.length ?? 0) === 0 ? (
@@ -171,23 +181,23 @@ export function WorkshopAudioSwitchTab({
             return (
               <div key={k.id} className="ws-sub-item">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                  <code className="ws-num-tag">{k.variable || k.id}</code>
-                  <Text size={100} style={{ color: 'var(--studio-text-muted)' }}>
+                  <code className="ws-num-tag" style={{ overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 200 }}>{k.variable || k.id}</code>
+                  <Text size={100} style={{ color: 'var(--studio-text-muted)', flexShrink: 0 }}>
                     {k.values ? `[${k.values}]` : k.type}
                   </Text>
                 </div>
                 <div className="ws-two-col">
                   <Input
                     size="small"
+                    style={{ minWidth: 0, width: '100%' }}
                     value={ed?.label ?? k.label}
                     placeholder={t('workshop.switches.labelPh', '显示名称')}
                     onChange={(_e, d) => patchSwitch(k.id, { label: d.value })}
                   />
-                  <Input
-                    size="small"
+                  <HotkeyRecorder
                     value={ed?.key ?? k.key}
+                    onChange={(next) => patchSwitch(k.id, { key: next })}
                     placeholder="CTRL+SHIFT+1"
-                    onChange={(_e, d) => patchSwitch(k.id, { key: d.value })}
                   />
                 </div>
               </div>

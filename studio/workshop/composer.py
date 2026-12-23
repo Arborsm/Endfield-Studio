@@ -182,13 +182,38 @@ def _compile_workshop_sections(
                 continue
             part_id = str(ov.get('partId') or '').strip()
             mat_id = str(ov.get('materialId') or '').strip()
-            if not mat_id and part_id in parts_by_id:
+            is_official_base = part_id.startswith('base_')
+            base_slot_token = re.sub(r'[^A-Za-z0-9_.-]', '', re.sub(r'^base_', '', part_id).strip()) if is_official_base else ''
+            if not is_official_base and not mat_id and part_id in parts_by_id:
                 mat_id = parts_by_id[part_id].get('materialId', '')
-            mat_info = mats_by_id.get(mat_id)
+            mat_info = None if is_official_base else mats_by_id.get(mat_id)
 
-            # Static EFFMAT edits
+            # Static EFFMAT edits (or native [Rule*] for official unreplaced base_* renderers like hair/face)
             static_edits = ov.get('staticEdits') if isinstance(ov.get('staticEdits'), dict) else {}
-            if static_edits and mat_info and mat_info.get('path'):
+            if static_edits and is_official_base:
+                do_lines: list[str] = []
+                for k, v in static_edits.items():
+                    if v is None:
+                        continue
+                    ks = str(k)
+                    vs = str(v)
+                    if ks.startswith('float.'):
+                        do_lines.append(f'    target.material.float.{ks[6:]} = {vs}')
+                    elif ks.startswith('color.'):
+                        do_lines.append(f'    target.material.color.{ks[6:]} = {vs}')
+                    elif ks.startswith('keyword.'):
+                        bval = 'true' if vs.lower() in ('1', 'true', 'yes', 'on') else 'false'
+                        do_lines.append(f'    target.material.keyword.{ks[8:]} = {bval}')
+                if do_lines:
+                    rsid = _slug(f'BaseMat{idx}_{base_slot_token}', 'BaseMat')
+                    where_line = f'where=target.name ~= "*{base_slot_token}*"\n' if base_slot_token else ''
+                    blocks.append(
+                        f'[RuleWs{rsid}]\n'
+                        f'target=game.character.renderers\n'
+                        f'{where_line}'
+                        f'do=\n' + '\n'.join(do_lines) + '\n'
+                    )
+            elif static_edits and mat_info and mat_info.get('path'):
                 rel = mat_info['path']
                 bucket = material_file_patches.setdefault(rel, {})
                 for k, v in static_edits.items():
@@ -204,7 +229,8 @@ def _compile_workshop_sections(
                 prop = str(slider.get('property') or '_EmissionBrightness').strip()
                 kind = str(slider.get('kind') or 'float').strip().lower()
                 label = str(slider.get('label') or prop).strip()
-                target_ref = f'{part_id}.material_slots[0]' if part_id else mat_id
+                target_ref = 'game.character.renderers' if is_official_base else (f'{part_id}.material_slots[0]' if part_id else mat_id)
+                where_line = f'where=target.name ~= "*{base_slot_token}*"\n' if (is_official_base and base_slot_token) else ''
                 if not target_ref:
                     continue
                 if kind == 'color':
@@ -226,6 +252,7 @@ def _compile_workshop_sections(
                     blocks.append(
                         f'[RuleWs{sid}]\n'
                         f'target={target_ref}\n'
+                        f'{where_line}'
                         f'do=target.material.color.{prop} = {vr}, {vg}, {vb}, 1\n'
                     )
                 else:
@@ -248,6 +275,7 @@ def _compile_workshop_sections(
                     blocks.append(
                         f'[RuleWs{sid}]\n'
                         f'target={target_ref}\n'
+                        f'{where_line}'
                         f'do=target.material.float.{prop} = {var_name}\n'
                     )
 

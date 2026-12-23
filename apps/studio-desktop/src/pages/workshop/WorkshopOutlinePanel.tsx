@@ -182,8 +182,13 @@ export function WorkshopOutlinePanel({
                     <div className="ws-row-sub" title={`${part.id} (${part.targetAsset || part.materialId})`}>
                       {part.id}
                     </div>
-                    {(hasMatOv || hasGlow) ? (
+                    {(part.isOfficialBase || hasMatOv || hasGlow) ? (
                       <div style={{ display: 'flex', gap: 4, marginTop: 3, flexWrap: 'wrap' }}>
+                        {part.isOfficialBase ? (
+                          <StatusPill tone="neutral" style={{ height: 17, fontSize: 10, padding: '0 6px' }}>
+                            {t('workshop.tag.officialBase', '原版')}
+                          </StatusPill>
+                        ) : null}
                         {hasMatOv ? (
                           <StatusPill tone="info" style={{ height: 17, fontSize: 10, padding: '0 6px' }}>
                             {t('workshop.tag.mat', '材质')}

@@ -6,6 +6,13 @@ import {
   mergePresetIntoSpec,
   normalizeWorkshopSpec,
 } from './types';
+import { formatKeyEventToEffHotkey } from './HotkeyRecorder';
+import {
+  clearWorkshopDraft,
+  loadWorkshopDraft,
+  normalizeDraftKey,
+  saveWorkshopDraft,
+} from './workshopDraft';
 import {
   canRedoHistory,
   canUndoHistory,
@@ -183,5 +190,64 @@ describe('workshop full-coverage history engine', () => {
     h = pushHistoryEntry(h, { spec: s3, partVisibility: {} }, 'Surface 1.5', 'surface', 'surface:edit', 2200);
     expect(h.entries).toHaveLength(3);
     expect(getCurrentSnapshot(h).spec.dissolve.seconds).toBeCloseTo(1.5, 5);
+  });
+});
+
+describe('workshop hotkey recorder & draft persistence', () => {
+  it('formats keyboard events into EFF hotkey strings', () => {
+    expect(formatKeyEventToEffHotkey({ key: '9', code: 'Digit9', ctrlKey: true, shiftKey: true })).toBe(
+      'CTRL+SHIFT+9',
+    );
+    expect(formatKeyEventToEffHotkey({ key: 'F8', code: 'F8' })).toBe('F8');
+    expect(formatKeyEventToEffHotkey({ key: 'g', code: 'KeyG', altKey: true })).toBe('ALT+G');
+    expect(formatKeyEventToEffHotkey({ key: 'Control', ctrlKey: true })).toBeNull();
+    expect(formatKeyEventToEffHotkey({ key: 'Escape' })).toBe('__CANCEL__');
+  });
+
+  it('normalizes package paths and roundtrips draft persistence cleanly', () => {
+    expect(normalizeDraftKey('C:\\Mods\\Demo\\')).toBe('c:/mods/demo');
+
+    // Provide minimal in-memory localStorage mock in node vitest env
+    const store = new Map<string, string>();
+    const prevWindow = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        localStorage: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => {
+            store.set(k, v);
+          },
+          removeItem: (k: string) => {
+            store.delete(k);
+          },
+        },
+      },
+    });
+    try {
+      const spec = normalizeWorkshopSpec({ dissolve: { ...createEmptyWorkshopSpec().dissolve, enabled: true } });
+      expect(
+        saveWorkshopDraft({
+          packageDir: '/mods/Last_Rite/',
+          spec,
+          partVisibility: { base_hair_01: false },
+          selectedPartId: 'base_hair_01',
+          inspectorTab: 'glow',
+          savedAt: 123456,
+        }),
+      ).toBe(true);
+
+      const loaded = loadWorkshopDraft('/mods/Last_Rite');
+      expect(loaded).not.toBeNull();
+      expect(loaded!.spec.dissolve.enabled).toBe(true);
+      expect(loaded!.partVisibility.base_hair_01).toBe(false);
+      expect(loaded!.selectedPartId).toBe('base_hair_01');
+      expect(loaded!.inspectorTab).toBe('glow');
+
+      clearWorkshopDraft('/mods/Last_Rite');
+      expect(loadWorkshopDraft('/mods/Last_Rite')).toBeNull();
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
+    }
   });
 });

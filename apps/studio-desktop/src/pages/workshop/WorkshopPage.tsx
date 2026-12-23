@@ -54,6 +54,13 @@ import { WorkshopPhysicsTab } from './WorkshopPhysicsTab';
 import { WorkshopPresetsTab } from './WorkshopPresetsTab';
 import { WorkshopSurfaceTab } from './WorkshopSurfaceTab';
 import {
+  clearWorkshopDraft,
+  loadLastWorkshopPackage,
+  loadWorkshopDraft,
+  saveLastWorkshopPackage,
+  saveWorkshopDraft,
+} from './workshopDraft';
+import {
   canRedoHistory,
   canUndoHistory,
   createInitialHistory,
@@ -72,12 +79,26 @@ import {
   normalizeWorkshopSpec,
   type WorkshopInspectResult,
   type WorkshopInspectorTab,
+  type WorkshopPartInfo,
   type WorkshopPresetEntry,
   type WorkshopSpec,
 } from './types';
 import './workshop.css';
 
 type LeftDrawerMode = 'none' | 'outline' | 'history';
+
+function deriveBasePartLabel(sceneName: string): string {
+  const clean = sceneName.replace(/^base_/, '');
+  const m = clean.match(
+    /(hairt?|body|cloth|face|eyebrow|eyeshadow|iris|eye|weapon|wpn|acc|skirt|dress|shoe|sock|hat|wing|tail|vfx)(?:_\d+)?/i,
+  );
+  return m ? m[0] : clean;
+}
+
+function formatShortTime(ts: number): string {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
 
 function parseStaticColor(raw?: string): [number, number, number, number] | null {
   if (!raw) return null;
@@ -109,6 +130,11 @@ export function WorkshopPage() {
   );
   const baselineVisibilityRef = useRef<Record<string, boolean>>({});
   const visibilitySeededForPkgRef = useRef<string>('');
+  const initialPartSeededForPkgRef = useRef<string>('');
+  const autoRestoreAttemptedRef = useRef(false);
+
+  const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
+  const [maskPreviewUrls, setMaskPreviewUrls] = useState<Record<string, string>>({});
 
   const currentSnap = getCurrentSnapshot(history);
   const spec = currentSnap.spec;
@@ -152,24 +178,52 @@ export function WorkshopPage() {
       setPackageDir(trimmed);
       setInspecting(true);
       setPreviewFlowId('');
+      setMaskPreviewUrls({});
       setCompareOriginal(false);
       visibilitySeededForPkgRef.current = '';
+      initialPartSeededForPkgRef.current = '';
       try {
         const inspected = (await call('workshop.inspect', { packageDir: trimmed })) as unknown as WorkshopInspectResult;
         setInfo(inspected);
+        saveLastWorkshopPackage(trimmed, inspected.modName);
+
         const firstLod0 = inspected.parts.find((p) => (p.lodLevel ?? 0) === 0) ?? inspected.parts[0];
-        const initialPart = firstLod0?.id ?? '';
-        setSelectedPartId(initialPart);
-        const restored = normalizeWorkshopSpec(inspected.savedSpec);
-        setHistory(
-          createInitialHistory(
-            { spec: restored, partVisibility: {} },
+        const savedBase = normalizeWorkshopSpec(inspected.savedSpec);
+        const draft = loadWorkshopDraft(trimmed);
+
+        if (draft) {
+          const restoredPart = draft.selectedPartId || firstLod0?.id || '';
+          setSelectedPartId(restoredPart);
+          if (draft.inspectorTab) setInspectorTab(draft.inspectorTab);
+          initialPartSeededForPkgRef.current = trimmed;
+          let h = createInitialHistory(
+            { spec: savedBase, partVisibility: {} },
             t('workshop.history.opened', '打开模组: {{name}}', { name: inspected.modName }),
-          ),
-        );
+          );
+          h = pushHistoryEntry(
+            h,
+            { spec: draft.spec, partVisibility: draft.partVisibility },
+            t('workshop.draft.restoredEntry', '恢复未保存暂存'),
+            'init',
+          );
+          setHistory(h);
+          setDraftSavedAt(draft.savedAt);
+          toast(t('workshop.draft.restoredToast', '已自动恢复上次暂存的未保存编辑'), 'info');
+        } else {
+          const initialPart = firstLod0?.id ?? '';
+          setSelectedPartId(initialPart);
+          setDraftSavedAt(null);
+          setHistory(
+            createInitialHistory(
+              { spec: savedBase, partVisibility: {} },
+              t('workshop.history.opened', '打开模组: {{name}}', { name: inspected.modName }),
+            ),
+          );
+        }
+
         const presetRes = (await call('workshop.listPresets', {
           bones: inspected.bones,
-          selectedPart: initialPart,
+          selectedPart: draft?.selectedPartId || firstLod0?.id || '',
         })) as unknown as { presets?: WorkshopPresetEntry[] };
         setPresets(presetRes.presets ?? []);
       } catch (err) {
@@ -217,6 +271,48 @@ export function WorkshopPage() {
     };
   }, [catalog.pickerProps]);
 
+  // Merge mod.ini parts with official character base parts (base_hair_01, base_face_01, etc.)
+  // so clicking Hair / Face in 3D selects & highlights them cleanly and lets users edit them!
+  const mergedInfo = useMemo<WorkshopInspectResult | null>(() => {
+    if (!info) return null;
+    if (!pkg.parts.length) return info;
+    const knownSceneKeys = new Set<string>();
+    for (const p of info.parts) {
+      knownSceneKeys.add(p.id);
+      if (p.sceneName) knownSceneKeys.add(p.sceneName);
+      knownSceneKeys.add(normalizeScenePartKey(p.id));
+    }
+    const extraBaseParts: WorkshopPartInfo[] = [];
+    for (const sp of pkg.parts) {
+      if (knownSceneKeys.has(sp.name) || knownSceneKeys.has(normalizeScenePartKey(sp.name))) {
+        continue;
+      }
+      if (/vfxpart/i.test(sp.name)) continue;
+      extraBaseParts.push({
+        id: sp.name,
+        sceneName: sp.name,
+        displayLabel: deriveBasePartLabel(sp.name),
+        meshId: sp.name,
+        meshPath: '',
+        materialId: '',
+        materialPath: '',
+        replaceId: '',
+        targetAsset: sp.name.replace(/^base_/, ''),
+        lodLevel: 0,
+        visibleExpr: '',
+        vertices: 0,
+        triangles: 0,
+        shapeNames: [],
+        isOfficialBase: true,
+      });
+    }
+    if (!extraBaseParts.length) return info;
+    return {
+      ...info,
+      parts: [...info.parts, ...extraBaseParts],
+    };
+  }, [info, pkg.parts]);
+
   // Seed baseline visibility snapshot once per loaded package
   useEffect(() => {
     if (!packageDir || !Object.keys(pkg.partVisibility).length) return;
@@ -224,6 +320,29 @@ export function WorkshopPage() {
     visibilitySeededForPkgRef.current = packageDir;
     baselineVisibilityRef.current = { ...pkg.partVisibility };
   }, [packageDir, pkg.partVisibility]);
+
+  // Auto-save draft to localStorage whenever user makes any edit (spec or partVisibility)
+  useEffect(() => {
+    if (!packageDir || !info) return;
+    if (history.index === 0) {
+      clearWorkshopDraft(packageDir);
+      setDraftSavedAt(null);
+      return;
+    }
+    const now = Date.now();
+    if (
+      saveWorkshopDraft({
+        packageDir,
+        spec,
+        partVisibility: customVisibility,
+        selectedPartId,
+        inspectorTab,
+        savedAt: now,
+      })
+    ) {
+      setDraftSavedAt(now);
+    }
+  }, [packageDir, info, history.index, spec, customVisibility, selectedPartId, inspectorTab]);
 
   // Merged effective part visibility (baseline from package + Workshop history overrides)
   const effectiveVisibility = useMemo(() => {
@@ -332,25 +451,37 @@ export function WorkshopPage() {
     [pkg],
   );
 
-  // Consume workshopTarget handoff from Library / Viewer / Queue
+  // Consume workshopTarget handoff from Library / Viewer / Queue;
+  // otherwise, if the last-edited mod has an unsaved draft, restore it automatically on tab return / reload!
   useEffect(() => {
-    if (!workshopTarget?.path) return;
-    const p = workshopTarget.path;
-    const n = workshopTarget.name;
-    setWorkshopTarget(null);
-    void loadModIntoWorkshop(p, n);
-  }, [workshopTarget, setWorkshopTarget, loadModIntoWorkshop]);
+    if (workshopTarget?.path) {
+      const p = workshopTarget.path;
+      const n = workshopTarget.name;
+      autoRestoreAttemptedRef.current = true;
+      setWorkshopTarget(null);
+      void loadModIntoWorkshop(p, n);
+      return;
+    }
+    if (autoRestoreAttemptedRef.current || packageDir) return;
+    autoRestoreAttemptedRef.current = true;
+    const last = loadLastWorkshopPackage();
+    if (last?.dir && loadWorkshopDraft(last.dir)) {
+      void loadModIntoWorkshop(last.dir, last.name);
+    }
+  }, [workshopTarget, setWorkshopTarget, loadModIntoWorkshop, packageDir]);
 
-  // Select largest visible LOD0 part after package settles
+  // Select largest visible LOD0 part ONCE after initial package load (never overrides user clicks!)
   useEffect(() => {
-    if (!info || !pkg.parts.length) return;
+    if (!mergedInfo || !pkg.parts.length || !packageDir) return;
+    if (initialPartSeededForPkgRef.current === packageDir) return;
+    initialPartSeededForPkgRef.current = packageDir;
     const vis = effectiveVisibility;
-    const curPart = info.parts.find((p) => p.id === selectedPartId);
+    const curPart = mergedInfo.parts.find((p) => p.id === selectedPartId);
     const curSceneKey = curPart?.sceneName || (selectedPartId ? normalizeScenePartKey(selectedPartId) : '');
     if (curPart && (!Object.keys(vis).length || vis[curSceneKey] !== false)) {
       return;
     }
-    const visibleLod0 = info.parts.find((p) => {
+    const visibleLod0 = mergedInfo.parts.find((p) => {
       if ((p.lodLevel ?? 0) !== 0) return false;
       const k = p.sceneName || normalizeScenePartKey(p.id);
       return vis[k] !== false;
@@ -358,21 +489,25 @@ export function WorkshopPage() {
     if (visibleLod0) {
       setSelectedPartId(visibleLod0.id);
     }
-  }, [info, pkg.parts, effectiveVisibility, selectedPartId]);
+  }, [mergedInfo, pkg.parts, packageDir, effectiveVisibility, selectedPartId]);
 
-  // Sync pick mode
+  // Sync pick mode (matches both mod.ini parts AND official base_* parts like Hair / Face!)
   useEffect(() => {
     const handle = sceneHandle.current;
     if (!sceneReady || !handle) return;
     handle.setWorkshopPickMode(compareOriginal ? 'orbit' : pickMode, {
       onPickPart: (scenePartName) => {
-        const matched = info?.parts.find(
+        const matched = mergedInfo?.parts.find(
           (p) =>
             p.sceneName === scenePartName ||
             p.id === scenePartName ||
             normalizeScenePartKey(p.id) === scenePartName,
         );
-        const resolvedId = matched?.id ?? (scenePartName.startsWith('Part') ? scenePartName : `Part${scenePartName}`);
+        const resolvedId =
+          matched?.id ??
+          (scenePartName.startsWith('base_') || scenePartName.startsWith('Part')
+            ? scenePartName
+            : `Part${scenePartName}`);
         setSelectedPartId(resolvedId);
         setRightOpen(true);
         setInspectorTab((cur) => (cur === 'presets' ? 'material' : cur));
@@ -381,7 +516,7 @@ export function WorkshopPage() {
         setSelectedBone(boneName);
       },
     });
-  }, [sceneReady, pickMode, compareOriginal, info]);
+  }, [sceneReady, pickMode, compareOriginal, mergedInfo]);
 
   // Skeleton visibility: temporary while pickMode==='bone', or pinned when showSkeleton===true (NEVER leaks!)
   const effectiveSkeleton = !compareOriginal && (showSkeleton || pickMode === 'bone');
@@ -519,7 +654,7 @@ export function WorkshopPage() {
     handle.setWorkshopMaterialPreview(previews);
   }, [sceneReady, spec.materialOverrides, compareOriginal, pkg.parts]);
 
-  // Live 60fps Glow Preview (paused when comparing original!)
+  // Live 60fps Glow Preview (paused when comparing original; syncs Mask Extractor preview!)
   useEffect(() => {
     const handle = sceneHandle.current;
     if (!sceneReady || !handle) return;
@@ -535,9 +670,11 @@ export function WorkshopPage() {
       brightnessMin: flow.brightnessMin,
       brightnessMax: flow.brightnessMax,
       stops: flow.stops,
+      maskDataUrl: maskPreviewUrls[flow.id] || undefined,
+      useExistingEmissionMap: flow.maskConfig?.mode === 'existing',
     };
     handle.setWorkshopGlowPreview(cfg);
-  }, [sceneReady, spec.glowFlows, previewFlowId, compareOriginal, pkg.parts]);
+  }, [sceneReady, spec.glowFlows, previewFlowId, maskPreviewUrls, compareOriginal, pkg.parts]);
 
   // Live Look-At Preview (paused when comparing original!)
   useEffect(() => {
@@ -577,8 +714,8 @@ export function WorkshopPage() {
   }, [pkg.parts]);
 
   const selectedPartObj = useMemo(
-    () => info?.parts.find((p) => p.id === selectedPartId) ?? null,
-    [info?.parts, selectedPartId],
+    () => mergedInfo?.parts.find((p) => p.id === selectedPartId) ?? null,
+    [mergedInfo?.parts, selectedPartId],
   );
   const selectedPartLabel = selectedPartObj?.displayLabel || selectedPartId;
 
@@ -625,6 +762,26 @@ export function WorkshopPage() {
               </span>
               {info ? <span className="ws-mod-pill-ver">v{Math.max(1, info.scriptVersion)}</span> : null}
             </button>
+            {draftSavedAt ? (
+              <button
+                type="button"
+                className="ws-draft-pill"
+                onClick={() => {
+                  if (!packageDir) return;
+                  clearWorkshopDraft(packageDir);
+                  setDraftSavedAt(null);
+                  setCompareOriginal(false);
+                  setHistory((prev) => jumpHistory(prev, 0));
+                  toast(t('workshop.draft.discarded', '已清除暂存并恢复为已保存状态'), 'info');
+                }}
+                title={t('workshop.draft.tip', '更改已自动暂存，刷新或切换页面不会丢失；点击可放弃暂存')}
+              >
+                <span className="ws-draft-dot" />
+                <span>
+                  {t('workshop.draft.badge', '已暂存 {{time}}', { time: formatShortTime(draftSavedAt) })}
+                </span>
+              </button>
+            ) : null}
           </div>
 
           {/* Center: Before / After Compare Switch */}
@@ -817,7 +974,7 @@ export function WorkshopPage() {
         <div className="ws-float-drawer">
           {leftDrawer === 'outline' ? (
             <WorkshopOutlinePanel
-              info={info}
+              info={mergedInfo}
               spec={spec}
               selectedPartId={selectedPartId}
               selectedBone={selectedBone}
@@ -895,7 +1052,7 @@ export function WorkshopPage() {
               />
             ) : inspectorTab === 'material' ? (
               <WorkshopMaterialTab
-                info={info}
+                info={mergedInfo}
                 spec={spec}
                 selectedPartId={selectedPartId}
                 onChangeSpec={(next) =>
@@ -909,11 +1066,14 @@ export function WorkshopPage() {
               />
             ) : inspectorTab === 'glow' ? (
               <WorkshopGlowTab
-                info={info}
+                info={mergedInfo}
                 spec={spec}
                 selectedPartId={selectedPartId}
                 previewFlowId={previewFlowId}
                 onPreviewFlowId={setPreviewFlowId}
+                onMaskPreviewUrl={(flowId, url) =>
+                  setMaskPreviewUrls((prev) => ({ ...prev, [flowId]: url }))
+                }
                 onChangeSpec={(next) =>
                   commitSpec(
                     next,
@@ -926,7 +1086,7 @@ export function WorkshopPage() {
               />
             ) : inspectorTab === 'interact' ? (
               <WorkshopInteractTab
-                info={info}
+                info={mergedInfo}
                 spec={spec}
                 selectedBone={selectedBone}
                 selectedInteractId={selectedInteractId}
@@ -954,7 +1114,7 @@ export function WorkshopPage() {
               />
             ) : inspectorTab === 'physics' ? (
               <WorkshopPhysicsTab
-                info={info}
+                info={mergedInfo}
                 spec={spec}
                 selectedBone={selectedBone}
                 onChangeSpec={(next) =>
@@ -968,7 +1128,7 @@ export function WorkshopPage() {
               />
             ) : (
               <WorkshopAudioSwitchTab
-                info={info}
+                info={mergedInfo}
                 spec={spec}
                 onChangeSpec={(next) =>
                   commitSpec(
@@ -1056,12 +1216,20 @@ export function WorkshopPage() {
         backups={info?.backups ?? []}
         onClose={() => setDiffOpen(false)}
         onApplied={(outDir, mode) => {
+          if (packageDir) {
+            clearWorkshopDraft(packageDir);
+            setDraftSavedAt(null);
+          }
           if (mode === 'inplace') {
             void loadModIntoWorkshop(outDir, info?.modName);
           }
         }}
         onRestored={() => {
-          if (packageDir) void loadModIntoWorkshop(packageDir, info?.modName);
+          if (packageDir) {
+            clearWorkshopDraft(packageDir);
+            setDraftSavedAt(null);
+            void loadModIntoWorkshop(packageDir, info?.modName);
+          }
         }}
         onToast={(m) => toast(m, 'success')}
       />

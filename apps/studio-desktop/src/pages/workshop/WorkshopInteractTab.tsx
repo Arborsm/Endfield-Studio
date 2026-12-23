@@ -4,6 +4,7 @@
 import { useTranslation } from 'react-i18next';
 import { Button, Input, Slider, Switch, Text } from '@fluentui/react-components';
 import { StatusPill, StudioSelect } from '../../components/StudioPrimitives';
+import { WorkshopHelpButton } from './WorkshopHelpButton';
 import type {
   WorkshopFaceRuleSpec,
   WorkshopInspectResult,
@@ -149,11 +150,14 @@ export function WorkshopInteractTab({
     <div className="ws-panel-stack">
       {/* 1. 3D Bone Drag Handles */}
       <div className="ws-card">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <strong style={{ fontSize: 12.5 }}>
-            {t('workshop.interact.handlesTitle', '3D 骨骼拖拽手柄 ([Interact*] + pull)')}
-          </strong>
-          <Button size="small" appearance="primary" onClick={addInteract}>
+        <div className="ws-card-head">
+          <div className="ws-card-title-group">
+            <strong style={{ fontSize: 12.5 }}>
+              {t('workshop.interact.handlesTitle', '3D 骨骼拖拽手柄')}
+            </strong>
+            <WorkshopHelpButton topic="interact" />
+          </div>
+          <Button size="small" appearance="primary" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} onClick={addInteract}>
             + {t('common.add', '添加')}
           </Button>
         </div>
@@ -170,17 +174,18 @@ export function WorkshopInteractTab({
               data-selected={isSel ? '1' : undefined}
               onClick={() => onSelectInteractId(it.id)}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div className="ws-flex-row">
                 <Input
                   size="small"
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minWidth: 0 }}
                   value={it.label}
                   onChange={(_e, d) => patchInteract(it.id, { label: d.value })}
                 />
-                <StatusPill tone="info">{it.id}</StatusPill>
+                <StatusPill tone="info" style={{ flexShrink: 0 }}>{it.id}</StatusPill>
                 <Button
                   size="small"
                   appearance="subtle"
+                  style={{ minWidth: 26, padding: '0 6px', flexShrink: 0 }}
                   onClick={(e) => {
                     e.stopPropagation();
                     onChangeSpec({
@@ -350,11 +355,14 @@ export function WorkshopInteractTab({
 
       {/* 2. Look-At Mouse / Handle */}
       <div className="ws-card">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <strong style={{ fontSize: 12.5 }}>
-            {t('workshop.interact.lookAtTitle', '视线 / 头部追踪 (do=look_at)')}
-          </strong>
-          <Button size="small" appearance="secondary" onClick={addLookAt}>
+        <div className="ws-card-head">
+          <div className="ws-card-title-group">
+            <strong style={{ fontSize: 12.5 }}>
+              {t('workshop.interact.lookAtTitle', '视线 / 头部追踪')}
+            </strong>
+            <WorkshopHelpButton topic="lookAt" />
+          </div>
+          <Button size="small" appearance="secondary" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} onClick={addLookAt}>
             + {t('common.add', '添加')}
           </Button>
         </div>
@@ -435,11 +443,14 @@ export function WorkshopInteractTab({
 
       {/* 3. Declarative Springs */}
       <div className="ws-card">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <strong style={{ fontSize: 12.5 }}>
-            {t('workshop.interact.springsTitle', '声明式弹簧变量 ([Spring*])')}
-          </strong>
-          <Button size="small" appearance="secondary" onClick={addSpring}>
+        <div className="ws-card-head">
+          <div className="ws-card-title-group">
+            <strong style={{ fontSize: 12.5 }}>
+              {t('workshop.interact.springsTitle', '声明式弹簧变量')}
+            </strong>
+            <WorkshopHelpButton topic="springs" />
+          </div>
+          <Button size="small" appearance="secondary" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} onClick={addSpring}>
             + {t('common.add', '添加')}
           </Button>
         </div>
@@ -484,11 +495,14 @@ export function WorkshopInteractTab({
 
       {/* 4. Native Face Expression Rules */}
       <div className="ws-card">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <strong style={{ fontSize: 12.5 }}>
-            {t('workshop.interact.faceTitle', '原生表情联动 (game.character.face)')}
-          </strong>
-          <Button size="small" appearance="secondary" onClick={addFaceRule}>
+        <div className="ws-card-head">
+          <div className="ws-card-title-group">
+            <strong style={{ fontSize: 12.5 }}>
+              {t('workshop.interact.faceTitle', '原生表情联动')}
+            </strong>
+            <WorkshopHelpButton topic="face" />
+          </div>
+          <Button size="small" appearance="secondary" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} onClick={addFaceRule}>
             + {t('common.add', '添加')}
           </Button>
         </div>

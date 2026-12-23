@@ -1573,7 +1573,26 @@
     },
     "tag": {
       "mat": "Mat",
-      "glow": "Glow"
+      "glow": "Glow",
+      "officialBase": "Base"
+    },
+    "useSelected3d": "Use 3D: {{part}}",
+    "draft": {
+      "badge": "Draft {{time}}",
+      "tip": "Edits auto-saved locally so refreshing or switching tabs never loses work; click to discard draft",
+      "restoredEntry": "Restored unsaved draft",
+      "restoredToast": "Restored your auto-saved draft from the previous session",
+      "discarded": "Draft discarded and restored to last saved state"
+    },
+    "hotkey": {
+      "tip": "Click and press any key combo to record (Esc to cancel)",
+      "listening": "Press key (Esc)…",
+      "unset": "Click to record key"
+    },
+    "help": {
+      "open": "Show guide & examples",
+      "steps": "Quick Steps",
+      "example": "Example"
     },
     "bone": {
       "head": "Head",
@@ -1636,6 +1655,7 @@
     },
     "mat": {
       "selectPartHint": "Select a part in the outline or click the 3D model",
+      "officialBaseNote": "Official base part · patched live via native EFF [Rule*] rules",
       "resetPart": "Reset Part",
       "baseColor": "Base Tint (_BaseColor)",
       "baseColorShort": "Tint",
@@ -1668,7 +1688,9 @@
       "modeBHint": "Unidirectional band/ring flow",
       "targetPart": "Target Part",
       "toggleKey": "Toggle Hotkey",
-      "gradient": "Gradient Stops",
+      "officialBaseHint": "This is an unreplaced official base part; use EFF v3 mode for native [Rule*] glow.",
+      "gradient": "Gradient Stops (drag pins / click bar to add)",
+      "gradBarHint": "Drag pins to reposition stops or click empty bar to add one",
       "addStop": "Add Stop",
       "duration": "Cycle Duration (s)",
       "brightMin": "Min Brightness",

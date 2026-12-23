@@ -2,6 +2,7 @@
 import { useTranslation } from 'react-i18next';
 import { Button, Text } from '@fluentui/react-components';
 import { StatusPill } from '../../components/StudioPrimitives';
+import { WorkshopHelpButton } from './WorkshopHelpButton';
 import type { WorkshopPresetEntry, WorkshopSpec } from './types';
 
 function isPresetApplied(preset: WorkshopPresetEntry, spec: WorkshopSpec): boolean {
@@ -39,7 +40,10 @@ export function WorkshopPresetsTab({
   return (
     <div className="ws-panel-stack">
       <div className="ws-panel-intro">
-        <strong>{t('workshop.presets.title', '一键配方预设')}</strong>
+        <div className="ws-card-title-group">
+          <strong>{t('workshop.presets.title', '一键配方预设')}</strong>
+          <WorkshopHelpButton topic="presets" />
+        </div>
         <Text size={200} style={{ color: 'var(--studio-text-muted)', lineHeight: 1.45 }}>
           {t(
             'workshop.presets.desc',

@@ -38,6 +38,10 @@ export interface WorkshopGlowPreviewSpec {
   brightnessMin: number;
   brightnessMax: number;
   stops: Array<{ pos: number; color: string }>;
+  /** Optional live mask preview DataURL from Mask Extractor (overrides emissionMap during preview). */
+  maskDataUrl?: string;
+  /** When true, keep the material's authored _EmissionMap instead of substituting diffuse/white fallback. */
+  useExistingEmissionMap?: boolean;
 }
 
 export interface WorkshopLookAtPreviewSpec {
@@ -72,11 +76,18 @@ export function normalizeScenePartKey(partId: string): string {
 }
 
 function resolveMesh(partId: string, meshes: Map<string, THREE.Mesh>): THREE.Mesh | undefined {
-  return (
-    meshes.get(partId) ??
-    meshes.get(normalizeScenePartKey(partId)) ??
-    meshes.get(`Part${partId}`)
-  );
+  const clean = partId.trim();
+  if (!clean) return undefined;
+  const direct =
+    meshes.get(clean) ??
+    meshes.get(normalizeScenePartKey(clean)) ??
+    meshes.get(`Part${clean}`);
+  if (direct) return direct;
+  if (clean.startsWith('base_')) {
+    const stripped = clean.slice(5);
+    return meshes.get(stripped) ?? meshes.get(`base_${stripped}`);
+  }
+  return meshes.get(`base_${clean}`);
 }
 
 export function sampleCyclicGradient(
@@ -189,6 +200,8 @@ export class WorkshopOverlay {
   }> = [];
   private materialOverrides: WorkshopMaterialPreviewSpec[] = [];
   private glowPreview: WorkshopGlowPreviewSpec | null = null;
+  private glowMaskTex: THREE.Texture | null = null;
+  private glowMaskUrl = '';
   private glowPhase = 0;
   private lookAtPreview: WorkshopLookAtPreviewSpec | null = null;
   private lookAtCurrentYaw = 0;
@@ -344,10 +357,29 @@ export class WorkshopOverlay {
   }
 
   setGlowPreview(glow: WorkshopGlowPreviewSpec | null, meshes: Map<string, THREE.Mesh>): void {
+    // Always restore previous glow target cleanly before switching parts or stopping preview
+    this.restoreAllMaterials(meshes);
+    this.applyStaticMaterialOverrides(meshes);
     this.glowPreview = glow;
-    if (!glow || !glow.enabled) {
-      this.restoreAllMaterials(meshes);
-      this.applyStaticMaterialOverrides(meshes);
+    const nextUrl = glow?.maskDataUrl || '';
+    if (nextUrl !== this.glowMaskUrl) {
+      if (this.glowMaskTex) {
+        this.glowMaskTex.dispose();
+        this.glowMaskTex = null;
+      }
+      this.glowMaskUrl = nextUrl;
+      if (nextUrl && typeof Image !== 'undefined') {
+        const img = new Image();
+        img.onload = () => {
+          if (this.glowMaskUrl !== nextUrl) return;
+          const tex = new THREE.Texture(img);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.flipY = false;
+          tex.needsUpdate = true;
+          this.glowMaskTex = tex;
+        };
+        img.src = nextUrl;
+      }
     }
   }
 
@@ -425,13 +457,24 @@ export class WorkshopOverlay {
     }
   }
 
-  private enableEmissionForPreview(mat: THREE.Material, u: Record<string, THREE.IUniform>): void {
+  private enableEmissionForPreview(
+    mat: THREE.Material,
+    u: Record<string, THREE.IUniform>,
+    opts?: { forceVisibleMap?: boolean; maskTex?: THREE.Texture | null },
+  ): void {
     const snap = this.ensureSnapshot(mat);
     if (u.useEmission) u.useEmission.value = 1;
     mat.userData.hasEmission = true;
-    // If original material had no authored emission map, bind white fallback (or diffuse) so glow is visible!
-    if (u.emissionMap && !snap.hasEmissionUserData) {
-      u.emissionMap.value = (u.baseMap?.value as THREE.Texture | undefined) ?? this.whiteTex;
+    if (!u.emissionMap) return;
+    if (opts?.maskTex) {
+      u.emissionMap.value = opts.maskTex;
+      return;
+    }
+    // Many cloth materials ship a 99.9%-black authored _EmissionMap (mean ~0.2/255), which would
+    // hide Glow Flow preview completely if left bound. When previewing Glow (or when no authored
+    // emission map exists), substitute the diffuse map (or white fallback) so glow is unmistakably visible!
+    if (opts?.forceVisibleMap || !snap.hasEmissionUserData || !snap.emissionMap) {
+      u.emissionMap.value = (u.diffuseMap?.value as THREE.Texture | undefined) ?? this.whiteTex;
     }
   }
 
@@ -580,7 +623,10 @@ export class WorkshopOverlay {
         for (const mat of mats) {
           const u = (mat as THREE.ShaderMaterial).uniforms;
           if (!u) continue;
-          this.enableEmissionForPreview(mat, u);
+          this.enableEmissionForPreview(mat, u, {
+            forceVisibleMap: !this.glowPreview.useExistingEmissionMap,
+            maskTex: this.glowMaskTex,
+          });
           if (u.emissionBrightness) u.emissionBrightness.value = br;
           if (u.emissionColor?.value?.isVector3) {
             u.emissionColor.value.set(srgbToLinear(r), srgbToLinear(g), srgbToLinear(b));
@@ -626,6 +672,10 @@ export class WorkshopOverlay {
       this.selectedPartMesh = null;
     }
     this.group.remove(this.boneMarker);
+    if (this.glowMaskTex) {
+      this.glowMaskTex.dispose();
+      this.glowMaskTex = null;
+    }
     this.whiteTex.dispose();
     this.sphereGeo.dispose();
     this.cylinderGeo.dispose();

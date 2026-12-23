@@ -1,22 +1,31 @@
-/** Glow Flow Studio Tab: 3 engines (EFF v3 zero-VRAM track, Scheme A directional flipbook,
- * Scheme B ring unidirectional flow), gradient stop editor, VRAM estimator, and interactive Mask Extractor.
+/** Glow Flow Studio Tab:
+ * - 3 engines (EFF v3 zero-VRAM track, Scheme A directional flipbook, Scheme B ring unidirectional flow)
+ * - Smart target part selector with readable names + one-click "Use Selected 3D Part" button
+ * - Interactive HotkeyRecorder + Draggable GradientStopEditor with editable %
+ * - Contextual Help Guides (?) and live Mask Extractor synced straight to 3D viewport!
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Input, Slider, Spinner, Switch, Text } from '@fluentui/react-components';
+import { PointerIcon } from '../../components/Icons';
 import { StatusPill, StudioSelect } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
+import { GradientStopEditor } from './GradientStopEditor';
+import { HotkeyRecorder } from './HotkeyRecorder';
+import { WorkshopHelpButton } from './WorkshopHelpButton';
 import type {
   WorkshopGlowFlowSpec,
   WorkshopGlowMaskConfig,
   WorkshopInspectResult,
+  WorkshopPartInfo,
   WorkshopSpec,
 } from './types';
 
-function gradientCss(stops: Array<{ pos: number; color: string }>): string {
-  if (!stops.length) return 'linear-gradient(90deg, #ff2a85, #00e5ff)';
-  const sorted = [...stops].sort((a, b) => a.pos - b.pos);
-  return `linear-gradient(90deg, ${sorted.map((s) => `${s.color} ${Math.round(s.pos * 100)}%`).join(', ')})`;
+function formatPartOptionLabel(p: WorkshopPartInfo, origTag: string): string {
+  const base = p.displayLabel || p.id;
+  const tris = p.triangles > 0 ? ` · ${(p.triangles / 1000).toFixed(1)}k` : '';
+  const suffix = base !== p.id ? ` (${p.id.slice(-10)})` : '';
+  return p.isOfficialBase ? `[${origTag}] ${base}` : `${base}${tris}${suffix}`;
 }
 
 export function WorkshopGlowTab({
@@ -25,6 +34,7 @@ export function WorkshopGlowTab({
   selectedPartId,
   previewFlowId,
   onPreviewFlowId,
+  onMaskPreviewUrl,
   onChangeSpec,
   onToast,
 }: {
@@ -33,6 +43,7 @@ export function WorkshopGlowTab({
   selectedPartId: string;
   previewFlowId: string;
   onPreviewFlowId: (id: string) => void;
+  onMaskPreviewUrl: (flowId: string, dataUrl: string) => void;
   onChangeSpec: (next: WorkshopSpec) => void;
   onToast: (msg: string) => void;
 }) {
@@ -59,6 +70,21 @@ export function WorkshopGlowTab({
     [spec.glowFlows, activeId],
   );
 
+  const selectedPartObj = useMemo(
+    () => info?.parts.find((p) => p.id === selectedPartId) ?? null,
+    [info?.parts, selectedPartId],
+  );
+
+  const partOptions = useMemo(() => {
+    const origTag = t('workshop.tag.officialBase', '原版');
+    const lod0 = (info?.parts ?? []).filter((p) => (p.lodLevel ?? 0) === 0);
+    const list = lod0.length > 0 ? lod0 : (info?.parts ?? []);
+    return list.map((p) => ({
+      value: p.id,
+      label: formatPartOptionLabel(p, origTag),
+    }));
+  }, [info?.parts, t]);
+
   const vramInfo = useMemo(() => {
     if (!activeFlow) return null;
     if (activeFlow.mode === 'v3_track') {
@@ -71,12 +97,13 @@ export function WorkshopGlowTab({
   const addFlow = () => {
     const idx = spec.glowFlows.length + 1;
     const id = `Glow${idx}`;
+    const targetPartId = selectedPartId || info?.parts[0]?.id || '';
     const flow: WorkshopGlowFlowSpec = {
       id,
       label: `${t('workshop.glow.defaultLabel', '流光效果')} ${idx}`,
       enabled: true,
       mode: 'v3_track',
-      partId: selectedPartId || info?.parts[0]?.id || '',
+      partId: targetPartId,
       duration: 3.5,
       steps: 24,
       sampleRate: 60,
@@ -128,6 +155,7 @@ export function WorkshopGlowTab({
 
   const removeFlow = (id: string) => {
     onChangeSpec({ ...spec, glowFlows: spec.glowFlows.filter((g) => g.id !== id) });
+    onMaskPreviewUrl(id, '');
     if (previewFlowId === id) onPreviewFlowId('');
   };
 
@@ -161,6 +189,10 @@ export function WorkshopGlowTab({
         height: number;
       };
       setMaskPreview(res);
+      onMaskPreviewUrl(activeFlow.id, res.maskDataUrl);
+      if (previewFlowId !== activeFlow.id) {
+        onPreviewFlowId(activeFlow.id);
+      }
     } catch (err) {
       onToast(String(err));
     } finally {
@@ -190,10 +222,15 @@ export function WorkshopGlowTab({
     onToast(t('workshop.glow.pickedColor', '已吸取颜色 RGB({{r}}, {{g}}, {{b}})', { r: px[0], g: px[1], b: px[2] }));
   };
 
+  const isTargetOfficial = info?.parts.find((p) => p.id === activeFlow?.partId)?.isOfficialBase;
+
   return (
     <div className="ws-panel-stack">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-        <strong style={{ fontSize: 13 }}>{t('workshop.glow.title', '流光工坊')}</strong>
+      <div className="ws-card-head">
+        <div className="ws-card-title-group">
+          <strong style={{ fontSize: 13 }}>{t('workshop.glow.title', '流光工坊')}</strong>
+          <WorkshopHelpButton topic="glow" />
+        </div>
         <Button size="small" appearance="primary" onClick={addFlow}>
           + {t('workshop.glow.add', '新建流光')}
         </Button>
@@ -207,7 +244,10 @@ export function WorkshopGlowTab({
               type="button"
               className="studio-lod-chip"
               data-active={g.id === activeId ? '1' : undefined}
-              onClick={() => setActiveId(g.id)}
+              onClick={() => {
+                setActiveId(g.id);
+                onPreviewFlowId(g.id);
+              }}
             >
               {g.label || g.id}
             </button>
@@ -222,23 +262,31 @@ export function WorkshopGlowTab({
       ) : (
         <>
           <div className="ws-card">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            {/* Clean 2-Row Header so buttons NEVER wrap or overflow */}
+            <div className="ws-flex-row">
               <Input
                 size="small"
-                style={{ flex: 1 }}
+                style={{ flex: 1, minWidth: 0 }}
                 value={activeFlow.label}
                 onChange={(_e, d) => patchFlow({ label: d.value })}
               />
               <Button
                 size="small"
                 appearance={previewFlowId === activeFlow.id ? 'primary' : 'secondary'}
+                style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
                 onClick={() => onPreviewFlowId(previewFlowId === activeFlow.id ? '' : activeFlow.id)}
               >
                 {previewFlowId === activeFlow.id
-                  ? t('workshop.glow.stopPreview', '停止 3D 预览')
-                  : t('workshop.glow.livePreview', '3D 实时预览')}
+                  ? t('workshop.glow.stopPreview', '停止预览')
+                  : t('workshop.glow.livePreview', '3D 预览')}
               </Button>
-              <Button size="small" appearance="subtle" onClick={() => removeFlow(activeFlow.id)}>
+              <Button
+                size="small"
+                appearance="subtle"
+                style={{ minWidth: 26, padding: '0 6px', flexShrink: 0 }}
+                onClick={() => removeFlow(activeFlow.id)}
+                title={t('common.delete', '删除')}
+              >
                 ×
               </Button>
             </div>
@@ -249,9 +297,9 @@ export function WorkshopGlowTab({
               <div className="ws-mode-cards">
                 {(
                   [
-                    ['v3_track', t('workshop.glow.modeV3', 'EFF v3 轨道'), t('workshop.glow.modeV3Hint', '0 MB 显存 · 呼吸/彩虹')],
-                    ['flipbook_a', t('workshop.glow.modeA', '方案 A 贴图流光'), t('workshop.glow.modeAHint', '纹身/印花方向扫光')],
-                    ['geometry_b', t('workshop.glow.modeB', '方案 B 环形流光'), t('workshop.glow.modeBHint', '腿环/腰带单向流动')],
+                    ['v3_track', t('workshop.glow.modeV3', 'EFF v3'), t('workshop.glow.modeV3Hint', '0 MB · 呼吸彩虹')],
+                    ['flipbook_a', t('workshop.glow.modeA', '方案 A'), t('workshop.glow.modeAHint', '方向扫光贴图')],
+                    ['geometry_b', t('workshop.glow.modeB', '方案 B'), t('workshop.glow.modeBHint', '环形单向流动')],
                   ] as const
                 ).map(([m, title, hint]) => (
                   <button
@@ -268,78 +316,64 @@ export function WorkshopGlowTab({
               </div>
             </div>
 
-            {/* Target Part & Toggle Key */}
-            <div className="ws-two-col">
-              <div>
+            {/* Smart Target Part Picker + Direct 3D Selection Button */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div className="ws-field-row">
                 <span className="ws-field-label">{t('workshop.glow.targetPart', '作用部件')}</span>
-                <StudioSelect
-                  value={activeFlow.partId}
-                  onChange={(v) => patchFlow({ partId: v })}
-                  options={(info?.parts ?? []).map((p) => ({ value: p.id, label: p.id }))}
-                />
+                {selectedPartId && selectedPartId !== activeFlow.partId ? (
+                  <button
+                    type="button"
+                    className="ws-inline-pick-btn"
+                    onClick={() => {
+                      patchFlow({ partId: selectedPartId });
+                      onPreviewFlowId(activeFlow.id);
+                    }}
+                    title={selectedPartObj?.displayLabel || selectedPartId}
+                  >
+                    <PointerIcon size={11} />
+                    <span>
+                      {t('workshop.useSelected3d', '用 3D 选中: {{part}}', {
+                        part: (selectedPartObj?.displayLabel || selectedPartId).slice(0, 14),
+                      })}
+                    </span>
+                  </button>
+                ) : null}
               </div>
-              <div>
-                <span className="ws-field-label">{t('workshop.glow.toggleKey', '切换快捷键')}</span>
-                <Input
-                  size="small"
-                  style={{ width: '100%' }}
+              <StudioSelect
+                value={activeFlow.partId}
+                onChange={(v) => {
+                  patchFlow({ partId: v });
+                  onPreviewFlowId(activeFlow.id);
+                }}
+                options={partOptions}
+              />
+              {isTargetOfficial && activeFlow.mode !== 'v3_track' ? (
+                <Text size={100} style={{ color: '#D97706' }}>
+                  {t(
+                    'workshop.glow.officialBaseHint',
+                    '当前所选为官方原版未替换部件，建议使用「EFF v3」模式以原生 [Rule*] 驱动发光。',
+                  )}
+                </Text>
+              ) : null}
+            </div>
+
+            {/* Hotkey Recorder */}
+            <div className="ws-field-row">
+              <span className="ws-field-label">{t('workshop.glow.toggleKey', '切换快捷键')}</span>
+              <div style={{ width: 156, flexShrink: 0 }}>
+                <HotkeyRecorder
                   value={activeFlow.toggleKey}
+                  onChange={(next) => patchFlow({ toggleKey: next })}
                   placeholder="CTRL+SHIFT+9"
-                  onChange={(_e, d) => patchFlow({ toggleKey: d.value })}
                 />
               </div>
             </div>
 
-            {/* Gradient Bar & Color Stops */}
-            <div>
-              <div className="ws-field-row" style={{ marginBottom: 5 }}>
-                <span className="ws-field-label">{t('workshop.glow.gradient', '颜色渐变带')}</span>
-                <Button
-                  size="small"
-                  appearance="subtle"
-                  onClick={() =>
-                    patchFlow({
-                      stops: [
-                        ...activeFlow.stops,
-                        { pos: Math.min(0.95, (activeFlow.stops.length * 0.25) % 1), color: '#facc15' },
-                      ],
-                    })
-                  }
-                >
-                  + {t('workshop.glow.addStop', '加色标')}
-                </Button>
-              </div>
-              <div className="ws-gradient-bar" style={{ background: gradientCss(activeFlow.stops) }} />
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-                {activeFlow.stops.map((st, idx) => (
-                  <div key={idx} className="ws-stop-chip">
-                    <input
-                      type="color"
-                      className="ws-color-input"
-                      value={st.color}
-                      onChange={(e) => {
-                        const next = activeFlow.stops.map((s, i) =>
-                          i === idx ? { ...s, color: e.target.value } : s,
-                        );
-                        patchFlow({ stops: next });
-                      }}
-                    />
-                    <span style={{ fontSize: 10.5 }}>{Math.round(st.pos * 100)}%</span>
-                    {activeFlow.stops.length > 2 ? (
-                      <button
-                        type="button"
-                        className="studio-summary-link-btn"
-                        onClick={() =>
-                          patchFlow({ stops: activeFlow.stops.filter((_, i) => i !== idx) })
-                        }
-                      >
-                        ×
-                      </button>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
-            </div>
+            {/* Interactive Gradient Stop Editor (drag pins + editable %) */}
+            <GradientStopEditor
+              stops={activeFlow.stops}
+              onChange={(nextStops) => patchFlow({ stops: nextStops })}
+            />
 
             {/* Timing & Brightness */}
             <div className="ws-slider-block">
@@ -452,13 +486,17 @@ export function WorkshopGlowTab({
 
           {/* Built-in Mask Extractor */}
           <div className="ws-card">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <strong style={{ fontSize: 12.5 }}>
-                {t('workshop.glow.maskTitle', '发光遮罩提取器 (Mask Extractor)')}
-              </strong>
+            <div className="ws-card-head">
+              <div className="ws-card-title-group">
+                <strong style={{ fontSize: 12.5 }}>
+                  {t('workshop.glow.maskTitle', '发光遮罩提取器')}
+                </strong>
+                <WorkshopHelpButton topic="mask" />
+              </div>
               <Button
                 size="small"
                 appearance="secondary"
+                style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
                 disabled={maskBusy || !activeFlow.maskTexturePath}
                 onClick={() => void runMaskExtract()}
               >
@@ -483,7 +521,7 @@ export function WorkshopGlowTab({
                     { value: 'luma', label: t('workshop.glow.maskLuma', '亮度阈值') },
                     { value: 'alpha', label: t('workshop.glow.maskAlpha', 'Alpha 通道') },
                     { value: 'color_key', label: t('workshop.glow.maskColorKey', '吸管颜色抠图') },
-                    { value: 'existing', label: t('workshop.glow.maskExisting', '直接使用原图') },
+                    { value: 'existing', label: t('workshop.glow.maskExisting', '使用原发光图') },
                   ]}
                 />
               </div>

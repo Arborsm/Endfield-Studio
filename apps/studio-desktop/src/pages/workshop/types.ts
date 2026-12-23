@@ -26,6 +26,8 @@ export interface WorkshopPartInfo {
   vertices: number;
   triangles: number;
   shapeNames: string[];
+  /** True when the mesh comes from the official base character (not replaced by mod.ini). */
+  isOfficialBase?: boolean;
 }
 
 export interface WorkshopMaterialInfo {

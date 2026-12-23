@@ -274,6 +274,31 @@ class WorkshopBackendTests(unittest.TestCase):
             self.assertIn('scope=global', logic_ini)
             self.assertNotIn('PartWsGlow', logic_ini)
 
+    def test_official_base_part_rules_for_hair_material_and_glow(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td) / 'demo_mod'
+            _make_sample_pkg(pkg)
+            spec = {
+                'materialOverrides': [{
+                    'partId': 'base_hair_01',
+                    'staticEdits': {'float._Smoothness': '0.9', 'color._BaseColor': '1, 0.8, 0.9, 1'},
+                    'liveControls': [{'id': 'HairMetal', 'property': '_Metallic', 'kind': 'float', 'label': '发丝金属度', 'min': 0, 'max': 1, 'default': 0.25}],
+                }],
+                'glowFlows': [{
+                    'id': 'HairNeon',
+                    'label': '发丝霓虹',
+                    'mode': 'v3_track',
+                    'partId': 'base_hair_01',
+                    'duration': 3.0,
+                    'stops': [{'pos': 0.0, 'color': '#ff2a85'}, {'pos': 0.5, 'color': '#00e5ff'}],
+                }],
+            }
+            preview = preview_workshop_diff(pkg, spec, mode='inplace')
+            self.assertTrue(preview['valid'], f"Validation errors: {preview['errors']}")
+            self.assertIn('target=game.character.renderers', preview['diff'])
+            self.assertIn('where=target.name ~= "*hair_01*"', preview['diff'])
+            self.assertIn('target.material.float._Smoothness = 0.9', preview['diff'])
+
     def test_rpc_registry_exposes_workshop_methods(self) -> None:
         reg = build_registry()
         for name in (

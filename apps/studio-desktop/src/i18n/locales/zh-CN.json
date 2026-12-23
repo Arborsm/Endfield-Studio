@@ -1573,7 +1573,26 @@
     },
     "tag": {
       "mat": "材质",
-      "glow": "流光"
+      "glow": "流光",
+      "officialBase": "原版"
+    },
+    "useSelected3d": "用 3D 选中: {{part}}",
+    "draft": {
+      "badge": "已暂存 {{time}}",
+      "tip": "更改已自动暂存，刷新或切换页面不会丢失；点击可放弃暂存",
+      "restoredEntry": "恢复未保存暂存",
+      "restoredToast": "已自动恢复上次暂存的未保存编辑",
+      "discarded": "已清除暂存并恢复为已保存状态"
+    },
+    "hotkey": {
+      "tip": "点击后直接按下键盘组合键录入（Esc 取消）",
+      "listening": "请按键 (Esc取消)…",
+      "unset": "点击录制按键"
+    },
+    "help": {
+      "open": "查看说明与示例",
+      "steps": "快速上手",
+      "example": "推荐示例"
     },
     "bone": {
       "head": "头部",
@@ -1636,6 +1655,7 @@
     },
     "mat": {
       "selectPartHint": "请在左侧大纲或在 3D 视口中点击选中一个部件",
+      "officialBaseNote": "官方原版部件 · 将通过原生 [Rule*] 规则应用材质修改",
       "resetPart": "重置此部件",
       "baseColor": "基础染色 (_BaseColor)",
       "baseColorShort": "主色",
@@ -1668,7 +1688,9 @@
       "modeBHint": "腿环/腰带单向流动",
       "targetPart": "作用部件",
       "toggleKey": "切换快捷键",
-      "gradient": "颜色渐变带",
+      "officialBaseHint": "当前所选为官方原版未替换部件，建议使用「EFF v3」模式以原生 [Rule*] 驱动发光。",
+      "gradient": "颜色渐变带（可拖动圆点 / 点色带加色标）",
+      "gradBarHint": "拖动圆点调节色标位置，点击空白处新增色标",
       "addStop": "加色标",
       "duration": "循环周期 (秒)",
       "brightMin": "最低亮度",

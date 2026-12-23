@@ -2,6 +2,7 @@
 import { useTranslation } from 'react-i18next';
 import { Button, Input, Slider, Switch, Text } from '@fluentui/react-components';
 import { StatusPill, StudioSelect } from '../../components/StudioPrimitives';
+import { WorkshopHelpButton } from './WorkshopHelpButton';
 import type {
   WorkshopColliderSpec,
   WorkshopInspectResult,
@@ -87,11 +88,14 @@ export function WorkshopPhysicsTab({
   return (
     <div className="ws-panel-stack">
       <div className="ws-card">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <strong style={{ fontSize: 12.5 }}>
-            {t('workshop.physics.profilesTitle', '附加物理 ([ClothProfile*])')}
-          </strong>
-          <Button size="small" appearance="primary" onClick={addPhysics}>
+        <div className="ws-card-head">
+          <div className="ws-card-title-group">
+            <strong style={{ fontSize: 12.5 }}>
+              {t('workshop.physics.profilesTitle', '附加物理 ([ClothProfile*])')}
+            </strong>
+            <WorkshopHelpButton topic="physics" />
+          </div>
+          <Button size="small" appearance="primary" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} onClick={addPhysics}>
             + {t('common.add', '添加')}
           </Button>
         </div>
@@ -172,11 +176,14 @@ export function WorkshopPhysicsTab({
 
       {/* Colliders with live 3D Gizmo */}
       <div className="ws-card">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <strong style={{ fontSize: 12.5 }}>
-            {t('workshop.physics.collidersTitle', '碰撞体胶囊 ([Collider*])')}
-          </strong>
-          <Button size="small" appearance="secondary" onClick={addCollider}>
+        <div className="ws-card-head">
+          <div className="ws-card-title-group">
+            <strong style={{ fontSize: 12.5 }}>
+              {t('workshop.physics.collidersTitle', '碰撞体胶囊 ([Collider*])')}
+            </strong>
+            <WorkshopHelpButton topic="colliders" />
+          </div>
+          <Button size="small" appearance="secondary" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} onClick={addCollider}>
             + {t('common.add', '添加')}
           </Button>
         </div>

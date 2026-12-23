@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Input, Slider, Switch, Text } from '@fluentui/react-components';
 import { StatusPill } from '../../components/StudioPrimitives';
+import { WorkshopHelpButton } from './WorkshopHelpButton';
 import type {
   WorkshopInspectResult,
   WorkshopLiveControlSpec,
@@ -147,12 +148,23 @@ export function WorkshopMaterialTab({
   return (
     <div className="ws-panel-stack">
       <div className="ws-card">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <strong style={{ fontSize: 12.5 }}>{part.id}</strong>
+        <div className="ws-card-head">
+          <div className="ws-card-title-group" style={{ minWidth: 0, flex: 1 }}>
+            <strong style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={part.id}>
+              {part.displayLabel || part.id}
+            </strong>
+            {part.isOfficialBase ? (
+              <StatusPill tone="info" style={{ height: 18, fontSize: 10, flexShrink: 0 }}>
+                {t('workshop.tag.officialBase', '原版')}
+              </StatusPill>
+            ) : null}
+            <WorkshopHelpButton topic="material" />
+          </div>
           {override ? (
             <Button
               size="small"
               appearance="subtle"
+              style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
               onClick={() =>
                 onChangeSpec({
                   ...spec,
@@ -164,8 +176,10 @@ export function WorkshopMaterialTab({
             </Button>
           ) : null}
         </div>
-        <Text size={100} style={{ color: 'var(--studio-text-muted)', fontFamily: 'Consolas, monospace' }}>
-          {part.materialId || '—'} · {part.targetAsset || '—'}
+        <Text size={100} style={{ color: 'var(--studio-text-muted)', fontFamily: 'Consolas, monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {part.isOfficialBase
+            ? t('workshop.mat.officialBaseNote', '官方原版部件 · 将通过原生 [Rule*] 规则应用材质修改')
+            : `${part.id} · ${part.materialId || '—'}`}
         </Text>
 
         {/* Base & Emission Colors */}

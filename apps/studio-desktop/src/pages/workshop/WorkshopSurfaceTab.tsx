@@ -2,6 +2,7 @@
 import { useTranslation } from 'react-i18next';
 import { Slider, Switch, Text } from '@fluentui/react-components';
 import { StatusPill, StudioSelect } from '../../components/StudioPrimitives';
+import { WorkshopHelpButton } from './WorkshopHelpButton';
 import type { WorkshopSpec } from './types';
 
 export function WorkshopSurfaceTab({
@@ -23,8 +24,11 @@ export function WorkshopSurfaceTab({
     <div className="ws-panel-stack">
       {/* Outfit Dissolve */}
       <div className="ws-card">
-        <div className="ws-field-row">
-          <strong style={{ fontSize: 12.5 }}>{t('workshop.surface.dissolveTitle', '换装消融过渡 ([Transition*])')}</strong>
+        <div className="ws-card-head">
+          <div className="ws-card-title-group">
+            <strong style={{ fontSize: 12.5 }}>{t('workshop.surface.dissolveTitle', '换装消融过渡 ([Transition*])')}</strong>
+            <WorkshopHelpButton topic="dissolve" />
+          </div>
           <Switch checked={dissolve.enabled} onChange={(_e, d) => patchDissolve({ enabled: d.checked })} />
         </div>
         <Text size={100} style={{ color: 'var(--studio-text-muted)' }}>
@@ -118,8 +122,11 @@ export function WorkshopSurfaceTab({
 
       {/* Surface Weather / Wetness / Snow */}
       <div className="ws-card">
-        <div className="ws-field-row">
-          <strong style={{ fontSize: 12.5 }}>{t('workshop.surface.weatherTitle', '角色表面雨雪与湿润 (per_draw)')}</strong>
+        <div className="ws-card-head">
+          <div className="ws-card-title-group">
+            <strong style={{ fontSize: 12.5 }}>{t('workshop.surface.weatherTitle', '角色表面雨雪与湿润 (per_draw)')}</strong>
+            <WorkshopHelpButton topic="weather" />
+          </div>
           <Switch checked={weather.enabled} onChange={(_e, d) => patchWeather({ enabled: d.checked })} />
         </div>
         <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>

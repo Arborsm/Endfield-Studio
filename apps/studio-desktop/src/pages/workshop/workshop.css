@@ -559,6 +559,19 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+}
+
+.ws-card .fui-Input,
+.ws-card .fui-Slider,
+.ws-sub-item .fui-Input,
+.ws-sub-item .fui-Slider {
+  min-width: 0 !important;
+  max-width: 100%;
+}
+
+.ws-card .fui-Button {
+  white-space: nowrap;
 }
 
 .ws-card[data-applied='1'] {
@@ -573,6 +586,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .ws-sub-item[data-selected='1'] {
@@ -624,10 +638,317 @@
   gap: 8px;
 }
 
+.ws-two-col > *,
+.ws-three-col > * {
+  min-width: 0;
+}
+
 .ws-three-col {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
+}
+
+.ws-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ws-card-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ws-flex-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Auto-draft saved badge in top bar */
+.ws-draft-pill {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  background: rgba(16, 185, 129, 0.12);
+  color: var(--studio-text);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ws-draft-pill:hover {
+  background: rgba(16, 185, 129, 0.2);
+}
+
+.ws-draft-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #10B981;
+}
+
+/* Contextual Help (?) Button & Popover */
+.ws-help-btn {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid var(--studio-border-strong);
+  background: var(--studio-card-bg);
+  color: var(--studio-text-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.13s ease, color 0.13s ease, border-color 0.13s ease;
+}
+
+.ws-help-btn:hover {
+  background: #F2C200;
+  border-color: #D9AD00;
+  color: #111827;
+}
+
+.ws-help-popover {
+  max-width: 310px !important;
+  padding: 12px 14px !important;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 12px !important;
+}
+
+.ws-help-head {
+  font-size: 13px;
+  border-bottom: 1px solid var(--studio-border);
+  padding-bottom: 6px;
+}
+
+.ws-help-what {
+  color: var(--studio-text);
+  line-height: 1.5;
+}
+
+.ws-help-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ws-help-sec-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--studio-text-muted);
+}
+
+.ws-help-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.ws-help-box {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--studio-card-subtle);
+  border: 1px solid var(--studio-border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ws-help-box p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.ws-help-tip {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--studio-text-muted);
+}
+
+/* Inline 3D Pick Sync Button */
+.ws-inline-pick-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--studio-accent);
+  background: color-mix(in srgb, var(--studio-accent-soft) 65%, transparent);
+  color: var(--studio-text);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 175px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-inline-pick-btn:hover {
+  background: #F2C200;
+  color: #111827;
+}
+
+/* Interactive Hotkey Recorder */
+.ws-hotkey-wrap {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--studio-border-strong);
+  background: var(--studio-card-bg);
+  overflow: hidden;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ws-hotkey-wrap[data-recording='1'] {
+  border-color: #D9AD00;
+  box-shadow: 0 0 0 2px rgba(242, 194, 0, 0.35);
+  background: color-mix(in srgb, #F2C200 16%, var(--studio-card-bg));
+}
+
+.ws-hotkey-btn {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--studio-text);
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ws-hotkey-clear {
+  width: 24px;
+  height: 100%;
+  border: 0;
+  border-left: 1px solid var(--studio-border);
+  background: transparent;
+  color: var(--studio-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ws-hotkey-clear:hover {
+  background: var(--studio-card-hover);
+  color: var(--studio-text);
+}
+
+/* Interactive Draggable Gradient Stop Editor */
+.ws-grad-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ws-grad-track {
+  position: relative;
+  height: 22px;
+  cursor: crosshair;
+  user-select: none;
+  margin: 4px 6px;
+}
+
+.ws-grad-pin {
+  position: absolute;
+  top: 50%;
+  width: 15px;
+  height: 15px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+  cursor: grab;
+  padding: 0;
+}
+
+.ws-grad-pin:active {
+  cursor: grabbing;
+}
+
+.ws-grad-pin[data-selected='1'] {
+  width: 18px;
+  height: 18px;
+  border-color: #111827;
+  box-shadow: 0 0 0 2px #F2C200, 0 2px 6px rgba(0, 0, 0, 0.45);
+  z-index: 2;
+}
+
+.ws-grad-selected-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--studio-border);
+  background: var(--studio-card-bg);
+}
+
+.ws-pct-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 5px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--studio-border);
+  background: var(--studio-card-subtle);
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.ws-pct-input {
+  width: 34px;
+  border: 0;
+  background: transparent;
+  color: var(--studio-text);
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: right;
+  outline: none;
 }
 
 .ws-mode-cards {
