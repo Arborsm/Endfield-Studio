@@ -138,13 +138,15 @@ export function TitleBar() {
     setPopOpen(false);
     setJobsOpen(false);
     try {
-      await call('ecosystem.launchGame', { mode });
+      const res = await call('ecosystem.launchGame', { mode });
       setDropToast({
         tone: 'info',
         message:
           mode === 'efmi'
             ? t('launch.startingEfmi', '正在通过 XXMI 启动游戏…')
-            : t('launch.starting', '正在启动《明日方舟：终末地》…'),
+            : res?.via === 'official_launcher'
+              ? t('launch.startingLauncher', '正在打开官方启动器…')
+              : t('launch.starting', '正在启动《明日方舟：终末地》…'),
         ts: Date.now(),
       });
     } catch (err) {

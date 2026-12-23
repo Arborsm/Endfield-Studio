@@ -1304,6 +1304,7 @@
     "play": "启动游戏",
     "vanilla": "原版启动",
     "starting": "正在启动《明日方舟：终末地》…",
+    "startingLauncher": "正在打开官方启动器…",
     "startingEfmi": "正在通过 XXMI 启动游戏…",
     "loadersMenu": "加载器与实验生态",
     "loadersTitle": "加载器",

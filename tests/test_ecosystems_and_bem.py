@@ -179,6 +179,31 @@ class EfmiLifecycleTests(unittest.TestCase):
             cmd, _cwd = build_launch_command(ctx, 'efmi')
             self.assertEqual(cmd[1:], ['--nogui', '--xxmi', 'EFMI'])
 
+    def test_vanilla_launch_prefers_official_launcher_and_falls_back_to_game_exe(self):
+        from studio.ecosystems.efmi.launcher import detect_official_launcher, launch_game
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            launcher_root = base / 'Hypergryph Launcher'
+            game_dir = launcher_root / 'games' / 'EndField Game'
+            (game_dir / 'Endfield_Data').mkdir(parents=True)
+            (game_dir / 'Endfield.exe').write_bytes(b'MZ')
+            launcher_exe = launcher_root / 'Launcher.exe'
+            launcher_exe.write_bytes(b'MZ')
+
+            ctx = _make_ctx(base, {'game_dir': str(game_dir)})
+            self.assertEqual(detect_official_launcher(ctx, game_dir=game_dir), launcher_exe.resolve())
+            res = launch_game(ctx, mode='vanilla', dry_run=True)
+            self.assertEqual(res['via'], 'official_launcher')
+            self.assertEqual(res['command'], [str(launcher_exe.resolve())])
+            self.assertEqual(res['cwd'], str(launcher_root.resolve()))
+
+            # Without Launcher.exe, fall back cleanly to Endfield.exe
+            launcher_exe.unlink()
+            res_fallback = launch_game(ctx, mode='vanilla', dry_run=True)
+            self.assertEqual(res_fallback['via'], 'direct_exe')
+            self.assertEqual(res_fallback['command'], [str(game_dir / 'Endfield.exe')])
+
 
 class BemContainerAndLibraryTests(unittest.TestCase):
     def test_bem_binary_and_bundle_and_runtime_ini_exclusivity(self):

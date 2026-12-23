@@ -955,7 +955,7 @@ export interface RpcMethodMap {
   >;
   'ecosystem.launchGame': RpcEndpoint<
     { mode: 'vanilla' | 'efmi' | 'bem' },
-    { ok?: boolean; pid?: number }
+    { ok?: boolean; pid?: number; via?: 'official_launcher' | 'direct_exe' | 'xxmi' | 'bem' }
   >;
   'ecosystem.mods.scan': RpcEndpoint<
     { ecosystem: EcosystemId; force?: boolean },

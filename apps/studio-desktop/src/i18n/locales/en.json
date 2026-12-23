@@ -1304,6 +1304,7 @@
     "play": "Launch Game",
     "vanilla": "Launch Vanilla",
     "starting": "Launching Arknights: Endfield…",
+    "startingLauncher": "Opening official launcher…",
     "startingEfmi": "Launching via XXMI…",
     "loadersMenu": "Loaders & experimental ecosystems",
     "loadersTitle": "Loaders",
