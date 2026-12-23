@@ -1218,11 +1218,24 @@
 }
 
 /* Unified Brush Layers Inspector Tab */
+.ws-brush-mode-hint {
+  font-size: 11px;
+  color: var(--studio-text-muted);
+  white-space: nowrap;
+}
+
 .ws-brush-summary-row {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
   margin-top: 6px;
+}
+
+.ws-brush-quick-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 8px;
 }
 
 .ws-brush-filter-row {

@@ -254,6 +254,7 @@ export interface EffSceneHandle {
       onGizmoCommit?: (id: string, kind: 'interact' | 'collider', offset: [number, number, number]) => void;
       onGizmoResize?: (id: string, kind: 'interact' | 'collider', radius: number) => void;
       onBrushStrokeEnd?: (layer: PaintedLayerRecord) => void;
+      onBrushRadiusChange?: (radius: number) => void;
     },
   ) => void;
   setWorkshopBrushSettings: (settings: WorkshopBrushSettings) => void;
@@ -598,6 +599,7 @@ export function EffScene({
       onGizmoCommit?: (id: string, kind: 'interact' | 'collider', offset: [number, number, number]) => void;
       onGizmoResize?: (id: string, kind: 'interact' | 'collider', radius: number) => void;
       onBrushStrokeEnd?: (layer: PaintedLayerRecord) => void;
+      onBrushRadiusChange?: (radius: number) => void;
     } = {};
     let pickDownPos: { x: number; y: number; pointerId: number } | null = null;
     let activeGizmoPointerId: number | null = null;
@@ -784,6 +786,16 @@ export function EffScene({
       }
     };
     const onWorkshopWheel = (e: WheelEvent) => {
+      if (workshopPickMode === 'brush' && e.shiftKey && workshopBrushSettings.toolMode === 'dab') {
+        e.preventDefault();
+        e.stopPropagation();
+        const factor = e.deltaY < 0 ? 1.15 : 0.87;
+        const nextRadius = Math.max(0.002, Math.min(0.12, Number((workshopBrushSettings.radius * factor).toFixed(4))));
+        workshopBrushSettings = { ...workshopBrushSettings, radius: nextRadius };
+        pendingBrushPointer.dirty = true;
+        workshopPickCallbacks.onBrushRadiusChange?.(nextRadius);
+        return;
+      }
       if (workshopPickMode === 'gizmo' && e.shiftKey) {
         const [nx, ny] = toNdc(e as unknown as PointerEvent);
         const resized = workshopOverlay.resizeGizmoAt(nx, ny, studioCam.active, e.deltaY);
@@ -1854,7 +1866,11 @@ export function EffScene({
         domEl.style.cursor = mode === 'bone' || mode === 'brush' ? 'crosshair' : '';
       },
       setWorkshopBrushSettings: (settings) => {
+        const modeChanged = workshopBrushSettings.toolMode !== settings.toolMode;
         workshopBrushSettings = { ...settings };
+        if (modeChanged) {
+          workshopOverlay.brush.hideCursor();
+        }
       },
       setWorkshopPaintedLayers: (layers) => {
         workshopOverlay.syncPaintedLayers(layers, meshes);

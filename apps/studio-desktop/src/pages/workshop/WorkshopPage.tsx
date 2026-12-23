@@ -684,17 +684,28 @@ export function WorkshopPage() {
         );
         const resolvedPartId = matched?.id ?? layer.partId;
         const normalizedLayer = { ...layer, id: `${resolvedPartId}:${layer.channel}`, partId: resolvedPartId };
+        const actionLabel =
+          brushSettings.toolMode === 'island_mesh'
+            ? t('workshop.history.islandFill', '零件一键填充 ({{ch}})', { ch: layer.channel })
+            : brushSettings.toolMode === 'island_uv'
+              ? t('workshop.history.uvFill', 'UV 岛填充 ({{ch}})', { ch: layer.channel })
+              : brushSettings.toolMode === 'fill_part'
+                ? t('workshop.history.partFill', '整件一键填充 ({{ch}})', { ch: layer.channel })
+                : t('workshop.history.brushStroke', '3D 画笔绘制 ({{ch}})', { ch: layer.channel });
         commitSpecUpdater(
           (curSpec) => {
             const existing = (curSpec.paintedTextures ?? []).filter((x) => x.id !== normalizedLayer.id);
             return { ...curSpec, paintedTextures: [...existing, normalizedLayer] };
           },
-          t('workshop.history.brushStroke', '3D 画笔绘制 ({{ch}})', { ch: layer.channel }),
+          actionLabel,
           'material',
         );
       },
+      onBrushRadiusChange: (radius) => {
+        setBrushSettings((prev) => ({ ...prev, radius }));
+      },
     });
-  }, [sceneReady, pickMode, compareOriginal, mergedInfo, spec, commitSpec, commitSpecUpdater, t]);
+  }, [sceneReady, pickMode, compareOriginal, mergedInfo, spec, brushSettings.toolMode, commitSpec, commitSpecUpdater, t]);
 
   // Skeleton visibility: temporary while pickMode==='bone', or pinned when showSkeleton===true (NEVER leaks!)
   const effectiveSkeleton = !compareOriginal && (showSkeleton || pickMode === 'bone');
@@ -1404,6 +1415,10 @@ export function WorkshopPage() {
                 brushActive={pickMode === 'brush'}
                 brushSettings={brushSettings}
                 onToggleBrushMode={() => setPickMode((m) => (m === 'brush' ? 'part' : 'brush'))}
+                onSelectToolMode={(toolMode) => {
+                  setBrushSettings((prev) => ({ ...prev, toolMode }));
+                  setPickMode('brush');
+                }}
                 onFocusLayer={(partId, channel) => {
                   setSelectedPartId(partId);
                   setBrushSettings((prev) => ({ ...prev, channel, eraser: false }));

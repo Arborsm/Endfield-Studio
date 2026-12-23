@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { sampleCyclicGradient, WorkshopOverlay } from '../../viewer/workshopOverlay';
-import { DEFAULT_BRUSH_SETTINGS, WorkshopBrushEngine } from '../../viewer/workshopBrush';
+import {
+  computeGeometryIslands,
+  DEFAULT_BRUSH_SETTINGS,
+  WorkshopBrushEngine,
+} from '../../viewer/workshopBrush';
 import {
   countWorkshopEffects,
   createEmptyWorkshopSpec,
@@ -471,11 +475,18 @@ describe('3D Gizmo placement & 4-corner LookAt math on Endfield Bip001/xiong rig
       fillRect: () => undefined,
       drawImage: () => undefined,
       beginPath: () => undefined,
+      moveTo: () => undefined,
+      lineTo: () => undefined,
+      closePath: () => undefined,
       arc: () => undefined,
       fill: () => undefined,
+      stroke: () => undefined,
       createRadialGradient: () => ({ addColorStop: () => undefined }),
       globalCompositeOperation: 'source-over',
       fillStyle: '',
+      strokeStyle: '',
+      lineJoin: 'round',
+      lineWidth: 2,
     };
     const origDoc = globalThis.document;
     (globalThis as unknown as { document: unknown }).document = {
@@ -546,5 +557,54 @@ describe('3D Gizmo placement & 4-corner LookAt math on Endfield Bip001/xiong rig
     } finally {
       (globalThis as unknown as { document: unknown }).document = origDoc;
     }
+  });
+
+  it('partitions merged geometry into 3D mesh islands and UV shells accurately for 1-click sub-part fill', () => {
+    // Build ONE BufferGeometry containing 3 quads (6 triangles):
+    // - Quad A (x in [-1, -0.5]) & Quad B (x in [-0.5, 0]) share a 3D edge at x=-0.5,
+    //   so they are ONE 3D mesh island, BUT their UVs are disjoint shells ([0..0.4] vs [0.5..0.9])!
+    // - Quad C (x in [0.5, 1.0]) is completely detached in 3D AND UV space -> separate mesh & UV island!
+    const positions = new Float32Array([
+      // Quad A (verts 0..3)
+      -1.0, 0, 0,  -0.5, 0, 0,  -0.5, 1, 0,  -1.0, 1, 0,
+      // Quad B (verts 4..7) — shares 3D edge at x=-0.5 with Quad A, separate UV shell!
+      -0.5, 0, 0,   0.0, 0, 0,   0.0, 1, 0,  -0.5, 1, 0,
+      // Quad C (verts 8..11) — detached small accessory at x in [0.5, 1.0]
+       0.5, 0, 0,   1.0, 0, 0,   1.0, 1, 0,   0.5, 1, 0,
+    ]);
+    const uvs = new Float32Array([
+      // Quad A UV shell [0.05..0.35]
+      0.05, 0.1,  0.35, 0.1,  0.35, 0.4,  0.05, 0.4,
+      // Quad B UV shell [0.55..0.85]
+      0.55, 0.1,  0.85, 0.1,  0.85, 0.4,  0.55, 0.4,
+      // Quad C UV shell [0.05..0.35, 0.6..0.9]
+      0.05, 0.6,  0.35, 0.6,  0.35, 0.9,  0.05, 0.9,
+    ]);
+    const indices = new Uint16Array([
+      0, 1, 2, 0, 2, 3, // tris 0,1 = Quad A
+      4, 5, 6, 4, 6, 7, // tris 2,3 = Quad B
+      8, 9, 10, 8, 10, 11, // tris 4,5 = Quad C
+    ]);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+
+    const islands = computeGeometryIslands(geo);
+    expect(islands.triCount).toBe(6);
+
+    // 3D mesh islands: Quad A + Quad B merge into 1 island (4 tris); Quad C is island #2 (2 tris)
+    expect(islands.mesh.islandCount).toBe(2);
+    expect(islands.mesh.triToIsland[0]).toBe(islands.mesh.triToIsland[2]);
+    expect(islands.mesh.triToIsland[4]).not.toBe(islands.mesh.triToIsland[0]);
+    expect(islands.mesh.islandTris.get(islands.mesh.triToIsland[4])?.length).toBe(2);
+
+    // UV islands: all 3 quads have disjoint UV shells -> 3 separate UV islands (2 tris each)!
+    expect(islands.uv.islandCount).toBe(3);
+    expect(islands.uv.triToIsland[0]).not.toBe(islands.uv.triToIsland[2]);
+    expect(islands.uv.triToIsland[2]).not.toBe(islands.uv.triToIsland[4]);
+    expect(islands.uv.triToIsland[0]).not.toBe(islands.uv.triToIsland[4]);
+
+    geo.dispose();
   });
 });

@@ -1,35 +1,41 @@
 /**
- * 3D Surface UV Paint Brush Engine for Endfield Studio Workshop:
- * Paints directly onto Three.js SkinnedMesh / Mesh UV space via raycasting (`hit.uv`)
- * with 4 real-time channels:
- * - `glow_mask` : paints glowing areas on `_EmissionMap` (white = glow, erase = dark)
- * - `opacity`   : paints local transparency / cutout onto `_BaseMap` alpha
- * - `color`     : paints custom RGB tint (normal / multiply) onto `_BaseMap`
- * - `pbr_gloss` : paints metallic (R) & smoothness (G) zones onto `_MetallicGlossMap`
+ * 3D Surface UV Paint Brush & Sub-Part Island Fill Engine for Endfield Studio Workshop:
+ * Operates directly on Three.js SkinnedMesh / Mesh UV space via raycasting (`hit.uv` / `hit.faceIndex`)
+ * across 4 real-time channels:
+ * - `glow_mask` : paints/fills glowing areas on `_EmissionMap` (white = glow, erase = dark)
+ * - `opacity`   : paints/fills local transparency / cutout onto `_BaseMap` alpha
+ * - `color`     : paints/fills custom RGB tint (normal / multiply) onto `_BaseMap`
+ * - `pbr_gloss` : paints/fills metallic (R) & smoothness (G) zones onto `_MetallicGlossMap`
+ *
+ * Supports 4 precision tools (Substance Painter / Blender workflow):
+ * - `dab`         : fine 1024×1024 UV brush (radius down to 0.002, Shift+Wheel sizing)
+ * - `island_mesh` : 1-click 3D connected-component sub-part fill (buckles, bows, rings, straps)
+ *                   with live 3D hover highlight of the exact sub-part under the cursor!
+ * - `island_uv`   : 1-click UV shell fill (isolates merged geometry cleanly along UV seams)
+ * - `fill_part`   : 1-click full-part fill / erase
  *
  * Key engineering invariants:
  * - Surfaces are keyed strictly by `THREE.Mesh` instance (never by string partId) and
- *   immutable original material snapshots live once on `mesh.userData.__wsBrushOrig`,
- *   preventing Undo/Redo from ever capturing a painted CanvasTexture as the original.
+ *   immutable original material snapshots live once on `mesh.userData.__wsBrushOrig`.
  * - `syncFromLayers` diffs per-(mesh, channel) against in-memory signatures with a
  *   monotonic `syncSeq` guard, avoiding redundant `restoreAll()` flashes or async races.
  * - Raycasting performs fast world-space bounding-box rejection and uses non-skinned
- *   `Mesh.prototype.raycast` whenever the skeleton matrices are at rest (20x-30x faster
- *   than Three.js's CPU per-triangle skinning loop), automatically falling back to full
- *   `SkinnedMesh.prototype.raycast` whenever an animation or bone deformer is active.
+ *   `Mesh.prototype.raycast` whenever the skeleton matrices are at rest (20x-30x faster).
  */
 import * as THREE from 'three';
 
 export type BrushChannel = 'glow_mask' | 'opacity' | 'color' | 'pbr_gloss';
+export type BrushToolMode = 'dab' | 'island_mesh' | 'island_uv' | 'fill_part';
 
 export interface WorkshopBrushSettings {
+  toolMode: BrushToolMode;
   channel: BrushChannel;
   eraser: boolean;
-  /** Brush radius in UV space (0.008 .. 0.14). */
+  /** Brush radius in UV space (0.002 .. 0.12). */
   radius: number;
   /** Edge softness (0 = ultra soft, 1 = hard circle). */
   hardness: number;
-  /** Paint opacity per dab (0.05 .. 1.0). */
+  /** Paint/fill opacity (0.05 .. 1.0). */
   strength: number;
   /** Hex color for `color` brush (or glow tint preview). */
   color: string;
@@ -38,7 +44,7 @@ export interface WorkshopBrushSettings {
   /** PBR metallic/smoothness target values (0..1) for `pbr_gloss` brush. */
   metallic: number;
   smoothness: number;
-  /** Mirror stroke symmetrically across world X=0 onto the opposite side of the model. */
+  /** Mirror stroke/fill symmetrically across world X=0 onto the opposite side of the model. */
   mirrorX: boolean;
 }
 
@@ -52,11 +58,12 @@ export interface PaintedLayerRecord {
 }
 
 export const DEFAULT_BRUSH_SETTINGS: WorkshopBrushSettings = {
+  toolMode: 'island_mesh',
   channel: 'glow_mask',
   eraser: false,
-  radius: 0.035,
-  hardness: 0.55,
-  strength: 0.75,
+  radius: 0.02,
+  hardness: 0.65,
+  strength: 0.9,
   color: '#38bdf8',
   blendMode: 'normal',
   opacityMode: 'blend',
@@ -65,7 +72,127 @@ export const DEFAULT_BRUSH_SETTINGS: WorkshopBrushSettings = {
   mirrorX: false,
 };
 
-const CANVAS_DIM = 512;
+const CANVAS_DIM = 1024;
+
+export interface IslandPartition {
+  /** Island id per triangle index (`0 .. triCount - 1`). */
+  triToIsland: Int32Array;
+  /** Flat list of triangle indices grouped by island. */
+  islandTris: Map<number, Int32Array>;
+  islandCount: number;
+}
+
+export interface GeometryIslandCache {
+  triCount: number;
+  mesh: IslandPartition;
+  uv: IslandPartition;
+}
+
+function findRoot(parent: Int32Array, x: number): number {
+  let r = x;
+  while (parent[r] !== r) r = parent[r];
+  let cur = x;
+  while (parent[cur] !== r) {
+    const next = parent[cur];
+    parent[cur] = r;
+    cur = next;
+  }
+  return r;
+}
+
+function unionRoots(parent: Int32Array, a: number, b: number): void {
+  const ra = findRoot(parent, a);
+  const rb = findRoot(parent, b);
+  if (ra !== rb) parent[rb] = ra;
+}
+
+function buildPartitionFromVertexKeys(
+  triCount: number,
+  indexArr: ArrayLike<number> | null,
+  keyForVertex: (vIdx: number) => string,
+): IslandPartition {
+  const parent = new Int32Array(triCount);
+  for (let i = 0; i < triCount; i++) parent[i] = i;
+
+  const firstTriByKey = new Map<string, number>();
+  for (let t = 0; t < triCount; t++) {
+    const base = t * 3;
+    const i0 = indexArr ? indexArr[base] : base;
+    const i1 = indexArr ? indexArr[base + 1] : base + 1;
+    const i2 = indexArr ? indexArr[base + 2] : base + 2;
+    const keys = [keyForVertex(i0), keyForVertex(i1), keyForVertex(i2)];
+    for (let k = 0; k < 3; k++) {
+      const key = keys[k];
+      const prev = firstTriByKey.get(key);
+      if (prev === undefined) {
+        firstTriByKey.set(key, t);
+      } else {
+        unionRoots(parent, prev, t);
+      }
+    }
+  }
+
+  const rootToId = new Map<number, number>();
+  const counts: number[] = [];
+  const triToIsland = new Int32Array(triCount);
+  for (let t = 0; t < triCount; t++) {
+    const r = findRoot(parent, t);
+    let id = rootToId.get(r);
+    if (id === undefined) {
+      id = counts.length;
+      rootToId.set(r, id);
+      counts.push(0);
+    }
+    triToIsland[t] = id;
+    counts[id]++;
+  }
+
+  const islandTris = new Map<number, Int32Array>();
+  const cursors = new Int32Array(counts.length);
+  for (let id = 0; id < counts.length; id++) {
+    islandTris.set(id, new Int32Array(counts[id]));
+  }
+  for (let t = 0; t < triCount; t++) {
+    const id = triToIsland[t];
+    islandTris.get(id)![cursors[id]++] = t;
+  }
+
+  return { triToIsland, islandTris, islandCount: counts.length };
+}
+
+/**
+ * Lazily partition a BufferGeometry into:
+ * - `mesh`: 3D connected components (vertices sharing quantized 3D position -> isolated buckles/bows/rings!)
+ * - `uv`:   UV connected components (vertices sharing quantized UV coord -> isolated UV shells along seams!)
+ * Cached on `geometry.userData.__wsIslandCache` so subsequent lookups are O(1).
+ */
+export function computeGeometryIslands(geo: THREE.BufferGeometry): GeometryIslandCache {
+  const cached = geo.userData.__wsIslandCache as GeometryIslandCache | undefined;
+  if (cached) return cached;
+
+  const posAttr = geo.getAttribute('position');
+  const uvAttr = geo.getAttribute('uv');
+  const idx = geo.getIndex();
+  const indexArr = idx ? idx.array : null;
+  const triCount = indexArr ? Math.floor(indexArr.length / 3) : Math.floor((posAttr?.count ?? 0) / 3);
+
+  const meshPart = buildPartitionFromVertexKeys(triCount, indexArr, (vIdx) => {
+    const x = Math.round((posAttr?.getX(vIdx) ?? 0) * 2000);
+    const y = Math.round((posAttr?.getY(vIdx) ?? 0) * 2000);
+    const z = Math.round((posAttr?.getZ(vIdx) ?? 0) * 2000);
+    return `${x},${y},${z}`;
+  });
+
+  const uvPart = buildPartitionFromVertexKeys(triCount, indexArr, (vIdx) => {
+    const u = Math.round((uvAttr?.getX(vIdx) ?? 0) * 4000);
+    const v = Math.round((uvAttr?.getY(vIdx) ?? 0) * 4000);
+    return `${u},${v}`;
+  });
+
+  const result: GeometryIslandCache = { triCount, mesh: meshPart, uv: uvPart };
+  geo.userData.__wsIslandCache = result;
+  return result;
+}
 
 interface OriginalMaterialSnapshot {
   origDiffuseMap: THREE.Texture | null;
@@ -159,6 +286,33 @@ function makeLayerSig(dataUrl: string, blendMode?: string, opacityMode?: string)
   return `${blendMode ?? 'normal'}|${opacityMode ?? 'blend'}|${dataUrl}`;
 }
 
+function channelAccentHex(settings: WorkshopBrushSettings): number {
+  if (settings.eraser) return 0xf43f5e;
+  if (settings.channel === 'glow_mask') return 0xfacc15;
+  if (settings.channel === 'opacity') return 0x38bdf8;
+  if (settings.channel === 'pbr_gloss') return 0xa855f7;
+  return 0x34d399;
+}
+
+function computeChannelFillRgba(settings: WorkshopBrushSettings): string {
+  if (settings.eraser) {
+    return `rgba(255, 255, 255, ${settings.strength})`;
+  }
+  if (settings.channel === 'color') {
+    const hex = settings.color.replace('#', '');
+    const cr = Number.parseInt(hex.slice(0, 2), 16) || 56;
+    const cg = Number.parseInt(hex.slice(2, 4), 16) || 189;
+    const cb = Number.parseInt(hex.slice(4, 6), 16) || 248;
+    return `rgba(${cr}, ${cg}, ${cb}, ${settings.strength})`;
+  }
+  if (settings.channel === 'pbr_gloss') {
+    const mr = Math.round(Math.max(0, Math.min(1, settings.metallic)) * 255);
+    const sg = Math.round(Math.max(0, Math.min(1, settings.smoothness)) * 255);
+    return `rgba(${mr}, ${sg}, 255, ${settings.strength})`;
+  }
+  return `rgba(255, 255, 255, ${settings.strength})`;
+}
+
 function extractTextureToCanvas(tex: THREE.Texture | null | undefined, fallbackFill: string): HTMLCanvasElement {
   const c = createCanvas(CANVAS_DIM);
   const ctx = c.getContext('2d');
@@ -207,6 +361,9 @@ export class WorkshopBrushEngine {
   readonly cursorGroup = new THREE.Group();
   private readonly cursorRing: THREE.Mesh;
   private readonly cursorMat: THREE.MeshBasicMaterial;
+  private readonly islandHighlightMat: THREE.MeshBasicMaterial;
+  private islandHighlightMesh: THREE.Mesh | null = null;
+  private islandHighlightKey = '';
   private readonly raycaster = new THREE.Raycaster();
   private readonly surfaces = new Map<THREE.Mesh, SurfacePaintState>();
   private readonly tmpNdc = new THREE.Vector2();
@@ -220,6 +377,7 @@ export class WorkshopBrushEngine {
   private activeStrokePart: string | null = null;
   private activeStrokeMesh: THREE.Mesh | null = null;
   private activeStrokeChannel: BrushChannel | null = null;
+  private readonly filledIslandsInStroke = new Set<string>();
   private lastUv: THREE.Vector2 | null = null;
   private syncSeq = 0;
 
@@ -237,10 +395,100 @@ export class WorkshopBrushEngine {
     this.cursorRing.visible = false;
     this.cursorRing.renderOrder = 1005;
     this.cursorGroup.add(this.cursorRing);
+
+    this.islandHighlightMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.36,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+  }
+
+  private clearIslandHighlight(): void {
+    if (this.islandHighlightMesh) {
+      this.cursorGroup.remove(this.islandHighlightMesh);
+      this.islandHighlightMesh.geometry.dispose();
+      this.islandHighlightMesh = null;
+    }
+    this.islandHighlightKey = '';
   }
 
   hideCursor(): void {
     this.cursorRing.visible = false;
+    this.clearIslandHighlight();
+  }
+
+  private updateIslandHighlight(
+    mesh: THREE.Mesh,
+    triList: Int32Array | null,
+    key: string,
+    settings: WorkshopBrushSettings,
+  ): void {
+    this.islandHighlightMat.color.setHex(channelAccentHex(settings));
+    if (this.islandHighlightKey === key && this.islandHighlightMesh) {
+      this.islandHighlightMesh.visible = true;
+      return;
+    }
+    this.clearIslandHighlight();
+
+    const srcGeo = mesh.geometry;
+    const pos = srcGeo.getAttribute('position');
+    if (!pos) return;
+    const srcIdx = srcGeo.getIndex();
+    const srcIdxArr = srcIdx ? srcIdx.array : null;
+
+    const hlGeo = new THREE.BufferGeometry();
+    hlGeo.setAttribute('position', pos);
+    const skinIdx = srcGeo.getAttribute('skinIndex');
+    const skinW = srcGeo.getAttribute('skinWeight');
+    if (skinIdx && skinW) {
+      hlGeo.setAttribute('skinIndex', skinIdx);
+      hlGeo.setAttribute('skinWeight', skinW);
+    }
+
+    if (triList) {
+      const use32 = pos.count > 65535;
+      const outIdx = use32 ? new Uint32Array(triList.length * 3) : new Uint16Array(triList.length * 3);
+      for (let i = 0; i < triList.length; i++) {
+        const t = triList[i];
+        const base = t * 3;
+        const o = i * 3;
+        if (srcIdxArr) {
+          outIdx[o] = srcIdxArr[base];
+          outIdx[o + 1] = srcIdxArr[base + 1];
+          outIdx[o + 2] = srcIdxArr[base + 2];
+        } else {
+          outIdx[o] = base;
+          outIdx[o + 1] = base + 1;
+          outIdx[o + 2] = base + 2;
+        }
+      }
+      hlGeo.setIndex(new THREE.BufferAttribute(outIdx, 1));
+    } else if (srcIdx) {
+      hlGeo.setIndex(srcIdx);
+    }
+
+    let hlMesh: THREE.Mesh;
+    const sk = mesh as THREE.SkinnedMesh;
+    if (sk.isSkinnedMesh && sk.skeleton) {
+      const skHl = new THREE.SkinnedMesh(hlGeo, this.islandHighlightMat);
+      skHl.bind(sk.skeleton, sk.bindMatrix);
+      hlMesh = skHl;
+    } else {
+      hlMesh = new THREE.Mesh(hlGeo, this.islandHighlightMat);
+    }
+    hlMesh.position.copy(mesh.position);
+    hlMesh.quaternion.copy(mesh.quaternion);
+    hlMesh.scale.copy(mesh.scale);
+    hlMesh.frustumCulled = false;
+    hlMesh.renderOrder = 1003;
+    this.islandHighlightMesh = hlMesh;
+    this.islandHighlightKey = key;
+    this.cursorGroup.add(hlMesh);
   }
 
   private applyCursorFromHit(
@@ -248,6 +496,28 @@ export class WorkshopBrushEngine {
     mesh: THREE.Mesh,
     settings: WorkshopBrushSettings,
   ): void {
+    const mode = settings.toolMode ?? 'dab';
+    if (mode !== 'dab') {
+      this.cursorRing.visible = false;
+      if (mode === 'fill_part') {
+        this.updateIslandHighlight(mesh, null, `part:${mesh.uuid}`, settings);
+        return;
+      }
+      if (hit.faceIndex != null && hit.faceIndex >= 0) {
+        const islands = computeGeometryIslands(mesh.geometry);
+        const part = mode === 'island_uv' ? islands.uv : islands.mesh;
+        const islandId = part.triToIsland[hit.faceIndex];
+        const tris = part.islandTris.get(islandId) ?? null;
+        if (tris) {
+          this.updateIslandHighlight(mesh, tris, `${mode}:${mesh.uuid}:${islandId}`, settings);
+          return;
+        }
+      }
+      this.clearIslandHighlight();
+      return;
+    }
+
+    this.clearIslandHighlight();
     this.cursorRing.position.copy(hit.point);
     if (hit.face) {
       this.tmpNormal.copy(hit.face.normal).transformDirection(mesh.matrixWorld).normalize();
@@ -255,19 +525,9 @@ export class WorkshopBrushEngine {
       this.cursorRing.quaternion.copy(this.tmpQuat);
       this.cursorRing.position.addScaledVector(this.tmpNormal, 0.004);
     }
-    const worldRadius = Math.max(0.012, settings.radius * 0.9);
+    const worldRadius = Math.max(0.005, settings.radius * 0.9);
     this.cursorRing.scale.setScalar(worldRadius);
-    this.cursorMat.color.setHex(
-      settings.eraser
-        ? 0xf43f5e
-        : settings.channel === 'glow_mask'
-          ? 0xfacc15
-          : settings.channel === 'opacity'
-            ? 0x38bdf8
-            : settings.channel === 'pbr_gloss'
-              ? 0xa855f7
-              : 0x34d399,
-    );
+    this.cursorMat.color.setHex(channelAccentHex(settings));
     this.cursorRing.visible = true;
   }
 
@@ -280,7 +540,7 @@ export class WorkshopBrushEngine {
   ): void {
     const res = this.raycastVisible(nx, ny, camera, meshes);
     if (!res) {
-      this.cursorRing.visible = false;
+      this.hideCursor();
       return;
     }
     this.applyCursorFromHit(res.hit, res.mesh, settings);
@@ -381,6 +641,65 @@ export class WorkshopBrushEngine {
     return c;
   }
 
+  /**
+   * Rasterize a set of geometry triangles onto UV canvas with 2px seam dilation
+   * so sub-parts (buckles, ribbons, rings, stockings) fill with razor-sharp,
+   * crack-free edges and zero bleed onto neighboring UV islands!
+   */
+  private fillTrianglesOnCanvas(
+    canvas: HTMLCanvasElement,
+    geo: THREE.BufferGeometry,
+    triList: Int32Array | null,
+    settings: WorkshopBrushSettings,
+  ): void {
+    const ctx = canvas.getContext('2d');
+    const uvAttr = geo.getAttribute('uv');
+    if (!ctx || !uvAttr) return;
+    const idx = geo.getIndex();
+    const idxArr = idx ? idx.array : null;
+    const totalTris = idxArr ? Math.floor(idxArr.length / 3) : Math.floor(uvAttr.count / 3);
+    const w = canvas.width;
+    const h = canvas.height;
+    const fillRgba = computeChannelFillRgba(settings);
+
+    ctx.save();
+    ctx.globalCompositeOperation = settings.eraser ? 'destination-out' : 'source-over';
+    ctx.fillStyle = fillRgba;
+    ctx.strokeStyle = fillRgba;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.0;
+
+    // Batch into a single Path2D / beginPath so semi-transparent strength applies uniformly
+    // across all triangles in the island without double-blending along internal shared edges!
+    ctx.beginPath();
+    const drawTri = (t: number) => {
+      const base = t * 3;
+      const i0 = idxArr ? idxArr[base] : base;
+      const i1 = idxArr ? idxArr[base + 1] : base + 1;
+      const i2 = idxArr ? idxArr[base + 2] : base + 2;
+      const x0 = (((uvAttr.getX(i0) % 1) + 1) % 1) * w;
+      const y0 = (1 - (((uvAttr.getY(i0) % 1) + 1) % 1)) * h;
+      const x1 = (((uvAttr.getX(i1) % 1) + 1) % 1) * w;
+      const y1 = (1 - (((uvAttr.getY(i1) % 1) + 1) % 1)) * h;
+      const x2 = (((uvAttr.getX(i2) % 1) + 1) % 1) * w;
+      const y2 = (1 - (((uvAttr.getY(i2) % 1) + 1) % 1)) * h;
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.closePath();
+    };
+
+    if (triList) {
+      for (let i = 0; i < triList.length; i++) drawTri(triList[i]);
+    } else {
+      for (let t = 0; t < totalTris; t++) drawTri(t);
+    }
+
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private stampDab(
     canvas: HTMLCanvasElement,
     u: number,
@@ -391,28 +710,12 @@ export class WorkshopBrushEngine {
     if (!ctx) return;
     const cx = (((u % 1) + 1) % 1) * canvas.width;
     const cy = (1 - (((v % 1) + 1) % 1)) * canvas.height;
-    const r = Math.max(2, settings.radius * canvas.width);
+    const r = Math.max(1.5, settings.radius * canvas.width);
     const inner = Math.max(0, Math.min(0.95, settings.hardness)) * r;
 
     ctx.save();
     ctx.globalCompositeOperation = settings.eraser ? 'destination-out' : 'source-over';
-
-    let rgbaFill = `rgba(255, 255, 255, ${settings.strength})`;
-    if (!settings.eraser) {
-      if (settings.channel === 'color') {
-        const hex = settings.color.replace('#', '');
-        const cr = Number.parseInt(hex.slice(0, 2), 16) || 56;
-        const cg = Number.parseInt(hex.slice(2, 4), 16) || 189;
-        const cb = Number.parseInt(hex.slice(4, 6), 16) || 248;
-        rgbaFill = `rgba(${cr}, ${cg}, ${cb}, ${settings.strength})`;
-      } else if (settings.channel === 'pbr_gloss') {
-        const mr = Math.round(Math.max(0, Math.min(1, settings.metallic)) * 255);
-        const sg = Math.round(Math.max(0, Math.min(1, settings.smoothness)) * 255);
-        rgbaFill = `rgba(${mr}, ${sg}, 255, ${settings.strength})`;
-      } else if (settings.channel === 'opacity') {
-        rgbaFill = `rgba(255, 255, 255, ${settings.strength})`;
-      }
-    }
+    const rgbaFill = computeChannelFillRgba(settings);
 
     const grad = ctx.createRadialGradient(cx, cy, inner, cx, cy, r);
     grad.addColorStop(0, rgbaFill);
@@ -595,7 +898,34 @@ export class WorkshopBrushEngine {
     }
   }
 
-  /** Begin or continue a 3D brush stroke at NDC `(nx, ny)`. Updates cursor from the same hit! */
+  private fillIslandFromHit(
+    hit: THREE.Intersection,
+    mesh: THREE.Mesh,
+    canvas: HTMLCanvasElement,
+    mode: BrushToolMode,
+    settings: WorkshopBrushSettings,
+  ): boolean {
+    if (mode === 'fill_part') {
+      const key = `part:${mesh.uuid}`;
+      if (this.filledIslandsInStroke.has(key)) return false;
+      this.filledIslandsInStroke.add(key);
+      this.fillTrianglesOnCanvas(canvas, mesh.geometry, null, settings);
+      return true;
+    }
+    if (hit.faceIndex == null || hit.faceIndex < 0) return false;
+    const islands = computeGeometryIslands(mesh.geometry);
+    const part = mode === 'island_uv' ? islands.uv : islands.mesh;
+    const islandId = part.triToIsland[hit.faceIndex];
+    const key = `${mode}:${mesh.uuid}:${islandId}`;
+    if (this.filledIslandsInStroke.has(key)) return false;
+    this.filledIslandsInStroke.add(key);
+    const tris = part.islandTris.get(islandId);
+    if (!tris || !tris.length) return false;
+    this.fillTrianglesOnCanvas(canvas, mesh.geometry, tris, settings);
+    return true;
+  }
+
+  /** Begin or continue a 3D brush stroke or island fill at NDC `(nx, ny)`. */
   paintAt(
     nx: number,
     ny: number,
@@ -613,18 +943,18 @@ export class WorkshopBrushEngine {
       isStart ? undefined : (this.activeStrokePart ?? undefined),
     );
     if (!res || !res.hit.uv) {
-      if (isStart) this.cursorRing.visible = false;
+      if (isStart) this.hideCursor();
       return null;
     }
     const { partKey, mesh, hit } = res;
     this.applyCursorFromHit(hit, mesh, settings);
 
-    const uv = res.hit.uv;
     if (isStart) {
       this.activeStrokePart = partKey;
       this.activeStrokeMesh = mesh;
       this.activeStrokeChannel = settings.channel;
       this.lastUv = null;
+      this.filledIslandsInStroke.clear();
     }
     const st = this.ensureSurface(partKey, mesh);
     const canvas = this.ensurePaintCanvas(st, settings.channel);
@@ -633,12 +963,48 @@ export class WorkshopBrushEngine {
       opacityMode: settings.opacityMode,
     };
 
-    // Interpolate dabs along stroke for smooth unbroken lines
+    const mode = settings.toolMode ?? 'dab';
+    let modified = false;
+
+    if (mode !== 'dab') {
+      // 1-click / drag-sweep Sub-Part Island Fill or UV Shell Fill!
+      modified = this.fillIslandFromHit(hit, mesh, canvas, mode, settings);
+      if (settings.mirrorX && mode !== 'fill_part') {
+        const mirroredPt = hit.point.clone();
+        mirroredPt.x = -mirroredPt.x;
+        this.mirrorRayOrigin.copy(camera.position);
+        this.mirrorRayOrigin.x = -this.mirrorRayOrigin.x;
+        this.mirrorRayDir.subVectors(mirroredPt, this.mirrorRayOrigin).normalize();
+        this.raycaster.set(this.mirrorRayOrigin, this.mirrorRayDir);
+        this.tmpHits.length = 0;
+        this.raycastSingleMesh(mesh, this.tmpHits);
+        let bestMirror: THREE.Intersection | null = null;
+        for (let i = 0; i < this.tmpHits.length; i++) {
+          const mh = this.tmpHits[i];
+          if (mh.uv && (!bestMirror || mh.distance < bestMirror.distance)) {
+            bestMirror = mh;
+          }
+        }
+        if (bestMirror) {
+          if (this.fillIslandFromHit(bestMirror, mesh, canvas, mode, settings)) {
+            modified = true;
+          }
+        }
+      }
+      if (modified) {
+        delete st.channelSigs[settings.channel];
+        this.recompositeSurface(st, settings.channel, settings);
+      }
+      return partKey;
+    }
+
+    // Fine Brush Dab mode
+    const uv = res.hit.uv;
     if (this.lastUv) {
       const dist = this.lastUv.distanceTo(uv);
-      const step = Math.max(0.004, settings.radius * 0.35);
+      const step = Math.max(0.0015, settings.radius * 0.35);
       if (dist > step && dist < 0.25) {
-        const steps = Math.min(24, Math.ceil(dist / step));
+        const steps = Math.min(28, Math.ceil(dist / step));
         for (let i = 1; i <= steps; i++) {
           const t = i / steps;
           this.stampDab(
@@ -656,7 +1022,6 @@ export class WorkshopBrushEngine {
     }
     this.lastUv = uv.clone();
 
-    // Optional world-space Mirror X symmetry raycast (fast static-mesh path when at rest!)
     if (settings.mirrorX) {
       const mirroredPt = hit.point.clone();
       mirroredPt.x = -mirroredPt.x;
@@ -678,7 +1043,6 @@ export class WorkshopBrushEngine {
       }
     }
 
-    // Mark in-memory signature dirty until endStroke commits the new PNG
     delete st.channelSigs[settings.channel];
     this.recompositeSurface(st, settings.channel, settings);
     return partKey;
@@ -693,6 +1057,7 @@ export class WorkshopBrushEngine {
     this.activeStrokeMesh = null;
     this.activeStrokeChannel = null;
     this.lastUv = null;
+    this.filledIslandsInStroke.clear();
     if (!partKey || !mesh || !channel) return null;
     const st = this.surfaces.get(mesh);
     const canvas = st?.paintCanvases[channel];
@@ -711,10 +1076,8 @@ export class WorkshopBrushEngine {
 
   /**
    * Synchronize live 3D surfaces with `WorkshopSpec.paintedTextures`.
-   * Diffs per-(mesh, channel) so:
-   * - Just-finished strokes match `channelSigs` and do ZERO reload / ZERO flicker!
-   * - Undo / Redo / Delete Layer / Compare Original cleanly restores removed channels
-   *   and redraws only changed layers, guarded by `syncSeq` against async races!
+   * Diffs per-(mesh, channel) so just-finished strokes cause ZERO reload / ZERO flicker,
+   * while Undo / Redo / Delete Layer / Compare Original cleanly restores removed channels.
    */
   syncFromLayers(
     layers: PaintedLayerRecord[],
@@ -741,7 +1104,6 @@ export class WorkshopBrushEngine {
       chMap.set(layer.channel, layer);
     }
 
-    // 1. Restore removed meshes or removed channels on kept meshes
     for (const [mesh, st] of Array.from(this.surfaces.entries())) {
       const chMap = desired.get(mesh);
       if (!chMap || chMap.size === 0) {
@@ -768,7 +1130,6 @@ export class WorkshopBrushEngine {
 
     if (typeof Image === 'undefined') return;
 
-    // 2. Apply added or changed layers without touching unchanged in-memory canvases
     for (const [mesh, chMap] of desired.entries()) {
       for (const [channel, layer] of chMap.entries()) {
         const st = this.ensureSurface(layer.partId, mesh);
@@ -815,8 +1176,10 @@ export class WorkshopBrushEngine {
   }
 
   dispose(): void {
+    this.clearIslandHighlight();
     this.restoreAll();
     this.cursorRing.geometry.dispose();
     this.cursorMat.dispose();
+    this.islandHighlightMat.dispose();
   }
 }

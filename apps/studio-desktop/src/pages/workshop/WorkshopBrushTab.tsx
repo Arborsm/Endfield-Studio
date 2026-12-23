@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { Button, Text } from '@fluentui/react-components';
 import { BrushIcon } from '../../components/Icons';
 import { StatusPill } from '../../components/StudioPrimitives';
-import type { BrushChannel, PaintedLayerRecord, WorkshopBrushSettings } from '../../viewer/workshopBrush';
+import type { BrushChannel, BrushToolMode, PaintedLayerRecord, WorkshopBrushSettings } from '../../viewer/workshopBrush';
 import { normalizeScenePartKey } from '../../viewer/workshopOverlay';
 import type { WorkshopInspectResult, WorkshopSpec } from './types';
 import { WorkshopHelpButton } from './WorkshopHelpButton';
@@ -54,6 +54,7 @@ export function WorkshopBrushTab({
   brushActive,
   brushSettings,
   onToggleBrushMode,
+  onSelectToolMode,
   onFocusLayer,
   onUpdateLayer,
   onDeleteLayer,
@@ -64,6 +65,7 @@ export function WorkshopBrushTab({
   brushActive: boolean;
   brushSettings: WorkshopBrushSettings;
   onToggleBrushMode: () => void;
+  onSelectToolMode: (mode: BrushToolMode) => void;
   onFocusLayer: (partId: string, channel: BrushChannel) => void;
   onUpdateLayer: (layerId: string, patch: Partial<PaintedLayerRecord>) => void;
   onDeleteLayer: (layerId: string) => void;
@@ -147,6 +149,27 @@ export function WorkshopBrushTab({
             {t(CHANNEL_META[brushSettings.channel].labelKey, CHANNEL_META[brushSettings.channel].fallback)}
             {brushSettings.eraser ? ` · ${t('workshop.brush.eraser', '橡皮')}` : ''}
           </StatusPill>
+        </div>
+
+        <div className="ws-brush-quick-modes">
+          {(
+            [
+              ['island_mesh', t('workshop.brush.modeIsland', '零件填充')],
+              ['island_uv', t('workshop.brush.modeUv', 'UV 岛填充')],
+              ['dab', t('workshop.brush.modeDab', '精细画笔')],
+              ['fill_part', t('workshop.brush.modePart', '整件填充')],
+            ] as ReadonlyArray<[BrushToolMode, string]>
+          ).map(([mode, lbl]) => (
+            <button
+              key={mode}
+              type="button"
+              className="ws-switch-val-btn"
+              data-active={brushActive && brushSettings.toolMode === mode ? '1' : undefined}
+              onClick={() => onSelectToolMode(mode)}
+            >
+              {lbl}
+            </button>
+          ))}
         </div>
 
         <div className="ws-brush-filter-row">
