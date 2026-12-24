@@ -506,6 +506,24 @@ class DynamicUvCutoutTests(unittest.TestCase):
             self.assertEqual(cloth_mat['eiem_float._AlphaClipThreshold'], '0.5')
             self.assertEqual(cloth_mat['eiem_render_queue'], '2450')
 
+            # Transparent material with an unused high official threshold (e.g.
+            # zhuangfy_cloth_02's 0.423) must lower the threshold to 0.1 when
+            # alpha-test is newly activated so sheer cloth alpha survives, while
+            # keeping transparent render_queue/RenderType intact.
+            sheer_mat = {
+                'eiem_float._SurfaceType': '1',
+                'eiem_float._DstBlend': '10',
+                'eiem_float._EnableAlphaTest': '0',
+                'eiem_float._AlphaClipThreshold': '0.423',
+                'eiem_render_queue': '3000',
+            }
+            activate_material_alpha_cutout(sheer_mat, baked_preserve)
+            self.assertEqual(sheer_mat['eiem_float._EnableAlphaTest'], '1')
+            self.assertEqual(sheer_mat['eiem_keyword._ALPHATEST_ON'], '1')
+            self.assertEqual(sheer_mat['eiem_float._AlphaClipThreshold'], '0.1')
+            self.assertEqual(sheer_mat['eiem_render_queue'], '3000')
+            self.assertNotIn('eiem_tag.RenderType', sheer_mat)
+
     def test_partition_cutout_states_last_write_wins_and_drops_fully_culled(
         self,
     ) -> None:

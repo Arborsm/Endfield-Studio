@@ -46,6 +46,9 @@ export interface MaterialProps {
   cutoff?: number;
   alphaClip?: boolean;
   blendMode?: number;
+  srcBlend?: number;
+  dstBlend?: number;
+  alphaPremultiply?: boolean;
   depthWrite?: boolean;
   zTest?: number;
   preZStencilRef?: number;
@@ -192,6 +195,21 @@ export function classifyMaterialRole(materialKey: string, sourceName = '', props
     return 'skin';
   }
   return 'cloth';
+}
+
+export function resolveMaterialAlphaState(
+  props: MaterialProps,
+  rule: { cutoff?: number } | undefined,
+  role: ToonRole,
+): { alphaCutoff: number; transparent: boolean } {
+  // Cutout materials that declare both alpha-blend and alpha-test (e.g.
+  // sheer cloth/hair with _SurfaceType=1 + _EnableAlphaTest=1) must keep
+  // alpha blending enabled instead of flattening surviving pixels opaque.
+  // Opaque cutout materials with a stale _BlendMode=4 have dstBlend=0.
+  const alphaCutoff = props.alphaClip ? (props.cutoff ?? rule?.cutoff ?? 0.35) : (rule?.cutoff ?? 0);
+  const hasOpaqueBlend = props.dstBlend === 0 && !props.alphaPremultiply;
+  const transparent = (Boolean(props.transparent) && !hasOpaqueBlend) || (!alphaCutoff && role === 'hairt');
+  return { alphaCutoff, transparent };
 }
 
 export class MaterialFactory {
@@ -494,10 +512,7 @@ export class MaterialFactory {
     const furInfo = role === 'fur' && props.furDyeEnable === true
       ? await this.resolveSlot(materialKey, section, ['_FurDyeMap'], false)
       : null;
-    // Cutout hair retains Unity's blend factors even when its draw uses MASK.
-    // For opaque skin/iris, alpha carries lighting masks instead of coverage.
-    const alphaCutoff = props.alphaClip ? (props.cutoff ?? rule?.cutoff ?? 0.35) : (rule?.cutoff ?? 0);
-    const transparent = !alphaCutoff && (Boolean(props.transparent) || role === 'hairt');
+    const { alphaCutoff, transparent } = resolveMaterialAlphaState(props, rule, role);
     const side = props.cull === 2 ? THREE.FrontSide : props.cull === 1 ? THREE.BackSide : THREE.DoubleSide;
 
     const material = createEffToonMaterial({

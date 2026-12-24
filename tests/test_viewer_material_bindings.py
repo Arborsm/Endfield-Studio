@@ -469,3 +469,43 @@ class ViewerMaterialBindingTests(unittest.TestCase):
         self.assertAlmostEqual(pull['maxTranslate'], 0.025)
         self.assertEqual(pull['weight'], '$chest_drag_enabled')
         self.assertEqual(pull['scale'], '$chest_drag_strength')
+
+    def test_stale_blend_mode_does_not_mark_opaque_cutout_transparent(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'materials').mkdir()
+            (root / 'mod.ini').write_text(
+                '[Mod]\nname=Test\n'
+                '[MaterialOpaqueCutout]\npath=materials/opaque.effres\n'
+                '[MaterialSheerCutout]\npath=materials/sheer.effres\n',
+                encoding='utf-8',
+            )
+            (root / 'materials' / 'opaque.effres').write_text(
+                'format=EFFMAT\n'
+                'float._SurfaceType=0\n'
+                'float._BlendMode=4\n'
+                'float._SrcBlend=1\n'
+                'float._DstBlend=0\n'
+                'float._EnableAlphaTest=1\n'
+                'float._AlphaClipThreshold=0.5\n',
+                encoding='utf-8',
+            )
+            (root / 'materials' / 'sheer.effres').write_text(
+                'format=EFFMAT\n'
+                'float._SurfaceType=1\n'
+                'float._BlendMode=4\n'
+                'float._SrcBlend=1\n'
+                'float._DstBlend=10\n'
+                'float._EnableAlphaTest=1\n'
+                'float._AlphaClipThreshold=0.1\n'
+                'keyword._ALPHABLEND_ON=1\n'
+                'keyword._ALPHATEST_ON=1\n',
+                encoding='utf-8',
+            )
+            desc = describe_package(root)
+            opaque = desc['materialProps']['MaterialOpaqueCutout']
+            sheer = desc['materialProps']['MaterialSheerCutout']
+            self.assertTrue(opaque['alphaClip'])
+            self.assertFalse(opaque.get('transparent', False))
+            self.assertTrue(sheer['alphaClip'])
+            self.assertTrue(sheer['transparent'])

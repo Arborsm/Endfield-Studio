@@ -10,7 +10,7 @@ import {
   updateEffToonFrame,
 } from './effToonMaterial';
 import { resolveCharacterLighting } from './data/efmiLighting';
-import { classifyMaterialRole } from './materials';
+import { classifyMaterialRole, resolveMaterialAlphaState } from './materials';
 import { computeSmoothedOutlineNormals } from './EffLoader';
 import { isDarkMode, resolveTheme, studioDarkTheme, studioLightTheme } from '../theme';
 
@@ -246,5 +246,28 @@ describe('Warfarin/Nahida EFMI viewer shading & outline materials', () => {
     expect(hairShadow.stencilRef).toBe(4);
     expect(hairShadow.stencilFuncMask).toBe(22);
     expect(hairShadow.userData.enablePreDepthPass).toBe(true);
+  });
+
+  it('keeps alpha blending enabled when a transparent material also enables alpha-test', () => {
+    // Sheer cloth cutout (e.g. zhuangfy_cloth_02_3): _SurfaceType=1, _DstBlend=10, _EnableAlphaTest=1.
+    expect(resolveMaterialAlphaState(
+      { transparent: true, alphaClip: true, cutoff: 0.1, srcBlend: 1, dstBlend: 10, alphaPremultiply: true },
+      undefined,
+      'cloth',
+    )).toEqual({ alphaCutoff: 0.1, transparent: true });
+
+    // Opaque cutout with stale _BlendMode=4 (e.g. endminf_cloth_03): _DstBlend=0.
+    expect(resolveMaterialAlphaState(
+      { transparent: true, alphaClip: true, cutoff: 0.5, srcBlend: 1, dstBlend: 0, alphaPremultiply: false },
+      undefined,
+      'cloth',
+    )).toEqual({ alphaCutoff: 0.5, transparent: false });
+
+    // Standard opaque cutout cloth (e.g. zhuangfy_cloth_01_1).
+    expect(resolveMaterialAlphaState(
+      { alphaClip: true, cutoff: 0.5, dstBlend: 0 },
+      undefined,
+      'cloth',
+    )).toEqual({ alphaCutoff: 0.5, transparent: false });
   });
 });

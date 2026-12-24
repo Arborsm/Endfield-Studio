@@ -601,6 +601,13 @@ def plan_shader_effects(
         ao in (AlphaOrigin.TEXTURE_UV, AlphaOrigin.VERTEX_COLOR, AlphaOrigin.MIXED)
         for ao in all_alpha_origins
     )
+    is_uav_helper_ps = bool(
+        analysis.uav_writes
+        and has_ps_stage
+        and not has_continuous_alpha
+        and not is_multi_layer
+        and all_alpha_origins <= {AlphaOrigin.CONSTANT}
+    )
     discard_present = (
         has_ps_stage
         and not is_ui_panel
@@ -1099,7 +1106,12 @@ def plan_shader_effects(
                 )
             )
 
-    elif (has_continuous_alpha or alpha_blends or is_multi_layer) and not non_add_blends and not additive_blends:
+    elif (
+        (has_continuous_alpha or alpha_blends or is_multi_layer)
+        and not non_add_blends
+        and not additive_blends
+        and not is_uav_helper_ps
+    ):
         target_blend_mode = (
             TransparencyMode.LAYERED_BLEND.value
             if is_multi_layer

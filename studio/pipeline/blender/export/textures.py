@@ -652,7 +652,11 @@ def activate_material_alpha_cutout(
     base_str = str(baked_base_path)
     material['eiem_texture._BaseMap'] = base_str
 
-    is_transparent = _safe_float_prop(material, 'eiem_float._SurfaceType', 0.0) != 0.0
+    is_transparent = (
+        _safe_float_prop(material, 'eiem_float._SurfaceType', 0.0) != 0.0
+        or _safe_float_prop(material, 'eiem_float._Surface', 0.0) != 0.0
+        or _safe_float_prop(material, 'eiem_float._DstBlend', 0.0) > 0.5
+    )
     already_cutout = (
         _safe_float_prop(material, 'eiem_float._EnableAlphaTest', 0.0) != 0.0
     )
@@ -672,7 +676,9 @@ def activate_material_alpha_cutout(
         material['eiem_keyword._ALPHATEST_ON'] = '1'
 
     if is_transparent:
-        if 'eiem_float._AlphaClipThreshold' not in material:
+        if not already_cutout:
+            # Do not inherit an unused high official threshold (e.g. 0.423 on
+            # zhuangfy_cloth_02) that would clip away valid sheer cloth alpha.
             material['eiem_float._AlphaClipThreshold'] = '0.1'
     else:
         if not already_cutout:

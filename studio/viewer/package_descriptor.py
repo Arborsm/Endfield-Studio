@@ -926,14 +926,22 @@ def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[
         if '_EnablePreDepthPass' in floats:
             props['enablePreDepthPass'] = floats['_EnablePreDepthPass'] > 0.5
 
+        surface_explicit = '_Surface' in floats or '_SurfaceType' in floats
+        surface_transparent = (
+            floats.get('_Surface', 0.0) > 0.5 or floats.get('_SurfaceType', 0.0) > 0.5
+        )
+        blend_dst_transparent = '_DstBlend' in floats and floats['_DstBlend'] > 0.5
+        blend_alpha_keyword = any(
+            'ALPHABLEND' in kw.upper() or 'TRANSPARENT' in kw.upper() for kw in keywords
+        )
         if (
-            (
-                ('_Surface' in floats and floats['_Surface'] > 0.5)
-                or ('_SurfaceType' in floats and floats['_SurfaceType'] > 0.5)
+            surface_transparent
+            or (
+                floats.get('_BlendMode', 0.0) >= 3.5
+                and (blend_dst_transparent or not surface_explicit)
             )
-            or floats.get('_BlendMode', 0.0) >= 3.5
             or (floats.get('_SrcBlend', 1.0) == 5.0 and floats.get('_DstBlend', 0.0) == 10.0)
-            or any('ALPHABLEND' in kw.upper() or 'TRANSPARENT' in kw.upper() for kw in keywords)
+            or blend_alpha_keyword
         ):
             props['transparent'] = True
 

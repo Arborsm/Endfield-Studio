@@ -752,6 +752,57 @@ class CorpusAccuracyRegressionTests(unittest.TestCase):
         self.assertIn('Foo.vs_5_0.8000.bin', names)
         self.assertNotIn('Foo.asm', names)
 
+    def test_uav_helper_ps_with_constant_alpha_is_not_reported_as_alpha_blend(self):
+        helper_ps = ShaderAnalysis(
+            filename='hlsl/extract_cb1_ps.hlsl',
+            stage=ShaderStage.PS,
+            stages=('ps',),
+            texture_slots=(),
+            private_slots=(),
+            uav_registers=('u0',),
+            uav_writes=True,
+            uav_texture_writes=False,
+            uav_buffer_writes=True,
+            ini_params_reads=(),
+            text_time_indices=(),
+            time_names=(),
+            samples=(),
+            discard=None,
+            outputs=(
+                OutputChannelFact(
+                    target=0,
+                    alpha_origins=(AlphaOrigin.CONSTANT,),
+                    alpha_slots=(),
+                    rgb_sources=('const',),
+                    alpha_sources=('const',),
+                ),
+            ),
+            vertex=None,
+            render_targets=1,
+        )
+        node = PassNode(
+            id='CustomShaderExtractCB1',
+            ini_file='mod.ini',
+            section='CustomShaderExtractCB1',
+            kind='custom_shader',
+            phase=0,
+            shader_files={'ps': 'hlsl/extract_cb1_ps.hlsl'},
+            blend=BlendSpec.parse('ADD SRC_ALPHA INV_SRC_ALPHA'),
+            write_masks={},
+            rt_writes={},
+            depth_write=(),
+            uav_writes={0: ('ResourceCB1',)},
+            tex_reads={},
+            copies=(),
+            ini_params_writes={},
+            draw_calls=1,
+            draw_ranges=(),
+            guards=(),
+        )
+        plan = plan_shader_effects(helper_ps, pass_nodes=[node])
+        self.assertNotIn('per_pixel_alpha', {c.kind for c in plan.capabilities})
+        self.assertIsNone(plan.transparency)
+
 
 if __name__ == '__main__':
     unittest.main()
