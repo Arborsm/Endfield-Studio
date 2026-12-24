@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-24
+
+### 修复
+- **透明薄纱材质叠加 CutoutMask AlphaTest 后在 3D 预览中变不透明（#13）**：
+  - `apps/studio-desktop/src/viewer/materials.ts` 抽离 `resolveMaterialAlphaState()`：同时声明透明混合与 AlphaTest 的材质（如 `M_actor_zhuangfy_cloth_02`）保留 `transparent=true`，不再被 `!alphaCutoff` 压成实心不透明；
+  - `studio/viewer/package_descriptor.py` 对显式 `_SurfaceType=0` 且 `_DstBlend=0` 的不透明裁切材质（如 `endminf_cloth_03` / `lastrite_cloth_01`）不再因陈旧 `_BlendMode=4` 误标 `transparent=True`；
+  - `studio/pipeline/blender/export/textures.py::activate_material_alpha_cutout()` 在首次对透明材质开启 AlphaTest 时强制写入 `float._AlphaClipThreshold=0.1`（避免继承未启用的官方高阈值如 `0.423` 把有效半透明薄纱裁成硬洞），并保留原透明 `render_queue` / `RenderType`；
+  - `studio/pipeline/efmi/effect_planner.py` 为 `per_pixel_alpha` 分支增加 `is_uav_helper_ps` 守卫，写 UAV 且仅输出常量 alpha 的辅助 PS（如 `extract_cb1_ps.hlsl`）不再误报为 `alpha_blend`。
+- **EFMI 多类贴图/骨架/开关转换回归修复**：
+  - `reconstruct.py` 补充 `C4` 别名与 `vb3` 回退，修复部分部件（如 Typhoeus Luxuria `C4`）重建缺失；
+  - `bone_slots.py` / `bone_names.py` / `fast_pipeline.py` 为合并骨架中的独立组件（如 Zhuang Fangyi Ultimate `C14` 瞳孔）重映射局部骨骼索引，修复瞳孔外飘；
+  - `export/textures.py` 新增 `bake_alpha_masked_emissive()`，对把遮罩放在 alpha 通道的 RabbitFX `GlowMap` 预乘 RGB（防止 Unity `_EmissionMap` 忽略 alpha 导致整片发白）；
+  - `panel_cycles.py` 支持解析单行取模循环 `$v = ($v + 1) % N`；
+  - `command_parser.py` / `parser.py` 修复嵌套无 draw `if/else` 的贴图增量传播、`RestoreInitialTextures` 清理 `pending_color_bindings`，以及 `replay_external_draws` 中无 draw 贴图辅助列表的绑定丢失（修复 Kay-A Reverie in Rose / Kay Champagne Tide 贴图缺失与错绑）。
+- **Wine 下 Auto-LOD 原生打包 `KeyError: 'author'` 修复**：修复 `studio/pipeline/blender/lod_native_pack.py` 解码 `authorData` 并直接写出原始 `fieldData` 字节。
+
 ## [1.5.0] - 2026-12-23
 
 ### 新增与优化
