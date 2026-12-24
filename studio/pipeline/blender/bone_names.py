@@ -71,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
             apply_boss_palette(obj, slot_map, comp)
         off = int(comp['offset'])
         count = int(comp['count'])
+        local_indices = bool(comp.get('local_bone_indices'))
         slots = comp['slots']
         group_paths: dict[str, str] = {}
         used_paths: set[str] = set()
@@ -91,6 +92,11 @@ def main(argv: list[str] | None = None) -> int:
                 slot = int(group.name[3:])
             except ValueError:
                 continue
+            # Standalone components inside a merged-skeleton mod bypass
+            # MergedSkeleton_AttachComponent and store local palette indices
+            # (0..count-1) in VB2 rather than global merged-skeleton slots.
+            if local_indices and 0 <= slot < count and str(slot + off) in global_slots:
+                slot = slot + off
             info = global_slots.get(str(slot))
             if not info:
                 bad.append(group.name)

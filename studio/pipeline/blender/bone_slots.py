@@ -824,6 +824,12 @@ def build_bone_slot_map(
             'ib_skip_only': bool(getattr(comp, 'ib_skip_only', False)),
             'taken_over': bool(getattr(comp, 'taken_over', False)),
             'cpu_posed': bool(getattr(comp, 'cpu_posed', False)),
+            'local_bone_indices': bool(
+                getattr(parsed, 'has_merged_skeleton', False)
+                and getattr(comp, 'merged_skeleton_id', None) is None
+                and not getattr(comp, 'cpu_posed', False)
+                and not comp.texture_only_passthrough
+            ),
             'pass_through_conditions': pass_stacks,
             'color_bindings': color_bindings,
             'pass_through_visible': pass_through_visible(

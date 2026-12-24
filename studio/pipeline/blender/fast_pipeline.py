@@ -354,6 +354,7 @@ def _apply_bone_names_in_memory(slot_map_path: Path) -> dict[str, Any]:
             br.apply_boss_palette(obj, slot_map, comp)
         off = int(comp['offset'])
         count = int(comp['count'])
+        local_indices = bool(comp.get('local_bone_indices'))
         slots = comp['slots']
         palette = [''] * count
         for _global_slot, info in slots.items():
@@ -369,6 +370,11 @@ def _apply_bone_names_in_memory(slot_map_path: Path) -> dict[str, Any]:
                 slot = int(group.name[3:])
             except ValueError:
                 continue
+            # Standalone components inside a merged-skeleton mod bypass
+            # MergedSkeleton_AttachComponent and store local palette indices
+            # (0..count-1) in VB2 rather than global merged-skeleton slots.
+            if local_indices and 0 <= slot < count and str(slot + off) in global_slots:
+                slot = slot + off
             info = global_slots.get(str(slot))
             if not info:
                 continue

@@ -786,6 +786,7 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
             | set(persist_variables)
             | set(toggle_aliases)
         ),
+        trace_texture_helper=_trace_texture_helper,
     )
 
     # ``parse_raw_crossib_components`` mutates ``components`` in place and

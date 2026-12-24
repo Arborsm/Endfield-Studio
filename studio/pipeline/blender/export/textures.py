@@ -761,6 +761,96 @@ def _has_tex_slot(source_mat: Any, slot: str) -> bool:
     return any(str(key).startswith('eiem_texture.') for key in source_mat.keys())
 
 
+_EMISSIVE_NONBLACK_CACHE: dict[str, bool] = {}
+_GLOW_ALPHA_MASK_CACHE: dict[str, str] = {}
+
+
+def bake_alpha_masked_emissive(
+    path: str | Path,
+    cache_dir: Path,
+    *,
+    compress_bc7: bool = True,
+) -> tuple[str, str | None]:
+    """Premultiply RGB by alpha for RabbitFX GlowMaps that store a mask in alpha.
+
+    RabbitFX multiplies ``glow.rgb * glow.a * brightness``.  Some mods copy the
+    full diffuse albedo into ``GlowMap`` RGB and mask it with alpha (97%+
+    ``A == 0``).  Unity's ``_EmissionMap`` ignores alpha, so binding the raw
+    file floods the entire surface with additive emission.  When ``A`` masks
+    non-black RGB pixels, bake ``RGB *= A / 255`` with ``A = 255`` into a
+    cached DDS and return its path.
+    """
+    src = Path(path).resolve()
+    key = f'{src}|{cache_dir}'
+    cached = _GLOW_ALPHA_MASK_CACHE.get(key)
+    if cached is not None:
+        return cached, None
+    rgba = _decode_rgba(src)
+    if rgba is None or rgba.size == 0 or rgba.shape[2] < 4:
+        _GLOW_ALPHA_MASK_CACHE[key] = str(src)
+        return str(src), None
+    alpha = rgba[..., 3]
+    zero_alpha = alpha == 0
+    if not (alpha.min() < 250 and alpha.max() > 0 and zero_alpha.any()):
+        _GLOW_ALPHA_MASK_CACHE[key] = str(src)
+        return str(src), None
+    # Only bake when transparent pixels actually carry visible RGB that would
+    # bleed into Unity's alpha-ignoring ``_EmissionMap``.
+    if int(rgba[zero_alpha, :3].max()) <= 2:
+        _GLOW_ALPHA_MASK_CACHE[key] = str(src)
+        return str(src), None
+    baked = rgba.copy()
+    scale = alpha.astype(np.float32)[..., None] / 255.0
+    baked[..., :3] = np.clip(
+        np.rint(rgba[..., :3].astype(np.float32) * scale), 0, 255
+    ).astype(np.uint8)
+    baked[..., 3] = 255
+    is_srgb = _dds_is_srgb(src) or src.suffix.lower() != '.dds'
+    payload = rgba8_unorm_dds(baked, srgb=is_srgb)
+    texconv = _find_texconv() if compress_bc7 else None
+    if texconv is not None:
+        target_fmt = 'BC7_UNORM_SRGB' if is_srgb else 'BC7_UNORM'
+        with tempfile.TemporaryDirectory(prefix='eff_glow_bc7_') as tmpdir:
+            tmp_dir = Path(tmpdir)
+            src_raw = tmp_dir / 'src.dds'
+            out_sub = tmp_dir / 'out'
+            out_sub.mkdir()
+            src_raw.write_bytes(payload)
+            cmd = [
+                '-f',
+                target_fmt,
+                '-bc',
+                'q',
+                '-dx10',
+                '-m',
+                '0',
+                '-y',
+                '-nologo',
+                '-o',
+                str(out_sub),
+                str(src_raw),
+            ]
+            cp = pc.run_tool(texconv, cmd)
+            produced = out_sub / 'src.dds'
+            if cp.returncode == 0 and produced.is_file():
+                payload = produced.read_bytes()
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    target = cache_dir / f'GLOWMASK_{baked_texture_digest(payload)}.dds'
+    if not target.is_file():
+        with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as stream:
+            tmp = Path(stream.name)
+        try:
+            tmp.write_bytes(payload)
+            tmp.replace(target)
+        finally:
+            tmp.unlink(missing_ok=True)
+    result = str(target)
+    _GLOW_ALPHA_MASK_CACHE[key] = result
+    return result, (
+        f'premultiplied alpha mask into emissive RGB for {src.name} -> {target.name}'
+    )
+
+
 def emissive_texture_is_nonblack(path: str | Path) -> bool:
     """Return True unless ``path`` decodes to an all-black placeholder image."""
     resolved = str(Path(path).resolve())
@@ -1229,5 +1319,14 @@ def material_texture_overrides(
         final_path, note = ensure_eff_supported_texture(path, prop, out_dir)
         if note:
             warnings.append(note)
+        if prop in ('_EmissionMap', '_EmissiveTex', '_EmissionTex') and (
+            kind == 'GlowMap' or 'glow' in path.name.lower()
+        ):
+            masked_path, mask_note = bake_alpha_masked_emissive(
+                final_path, out_dir / '.eff_glow_cache'
+            )
+            if mask_note:
+                warnings.append(mask_note)
+            final_path = masked_path
         spec[prop] = final_path
     return spec, warnings

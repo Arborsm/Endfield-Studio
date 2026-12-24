@@ -471,5 +471,417 @@ class MixedTransparencyPipelineTests(unittest.TestCase):
             self.assertEqual(draw.texture_refs.get('Mask'), 'ResourceMask')
 
 
+class ResourceAliasAndVb3FallbackTests(unittest.TestCase):
+    def test_direct_resource_assignment_resolves_deform_rwbuffer(self):
+        from studio.pipeline.blender.reconstruct import effective_draw_resources
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parsed = SimpleNamespace(
+                resources={
+                    'ResourceDeformPos': ResourceDef(
+                        name='ResourceDeformPos', type='RWBuffer'
+                    ),
+                    'ResourceOtherRW': ResourceDef(
+                        name='ResourceOtherRW', type='RWBuffer'
+                    ),
+                    'ResourceRealPos': ResourceDef(
+                        name='ResourceRealPos',
+                        type='Buffer',
+                        filename='Meshes/pos.buf',
+                        stride=16,
+                    ),
+                },
+                all_sections=[
+                    IniSection(
+                        name='CommandListDeform',
+                        lines=[
+                            'ResourceDeformPos = ResourceOtherRW',
+                            'ResourceDeformPos = ResourceRealPos',
+                            'ResourceDeformPos = null',
+                            'ResourceDeformPos = copy cs-u0',
+                            'ResourceDeformPos = ResourceRealPos->Region(0, 16)',
+                            'ResourceDeformPos = ResourceDeformPos',
+                        ],
+                    )
+                ],
+                sections=[],
+            )
+            comp = SimpleNamespace(component_id=4, resources={})
+            draw = SimpleNamespace(
+                first=0,
+                count=0,
+                resources={
+                    'ib': 'ResourceRealPos',
+                    'vb0': 'ResourceDeformPos',
+                },
+            )
+            eff = effective_draw_resources(root, parsed, comp, draw)
+            self.assertEqual(eff['vb0'], 'ResourceRealPos')
+
+    def test_fileless_vb0_falls_back_to_file_backed_vb3(self):
+        from studio.pipeline.blender.reconstruct import effective_draw_resources
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parsed = SimpleNamespace(
+                resources={
+                    'ResourceDeformPos': ResourceDef(
+                        name='ResourceDeformPos', type='RWBuffer'
+                    ),
+                    'ResourceRestPos': ResourceDef(
+                        name='ResourceRestPos',
+                        type='Buffer',
+                        filename='Meshes/rest.buf',
+                        stride=16,
+                    ),
+                },
+                all_sections=[],
+                sections=[],
+            )
+            comp = SimpleNamespace(component_id=4, resources={})
+            draw = SimpleNamespace(
+                first=0,
+                count=0,
+                resources={
+                    'vb0': 'ResourceDeformPos',
+                    'vb3': 'ResourceRestPos',
+                },
+            )
+            eff = effective_draw_resources(root, parsed, comp, draw)
+            self.assertEqual(eff['vb0'], 'ResourceRestPos')
+
+
+class FourModFixRegressionTests(unittest.TestCase):
+    def test_single_line_modulo_panel_cycle_domain(self):
+        from studio.pipeline.efmi.panel_cycles import panel_cycle_domains
+
+        sections = [
+            IniSection(
+                name='CommandListCycleDiffuse',
+                lines=['$ln_diffuse = ($ln_diffuse + 1) % 3'],
+            ),
+            IniSection(
+                name='CommandListCycleToggle',
+                lines=['$ln_flag = (1 + $ln_flag) % 2'],
+            ),
+        ]
+        self.assertEqual(
+            panel_cycle_domains(sections),
+            {'$ln_diffuse': (0, 2), '$ln_flag': (0, 1)},
+        )
+
+    def test_nested_draw_free_texture_branches_and_restore_reset(self):
+        from studio.pipeline.efmi.parser import parse_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('d0.dds', 'd1.dds', 'd0t.dds', 'd1t.dds', 's1.dds', 's2.dds'):
+                (root / name).write_bytes(b'DDS ')
+            ini = (
+                '[Constants]\n'
+                'global $object_guid = 999\n'
+                'global $mod_enabled = 1\n'
+                'global persist $trans = 0\n'
+                'global persist $diff = 0\n'
+                'global persist $svar = 0\n'
+                '[CommandListCycleTrans]\n'
+                '$trans = ($trans + 1) % 2\n'
+                '[CommandListCycleDiff]\n'
+                '$diff = ($diff + 1) % 2\n'
+                '[CommandListCycleSvar]\n'
+                '$svar = ($svar + 1) % 2\n'
+                '[Resource_IB]\nfilename = ib.buf\n'
+                '[Resource_D0]\nfilename = d0.dds\n'
+                '[Resource_D1]\nfilename = d1.dds\n'
+                '[Resource_D0T]\nfilename = d0t.dds\n'
+                '[Resource_D1T]\nfilename = d1t.dds\n'
+                '[Resource_S1]\nfilename = s1.dds\n'
+                '[Resource_S2]\nfilename = s2.dds\n'
+                '[TextureOverride_Component0]\n'
+                'hash = 12345678\n'
+                'match_index_count = 100\n'
+                'if $mod_enabled && DRAW_TYPE == 4\n'
+                '    $\\EFMIv1\\component_id = 0\n'
+                '    CommandList\\EFMIv1\\Callback_Component_DrawCustom = ref CommandList_Draw_Component0\n'
+                'endif\n'
+                '[CommandList_Draw_Component0]\n'
+                'ib = Resource_IB\n'
+                'if $svar == 0\n'
+                '    ps-t0 = ref Resource_S1\n'
+                'else\n'
+                '    ps-t0 = ref Resource_S2\n'
+                'endif\n'
+                'drawindexed = 60, 0, 0\n'
+                'run = RestoreInitialTextures\n'
+                'if $trans == 0\n'
+                '    if $diff == 0\n'
+                '        ps-t0 = ref Resource_D0\n'
+                '    else\n'
+                '        ps-t0 = ref Resource_D1\n'
+                '    endif\n'
+                'else\n'
+                '    if $diff == 0\n'
+                '        ps-t0 = ref Resource_D0T\n'
+                '    else\n'
+                '        ps-t0 = ref Resource_D1T\n'
+                '    endif\n'
+                'endif\n'
+                'drawindexed = 40, 60, 0\n'
+            )
+            (root / 'mod.ini').write_text(ini, encoding='utf-8')
+            parsed = parse_mod(root)
+            draws = parsed.components[0].draws
+            self.assertEqual(len(draws), 2)
+            # First draw keeps its own 2 variants.
+            self.assertEqual(draws[0].texture_refs.get('Diffuse'), 'Resource_S1')
+            self.assertEqual(
+                set(v['Diffuse'] for v in draws[0].color_bindings.values()),
+                {'Resource_S1', 'Resource_S2'},
+            )
+            # Second draw keeps default D0, all 4 nested variants, and NO S1/S2 leak.
+            self.assertEqual(draws[1].texture_refs.get('Diffuse'), 'Resource_D0')
+            self.assertEqual(
+                set(v['Diffuse'] for v in draws[1].color_bindings.values()),
+                {'Resource_D0', 'Resource_D1', 'Resource_D0T', 'Resource_D1T'},
+            )
+            self.assertEqual(len(draws[1].color_bindings), 4)
+
+    def test_bake_alpha_masked_emissive_premultiplies_rgb(self):
+        import numpy as np
+        from studio.pipeline.blender.export.textures import (
+            _decode_rgba,
+            bake_alpha_masked_emissive,
+            rgba8_unorm_dds,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            img = np.zeros((4, 4, 4), dtype=np.uint8)
+            # Transparent pixels carry unmasked white RGB (must be masked to 0).
+            img[..., :3] = 200
+            img[..., 3] = 0
+            # One pixel is fully opaque red (must stay bright red).
+            img[0, 0] = [255, 20, 10, 255]
+            src = root / 'GlowMap_test.dds'
+            src.write_bytes(rgba8_unorm_dds(img, srgb=True))
+            baked_path, note = bake_alpha_masked_emissive(
+                src, root / 'cache', compress_bc7=False
+            )
+            self.assertIsNotNone(note)
+            out = _decode_rgba(Path(baked_path))
+            self.assertIsNotNone(out)
+            self.assertEqual(tuple(out[0, 0]), (255, 20, 10, 255))
+            self.assertEqual(tuple(out[2, 2]), (0, 0, 0, 255))
+
+    def test_local_bone_indices_remap_to_component_offset(self):
+        import json
+        import sys
+        import types
+        from studio.pipeline.blender import bone_names
+
+        class _FakeGroup:
+            def __init__(self, name, index):
+                self.name = name
+                self.index = index
+
+        class _FakeObj(dict):
+            def __init__(self, cid, groups):
+                super().__init__(efmi_component=cid)
+                self.type = 'MESH'
+                self.name = f'C{cid}_mesh'
+                self.vertex_groups = groups
+
+        obj_c14 = _FakeObj(
+            14, [_FakeGroup('vg_0', 0), _FakeGroup('vg_1', 1)]
+        )
+        saved_scene = {}
+        fake_bpy = types.SimpleNamespace(
+            data=types.SimpleNamespace(objects=[obj_c14]),
+            context=types.SimpleNamespace(scene=saved_scene),
+            ops=types.SimpleNamespace(
+                wm=types.SimpleNamespace(save_as_mainfile=lambda **kw: None)
+            ),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            slot_map = {
+                'components': {
+                    '0': {
+                        'offset': 0,
+                        'count': 2,
+                        'slots': {
+                            '0': {'local_index': 0, 'path': 'Root/Pelvis', 'leaf': 'Pelvis'},
+                            '1': {'local_index': 1, 'path': 'Root/Leg', 'leaf': 'Leg'},
+                        },
+                    },
+                    '14': {
+                        'offset': 4096,
+                        'count': 2,
+                        'local_bone_indices': True,
+                        'slots': {
+                            '4096': {'local_index': 0, 'path': 'Root/EyeL', 'leaf': 'EyeL'},
+                            '4097': {'local_index': 1, 'path': 'Root/EyeR', 'leaf': 'EyeR'},
+                        },
+                    },
+                }
+            }
+            map_path = root / 'map.json'
+            map_path.write_text(json.dumps(slot_map), encoding='utf-8')
+            old_bpy = sys.modules.get('bpy')
+            sys.modules['bpy'] = fake_bpy
+            try:
+                bone_names.main([str(map_path), str(root / 'out.blend')])
+            finally:
+                if old_bpy is None:
+                    sys.modules.pop('bpy', None)
+                else:
+                    sys.modules['bpy'] = old_bpy
+        self.assertEqual([g.name for g in obj_c14.vertex_groups], ['EyeL', 'EyeR'])
+        self.assertEqual(
+            json.loads(obj_c14['efmi_vertex_group_bone_slots_json']),
+            {'EyeL': 4096, 'EyeR': 4097},
+        )
+        self.assertEqual(
+            json.loads(obj_c14['efmi_vertex_group_bone_components_json']),
+            {'EyeL': 14, 'EyeR': 14},
+        )
+
+    def test_fast_pipeline_local_bone_indices_remap_to_component_offset(self):
+        import json
+        import sys
+        import types
+        from studio.pipeline.blender import fast_pipeline
+
+        class _FakeGroup:
+            def __init__(self, name, index):
+                self.name = name
+                self.index = index
+
+        class _FakeObj(dict):
+            def __init__(self, cid, groups):
+                super().__init__(efmi_component=cid)
+                self.type = 'MESH'
+                self.name = f'C{cid}_mesh'
+                self.vertex_groups = groups
+
+        obj_c14 = _FakeObj(
+            14, [_FakeGroup('vg_0', 0), _FakeGroup('vg_1', 1)]
+        )
+        saved_scene = {}
+        fake_bpy = types.SimpleNamespace(
+            data=types.SimpleNamespace(objects=[obj_c14]),
+            context=types.SimpleNamespace(scene=saved_scene),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            slot_map = {
+                'components': {
+                    '0': {
+                        'offset': 0,
+                        'count': 2,
+                        'slots': {
+                            '0': {'local_index': 0, 'path': 'Root/ArmRibbon0', 'leaf': 'ArmRibbon0'},
+                            '1': {'local_index': 1, 'path': 'Root/ArmRibbon1', 'leaf': 'ArmRibbon1'},
+                        },
+                    },
+                    '14': {
+                        'offset': 4096,
+                        'count': 2,
+                        'local_bone_indices': True,
+                        'slots': {
+                            '4096': {'local_index': 0, 'path': 'Root/EyeL', 'leaf': 'EyeL'},
+                            '4097': {'local_index': 1, 'path': 'Root/EyeR', 'leaf': 'EyeR'},
+                        },
+                    },
+                }
+            }
+            map_path = root / 'map.json'
+            map_path.write_text(json.dumps(slot_map), encoding='utf-8')
+            old_bpy = sys.modules.get('bpy')
+            old_fp_bpy = getattr(fast_pipeline, 'bpy', None)
+            sys.modules['bpy'] = fake_bpy
+            fast_pipeline.bpy = fake_bpy
+            try:
+                fast_pipeline._apply_bone_names_in_memory(map_path)
+            finally:
+                if old_bpy is None:
+                    sys.modules.pop('bpy', None)
+                else:
+                    sys.modules['bpy'] = old_bpy
+                fast_pipeline.bpy = old_fp_bpy
+        self.assertEqual([g.name for g in obj_c14.vertex_groups], ['EyeL', 'EyeR'])
+        self.assertEqual(
+            json.loads(obj_c14['efmi_vertex_group_bone_slots_json']),
+            {'EyeL': 4096, 'EyeR': 4097},
+        )
+        self.assertEqual(
+            json.loads(obj_c14['efmi_vertex_group_bone_components_json']),
+            {'EyeL': 14, 'EyeR': 14},
+        )
+
+    def test_replay_external_draws_applies_draw_free_texture_helpers(self):
+        from studio.pipeline.efmi.parser import parse_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Minimal valid BC7_UNORM_SRGB / BC7_UNORM / BC5_UNORM DDS headers not needed;
+            # slot-based ps-t0/ps-t1/ps-t2 inside a helper are always classified.
+            for name in ('bad.dds', 'd1.dds', 'n1.dds', 'd2.dds', 'n2.dds'):
+                (root / name).write_bytes(b'DDS ')
+            ini = (
+                '[Constants]\n'
+                'global $object_guid = 888\n'
+                'global $mod_enabled = 1\n'
+                'global $v008 = 0\n'
+                '[Resource_IB]\nfilename = ib.buf\n'
+                '[Resource_Bad]\nfilename = bad.dds\n'
+                '[Resource_D1]\nfilename = d1.dds\n'
+                '[Resource_N1]\nfilename = n1.dds\n'
+                '[Resource_D2]\nfilename = d2.dds\n'
+                '[Resource_N2]\nfilename = n2.dds\n'
+                '[TextureOverride_Component0]\n'
+                'hash = 87654321\n'
+                'match_index_count = 100\n'
+                'if $mod_enabled && DRAW_TYPE == 4\n'
+                '    $\\EFMIv1\\component_id = 0\n'
+                '    CommandList\\EFMIv1\\Callback_Component_DrawCustom = ref CommandList_Draw_Component0\n'
+                'endif\n'
+                '[CommandList_Draw_Component0]\n'
+                'ib = ref Resource_IB\n'
+                'ps-t0 = ref Resource_Bad\n'
+                'run = CommandList_External\n'
+                '[CommandList_Helper1]\n'
+                'if $v008 == 1\n'
+                '    ps-t0 = ref Resource_D1\n'
+                '    ps-t1 = ref Resource_N1\n'
+                'elif $v008 == 2\n'
+                '    ps-t0 = ref Resource_D1\n'
+                '    ps-t1 = ref Resource_N1\n'
+                'endif\n'
+                '[CommandList_Helper2]\n'
+                'if $v008 == 1\n'
+                '    ps-t0 = ref Resource_D2\n'
+                '    ps-t1 = ref Resource_N2\n'
+                'elif $v008 == 2\n'
+                '    ps-t0 = ref Resource_D2\n'
+                '    ps-t1 = ref Resource_N2\n'
+                'endif\n'
+                '[CommandList_External]\n'
+                'run = CommandList_Helper1\n'
+                'drawindexed = 60, 0, 0\n'
+                'run = CommandList_Helper2\n'
+                'drawindexed = 40, 60, 0\n'
+            )
+            (root / 'mod.ini').write_text(ini, encoding='utf-8')
+            parsed = parse_mod(root)
+            draws = parsed.components[0].draws
+            self.assertEqual(len(draws), 2)
+            self.assertEqual(draws[0].texture_refs.get('Diffuse'), 'Resource_D1')
+            self.assertEqual(draws[0].texture_refs.get('NormalMap'), 'Resource_N1')
+            self.assertEqual(draws[1].texture_refs.get('Diffuse'), 'Resource_D2')
+            self.assertEqual(draws[1].texture_refs.get('NormalMap'), 'Resource_N2')
+
+
 if __name__ == '__main__':
     unittest.main()

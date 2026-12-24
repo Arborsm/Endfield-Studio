@@ -295,6 +295,8 @@ def _resource_copy_assignments(parsed: Any) -> dict[str, str]:
     cached = getattr(parsed, '_resource_copy_assignments', None)
     if cached is not None:
         return cached
+    resources = getattr(parsed, 'resources', None) or {}
+    res_by_cf = {str(k).casefold(): v for k, v in resources.items()}
     copies: dict[str, str] = {}
     sections = list(
         getattr(parsed, 'all_sections', None)
@@ -302,15 +304,35 @@ def _resource_copy_assignments(parsed: Any) -> dict[str, str]:
         or ()
     )
     copy_re = re.compile(
-        r'^([^\s=;]+)\s*=\s*copy\s+([^\s,;]+)',
+        r'^([^\s=;]+)\s*=\s*(?:(?:copy|ref|reference)\s+)?([^\s,;]+)$',
         re.IGNORECASE,
     )
     for sec in sections:
         for raw in getattr(sec, 'lines', ()) or ():
             line = str(raw).partition(';')[0].strip()
             match = copy_re.match(line)
-            if match:
-                copies[match.group(1).casefold()] = match.group(2)
+            if not match:
+                continue
+            lhs = match.group(1)
+            rhs = match.group(2)
+            lcf = lhs.casefold()
+            rcf = rhs.casefold()
+            if rcf in ('null', lcf) or '->' in rhs:
+                continue
+            if rcf not in res_by_cf:
+                continue
+            existing = copies.get(lcf)
+            if existing is None:
+                copies[lcf] = rhs
+            else:
+                cur_res = res_by_cf.get(existing.casefold())
+                new_res = res_by_cf.get(rcf)
+                if (
+                    (cur_res is None or not getattr(cur_res, 'normalized_filename', None))
+                    and new_res is not None
+                    and getattr(new_res, 'normalized_filename', None)
+                ):
+                    copies[lcf] = rhs
     try:
         parsed._resource_copy_assignments = copies
     except (AttributeError, TypeError):
@@ -412,6 +434,14 @@ def effective_draw_resources(
     for key in ('ib', 'vb0', 'vb1', 'vb2', 'vb3'):
         if res_names.get(key):
             res_names[key] = _file_backed_copy_source(parsed, res_names[key])
+    vb0_def = parsed.resources.get(res_names.get('vb0', ''))
+    vb3_def = parsed.resources.get(res_names.get('vb3', ''))
+    if (
+        (vb0_def is None or not vb0_def.normalized_filename)
+        and vb3_def is not None
+        and vb3_def.normalized_filename
+    ):
+        res_names['vb0'] = res_names['vb3']
     return res_names
 
 

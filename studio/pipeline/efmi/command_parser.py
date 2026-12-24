@@ -1502,6 +1502,11 @@ class _TexBranchFrame:
     alias_arms: list[tuple[str, dict[str, str]]] = field(default_factory=list)
     material_passes: dict[str, dict[str, tuple[str, str]]] = field(default_factory=dict)
     current_delta: dict[str, str] = field(default_factory=dict)
+    # Texture kinds whose variant conditions were already emitted by a nested
+    # draw-free ``if/else`` block inside this frame; still carried in
+    # ``current_delta`` for default-arm resolution, but excluded from the outer
+    # frame's coarser ``_switch_arm_bindings`` output.
+    nested_color_kinds: set[str] = field(default_factory=set)
     saw_else: bool = False
     saved_ttl: tuple[int | None, int | None, float | None, str | None, int | None] = (
         None,
@@ -2262,18 +2267,47 @@ def collect_component_draws(
                                 applied_default = True
                                 break
                         current_texture_refs = merged if applied_default else dict(frame.saved_tex)
+                        if tex_stack:
+                            # Propagate the inner block's default-arm net delta into
+                            # the enclosing branch frame so nested draw-free
+                            # ``if/else`` blocks (e.g. transparency × diffuse) do not
+                            # drop the binding when the outer ``endif`` restores
+                            # ``frame.saved_tex``.
+                            parent_frame = tex_stack[-1]
+                            for dk, dv in current_texture_refs.items():
+                                if frame.saved_tex.get(dk) != dv:
+                                    parent_frame.current_delta[dk] = dv
+                            for dk in frame.saved_tex:
+                                if dk not in current_texture_refs:
+                                    parent_frame.current_delta[dk] = ''
+                            for ak, av in current_aliases.items():
+                                if frame.saved_aliases.get(ak) != av:
+                                    parent_frame.current_alias_delta[ak] = av
+                            for ak in frame.saved_aliases:
+                                if ak not in current_aliases:
+                                    parent_frame.current_alias_delta[ak] = ''
 
-                        for cond, arm in _switch_arm_bindings(
+                        inner_color_bindings = _switch_arm_bindings(
                             frame.arms,
                             frame.saved_tex,
                             frame.outer_conditions,
                             frame.saw_else,
                             switch_domains_cf,
                             dynamic_cf,
-                        ).items():
-                            pending_color_bindings.setdefault(
-                                ConditionExpr(cond), {}
-                            ).update(arm)
+                        )
+                        for cond, arm in inner_color_bindings.items():
+                            filtered_arm = {
+                                k: v
+                                for k, v in arm.items()
+                                if k not in frame.nested_color_kinds
+                            }
+                            if filtered_arm:
+                                pending_color_bindings.setdefault(
+                                    ConditionExpr(cond), {}
+                                ).update(filtered_arm)
+                        if tex_stack and inner_color_bindings:
+                            for arm in inner_color_bindings.values():
+                                tex_stack[-1].nested_color_kinds.update(arm.keys())
                         for cond, arm in _switch_arm_bindings(
                             frame.alias_arms,
                             frame.saved_aliases,
@@ -2415,6 +2449,7 @@ def collect_component_draws(
                 current_texture_refs = {}
                 current_ps_slots = {}
                 active_cutouts = []
+                pending_color_bindings.clear()
                 continue
 
             rnull = rabbitfx_null_re.match(code)
@@ -2995,6 +3030,53 @@ def _extract_mesh_buffer_bindings(
     return found
 
 
+_ANY_DRAW_RE = re.compile(r'\bdrawindexed(?:instanced)?\s*=', re.IGNORECASE)
+
+
+def _section_has_draws(
+    section: Any,
+    section_map: Mapping[str, Any] | None,
+    draw_re: re.Pattern[str],
+    ttl_run_re: re.Pattern[str],
+    *,
+    visited: set[int] | None = None,
+    depth: int = 0,
+) -> bool:
+    """Return True when ``section`` (or a nested ``run =`` helper) emits a draw."""
+    if section is None or depth > 6:
+        return False
+    if visited is None:
+        visited = set()
+    sec_id = id(section)
+    if sec_id in visited:
+        return False
+    visited.add(sec_id)
+    for raw in getattr(section, 'lines', ()):
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if stripped.startswith(';') and 'EFMI TTL:' in stripped:
+            return True
+        code = stripped.partition(';')[0].strip()
+        if not code:
+            continue
+        if ttl_run_re.match(code) or _ANY_DRAW_RE.search(code) or draw_re.search(code):
+            return True
+        sub = re.fullmatch(r'run\s*=\s*(\S+)', code, re.IGNORECASE)
+        if sub and section_map is not None:
+            sub_sec = resolve_section_name(section_map, sub.group(1))
+            if sub_sec is not None and _section_has_draws(
+                sub_sec,
+                section_map,
+                draw_re,
+                ttl_run_re,
+                visited=visited,
+                depth=depth + 1,
+            ):
+                return True
+    return False
+
+
 def replay_external_draws(
     external_invocations,
     section_map,
@@ -3014,6 +3096,7 @@ def replay_external_draws(
     key_swaps=None,
     dynamic_variables=None,
     protected_variables=None,
+    trace_texture_helper=None,
 ) -> None:
     """Replay external ``run = CommandList* / CustomShader*`` draw helpers."""
     external_draw_seen: set[tuple] = set()
@@ -3340,6 +3423,24 @@ def replay_external_draws(
                         for _mk, _mr in nested_mesh_res.items():
                             target_comp.resources.setdefault(_mk, _mr)
                             target_resources[_mk] = _mr
+                    if trace_texture_helper is not None and not _section_has_draws(
+                        nested_sec, section_map, draw_re, ttl_run_re
+                    ):
+                        helper_tex: dict[str, str] = {}
+                        helper_colors: dict[str, dict[str, str]] = {}
+                        trace_texture_helper(
+                            nested_name,
+                            helper_tex,
+                            helper_colors,
+                            var_env=dict(local_variables),
+                        )
+                        for hk, hv in helper_tex.items():
+                            if (
+                                hk not in _HANDOFF_ONLY_KINDS
+                                and not _is_backup_or_null_resource(hv)
+                            ):
+                                target_texture_refs[hk] = hv
+                        continue
                     append_external_draws(
                         nested_name,
                         prefix_conditions + local_conditions,

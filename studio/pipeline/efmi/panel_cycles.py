@@ -476,6 +476,13 @@ def panel_cycle_domains(
         ):
             if int(match[2]) > 1:
                 bounds.setdefault(match[1], set()).add((0, int(match[2]) - 1))
+        for match in re.finditer(
+            r'^(\$[\\\w]+)\s*=\s*\(\s*(?:\1\s*\+\s*1|1\s*\+\s*\1)\s*\)\s*%\s*(\d+)$',
+            body,
+            re.MULTILINE | re.IGNORECASE,
+        ):
+            if int(match[2]) > 1:
+                bounds.setdefault(match[1], set()).add((0, int(match[2]) - 1))
         for match in _WRAP.finditer(body):
             first, last = int(match['first']), int(match['last'])
             if first < last:
