@@ -34,12 +34,41 @@ import ctypes
 import importlib
 import importlib.util
 import json
+import struct
 import sys
 import traceback
 import types
+import zlib
 from pathlib import Path
 
 MESHOPT_CHUNK_BYTES = 512 * 1024 * 1024  # DLL hard cap is 2 GiB
+_MAGIC_EFFMESH = b'EFFMESH\0'
+_MAX_EFFMESH_BYTES = 512 * 1024 * 1024
+
+
+def _is_effmesh_v7(data: bytes) -> bool:
+    return (
+        len(data) >= 16
+        and data[:8] == _MAGIC_EFFMESH
+        and struct.unpack_from('<i', data, 8)[0] == 7
+    )
+
+
+def _unwrap_effmesh_v7(data: bytes) -> bytes:
+    """Decompress EFFMESH v7 (zlib-wrapped v6) snapshots into raw EFFMESH v6 bytes."""
+    if not _is_effmesh_v7(data):
+        return data
+    raw_len, = struct.unpack_from('<I', data, 12)
+    if raw_len < 12 or raw_len > _MAX_EFFMESH_BYTES:
+        raise ValueError('invalid compressed EFF mesh extent')
+    decomp = zlib.decompressobj()
+    raw = decomp.decompress(data[16:], raw_len + 1)
+    raw += decomp.flush()
+    if decomp.unused_data or len(raw) != raw_len or raw[:8] != _MAGIC_EFFMESH:
+        raise ValueError('compressed EFF mesh payload mismatch')
+    if struct.unpack_from('<i', raw, 8)[0] != 6:
+        raise ValueError('compressed EFF mesh inner version mismatch')
+    return raw
 
 
 def _write_result(result_path: str, payload: dict) -> None:
@@ -128,6 +157,20 @@ def _load_assets_dll(path: Path):
     return lib
 
 
+def _load_eiem_format(addon_dir: Path):
+    name = '_eff_lod_eiem_format_blender'
+    cached = sys.modules.get(name)
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location(name, addon_dir / 'eiem_format.py')
+    if spec is None or spec.loader is None:
+        raise ImportError(f'failed to load eiem_format.py from {addon_dir}')
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def _load_nativepack(addon_dir: Path) -> dict:
     np_root = addon_dir / 'nativepack'
     pkg_name = '_eff_lod_nativepack_blender'
@@ -141,8 +184,33 @@ def _load_nativepack(addon_dir: Path) -> dict:
     }
 
 
-def _export_chunk(lib, mod_id: str, templates: list, meshes: list, mod_root: Path) -> None:
-    payload = _build_typed_author_input(mod_id, templates, meshes)
+def _export_chunk(
+    lib,
+    mod_id: str,
+    templates: list,
+    meshes: list,
+    mod_root: Path,
+    legacy_v6_fallback: bool = False,
+) -> bool:
+    template_by_key = {(t['kind'], t['path'], t['asset']): t for t in templates}
+    chunk_templates: list = []
+    seen_tpl: set = set()
+    for mesh in meshes:
+        key = ('Mesh', mesh['targetPath'], mesh['targetAsset'])
+        if key not in seen_tpl and key in template_by_key:
+            seen_tpl.add(key)
+            chunk_templates.append(template_by_key[key])
+
+    def _unwrap_rows(rows: list) -> list:
+        return [
+            dict(row, authorData=_unwrap_effmesh_v7(row['authorData']))
+            if _is_effmesh_v7(row.get('authorData') or b'')
+            else row
+            for row in rows
+        ]
+
+    active_meshes = _unwrap_rows(meshes) if legacy_v6_fallback else meshes
+    payload = _build_typed_author_input(mod_id, chunk_templates, active_meshes)
     payload_buf = ctypes.create_string_buffer(payload, len(payload))
     resp = ctypes.create_string_buffer(65536)
     status = lib.EFF_AuthorAssets_ExportTypedW(
@@ -152,11 +220,31 @@ def _export_chunk(lib, mod_id: str, templates: list, meshes: list, mod_root: Pat
         resp,
         len(resp),
     )
+    dll_msg = resp.value.decode('utf-8', 'replace')
+    if (
+        status != 0
+        and not legacy_v6_fallback
+        and 'snapshot signature/version' in dll_msg
+        and any(_is_effmesh_v7(m.get('authorData') or b'') for m in meshes)
+    ):
+        legacy_v6_fallback = True
+        payload = _build_typed_author_input(mod_id, chunk_templates, _unwrap_rows(meshes))
+        payload_buf = ctypes.create_string_buffer(payload, len(payload))
+        resp = ctypes.create_string_buffer(65536)
+        status = lib.EFF_AuthorAssets_ExportTypedW(
+            ctypes.cast(payload_buf, ctypes.POINTER(ctypes.c_ubyte)),
+            len(payload),
+            str(mod_root),
+            resp,
+            len(resp),
+        )
+        dll_msg = resp.value.decode('utf-8', 'replace')
     if status != 0:
-        raise RuntimeError(resp.value.decode('utf-8', 'replace') or 'eff_author_assets.dll failed')
+        raise RuntimeError(dll_msg or 'eff_author_assets.dll failed')
+    return legacy_v6_fallback
 
 
-def _validate_manifest(lib, mod_root: Path) -> str:
+def _validate_manifest(lib, mod_root: Path) -> tuple[int, str]:
     ini_path = mod_root / 'mod.ini'
     ini_bytes = ini_path.read_bytes()
     buf = ctypes.create_string_buffer(ini_bytes, len(ini_bytes))
@@ -194,13 +282,16 @@ def _resolve_templates(author_source, source_package: Path, targets: list) -> li
     return list(rows.values())
 
 
-def _fill_native_fields(mods, author_source, mesh: dict) -> None:
+def _fill_native_fields(mods, eiem_format, author_source, mesh: dict) -> None:
     """Build the Unity native geometry fields for one simplified mesh against its LOD template."""
+    author = mesh.get('author')
+    if author is None:
+        author = eiem_format.decode_mesh(_unwrap_effmesh_v7(mesh['authorData']))
     res = author_source.resolve('Mesh', mesh['targetPath'], mesh['targetAsset'])
-    native_tree, _precision = mods['mesh'].native_mesh(author_source.tree(res), mesh['author'], mesh['targetAsset'])
+    native_tree, _precision = mods['mesh'].native_mesh(author_source.tree(res), author, mesh['targetAsset'])
     encode_value = mods['type_tree'].encode
     mesh['fieldData'] = {
-        field: base64.b64encode(encode_value(native_tree[field])).decode('ascii')
+        field: encode_value(native_tree[field])
         for field in mods['delta_apply'].GEOMETRY_FIELDS
     }
 
@@ -210,7 +301,9 @@ def run(job_path: str, result_path: str) -> dict:
     lib = _load_assets_dll(Path(job['toolsDir']) / 'nativepack' / 'eff_author_assets.dll')
     if lib.EFF_AuthorAssetsAbi() != 3:
         raise RuntimeError('Unsupported eff_author_assets.dll ABI')
-    mods = _load_nativepack(Path(job['addonDir']))
+    addon_dir = Path(job['addonDir'])
+    eiem_format = _load_eiem_format(addon_dir)
+    mods = _load_nativepack(addon_dir)
     author_core = mods['author_source'].AuthorCore(Path(job['toolsDir']) / 'nativepack' / 'eff_author_core.dll')
     author_source = mods['author_source'].AuthorSource(Path(job['sourcePackage']), author_core)
     source_package = Path(job['sourcePackage'])
@@ -220,7 +313,7 @@ def run(job_path: str, result_path: str) -> dict:
     # Native field encoding needs the official template tree of each LOD target.
     for mesh in meshes:
         mesh['authorData'] = base64.b64decode(mesh['authorData'])
-        _fill_native_fields(mods, author_source, mesh)
+        _fill_native_fields(mods, eiem_format, author_source, mesh)
 
     templates = _resolve_templates(author_source, source_package, [
         (m['targetPath'], m['targetAsset']) for m in meshes
@@ -228,15 +321,20 @@ def run(job_path: str, result_path: str) -> dict:
     written: list = []
     chunk: list = []
     chunk_bytes = 0
+    legacy_v6_fallback = False
     for mesh in meshes:
         est = len(mesh['authorData']) + sum(len(v) for v in mesh['fieldData'].values()) + 4096
         if chunk and chunk_bytes + est > MESHOPT_CHUNK_BYTES:
-            _export_chunk(lib, job['modId'], templates, chunk, mod_root)
+            legacy_v6_fallback = _export_chunk(
+                lib, job['modId'], templates, chunk, mod_root, legacy_v6_fallback
+            )
             chunk, chunk_bytes = [], 0
         chunk.append(mesh)
         chunk_bytes += est
     if chunk:
-        _export_chunk(lib, job['modId'], templates, chunk, mod_root)
+        legacy_v6_fallback = _export_chunk(
+            lib, job['modId'], templates, chunk, mod_root, legacy_v6_fallback
+        )
     written.extend(str(m['path']) for m in meshes)
 
     status, message = _validate_manifest(lib, mod_root)

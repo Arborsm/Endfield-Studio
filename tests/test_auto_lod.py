@@ -469,6 +469,116 @@ class TestMeshoptAndAutoLod(unittest.TestCase):
         self.assertEqual(len(written), 5)
         self.assertTrue(all(sz < 250_000 for sz in calls))
 
+    def test_lod_native_pack_decodes_author_data_and_encodes_raw_field_bytes(self) -> None:
+        import base64
+        import struct
+        import zlib
+        from types import SimpleNamespace
+        from unittest import mock
+        from studio.pipeline.blender import lod_native_pack
+
+        fake_v6 = b'EFFMESH\0' + struct.pack('<i', 6) + b'payload-bytes'
+        fake_v7 = b'EFFMESH\0' + struct.pack('<iI', 7, len(fake_v6)) + zlib.compress(fake_v6)
+        seen_decoded: list[bytes] = []
+        seen_payloads: list[bytes] = []
+
+        fake_eiem = SimpleNamespace(
+            decode_mesh=lambda raw: (seen_decoded.append(raw), {'vertex_count': 3})[1]
+        )
+
+        class FakeAuthorSource:
+            def __init__(self, _pkg, _core) -> None:
+                self.rows = {'CAB-1': {'snapshot': {'file': 'snap1.bin', 'sha256': 'aa'}}}
+
+            def resolve(self, _kind, _path, _asset):
+                return {'native': {'cab': 'CAB-1', 'pathId': 1}}
+
+            def tree(self, _res):
+                return {'m_VertexData': {}}
+
+        fake_mods = {
+            'author_source': SimpleNamespace(AuthorCore=lambda _p: object(), AuthorSource=FakeAuthorSource),
+            'mesh': SimpleNamespace(
+                native_mesh=lambda _tpl, author, _name: (
+                    {'m_VertexData': b'vertex-blob-' + str(author['vertex_count']).encode()},
+                    {},
+                )
+            ),
+            'type_tree': SimpleNamespace(encode=lambda v: bytes(v)),
+            'delta_apply': SimpleNamespace(GEOMETRY_FIELDS=('m_VertexData',)),
+        }
+
+        class FakeAssetsDll:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def EFF_AuthorAssetsAbi(self) -> int:
+                return 3
+
+            def EFF_AuthorAssets_ExportTypedW(self, ptr, size, _out, resp, _cap) -> int:
+                import ctypes
+                blob = ctypes.string_at(ptr, size)
+                seen_payloads.append(blob)
+                self.calls += 1
+                if self.calls == 1:
+                    resp.value = b'snapshot signature/version mismatch'
+                    return 1
+                resp.value = b'OK'
+                return 0
+
+            def EFF_AuthorAssets_ValidateManifestW(self, _root, _ptr, _size, resp, _cap) -> int:
+                resp.value = b'FORMAT3-DECLARATIONS-VALID'
+                return 0
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mod_root = Path(tmp) / 'mod'
+            mod_root.mkdir()
+            (mod_root / 'mod.ini').write_text('[Mod]\nformat=3\nid=test_mod\n', encoding='utf-8')
+            job_path = Path(tmp) / 'job.json'
+            result_path = Path(tmp) / 'result.json'
+            job_path.write_text(
+                json.dumps({
+                    'addonDir': str(tmp),
+                    'toolsDir': str(tmp),
+                    'sourcePackage': str(tmp),
+                    'modRoot': str(mod_root),
+                    'modId': 'test_mod',
+                    'meshes': [
+                        {
+                            'partId': 'PartA',
+                            'meshId': 'MeshA',
+                            'path': 'meshes/a_lod1.effres',
+                            'material': 'MatA',
+                            'targetPath': 'assets/chr',
+                            'targetAsset': 'body_LOD1',
+                            'vertices': 3,
+                            'indices': 3,
+                            'bonePaths': [],
+                            'shapeNames': [],
+                            'fieldData': {},
+                            'authorData': base64.b64encode(fake_v7).decode('ascii'),
+                        }
+                    ],
+                }),
+                encoding='utf-8',
+            )
+            with (
+                mock.patch.object(lod_native_pack, '_load_assets_dll', return_value=FakeAssetsDll()),
+                mock.patch.object(lod_native_pack, '_load_eiem_format', return_value=fake_eiem),
+                mock.patch.object(lod_native_pack, '_load_nativepack', return_value=fake_mods),
+            ):
+                res = lod_native_pack.run(str(job_path), str(result_path))
+
+        self.assertTrue(res['ok'])
+        self.assertEqual(res['validationStatus'], 0)
+        self.assertEqual(res['validation'], 'FORMAT3-DECLARATIONS-VALID')
+        self.assertEqual(seen_decoded, [fake_v6])
+        self.assertEqual(len(seen_payloads), 2)
+        self.assertIn(b'vertex-blob-3', seen_payloads[0])
+        self.assertIn(fake_v7, seen_payloads[0])
+        self.assertIn(fake_v6, seen_payloads[1])
+        self.assertNotIn(fake_v7, seen_payloads[1])
+
 
 if __name__ == '__main__':
     unittest.main()
