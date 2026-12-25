@@ -1329,7 +1329,7 @@ def material_texture_overrides(
             kind == 'GlowMap' or 'glow' in path.name.lower()
         ):
             masked_path, mask_note = bake_alpha_masked_emissive(
-                final_path, out_dir / '.eff_glow_cache'
+                final_path, out_dir.parent / '.eff_glow_cache'
             )
             if mask_note:
                 warnings.append(mask_note)

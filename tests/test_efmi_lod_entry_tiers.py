@@ -46,6 +46,21 @@ class CompiledLodEntryTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 return parse_mod(root).components[0]
 
+    def test_hash_only_primary_never_inherits_a_reduced_lod_range(self):
+        primary = '[TextureOverride_Component0]\nhash = db438d56\nrun = CommandList002\n'
+        reduced = (
+            '[TextureOverride_Component0_LOD0]\nhash = 4cfb0d44\n'
+            'match_index_count = 29655\nmatch_first_index = 3\nmatch_first_vertex = 9\n'
+            'run = CommandList002\n'
+        )
+        for entries in ((primary, reduced), (reduced, primary)):
+            with self.subTest(entries=entries):
+                comp = self._component(*entries)
+                self.assertEqual(comp.hash, 'db438d56')
+                self.assertIsNone(comp.match_index_count)
+                self.assertIsNone(comp.match_first_index)
+                self.assertIsNone(comp.match_first_vertex)
+
     def test_lod0_entry_is_kept_when_the_lod1_entry_follows(self):
         component = self._component(
             _entry('TextureOverride001', '4d2f186e', 22911, 0),

@@ -73,7 +73,7 @@ def sync_fingerprints(data_root: Path, out_path: Path, check_only: bool = False)
             merged_h = sorted(set(existing.get('ib_hashes') or []) | set(hashes))
             merged_c = sorted(set(existing.get('index_counts') or []) | set(counts))
             if merged_h != existing.get('ib_hashes') or merged_c != existing.get('index_counts'):
-                chars[internal] = {'ib_hashes': merged_h, 'index_counts': merged_c}
+                existing.update(ib_hashes=merged_h, index_counts=merged_c)
                 updated += 1
 
     if not check_only and (added or updated):

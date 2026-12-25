@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from studio.core.characters import official_ib_aliases  # noqa: E402
 from studio.core.effmesh_io import MAGIC_EFFMESH, unwrap_effmesh_bytes  # noqa: E402
 from studio.core.effres import EffresError, read_mesh_resource_meta  # noqa: E402
 from studio.paths import data_root as _data_root  # noqa: E402
@@ -241,8 +242,10 @@ def _match_mesh(
     comp: Any,
     meshes: list[dict[str, Any]],
     settled_families: frozenset[str] | set[str] = frozenset(),
+    *,
+    aliases: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any] | None, tuple[int, ...] | None, int | None]:
-    """Match an EFMI component to an official mesh or submesh by index count.
+    """Match by index count, or by the native IB hash when count is absent.
 
     Different mesh families can share an index count at a reduced LOD
     (Typhoeus: ``cloth_04_lod1`` and ``vfxpart_01_lod1`` both 8961).  On such
@@ -253,7 +256,22 @@ def _match_mesh(
     """
     want = comp.match_index_count
     if want is None:
-        return None, None, None
+        digest = str(getattr(comp, 'hash', '') or '').strip().lower()
+        if not digest:
+            return None, None, None
+        # A native IB can be shared across LODs. Never guess between
+        # renderers, or let a historical alias override a live match.
+        hits = [m for m in meshes if m.get('index_hash') == digest]
+        if not hits and aliases and digest in aliases:
+            hits = [m for m in meshes if m.get('index_hash') == aliases[digest]]
+        if len({mesh_family(m) for m in hits}) != 1:
+            return None, None, None
+        lod = min(m['lod'] for m in hits)
+        best = [m for m in hits if m['lod'] == lod]
+        if len(best) != 1:
+            return None, None, None
+        mesh = best[0]
+        return mesh, None, 0 if len(mesh['submeshes']) == 1 else None
     candidates = _exact_candidates(want, meshes)
     if candidates:
         settled = [c for c in candidates if mesh_family(c[0]) in settled_families]
@@ -293,16 +311,35 @@ def _family_tie(comp: Any, meshes: list[dict[str, Any]]) -> bool:
     return len({mesh_family(c[0]) for c in _exact_candidates(want, meshes)}) > 1
 
 
+def _needs_ib_hashes(components: dict[int, Any]) -> bool:
+    return any(
+        comp.match_index_count is None and getattr(comp, 'hash', None)
+        for comp in components.values()
+    )
+
+
 def match_components(
     components: dict[int, Any],
     meshes: list[dict[str, Any]],
+    *,
+    pkg_dir: Path | None = None,
 ) -> dict[int, tuple[dict[str, Any] | None, tuple[int, ...] | None, int | None]]:
     """Return ``{component id: _match_mesh result}`` for every component.
 
     Components whose index count names one family are matched first; their
     families then settle the components whose count ties several families.
     """
-    matches = {cid: _match_mesh(comp, meshes) for cid, comp in components.items()}
+    aliases = None
+    if _needs_ib_hashes(components):
+        if pkg_dir is not None:
+            aliases = official_ib_aliases(pkg_dir)
+        # The offline analyzer already has the native indices in memory.
+        for mesh in meshes:
+            if 'index_hash' not in mesh and len(mesh.get('indices', ())):
+                mesh['index_hash'] = index_hash(mesh['indices'])
+    matches = {
+        cid: _match_mesh(comp, meshes, aliases=aliases) for cid, comp in components.items()
+    }
     tied = {cid for cid, comp in components.items() if _family_tie(comp, meshes)}
     settled = {
         mesh_family(match[0])
@@ -625,10 +662,11 @@ def build_bone_slot_map(
     boss_target = pkg_dir.name.casefold() == 'eny_0134_jsspsi_postmodel.eff'
 
     meshes: list[dict[str, Any]] = []
+    hash_only = _needs_ib_hashes(parsed.components)
     for mesh_path in _discover_package_meshes(pkg_dir):
         lod_match = _LOD_TOKEN_RE.search(mesh_path.stem)
         lod = int(lod_match.group(1)) if lod_match else 0
-        need_idx = boss_target and lod == 0
+        need_idx = hash_only or (boss_target and lod == 0)
         meta = _read_mesh_slot_meta(mesh_path, eiem_format, need_indices=need_idx)
         meshes.append({
             'file': mesh_path.name,
@@ -636,7 +674,7 @@ def build_bone_slot_map(
             'name': meta['name'],
             'lod': lod,
             'index_count': meta['index_count'],
-            'index_hash': index_hash(meta['indices']) if need_idx else None,
+            'index_hash': index_hash(meta['indices']) if need_idx and meta['index_count'] else None,
             'vertex_count': meta['vertex_count'],
             'submeshes': meta['submeshes'],
             'bone_paths': meta['bone_paths'],
@@ -734,7 +772,7 @@ def build_bone_slot_map(
         getattr(parsed, 'float_key_swaps', {}) or {}
     )
 
-    matches = match_components(parsed.components, meshes)
+    matches = match_components(parsed.components, meshes, pkg_dir=pkg_dir)
     for cid, off, count in range_items:
         comp = parsed.components.get(cid)
         if comp is None:
@@ -747,10 +785,12 @@ def build_bone_slot_map(
             else matches[cid]
         )
         if mesh is None:
-            result['warnings'].append(
-                f'component {cid}: no official mesh matches index count '
-                f'{comp.match_index_count}'
+            reason = (
+                f'no unique official mesh for IB hash {comp.hash}'
+                if comp.match_index_count is None
+                else f'no official mesh matches index count {comp.match_index_count}'
             )
+            result['warnings'].append(f'component {cid}: {reason}')
             continue
         if material_slot is None:
             result['warnings'].append(
@@ -844,6 +884,7 @@ def build_bone_slot_map(
             ),
             'source_hash': str(getattr(comp, 'hash', '') or '').lower(),
             'source_match_index_count': comp.match_index_count,
+            'official_index_hash': mesh['index_hash'],
             'source_draw_count': len(getattr(comp, 'draws', ()) or ()),
             'palette_count': len(paths),
             'palette_matches_count': len(paths) == count,

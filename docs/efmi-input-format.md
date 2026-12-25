@@ -52,7 +52,7 @@ INI 不是标准键值配置，很多 section 是命令脚本。当前解析器�
 Component 由 EFMI command list 定义，常见字段：
 
 - `match_hash` 或对应 hash；
-- `match_index_count`：用于匹配官方 mesh 的总 index count；
+- `match_index_count`：用于匹配官方 mesh 或 submesh 的索引数。省略时，`hash` 必须能唯一定位官方 IB（包括角色指纹表中经核实的旧版别名）。不能把同一角色的 `ib_hashes` 和 `index_counts` 按位置配对，也不能用替换 draw 的长度推断原生 IB；
 - `match_first_index` / `match_first_vertex`；
 - `vb0 = Resource_...` 或 `vb0 = ref Resource_...`；
 - `ib = Resource_...` 或 `ib = ref Resource_...`；
@@ -105,9 +105,13 @@ TTL alpha、mask channel、lit/unlit 分支和精确 render queue 仍不是完�
 
 `run = CustomShader...` / `run = CommandList...Draw` 这类外部 command list 会继承调用点的 Component、buffer 和 texture 状态。转换器可以提取其中的几何和贴图绑定，但不会复刻自定义 HLSL、blend factor、compute shader 或 XXMI 菜单/UI。
 
+`ResourceX = ref vb0`（同理 `vb1..3`、`ib`）保存的是当时的槽位绑定。后续 `vb0 = ref ResourceX` 恢复该绑定，不要求快照资源声明 `filename`。进入嵌套 helper 时继承调用前的缓冲，不能用 helper 退出时的绑定回填前面的 draw。没有可追溯来源的无文件资源仍会报告。
+
 KatFXMatcap/材质采样器的 Clear/Set 分支在解析层仍按「每条材质状态一份 draw」展开，因此同一条 `(first, count)` 几何可能在复杂嵌套颜色分支中复制出大量实例。此类 draw 现在带有 `material_variant=True` 和展开前的 `geometry_conditions`；前者说明复制只用于表达条件贴图绑定，后者才是几何本身的外部可见性条件。需要几何语义的消费者（如 BEM 转换）应按这两个字段折叠变体，需要材质状态的消费者仍可读取完整 `conditions` 与 `texture_refs`。
 
 同一 `component_id` 出现多个 LOD 入口时，保留 `match_index_count` 更高的高模入口，避免 LOD1 覆盖 LOD0 哈希与索引计数指纹；索引数更少的是降级 LOD，组件保留 LOD0 的 hash 与索引数，与段在文件里的先后无关。这适用于动态分发的编号 `[TextureOverride<N>]`（`post run = CommandListD<N>`），也适用于段内直接赋值 `$\EFMIv1\component_id` 的编号段（编译器生成的 `[TextureOverride001]`/`[TextureOverride002]`，LOD 只经不透明变量传入，如 `$v093 = 0/1` → `$\EFMIv1\lod_level = $v093`）。
+
+无后缀 `[TextureOverride_ComponentN]` 比 `[TextureOverride_ComponentN_LOD0]` 优先，后者是第一个降级层。即使降级层写在前面，主入口缺省的索引数和起点也不从降级层继承。
 
 ## Index buffer
 
@@ -264,6 +268,14 @@ shape key 形变是**稀疏顶点增量**，三个伴随缓冲的布局：
 （`phase` 可省略），`$var` 是随时间累加的变量，速率与环绕点由 INI 中的 accumulator 赋值决定；
 而用户可控滑条与 `[Present]` 服装联动形变则由 `studio/pipeline/efmi/packed_shapes.py` 与 `deformers.py` 提取增量数据及驱动参数，导出为 EFF Format 3 `[Control*]`/`[Binding*]` 或 BEM 1.3 `mesh_deformations`。
 
+### 密集双通道 Morph 缓冲
+
+不同绘制可以共用同一 VB0、IB 和蒙皮缓冲，却绑定长度不同的 UV 缓冲。只要所选绘制的每个索引都落在所有流内，该组合有效。BEM 导出按所选顶点的原始编号同步压紧这些流和 Morph 增量，再重编号索引，不补造 UV。
+
+Si Ink Mist 类计算着色器从 `Buffer<uint>` 读取 16 字节的基础 VB0，从 `Buffer<float4>` 读取密集增量，写入带 `vertex_buffer` 标志的 `RWBuffer<uint>`。以第一次 `dispatch` 前的绑定为准；输入、输出槽和参数行从 HLSL 声明及运算中识别，不依赖文件名、组件号或固定寄存器编号。
+
+每个顶点占 6 个 `float4`（96 字节），按顺序存放两组位置、两组法线、两组切线增量，只读 `xyz`。`IniParams[row].xy` 是两个独立的 0–1 权重，`.z` 给出顶点数；两个文件大小、输出数组长度和线程覆盖必须与顶点域一致。识别到的缓冲若截断、超长或有效分量非有限，拒绝导出并指出出错缓冲。仅凭 `Morph.buf`、`stride=16` 或相同寄存器组合不会认领不兼容的计算着色器。
+
 ## merged skeleton 与非合并骨架（Non-Merged-Skeleton / CrossIB）
 
 `[CommandListInitializeMergedSkeleton]` 不是每个 Component 的私有 palette，而是全局共享槽位表。关键字段：
@@ -411,5 +423,7 @@ mod 贴图常沿用官方命名，该表是分类器的第一优先级依据；`
   - `ps-t[<FilterTextureN>] = ref <Resource>` 穿透到对应贴图资源与 `[Filter*]` 元数据，按「显式语义名/官方后缀 → 磁盘 DDS 真实文件头 → ALPHA-14 `f=<dxgi_format>` 线索 → `[FilterTexture*]` `match_format`」顺序推断语义槽，真实 DDS 文件头永远优先，保留既有 `MaxPot` 防误覆盖与条件分支语义，对老 ALPHA-13 语料零回归。
 
 ## 着色器源码、DXBC 与跨 Pass 输入假设（`shader_ir/` + `pass_graph.py`）
+
+读贴图不等于输出主颜色。VS 纹理采样、描边、阴影、深度和交互状态缓冲不能单凭采样或混合状态认定为材质着色。遮罩中的中间值可能只是压缩或抗锯齿边缘；判断连续透明度时需要结合 UV 覆盖和原图邻域，不能只数中间值。
 
 输入优先级：mod 目录下的 `.hlsl`/`.hlsli` 为主输入，编译后的 DXBC `.bin` 与汇编文本 `.asm` 仅在同 stem 无 `.hlsl` 或被 INI 显式引用时作为补充解析。两套前端统一降低为 `IRProgram`。数据流分析、坐标空间判据、跨 Pass 合并与 `[ShaderRegex*]` 处理见 `docs/conversion-pipeline.md` 第 13 节「统一着色器数据流分析…」。

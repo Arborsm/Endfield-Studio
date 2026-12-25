@@ -29,6 +29,15 @@ class MaterialVariantTransferTests(unittest.TestCase):
         self.assertEqual(kept, [mesh])
         self.assertEqual(skipped, [])
 
+    def test_rest_geometry_match_does_not_discard_shape_only_replacement(self):
+        mesh = MeshObject(efmi_shape_keys='width,height')
+        official = SimpleNamespace(name='original', data=mesh.data)
+        kept, skipped = filter_unmodified_targets(
+            [mesh], lambda obj: obj.name, lambda token: official, {}, {'mesh': 1.0}, {},
+        )
+        self.assertEqual(kept, [mesh])
+        self.assertFalse(skipped)
+
     def test_unmodified_mesh_without_variant_is_skipped(self):
         mesh = MeshObject()
         official = SimpleNamespace(name='original', data=mesh.data)

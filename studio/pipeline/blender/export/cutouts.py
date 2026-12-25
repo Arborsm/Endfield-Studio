@@ -73,18 +73,39 @@ def should_block_cutout_for_gradient(
     *,
     gradient_ratio_limit: float = 0.01,
 ) -> tuple[bool, float]:
-    """Return ``(is_blocked, intermediate_ratio)`` for a cutout mask plane.
-
-    Uses :func:`studio.pipeline.efmi.shader_probe.analyze_mask_histogram` so
-    continuous/gradient masks (e.g. >= 1% intermediate pixels such as 9%
-    translucent stockings) are never silently flattened into hard-edge ``0.5``
-    cutouts.
-    """
+    """Return (blocked, raw intermediate share) without counting sparse AA as a ramp."""
     from studio.pipeline.efmi.shader_probe import analyze_mask_histogram
 
     hist = analyze_mask_histogram(mask_plane, tri_uv)
-    ratio = float(hist.intermediate_ratio)
-    return (bool(ratio >= float(gradient_ratio_limit)), ratio)
+    blocked = hist.intermediate_ratio >= gradient_ratio_limit and not hist.is_edge_antialiased
+    return blocked, hist.intermediate_ratio
+
+
+def gradient_cutout_diagnostic(draw_name: str, resource: str, ratio: float) -> dict[str, Any]:
+    """Explain skipping the extra clip without assuming how the material was baked."""
+    return {
+        'draw_name': draw_name,
+        'layer': f'cutout:{resource}',
+        'capability': 'alpha_test',
+        'tier': 'unsupported',
+        'effect_summary': (
+            f'{resource}: skipped extra binary clipping of a gradient mask / '
+            '渐变遮罩未追加二值裁切'
+        ),
+        'why_not_exact': (
+            f'{ratio:.2%} intermediate texels; a binary test cannot preserve partial opacity / '
+            f'中间值纹素占 {ratio:.2%}，二值裁切无法保留半透明度'
+        ),
+        'what_is_lost': (
+            'No separate mask discard or per-pixel layer compositing in the cutout pass / '
+            '裁切阶段不单独执行遮罩丢弃或逐像素多层合成'
+        ),
+        'applied_fallback': (
+            'Keep the current geometry, material and any baked opacity; no additional alpha test / '
+            '保留现有几何、材质和已烘焙的不透明度，不追加 alpha test'
+        ),
+        'evidence': [f'mask_resource={resource}', f'mask_intermediate_ratio={ratio:.5f}'],
+    }
 
 
 def extract_cutout_plane(mask_rgba: np.ndarray) -> np.ndarray:
@@ -615,11 +636,11 @@ def build_culled_blender_object(
 
     # Copy custom POINT attributes (`Tangent`, `TangentSign`, `SourceNormal`,
     # and the `UV<n>_ZW` halves of 4D UV channels).
-    zw_names = sorted(
+    extra_names = sorted(
         attr.name for attr in src_me.attributes
-        if re.fullmatch(r'UV\d_ZW', attr.name)
+        if re.fullmatch(r'UV\d_ZW|EFF_Morph(?:Normal|Tangent)_\d+', attr.name)
     )
-    for attr_name in ('Tangent', 'TangentSign', 'SourceNormal', *zw_names):
+    for attr_name in ('Tangent', 'TangentSign', 'SourceNormal', *extra_names):
         src_attr = src_me.attributes.get(attr_name)
         if src_attr is None or src_attr.domain != 'POINT':
             continue

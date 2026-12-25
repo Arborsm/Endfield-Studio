@@ -25,6 +25,7 @@ from studio.pipeline.efmi.component_scan import build_section_map
 from studio.pipeline.efmi.component_scan import discover_component_entrypoints
 from studio.pipeline.efmi.deformers import ShapeControlSpec  # noqa: F401
 from studio.pipeline.efmi.deformers import scan_shape_controls
+from studio.pipeline.efmi.dense_morphs import scan_dense_morphs
 from studio.pipeline.efmi.expressions import apply_command_defaults  # noqa: F401
 from studio.pipeline.efmi.expressions import eval_default_expression
 from studio.pipeline.efmi.ini_parser import _choose_primary_ini
@@ -964,9 +965,20 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         row_labels,
     )
 
+    dense_morphs = scan_dense_morphs(all_sections, resources)
     shape_controls = scan_shape_controls(
-        all_sections, defaults=defaults, key_swaps=key_swaps
+        all_sections, defaults=defaults, key_swaps=key_swaps,
+        dense_drivers={driver for item in dense_morphs for driver in item.drivers},
     )
+    # A draw can bind the compute output directly instead of its rest buffer.
+    # Resolve only these vertex slots, never change the UAV resource itself.
+    if dense_morphs:
+        rest = {item.output: item.base for item in dense_morphs}
+        for comp in components.values():
+            for bindings in (comp.resources, *(draw.resources for draw in comp.draws)):
+                for slot in ('vb0', 'vb3'):
+                    if bindings.get(slot) in rest:
+                        bindings[slot] = rest[bindings[slot]]
 
     dynamic_variables = collect_dynamic_variables(
         all_sections,
@@ -996,6 +1008,7 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         conditional_texture_overrides=conditional_texture_overrides,
         native_ib_overrides=native_ib_overrides,
         shape_controls=shape_controls,
+        dense_morphs=dense_morphs,
         shader_variants={
             'collapsed': collapsed_variants,
             'dropped': dropped_variants,

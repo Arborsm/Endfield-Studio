@@ -17,6 +17,7 @@ import re
 
 from studio.pipeline.efmi.ini_parser import parse_ini
 from studio.pipeline.efmi.model import IniSection
+from studio.pipeline.efmi.pass_eval import PassPartialEvaluator
 from studio.pipeline.efmi.time_variables import scan_time_variables
 
 __all__ = [
@@ -197,6 +198,7 @@ class PassNode:
     draw_calls: int
     draw_ranges: tuple[tuple[int, int], ...]
     guards: tuple[str, ...]
+    main_color_reachable: bool = True
 
 
 @dataclass(frozen=True)
@@ -445,7 +447,11 @@ def _detect_multi_layer_groups(
     nodes: tuple[PassNode, ...],
     edges: tuple[ResourceEdge, ...],
 ) -> tuple[MultiLayerGroup, ...]:
-    """Detect N-to-1 fan-in groups and same-layer colour+alpha split passes."""
+    """Detect N-to-1 fan-in groups and same-layer colour+alpha split passes.
+
+    RT reads by vertex/compute shaders (e.g. GPU picking) are data dependencies,
+    not evidence of a colour composite.
+    """
     node_by_id: dict[str, PassNode] = {n.id: n for n in nodes}
     node_order: dict[str, int] = {n.id: idx for idx, n in enumerate(nodes)}
 
@@ -456,12 +462,18 @@ def _detect_multi_layer_groups(
 
     groups: list[MultiLayerGroup] = []
     for consumer_id in sorted(incoming, key=lambda nid: node_order.get(nid, 0)):
+        cons_node = node_by_id[consumer_id]
+        if (
+            'ps' not in cons_node.shader_files or not cons_node.draw_calls or not cons_node.main_color_reachable
+            or cons_node.uav_writes or not cons_node.write_masks.get(0, 15) & 7
+        ):
+            continue
         cons_edges = incoming[consumer_id]
         color_edges = [
             e for e in cons_edges
             if e.producer_slot.startswith('o')
             and e.producer_slot != 'oD'
-            and e.consumer_slot.startswith(('ps-t', 'cs-t'))
+            and e.consumer_slot.startswith('ps-t')
         ]
         if not color_edges:
             continue
@@ -476,7 +488,7 @@ def _detect_multi_layer_groups(
         depth_edges = [
             e for e in cons_edges
             if e.producer_slot == 'oD'
-            and e.consumer_slot.startswith(('ps-t', 'cs-t'))
+            and e.consumer_slot.startswith('ps-t')
             and e.producer_id in layer_ids
         ]
         depth_resources = tuple(sorted({e.resource for e in depth_edges}))
@@ -532,16 +544,10 @@ def _detect_multi_layer_groups(
                 merged_alpha_ids.add(aid)
 
         layer_count = max(1, len(layer_ids) - len(merged_alpha_ids))
-        cons_node = node_by_id[consumer_id]
-        composite_shader = (
-            cons_node.shader_files.get('ps')
-            or cons_node.shader_files.get('cs')
-            or cons_node.shader_files.get('vs')
-        )
         groups.append(
             MultiLayerGroup(
                 composite_pass_id=consumer_id,
-                composite_shader=composite_shader,
+                composite_shader=cons_node.shader_files['ps'],
                 layer_pass_ids=layer_ids,
                 shared_resources=shared_resources,
                 depth_resources=depth_resources,
@@ -686,6 +692,8 @@ def build_pass_graph(root: Path) -> PassGraph:
         'ShaderRegex',
     })
     raw_nodes: list[dict[str, object]] = []
+    # PassNode.tex_reads is a slot-only inventory; preserve stage on graph edges.
+    read_bindings: dict[str, dict[tuple[str, str], None]] = {}
     run_edges: dict[str, list[tuple[str, str, str]]] = {}  # node_id -> [(raw_target, rel_ini, ns)]
     by_ini_and_name: dict[tuple[str, str], str] = {}
     by_ns_and_name: dict[tuple[str, str], str] = {}
@@ -717,6 +725,8 @@ def build_pass_graph(root: Path) -> PassGraph:
             draw_calls = 0
             draw_ranges: list[tuple[int, int]] = []
             guards: list[str] = []
+            pass_eval: PassPartialEvaluator | None = None
+            main_color_reachable = False
             calls: list[tuple[str, str, str]] = []
 
             for raw in sec.lines:
@@ -729,7 +739,21 @@ def build_pass_graph(root: Path) -> PassGraph:
                     cond = if_match.group(1).strip()
                     if cond and cond not in guards:
                         guards.append(cond)
+                    if 'ps' in sec.kv:
+                        if pass_eval is None:
+                            pass_eval = PassPartialEvaluator()
+                        if stripped.lower().startswith('elif'):
+                            pass_eval.next_elif(cond)
+                        else:
+                            pass_eval.push_if(cond)
                     continue
+                if pass_eval is not None:
+                    if stripped.lower() == 'else':
+                        pass_eval.next_else()
+                        continue
+                    if stripped.lower() == 'endif':
+                        pass_eval.pop_endif()
+                        continue
 
                 run_match = _RUN_RE.match(stripped)
                 if run_match:
@@ -802,9 +826,11 @@ def build_pass_graph(root: Path) -> PassGraph:
                     target = _extract_target_token(tex_match.group(3))
                     if target is not None and not _SLOT_TOKEN_RE.match(target):
                         bucket = tex_reads.setdefault(slot, [])
+                        binding = f'{tex_match.group(1).lower()}-t{slot}'
                         for res in _expand_resource(target, sec.namespace):
                             if res not in bucket:
                                 bucket.append(res)
+                            read_bindings.setdefault(node_id, {})[res, binding] = None
                     continue
 
                 copy_match = _COPY_RE.match(stripped)
@@ -831,6 +857,8 @@ def build_pass_graph(root: Path) -> PassGraph:
                 draw_match = _DRAW_RE.match(stripped)
                 if draw_match:
                     draw_calls += 1
+                    if draw_match.group(1).lower() != 'dispatch' and (pass_eval is None or pass_eval.is_active):
+                        main_color_reachable = True
                     args_str = draw_match.group(2).strip()
                     if args_str.lower() not in ('from_caller', 'auto'):
                         parts = [p.strip() for p in args_str.split(',')]
@@ -859,6 +887,7 @@ def build_pass_graph(root: Path) -> PassGraph:
                 'draw_calls': draw_calls,
                 'draw_ranges': tuple(draw_ranges),
                 'guards': tuple(guards),
+                'main_color_reachable': main_color_reachable or not draw_calls,
             })
 
     # Propagate Present phase (2) through `run =` calls.
@@ -911,6 +940,7 @@ def build_pass_graph(root: Path) -> PassGraph:
                 draw_calls=int(rec['draw_calls']),  # type: ignore[arg-type]
                 draw_ranges=tuple(rec['draw_ranges']),  # type: ignore[arg-type]
                 guards=tuple(rec['guards']),  # type: ignore[arg-type]
+                main_color_reachable=bool(rec['main_color_reachable']),
             )
         )
 
@@ -930,9 +960,8 @@ def build_pass_graph(root: Path) -> PassGraph:
         for slot, resources in node.uav_writes.items():
             for res in resources:
                 producers.setdefault(res.casefold(), []).append((node, f'u{slot}', None))
-        for slot, resources in node.tex_reads.items():
-            for res in resources:
-                consumers.setdefault(res.casefold(), []).append((node, f'ps-t{slot}'))
+        for res, binding in read_bindings.get(node.id, ()):
+            consumers.setdefault(res.casefold(), []).append((node, binding))
 
     edges: list[ResourceEdge] = []
     seen_edges: set[tuple[str, str, str, str, str]] = set()

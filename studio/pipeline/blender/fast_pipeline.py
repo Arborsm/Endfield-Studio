@@ -282,6 +282,7 @@ def _reconstruct_into_scene(
                     'triangles': triangle_count,
                     'unique_vertices': unique_vertices,
                     'commented_vertex_count': draw.commented_vertex_count,
+                    'shape_keys': obj.get('efmi_shape_keys', '').split(',') if obj.get('efmi_shape_keys') else [],
                     **({'inverse_atlas_uv': draw.inverse_atlas_uv} if draw.inverse_atlas_uv else {}),
                     'hidden_by_default_key_state': bool(
                         obj.get('hidden_by_default_key_state', False)

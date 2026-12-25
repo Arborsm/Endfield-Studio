@@ -85,6 +85,8 @@ CAPABILITY_KINDS: tuple[str, ...] = (
     'multi_layer_composite',
     'screen_space_effect',
     'depth_or_camera_dependent',
+    'shadow_depth_mask',
+    'auxiliary_pass',
     'static_color_tex_op',
     'detail_normal_specular',
     'custom_emission',
@@ -122,6 +124,7 @@ _TEX_SOURCE_RE = re.compile(r'^t\d+(?:\.[xyzwrgba])?$', re.IGNORECASE)
 _ALPHA_SOURCE_RE = re.compile(r'(?:^|[:_\W])(?:alpha|mask|opacity|cutout)(?:$|[:_\W])', re.IGNORECASE)
 _SHADER_BIN_SUFFIX_RE = re.compile(r'\.(?:vs|ps|cs|gs|hs|ds)_\d+_\d+(?:\.[0-9a-fA-F]+)?$', re.IGNORECASE)
 _SHADER_SUFFIX_PRIORITY: dict[str, int] = {'.hlsl': 0, '.bin': 1, '.asm': 2}
+_AUXILIARY_PASS_RE = re.compile(r'outline|shadow|depth|g_?buffer|z_?prepass', re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -372,24 +375,19 @@ def _matching_multi_layer_groups(
     pass_nodes: Sequence[PassNode],
     multi_layer_groups: Sequence[MultiLayerGroup],
 ) -> list[MultiLayerGroup]:
-    node_ids = {n.id for n in pass_nodes}
-    file_cf = filename.casefold()
-    matched: list[MultiLayerGroup] = []
-    for group in multi_layer_groups:
-        comp_cf = (group.composite_shader or '').casefold()
-        if (
-            (file_cf and comp_cf and comp_cf == file_cf)
-            or group.composite_pass_id in node_ids
-            or any(pid in node_ids for pid in group.layer_pass_ids)
-        ):
-            matched.append(group)
-    return matched
+    """Only the consumer merges layers. A shared VS or a layer producer does not."""
+    if pass_nodes:
+        node_ids = {n.id for n in pass_nodes}
+        return [group for group in multi_layer_groups if group.composite_pass_id in node_ids]
+    return [
+        group for group in multi_layer_groups
+        if (group.composite_shader or '').replace('\\', '/').casefold() == filename
+    ]
 
 
 def _resolve_mask_resource(analysis: ShaderAnalysis) -> tuple[str, int]:
-    alpha_slots = [s for o in analysis.outputs for s in o.alpha_slots]
-    if alpha_slots:
-        target_slot = alpha_slots[0]
+    target_slot = next((s for o in analysis.outputs if o.target == 0 for s in o.alpha_slots), None)
+    if target_slot is not None:
         for samp in analysis.samples:
             if samp.slot == target_slot:
                 return samp.resource_name or f't{target_slot}', 3
@@ -436,7 +434,7 @@ def _has_mode_split(analysis: ShaderAnalysis, *, discard_present: bool = True) -
     if discard_present and discard is not None and discard.present and discard.mode_gate_var:
         return True
     for out in analysis.outputs:
-        if out.is_binary_clamped and out.clamp_threshold is not None:
+        if out.target == 0 and out.is_binary_clamped and out.clamp_threshold is not None:
             has_smooth_origin = any(
                 ao in (AlphaOrigin.TEXTURE_UV, AlphaOrigin.VERTEX_COLOR, AlphaOrigin.MIXED)
                 for ao in out.alpha_origins
@@ -465,7 +463,7 @@ def _extract_thresholds(
         else None
     )
     clamp_thresh = next(
-        (o.clamp_threshold for o in analysis.outputs if o.is_binary_clamped and o.clamp_threshold is not None),
+        (o.clamp_threshold for o in analysis.outputs if o.target == 0 and o.is_binary_clamped and o.clamp_threshold is not None),
         None,
     )
     if (
@@ -524,19 +522,35 @@ def plan_shader_effects(
         or bool(analysis.text_time_indices)
         or (vertex is not None and vertex.depends_on_time)
     )
-    has_ps_stage = 'ps' in analysis.stages
+    file_cf = filename.replace('\\', '/').casefold()
+    ps_nodes = [
+        n for n in pass_nodes if 'ps' in n.shader_files and (
+            not analysis.filename or n.shader_files['ps'].replace('\\', '/').casefold() == file_cf
+        )
+    ]
+    has_ps_stage = 'ps' in analysis.stages and (not referenced or bool(ps_nodes))
+    primary_output = next((o for o in outputs if o.target == 0), None) if has_ps_stage else None
+    # A shader may be reused for both a scene draw and an offscreen capture.
+    aux_match = _AUXILIARY_PASS_RE.search(file_cf.rsplit('/', 1)[-1])
+    scene_nodes = [
+        n for n in ps_nodes if n.main_color_reachable and n.phase != 2
+        and n.write_masks.get(0, 15) & 7 and not n.rt_writes and not n.uav_writes
+        and not _AUXILIARY_PASS_RE.search(n.section)
+    ]
+    if ps_nodes and not scene_nodes and not aux_match:
+        aux_match = _AUXILIARY_PASS_RE.search(ps_nodes[0].section)
+    is_auxiliary = bool(aux_match or (ps_nodes and not scene_nodes))
     depends_on_view = any(o.depends_on_view for o in outputs)
     depends_on_light = any(o.depends_on_light for o in outputs)
     depends_on_depth = any(o.depends_on_depth for o in outputs)
 
     is_panel_row = PANEL_RECT_ROW in analysis.ini_params_reads
-    fname_lower = filename.replace('\\', '/').lower()
     _ui_tokens = ('/menu', 'menu.', '/ui/', 'ui/', '_ui.', 'slider_ui', 'panel', 'draw_2d', 'hud')
     _non_ui_tokens = ('composite', 'peel', 'shadow', 'post')
     is_named_ui_panel = (
         bool(analysis.ini_params_reads)
-        and any(tok in fname_lower for tok in _ui_tokens)
-        and not any(tok in fname_lower for tok in _non_ui_tokens)
+        and any(tok in file_cf for tok in _ui_tokens)
+        and not any(tok in file_cf for tok in _non_ui_tokens)
     )
     paired_with_ui_vs = any(
         (vs_path := (n.shader_files.get('vs') or ''))
@@ -561,7 +575,7 @@ def plan_shader_effects(
         and not is_ui_panel
     )
 
-    active_blends = [n.blend for n in pass_nodes if n.blend is not None and n.blend.enabled]
+    active_blends = [n.blend for n in (scene_nodes or ps_nodes) if n.blend is not None and n.blend.enabled]
     additive_blends = [b for b in active_blends if b.is_additive]
     non_add_blends = [b for b in active_blends if not b.is_standard_add_op]
     alpha_blends = [b for b in active_blends if b.is_straight_alpha or b.is_premultiplied_alpha]
@@ -571,15 +585,11 @@ def plan_shader_effects(
         else (additive_blends[0] if additive_blends else (active_blends[0] if active_blends else None))
     )
 
-    matched_ml_groups = _matching_multi_layer_groups(filename, pass_nodes, multi_layer_groups)
-    is_multi_layer = bool(matched_ml_groups)
-    node_id_set = set(ini_sections)
-    file_cf = filename.casefold()
-    is_composite_consumer = any(
-        (file_cf and (g.composite_shader or '').casefold() == file_cf)
-        or g.composite_pass_id in node_id_set
-        for g in matched_ml_groups
+    matched_ml_groups = (
+        _matching_multi_layer_groups(file_cf, ps_nodes, multi_layer_groups)
+        if multi_layer_groups and has_ps_stage and not analysis.uav_writes else []
     )
+    is_multi_layer = bool(matched_ml_groups)
 
     has_uv_samples = any(s.coord_space == CoordSpace.UV for s in samples)
     screen_samples = [s for s in samples if s.coord_space == CoordSpace.SCREEN]
@@ -588,40 +598,29 @@ def plan_shader_effects(
     depends_on_screen = (
         (
             bool(screen_samples)
-            and (has_mod_screen_sample or is_composite_consumer or not has_uv_samples)
+            and (has_mod_screen_sample or is_multi_layer or not has_uv_samples)
         )
         or (
             has_output_screen_dep
-            and (has_mod_screen_sample or is_composite_consumer or not has_uv_samples)
+            and (has_mod_screen_sample or is_multi_layer or not has_uv_samples)
         )
     )
 
-    all_alpha_origins = {ao for o in outputs for ao in o.alpha_origins}
+    # Auxiliary targets can store material IDs, depth, or probe data in .w.
+    # Neither that nor an INI blend state proves a surface opacity source.
+    all_alpha_origins = primary_output.alpha_origins if primary_output else ()
     has_continuous_alpha = any(
         ao in (AlphaOrigin.TEXTURE_UV, AlphaOrigin.VERTEX_COLOR, AlphaOrigin.MIXED)
         for ao in all_alpha_origins
     )
-    is_uav_helper_ps = bool(
-        analysis.uav_writes
-        and has_ps_stage
-        and not has_continuous_alpha
-        and not is_multi_layer
-        and all_alpha_origins <= {AlphaOrigin.CONSTANT}
+    is_primary_color_ps = (
+        primary_output is not None and not is_auxiliary and not is_multi_layer
+        and not is_fullscreen_post and not is_ui_panel and not analysis.uav_writes
     )
-    discard_present = (
-        has_ps_stage
-        and not is_ui_panel
-        and not is_fullscreen_post
-        and not is_composite_consumer
-        and _has_alpha_discard_source(discard)
-    )
+    discard_present = is_primary_color_ps and _has_alpha_discard_source(discard)
     discard_mode_gate = discard.mode_gate_var if discard_present and discard is not None else None
     extracted_threshold, _clamp_thresh = _extract_thresholds(analysis, discard_present=discard_present)
-    mode_split = (
-        has_ps_stage
-        and not is_ui_panel
-        and _has_mode_split(analysis, discard_present=discard_present)
-    )
+    mode_split = is_primary_color_ps and _has_mode_split(analysis, discard_present=discard_present)
     mask_resource, mask_channel = _resolve_mask_resource(analysis)
 
     def _add_cap(
@@ -856,11 +855,14 @@ def plan_shader_effects(
     hist_blocks_alpha_test = (
         mask_histogram is not None
         and mask_histogram.intermediate_ratio >= _MASK_HARD_BLOCK_RATIO
+        and not mask_histogram.is_edge_antialiased
         and not is_pure_unconditional_binary_discard
     )
-    hist_allows_binary = mask_histogram is not None and mask_histogram.is_binary
+    hist_allows_binary = mask_histogram is not None and (
+        mask_histogram.is_binary or mask_histogram.is_edge_antialiased
+    )
 
-    if not has_ps_stage or is_ui_panel:
+    if not is_primary_color_ps:
         pass
     elif mode_split:
         bin_thresh = extracted_threshold if extracted_threshold is not None else 0.5
@@ -870,11 +872,7 @@ def plan_shader_effects(
             'gate_var': discard_mode_gate,
             'tier': EffectTier.EXACT.value,
         }
-        target_blend_mode = (
-            TransparencyMode.LAYERED_BLEND.value
-            if is_multi_layer
-            else TransparencyMode.ALPHA_BLEND.value
-        )
+        target_blend_mode = TransparencyMode.ALPHA_BLEND.value
         safe_props, rej_reasons, donor_name, viable, needs_verify = _build_transparent_props(
             preferred_blend,
             layer_index,
@@ -933,7 +931,6 @@ def plan_shader_effects(
             alpha_dst_blend=adst_i,
             zwrite=zwrite_i,
             render_queue=rqueue_i,
-            layer_index=layer_index if t_mode == TransparencyMode.LAYERED_BLEND.value else None,
             donor_material=donor_name,
             mask_resource=mask_resource,
             mask_channel=mask_channel,
@@ -970,11 +967,7 @@ def plan_shader_effects(
 
     elif hist_blocks_alpha_test:
         assert mask_histogram is not None
-        target_blend_mode = (
-            TransparencyMode.LAYERED_BLEND.value
-            if is_multi_layer
-            else TransparencyMode.ALPHA_BLEND.value
-        )
+        target_blend_mode = TransparencyMode.ALPHA_BLEND.value
         safe_props, rej_reasons, donor_name, viable, needs_verify = _build_transparent_props(
             preferred_blend,
             layer_index,
@@ -1022,7 +1015,6 @@ def plan_shader_effects(
             alpha_dst_blend=adst_i,
             zwrite=zwrite_i,
             render_queue=rqueue_i,
-            layer_index=layer_index if t_mode == TransparencyMode.LAYERED_BLEND.value else None,
             donor_material=donor_name,
             mask_resource=mask_resource,
             mask_channel=mask_channel,
@@ -1077,7 +1069,7 @@ def plan_shader_effects(
                 ev_list,
                 params={'threshold': bin_thresh},
                 user_reason=f'二值裁剪遮罩（含少量边缘过渡像素，阈值 {bin_thresh:g}）',
-                why_not_exact='Mask contains a small fraction (0.2%–1%) of intermediate pixels.',
+                why_not_exact=f'Mask contains {mask_histogram.intermediate_ratio:.2%} intermediate pixels.',
                 what_is_lost='Minor soft anti-aliased edge pixels snap to binary cutout.',
                 applied_fallback=f'alpha_test({bin_thresh:g})',
             )
@@ -1107,16 +1099,11 @@ def plan_shader_effects(
             )
 
     elif (
-        (has_continuous_alpha or alpha_blends or is_multi_layer)
+        has_continuous_alpha
         and not non_add_blends
         and not additive_blends
-        and not is_uav_helper_ps
     ):
-        target_blend_mode = (
-            TransparencyMode.LAYERED_BLEND.value
-            if is_multi_layer
-            else TransparencyMode.ALPHA_BLEND.value
-        )
+        target_blend_mode = TransparencyMode.ALPHA_BLEND.value
         safe_props, rej_reasons, donor_name, viable, needs_verify = _build_transparent_props(
             preferred_blend,
             layer_index,
@@ -1165,7 +1152,6 @@ def plan_shader_effects(
             alpha_dst_blend=adst_i,
             zwrite=zwrite_i,
             render_queue=rqueue_i,
-            layer_index=layer_index if t_mode == TransparencyMode.LAYERED_BLEND.value else None,
             donor_material=donor_name,
             mask_resource=mask_resource,
             mask_channel=mask_channel,
@@ -1181,6 +1167,28 @@ def plan_shader_effects(
             why_not_exact='EFF transparent materials approximate arbitrary per-pixel alpha shading via standard Unity BlendMode.',
             what_is_lost=t_lost,
             applied_fallback=t_fallback,
+        )
+
+    # A clip-only shader changes coverage on a separate pass, not the base map.
+    if has_ps_stage and not (analysis.uav_writes or is_multi_layer or is_ui_panel or is_fullscreen_post) and (
+        is_auxiliary or (not outputs and discard and discard.present)
+    ):
+        role = aux_match.group().casefold().replace('_', '') if aux_match else ('depth' if not outputs else 'auxiliary')
+        kind = 'auxiliary_pass'
+        if role == 'outline':
+            kind = 'outline_custom'
+        elif role in ('depth', 'shadow', 'zprepass'):
+            kind = 'shadow_depth_mask'
+        _add_cap(
+            kind,
+            EffectTier.UNSUPPORTED.value,
+            None,
+            (f'pass={role}', f'render_targets={analysis.render_targets}'),
+            user_reason='辅助绘制 pass：无法通过主材质贴图重现',
+            why_not_exact='Auxiliary pass output or coverage does not describe the surface colour.',
+            what_is_lost='Custom pass shading or coverage is not reproduced.',
+            applied_fallback='omit',
+            layer='pass',
         )
 
     # 4. Vertex displacement & compute UAV passes.
@@ -1202,13 +1210,13 @@ def plan_shader_effects(
             )
             _add_cap(
                 'vertex_displacement',
-                EffectTier.BAKE.value,
-                'geometry_op:static_displacement',
+                EffectTier.UNSUPPORTED.value,
+                None,
                 v_ev,
-                user_reason='静态顶点位移：离线烘焙进网格顶点',
-                why_not_exact='Vertex shader applies a static offset rather than runtime animation.',
-                what_is_lost='None for the default pose (baked permanently into vertex positions).',
-                applied_fallback='bake_static_displacement',
+                user_reason='静态顶点位移候选：未执行网格烘焙',
+                why_not_exact='The converter does not execute the planned vertex shader displacement.',
+                what_is_lost='Custom vertex shader position adjustments are not reproduced.',
+                applied_fallback='planned:static_displacement [not executed]',
                 layer='geometry',
             )
         elif (
@@ -1273,16 +1281,24 @@ def plan_shader_effects(
                     params={'uav_registers': list(analysis.uav_registers)},
                 )
             )
+            # Planned only: no pipeline stage dispatches a planner bake_uv_cs
+            # recipe, so this is reported as unsupported, not as a done bake.
             _add_cap(
                 'static_color_tex_op',
-                EffectTier.BAKE.value,
-                'bake_uv_cs',
+                EffectTier.UNSUPPORTED.value,
+                None,
                 cs_ev,
-                params={'uav_registers': list(analysis.uav_registers)},
-                user_reason='2D 贴图处理计算着色器（仅写 RWTexture，无时间依赖）：可离线执行/烘焙为静态贴图',
-                why_not_exact='2D texture-processing compute shader is evaluated offline instead of running per frame in EFF.',
-                what_is_lost='Dynamic runtime adjustment of compute constants is frozen at bake time.',
-                applied_fallback='bake_uv_cs',
+                params={
+                    'uav_registers': list(analysis.uav_registers),
+                    'planned_bake_op': 'bake_uv_cs',
+                },
+                user_reason='2D 贴图处理计算着色器（仅写 RWTexture，无时间依赖）：仅规划离线执行配方（未执行）',
+                why_not_exact=(
+                    '2D texture-processing compute shader would be evaluated offline into a static '
+                    'texture; the converter plans the bake_uv_cs recipe but does not execute it.'
+                ),
+                what_is_lost='The compute shader colour result is not reproduced; textures stay unmodified.',
+                applied_fallback='planned:bake_uv_cs(_BaseMap) [not executed]',
                 layer='pass',
             )
         else:
@@ -1303,8 +1319,9 @@ def plan_shader_effects(
                 layer='pass',
             )
 
-    # 5. Dynamic time-driven color/emission (speculative override opt-in only).
-    if depends_on_time:
+    # A timing row can also contain viewport dimensions used by pick/handle
+    # passes. Their timing is not evidence of animated material colour.
+    if is_primary_color_ps and depends_on_time:
         t_ev = [
             *(f'time_name={n}' for n in analysis.time_names),
             *(f'text_time_row={r}' for r in analysis.text_time_indices),
@@ -1413,14 +1430,17 @@ def plan_shader_effects(
             )
             _add_cap(
                 'light_angle_toon',
-                EffectTier.APPROXIMATE.value,
-                f'ramp_bake:{ramp_slot}',
+                EffectTier.UNSUPPORTED.value,
+                None,
                 ('output.depends_on_light=True', f'ramp_slot={ramp_slot}'),
                 params={'ramp_slot': ramp_slot},
-                user_reason=f'光照角度/卡通着色（实验性候选）：近似烘焙为 1D ramp 贴图（{ramp_slot}），待实机验证',
-                why_not_exact='Full custom BRDF / lighting equation cannot replace the game shader; ramp override is unverified.',
-                what_is_lost='Multi-light interaction, custom shadow lobes, and anisotropic terms are approximated.',
-                applied_fallback=f'bake_ramp_1d({ramp_slot}) [experimental / 待实机验证]',
+                user_reason=f'光照角度/卡通着色（实验性候选）：规划 1D ramp 烘焙配方（{ramp_slot}），未执行，待实机验证',
+                why_not_exact=(
+                    'Full custom BRDF / lighting equation cannot replace the game shader; the ramp '
+                    'bake is only planned (not executed) and the override is unverified.'
+                ),
+                what_is_lost='Custom lighting, shadow lobes and anisotropic terms are not reproduced.',
+                applied_fallback=f'planned:bake_ramp_1d({ramp_slot}) [not executed / experimental / 待实机验证]',
             )
         elif ramp_caps is not None:
             ramp_slot = '_SpecRampMap' if '_SpecRampMap' in ramp_caps.textures else '_DiffRampMap'
@@ -1446,26 +1466,25 @@ def plan_shader_effects(
                 applied_fallback='omit',
             )
 
-    # 8. Static UV color / texture operations (when not purely UI/fullscreen/compute).
-    uv_samples = [s for s in samples if s.coord_space in (CoordSpace.UV, CoordSpace.LUT)]
-    has_blocking_non_static = is_ui_panel or is_fullscreen_post or depends_on_screen or depends_on_depth
+    # 8. Only UV reads flowing to target 0 RGB describe a base-colour recipe.
+    # Mixed-stage analyses share a sample inventory, so cannot prove PS origin.
     if (
-        uv_samples
-        and not has_blocking_non_static
-        and not depends_on_time
-        and not additive_blends
-        and analysis.stage != ShaderStage.CS
-        and 'cs' not in analysis.stages
+        is_primary_color_ps and analysis.stage == ShaderStage.PS and primary_output is not None
+        and not (depends_on_screen or has_output_screen_dep or depends_on_depth or depends_on_time
+                 or depends_on_view or depends_on_light or additive_blends or non_add_blends)
     ):
+        rgb_slots = {
+            int(src[1:].partition('.')[0]) for src in primary_output.rgb_sources
+            if _TEX_SOURCE_RE.fullmatch(src)
+        }
+        uv_samples = [s for s in samples if s.slot in rgb_slots and s.coord_space == CoordSpace.UV]
         has_only_simple_cutout = (
             discard_present
             and not mode_split
             and not analysis.private_slots
-            and not depends_on_view
-            and not depends_on_light
             and len(uv_samples) <= 1
         )
-        if not has_only_simple_cutout:
+        if uv_samples and not has_only_simple_cutout and rgb_slots == {s.slot for s in uv_samples}:
             sample_inputs = tuple(
                 s.resource_name or f't{s.slot}' for s in uv_samples
             )
@@ -1477,22 +1496,31 @@ def plan_shader_effects(
                     params={'slots': [s.slot for s in uv_samples]},
                 )
             )
+            # The recipe is only *planned*: nothing in the converter evaluates a
+            # ``static_eval`` recipe, so the capability is reported as
+            # unsupported rather than as a bake that never ran.
             _add_cap(
                 'static_color_tex_op',
-                EffectTier.BAKE.value,
-                'bake_recipe:static_eval',
+                EffectTier.UNSUPPORTED.value,
+                None,
                 tuple(f't{s.slot}:{s.coord_space.value}' for s in uv_samples),
-                params={'slots': [s.slot for s in uv_samples]},
-                user_reason='静态颜色/贴图运算：离线烘焙进贴图槽',
-                why_not_exact='Custom shader arithmetic is pre-baked offline instead of running per pixel.',
-                what_is_lost='Dynamic runtime adjustment of shader constants is frozen at bake time.',
-                applied_fallback='bake_static_eval(_BaseMap)',
+                params={'slots': [s.slot for s in uv_samples], 'planned_bake_op': 'static_eval'},
+                user_reason='静态颜色/贴图运算：仅规划离线烘焙配方（未执行，转换器不烘焙）',
+                why_not_exact=(
+                    'Custom shader arithmetic would need an offline bake into _BaseMap; '
+                    'the converter plans the static_eval recipe but does not execute it.'
+                ),
+                what_is_lost=(
+                    'The custom colour arithmetic is not reproduced; the slot keeps the '
+                    'unmodified texture.'
+                ),
+                applied_fallback='planned:static_eval(_BaseMap) [not executed]',
             )
 
     # 9. Empty fallback: unknown shaders must still emit an explicit capability + diagnostic.
     if not capabilities:
         _add_cap(
-            'screen_space_effect' if depends_on_screen else 'static_color_tex_op',
+            'static_color_tex_op' if is_primary_color_ps else 'auxiliary_pass',
             EffectTier.UNSUPPORTED.value,
             None,
             (f'stage={stage_str}', f'confidence={analysis.confidence}'),
@@ -1574,17 +1602,24 @@ def plan_regex_effect(
         why_not_exact = 'ShaderRegex patch depends on screen-space sampling, depth, or vertex rewriting.'
         what_is_lost = 'Injected screen/depth/vertex shader patch cannot be reproduced by EFF material edits.'
     elif ra.is_static_bakeable:
-        tier = EffectTier.BAKE.value
-        eff_lowering = 'bake_recipe:static_regex_patch'
-        applied_fallback = eff_lowering
+        # Planned only: no pipeline stage evaluates a static_regex_patch
+        # recipe, so the patch is reported as unsupported, not as a done bake.
+        tier = EffectTier.UNSUPPORTED.value
+        eff_lowering = None
+        applied_fallback = 'planned:static_regex_patch(_BaseMap) [not executed]'
         bake_recipes.append({
             'target_slot': '_BaseMap',
             'op': 'static_regex_patch',
             'inputs': [f't{s}' for s in ra.added_slots],
             'params': {'section': entry.section, 'hook_stage': ra.hook_stage},
         })
-        why_not_exact = 'Static ShaderRegex texture/color adjustment is baked offline instead of patching shaders.'
-        what_is_lost = 'Runtime regex patching is frozen into baked texture output.'
+        why_not_exact = (
+            'Static ShaderRegex texture/color adjustment would need an offline bake into _BaseMap; '
+            'the converter plans the static_regex_patch recipe but does not execute it.'
+        )
+        what_is_lost = (
+            'The regex patch is not reproduced; the slot keeps the unmodified texture.'
+        )
     elif ra.depends_on_view and not explicit_light_or_blend:
         view_props, view_rej, view_feature = _propose_view_angle_candidate(official_caps, None)
         if allow_experimental_approximations and (view_props or official_caps is None):
@@ -1899,7 +1934,7 @@ def build_effect_material_decision(
     draw_name: str,
     plan: ShaderEffectPlan,
 ) -> MaterialDecision:
-    """Convert a :class:`ShaderEffectPlan` into a :class:`MaterialDecision`."""
+    """Map one identified shader to its draw, leaving unexecuted recipes on the plan."""
     diags = tuple(
         replace(d, draw_name=draw_name) if draw_name else d
         for d in plan.diagnostics
@@ -1917,8 +1952,6 @@ def build_effect_material_decision(
         downgrade=downgrade,
         transparency=plan.transparency,
         material_props=dict(plan.material_props),
-        bake_recipes=plan.bake_recipes,
-        geometry_ops=plan.geometry_ops,
         diagnostics=diags,
     ).with_kind_sources
 

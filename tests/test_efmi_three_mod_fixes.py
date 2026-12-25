@@ -647,6 +647,29 @@ class FourModFixRegressionTests(unittest.TestCase):
             )
             self.assertEqual(len(draws[1].color_bindings), 4)
 
+    def test_glow_override_survives_output_replacement(self):
+        from unittest.mock import patch
+        from studio.pipeline.blender.export import textures
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / 'out'
+            output.mkdir()
+            pixels = np.full((4, 4, 4), 255, dtype=np.uint8)
+            pixels[0, 0, 3] = 0
+            (root / 'glow.dds').write_bytes(textures.rgba8_unorm_dds(pixels, srgb=True))
+            with patch.object(textures, '_find_texconv', return_value=None):
+                spec, _ = textures.material_texture_overrides(
+                    {'textures': {'GlowMap': {'path': 'glow.dds'}}},
+                    {'eiem_texture._EmissionMap': 'original.dds'}, root, output,
+                )
+            output.rename(root / 'previous')
+            output.mkdir()
+            baked = textures._decode_rgba(Path(spec['_EmissionMap']))
+            self.assertIsNotNone(baked)
+            self.assertEqual(tuple(baked[0, 0]), (0, 0, 0, 255))
+            self.assertEqual(tuple(baked[1, 1]), (255, 255, 255, 255))
+
     def test_bake_alpha_masked_emissive_premultiplies_rgb(self):
         import numpy as np
         from studio.pipeline.blender.export.textures import (

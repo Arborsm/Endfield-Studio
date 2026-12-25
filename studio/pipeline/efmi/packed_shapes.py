@@ -6,6 +6,8 @@ import re
 
 import numpy as np
 
+from studio.pipeline.efmi.dense_morphs import dispatch_bindings
+
 
 def unpack_frequencies(deltas, indices, frequencies, vertices, slots):
     """Unpack sparse additive vertex offsets grouped by frequency channel."""
@@ -34,15 +36,7 @@ def packed_draw_shapes(root, sections, resources):
     for section in sections:
         if not section.name.lower().startswith('customshader'):
             continue
-        binds = {}
-        for raw in section.lines:
-            left, sep, right = raw.partition(';')[0].partition('=')
-            if not sep:
-                continue
-            key = left.strip().lower()
-            if key == 'dispatch':
-                break
-            binds[key] = right.strip()
+        binds = dispatch_bindings(section)
         required = ('cs-t51', 'cs-t52', 'cs-t53', 'cs-u5')
         if not all(k in binds for k in required):
             continue

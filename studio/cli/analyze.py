@@ -450,19 +450,24 @@ def decode_draw_buffers(mod_dir: Path, parsed, comp, draw, cache: dict) -> dict 
     return cache[binding]
 
 
-def official_matches(parsed, official: list[dict]) -> dict[int, tuple[dict | None, tuple | None]]:
+def official_matches(
+    parsed, official: list[dict], eff_source: Path | None = None,
+) -> dict[int, tuple[dict | None, tuple | None]]:
     """Return ``{component id: (official mesh, matched submesh or None)}``.
 
     Chosen as the exporter's slot map chooses (``bone_slots.match_components``):
     a whole mesh by exact index count, then a submesh by exact count, lowest
     LOD tier first, with an index count shared by several families settled by
-    the families the other components matched.
+    the families the other components matched. Without a count, require a
+    unique native IB match, including the same prefab-scoped aliases as export.
     """
     from studio.pipeline.blender.bone_slots import match_components
 
     return {
         cid: (mesh, sub)
-        for cid, (mesh, sub, _slot) in match_components(parsed.components, official).items()
+        for cid, (mesh, sub, _slot) in match_components(
+            parsed.components, official, pkg_dir=eff_source,
+        ).items()
     }
 
 
@@ -538,7 +543,7 @@ def merged_slot_table(parsed, eff_source: Path | None, eiem) -> tuple[dict[int, 
     warnings: list[str] = []
     owner: dict[int, int] = {}
     conflicts: set[int] = set()
-    matches = official_matches(parsed, official)
+    matches = official_matches(parsed, official, eff_source)
     for cid, (offset, count) in sorted(ranges.items()):
         if cid not in parsed.components:
             continue
@@ -589,7 +594,7 @@ def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
     warnings: list[str] = []
 
     official = read_official_meshes(eff_source, eiem)
-    matched = official_matches(parsed, official)
+    matched = official_matches(parsed, official, eff_source)
     lod_tiers = lod_tier_duplicate_components(parsed, matched)
     palettes: dict[int, list[str]] = {}       # component id -> palette
     for cid, comp in sorted(parsed.components.items()):

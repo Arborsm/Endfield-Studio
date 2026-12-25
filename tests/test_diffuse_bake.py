@@ -30,6 +30,27 @@ class DiffuseBakeTests(unittest.TestCase):
             self.assertEqual(bake_untinted_diffuse(source, [None], cache), result)
             self.assertEqual(list(cache.iterdir()), [result])
 
+    def test_diffuse_manifest_tracks_the_base_input_of_each_baked_state(self):
+        from studio.ecosystems.eff.post_export import bake_diffuse_variants
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recipes = []
+            for state, value in enumerate((30, 210)):
+                source = root / f'base{state}.dds'
+                source.write_bytes(rgba8_unorm_dds(np.array([[[value, 0, 0, 255]]], dtype=np.uint8)))
+                recipes.append({'conditions': {'$color': state}, 'inputs': [str(source)]})
+            (root / 'mod.ini').write_text('[Constants]\nglobal $color = 0\n', encoding='utf-8')
+            with patch('studio.pipeline.efmi.compute_diffuse.panel_diffuse_recipes',
+                       return_value={'output': recipes}):
+                manifest = bake_diffuse_variants(root, root)
+            variants = json.loads(manifest.read_text(encoding='utf-8'))['output']
+            for variant in variants:
+                state = variant['conditions']['$color']
+                source = root / f'base{state}.dds'
+                self.assertEqual(Path(variant['base_input']), source)
+                self.assertEqual(Path(variant['texture']).read_bytes(), source.read_bytes())
+
     def test_ttl_diffuse_bakes_straight_alpha_without_pil(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

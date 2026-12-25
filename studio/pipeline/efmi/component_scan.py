@@ -575,6 +575,13 @@ def discover_component_entrypoints(
             passthrough = True
         if not passthrough and _direct_rabbitfx_texture_only(section, section_map):
             passthrough = True
+        if previous_tier is not None and tier < previous_tier:
+            # The new entry may identify its IB by hash alone. Never pair it
+            # with a reduced LOD's count or submesh range from an earlier INI.
+            comp.hash = None
+            comp.match_index_count = None
+            comp.match_first_index = None
+            comp.match_first_vertex = None
         if previous_tier is None or tier < previous_tier:
             comp.texture_only_passthrough = passthrough
         else:

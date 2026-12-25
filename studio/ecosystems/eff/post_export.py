@@ -42,7 +42,8 @@ def bake_diffuse_variants(mod: Path, work: Path) -> Path | None:
                     )
                 )
             baked[output].append(
-                {'conditions': recipe['conditions'], 'texture': texture_cache[cache_key]}
+                {'conditions': recipe['conditions'], 'texture': texture_cache[cache_key],
+                 'base_input': str(inputs[0])}
             )
     if not baked:
         return None
@@ -291,7 +292,7 @@ def summarize_export_health(pkg_dir: Path, logs_dir: Path | None = None) -> dict
         )
         controls = len(
             re.findall(
-                r'^\[(?:Control|ParameterEfmiShape_)[^\]]*\]',
+                r'^\[(?:(?:Shape)?Control|ParameterEfmiShape_|Parameter_efmi_shape_)[^\]]*\]',
                 ini_txt,
                 re.MULTILINE | re.IGNORECASE,
             )

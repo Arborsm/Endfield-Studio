@@ -101,39 +101,36 @@ class MaskHistogramResult:
     is_binary: bool
     effective_min: float
     effective_max: float
+    #: Share of the intermediate texels whose 8-neighbourhood contains neither
+    #: a transparent (``< low_band``) nor an opaque (``> high_band``) texel: an
+    #: interior ramp or plateau (stocking translucency, painted soft edges), as
+    #: opposed to a 1-texel anti-aliasing fringe or BC7 quantisation ringing
+    #: hugging a binary edge.
+    interior_ratio: float = 0.0
+    #: Sparse edge fringe on a mask with both endpoints, not a binary shader verdict.
+    is_edge_antialiased: bool = False
 
 
 def _extract_mask_2d(mask_plane: np.ndarray) -> np.ndarray:
     arr = np.asarray(mask_plane)
-    if np.issubdtype(arr.dtype, np.integer):
-        info = np.iinfo(arr.dtype)
-        scale = float(info.max) if info.max > 0 else 1.0
-        f = arr.astype(np.float64) / scale
-    else:
-        f = np.nan_to_num(arr.astype(np.float64, copy=False), nan=0.0, posinf=1.0, neginf=0.0)
-    if f.ndim == 3:
-        if f.shape[2] == 1:
-            f = f[:, :, 0]
-        elif f.shape[2] >= 4:
-            f = f[:, :, 3]
-        else:
-            f = f[:, :, 0]
-    elif f.ndim != 2:
+    if arr.ndim == 3:
+        arr = arr[..., 3 if arr.shape[2] >= 4 else 0]
+    elif arr.ndim != 2:
         raise ValueError(f'Expected 2D mask plane (or HxWxC), got shape {arr.shape}')
-    return np.clip(f, 0.0, 1.0)
+    return arr
 
 
-def _sample_triangle_uv_pixels(
+def _sample_triangle_uv_flat_indices(
     mask_2d: np.ndarray,
     tri_uv: np.ndarray,
 ) -> np.ndarray:
-    """Collect unique mask texels covered by triangles in ``tri_uv`` ``(T, 3, 2)``."""
+    """Collect unique flat indices of texels covered by ``tri_uv`` ``(T, 3, 2)``."""
     h, w = mask_2d.shape
     uvs = np.asarray(tri_uv, dtype=np.float64)
     if uvs.ndim != 3 or uvs.shape[1:] != (3, 2):
         raise ValueError(f'Expected tri_uv shape (T, 3, 2), got {uvs.shape}')
     if uvs.shape[0] == 0:
-        return np.empty(0, dtype=np.float64)
+        return np.empty(0, dtype=np.int64)
 
     wrapped = np.mod(uvs, 1.0)
     px = np.floor(wrapped[:, :, 0] * w).astype(np.int64) % w
@@ -175,9 +172,8 @@ def _sample_triangle_uv_pixels(
                     cy = int(np.floor((y0 + y1 + y2) / 3.0)) % h
                     chunks.append(np.concatenate([py[idx] * w + px[idx], np.array([cy * w + cx])]))
             if not chunks:
-                return np.empty(0, dtype=np.float64)
-            unique_flat = np.unique(np.concatenate(chunks))
-            return mask_2d.ravel()[unique_flat]
+                return np.empty(0, dtype=np.int64)
+            return np.unique(np.concatenate(chunks))
 
     # Fast vectorized barycentric lattice for dense meshes.
     n = 4 if t_count <= 16_384 else 3
@@ -189,8 +185,42 @@ def _sample_triangle_uv_pixels(
     sample_uv = np.einsum('sc,tcd->tsd', bary, wrapped)
     sx = np.floor(np.mod(sample_uv[:, :, 0], 1.0) * w).astype(np.int64) % w
     sy = np.floor(np.mod(sample_uv[:, :, 1], 1.0) * h).astype(np.int64) % h
-    unique_flat = np.unique((sy * w + sx).ravel())
-    return mask_2d.ravel()[unique_flat]
+    return np.unique((sy * w + sx).ravel())
+
+
+def _interior_intermediate_count(
+    plane: np.ndarray,
+    flat: np.ndarray | None,
+    intermediate: np.ndarray,
+    low: float,
+    high: float,
+) -> int:
+    """Count intermediate centres whose in-bounds 8-neighbours are all intermediate."""
+    if flat is None:
+        # Erode in two 1D passes; missing neighbours at a texture border do
+        # not constitute evidence of a binary edge. Reuse the centre map.
+        horizontal = intermediate.copy()
+        horizontal[:, 1:] &= intermediate[:, :-1]
+        horizontal[:, :-1] &= intermediate[:, 1:]
+        intermediate[:] = horizontal
+        intermediate[1:] &= horizontal[:-1]
+        intermediate[:-1] &= horizontal[1:]
+        return int(np.count_nonzero(intermediate))
+
+    # Dense meshes still sample very few centres compared to an 8K texture.
+    # Gather only their neighbours, not a plane-sized coverage or edge map.
+    height, width = plane.shape
+    y, x = np.divmod(flat[intermediate], width)
+    interior = np.ones(y.size, dtype=bool)
+    for dy in (-1, 0, 1):
+        rows = np.clip(y + dy, 0, height - 1) if dy else y
+        for dx in (-1, 0, 1):
+            if not (dy or dx):
+                continue
+            cols = np.clip(x + dx, 0, width - 1) if dx else x
+            neighbour = plane[rows, cols]
+            interior &= (neighbour >= low) & (neighbour <= high)
+    return int(np.count_nonzero(interior))
 
 
 def analyze_mask_histogram(
@@ -205,38 +235,48 @@ def analyze_mask_histogram(
 
     When ``tri_uv`` ``(T, 3, 2)`` is given, evaluates only texels covered by
     those UV triangles (exact bbox rasterization for modest meshes, vectorized
-    barycentric lattice for dense meshes).
+    barycentric lattice for dense meshes).  Neighbourhoods are always read from
+    the full plane, so a fringe passing through texels no triangle covers is
+    still recognised as a fringe.
     """
-    mask_2d = _extract_mask_2d(mask_plane)
-    values = _sample_triangle_uv_pixels(mask_2d, tri_uv) if tri_uv is not None else mask_2d.ravel()
-
+    plane = _extract_mask_2d(mask_plane)
+    # Keep strided DDS channels in native units. Normalizing a whole 8K plane
+    # to float64 for every draw would cost 512 MiB even for a tiny UV island.
+    scale = float(np.iinfo(plane.dtype).max) if np.issubdtype(plane.dtype, np.integer) else 1.0
+    low, high = low_band * scale, high_band * scale
+    flat = _sample_triangle_uv_flat_indices(plane, tri_uv) if tri_uv is not None and plane.size else None
+    values = plane if flat is None else plane.flat[flat]
     total = int(values.size)
-    if total == 0:
-        return MaskHistogramResult(
-            total_pixels=0,
-            opaque_ratio=0.0,
-            transparent_ratio=0.0,
-            intermediate_ratio=0.0,
-            is_binary=True,
-            effective_min=0.0,
-            effective_max=0.0,
-        )
+    if not total:
+        return MaskHistogramResult(0, 0.0, 0.0, 0.0, True, 0.0, 0.0)
+    if np.issubdtype(values.dtype, np.floating):
+        values = np.nan_to_num(values, nan=0.0, posinf=1.0, neginf=0.0)
 
-    transparent = values < low_band
-    opaque = values > high_band
-    intermediate = (~transparent) & (~opaque)
-
-    transparent_ratio = float(np.count_nonzero(transparent) / total)
-    opaque_ratio = float(np.count_nonzero(opaque) / total)
-    intermediate_ratio = float(np.count_nonzero(intermediate) / total)
+    intermediate = values < low
+    transparent = int(np.count_nonzero(intermediate))
+    opaque = int(np.count_nonzero(values > high))
+    count = total - transparent - opaque
+    ratio = count / total
+    interior_ratio = 0.0
+    if count:
+        np.logical_not(intermediate, out=intermediate)
+        intermediate &= values <= high
+        interior_ratio = _interior_intermediate_count(plane, flat, intermediate, low, high) / count
+    # Only relax the cutout gate for a sparse fringe on a two-ended mask.
+    # A dense dither pattern can lack interior texels too, as can a thin
+    # translucent stripe painted on an otherwise uniformly opaque surface.
     return MaskHistogramResult(
         total_pixels=total,
-        opaque_ratio=opaque_ratio,
-        transparent_ratio=transparent_ratio,
-        intermediate_ratio=intermediate_ratio,
-        is_binary=bool(intermediate_ratio < binary_tolerance),
-        effective_min=float(np.min(values)),
-        effective_max=float(np.max(values)),
+        opaque_ratio=opaque / total,
+        transparent_ratio=transparent / total,
+        intermediate_ratio=ratio,
+        is_binary=bool(ratio < binary_tolerance),
+        effective_min=min(1.0, max(0.0, float(values.min()) / scale)),
+        effective_max=min(1.0, max(0.0, float(values.max()) / scale)),
+        interior_ratio=interior_ratio,
+        is_edge_antialiased=(
+            transparent > 0 and opaque > 0 and 0.0 < ratio <= 0.02 and interior_ratio <= 0.05
+        ),
     )
 
 

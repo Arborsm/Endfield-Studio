@@ -125,6 +125,19 @@ def _extract_adapters(
             entry['tier'] = tier
         diags_out.append(entry)
 
+    def push_effect(item: dict[str, Any], default_name: str) -> None:
+        tier = str(item.get('tier') or 'unsupported').strip().lower()
+        draw = str(item.get('draw_name') or item.get('shader') or default_name).strip()
+        cap = str(item.get('capability') or '').strip()
+        title = str(item.get('effect_summary') or cap or draw).strip()
+        why = str(item.get('why_not_exact') or '').strip()
+        lost = str(item.get('what_is_lost') or '').strip()
+        fallback = str(item.get('applied_fallback') or '').strip()
+        parts = (why, f'lost: {lost}' if lost else '', f'fallback: {fallback}' if fallback else '')
+        severity = 'info' if tier in ('baked', 'exact') else 'warning'
+        source = f'{draw} ({cap})' if cap else draw
+        push_diag(severity, 'shader', source, title, ' | '.join(filter(None, parts)), tier=tier)
+
     for raw in report.get('adapters') or []:
         if not isinstance(raw, dict):
             continue
@@ -149,17 +162,7 @@ def _extract_adapters(
             for item in structured_diags:
                 if not isinstance(item, dict):
                     continue
-                tier = str(item.get('tier') or 'unsupported').strip().lower()
-                draw_name = str(item.get('draw_name') or item.get('shader') or name).strip()
-                cap = str(item.get('capability') or '').strip()
-                summary = str(item.get('effect_summary') or cap or draw_name).strip()
-                why = str(item.get('why_not_exact') or '').strip()
-                lost = str(item.get('what_is_lost') or '').strip()
-                fallback = str(item.get('applied_fallback') or '').strip()
-                parts = [p for p in (why, f'lost: {lost}' if lost else '', f'fallback: {fallback}' if fallback else '') if p]
-                sev = 'info' if tier in ('baked', 'exact') else 'warning'
-                source_label = f'{draw_name} ({cap})' if cap else draw_name
-                push_diag(sev, 'shader', source_label, summary, ' | '.join(parts), tier=tier)
+                push_effect(item, name)
         elif name != 'effect_diagnostics':
             for w in warnings:
                 push_diag('warning', 'adapter', name, w)
@@ -219,24 +222,9 @@ def _extract_adapters(
             'highlights': [h[:220] for h in highlights],
         })
 
-    # Top-level effect_diagnostics fallback if report ever emits it outside adapters[].
-    top_effect_diags = report.get('effect_diagnostics')
-    if isinstance(top_effect_diags, list):
-        for item in top_effect_diags:
-            if not isinstance(item, dict):
-                continue
-            tier = str(item.get('tier') or 'unsupported').strip().lower()
-            draw_name = str(item.get('draw_name') or item.get('shader') or 'shader').strip()
-            cap = str(item.get('capability') or '').strip()
-            summary = str(item.get('effect_summary') or cap or draw_name).strip()
-            detail = ' | '.join(
-                p for p in (
-                    str(item.get('why_not_exact') or '').strip(),
-                    str(item.get('what_is_lost') or '').strip(),
-                ) if p
-            )
-            sev = 'info' if tier in ('baked', 'exact') else 'warning'
-            push_diag(sev, 'shader', f'{draw_name} ({cap})' if cap else draw_name, summary, detail, tier=tier)
+    for item in report.get('effect_diagnostics') or []:
+        if isinstance(item, dict):
+            push_effect(item, 'shader')
 
     # Sort adapters: applied -> warning -> skipped -> disabled
     rank = {'applied': 0, 'warning': 1, 'skipped': 2, 'disabled': 3}
@@ -332,11 +320,15 @@ def build_conversion_summary(
         shape_controls = len(driven_shapes) + len(material_slider_params)
 
     cutout_variants = report.get('cutout_variants') if isinstance(report.get('cutout_variants'), list) else []
-    pixel_cutouts = sum(
-        1 for c in cutout_variants
-        if isinstance(c, dict) and str(c.get('mode') or '').lower() == 'pixel_alpha_test'
-    )
-    geometry_cutouts = max(0, len(cutout_variants) - pixel_cutouts)
+    pixel_cutouts = geometry_cutouts = 0
+    for cutout in cutout_variants:
+        if not isinstance(cutout, dict):
+            continue
+        mode = str(cutout.get('mode') or '').lower()
+        if mode == 'pixel_alpha_test':
+            pixel_cutouts += 1
+        elif mode == 'geometry_cull':
+            geometry_cutouts += 1
 
     native_ib_overrides = report.get('native_ib_overrides') if isinstance(report.get('native_ib_overrides'), list) else []
 

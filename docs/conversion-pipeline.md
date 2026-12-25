@@ -23,6 +23,7 @@
 
 - Component 可有多条 `drawindexed count,first,instance`；
 - `match_index_count` 是官方 mesh 匹配特征，不是该 Component 全部 draw 的总 index 数；
+- 无计数时，转换和离线分析按官方 `.mesh` / `.effres` 的原生索引流计算 R16/R32 CRC32C。实时 IB 优先；未命中才按 `config/character_fingerprints.json` 当前角色的 `ib_hash_aliases` 查已核对的旧 → 新 IB，并要求新 IB 在当前包中存在。同族跨 LOD 复用时选最精细层，跨族或同层有歧义则不映射。槽表记录 `source_hash` 和 `official_index_hash`，不伪造输入计数；
 - `global $draw_* = 1` 只是初值，默认可见性必须由 `CommandListProcessToggles` 等命令重新计算；
 - 嵌套/外部 CommandList 也要展开，否则会漏 draw；外部 draw 继承调用点的 Component、buffer 和 texture state；
 - 跨 ini 的 namespace 引用（`run = CommandList\<namespace>\<Rest>`，KatTheDev/KatModular 框架的全部 draw 都走这个间接层）按 `CommandList<Rest>` 归一化解析；entry point 发现在全量 section（主 INI + 次级 INI）上进行，run 间接层无 drawindexed 时递归内联解析至 3 层；
@@ -75,6 +76,8 @@
 缺少这组修正时，离线 rest pose 可能正常，但游戏内姿态变化会出现放射状拉丝、手腿扭曲和脸部错位。
 
 ## 5. 材质和贴图
+
+RabbitFX GlowMap 的透明遮罩会预乘到发光贴图 RGB。烘焙缓存 `.eff_glow_cache` 与输出目录同级，避免重建输出目录时丢失材质和分支副本仍在引用的贴图。
 
 `--efmi-materials` 启用当前材质链路：
 
@@ -323,6 +326,10 @@ plugin\mods\zhuangfangyi-efmi-static-test
 
 ### 形态滑条与原生网格复用（`--shape-probe` / `--bake-shapes`）
 
+密集双通道 Morph（`efmi/dense_morphs.py`）按基础 VB0 路径关联所有使用该缓冲的绘制，按原始顶点号提取每个 Part 的增量。权重经唯一的变量复制及 0–1 限幅传递时，滑条沿用源变量；同一变量跨组件共用一个控件。重建报告的 `objects[].shape_keys` 和导出报告的 `dense_shape_keys` 标明实际带形态键的对象。位置、法线和切线增量都不超过 EFF 原生稀疏阈值（向量长度 `1e-5`）时，不生成空帧。转换摘要按共享滑条计数，不按 Part 数重复计算。
+
+EFF 写入单帧位置、法线和切线增量，保留原 VB0 帧基底。该内核的菱形切线解码与 EFF `DecodePackedMeshFrame` 方向相反，切线增量先取反，再与位置和法线一起经过 Blender 镜像 X 变换。原生插值不逐次执行 HLSL 正交化及 10 位重新量化，故报告为近似转换。BEM 1.3 仅写入稀疏位置增量，参数按 0–100 表示；`--static-only` 不生成形变通道。
+
 当 EFMI Mod 的身体网格与官方网格逐字节一致、只额外带形态键时（body_writing 类），EFF 运行时会直接复用原生几何，日志里是
 
 ```text
@@ -404,6 +411,7 @@ plugin\mods\zhuangfangyi-efmi-static-test
 - **写入**：`reconstruct.py` / `fast_pipeline.py` 重建每个 draw 的对象时调用 `decide_materials()`，把结果写到 `efmi_material_decision_json`；`--adapter NAME=off` 关掉的适配器不做决策。
 - **消费**：`export/entry.py` 经 `decided_texture_overrides()`（`export/textures.py`）把决策合并进该 draw 的贴图表——决策覆盖的语义槽取决策给出的资源及其文件，其余语义槽保持解析器的绑定。属性缺失、不可读或版本更新时，等同于没有决策。
 - **回退保证**：没有决策的 draw 不进入这段逻辑，导出路径与引入决策之前一致。
+- **分支贴图对账**：同一段里多次绑定 Diffuse 不等于导出丢失。按原始 draw 核对实际导出的 `cvar` / `diffuse` 材质分支；已覆盖的分支不再报需要拆分，未覆盖的仍报 `approximate`。其他 draw 的副本不能作为核销依据。
 - **多适配器冲突**：同一 draw 被多个适配器决定时，按注册表顺序（适配器名升序）逐个合并；同一个语义槽先到者保留，后来者若给出不同资源则不采用，并在 `downgrade` 里写明它想要的资源与胜出的资源；两者一致则不冲突。各适配器的 `downgrade` 行按同一顺序拼接。产出决策的是 `rabbitfx_textures` 与 `efmittl_translucency` 两个适配器，同一 draw 两者都决定时即按此顺序合并，合并后决策的 `source` 保留第一个适配器（如 Arcane 的 C3 显示 `efmittl_translucency`）；`source` 只用于快照与报告/警告文本，不驱动导出行为。各语义键和 `opacity` 实际由哪个适配器定下，看 `kind_sources`。`SERENAGILBERTA` 同时命中 RabbitFx 与 Zenkashiki，但 `zenkashiki_overlay` 不产决策。
 
 交接的识别与槽位语义表：
@@ -593,9 +601,10 @@ EFMI 替换的是 DX11 绘制调用里的像素/顶点着色器；EFF 替换的�
 - **跨 Pass 资源依赖图（`studio/pipeline/efmi/pass_graph.py`）**：解析全部活跃 `*.ini`，展开 `ref`/`res`/`reference` 资源别名链，追踪 RT/深度/UAV/SRV 读写、混合状态、`mask[0]=8` 同层 colour+alpha 分离 pass 合并（避免双计层数）、`IniParams` 时间行、`run =` 相位传播、`[ShaderRegex*]` 与 N-to-1 `MultiLayerGroup` 合成组。
 - **官方 `.mat` 能力与运行时白名单校验（`studio/pipeline/efmi/official_mat_caps.py`）**：解析已解包 `materials/*.mat`，`validate_effmat_edits` 按 EFF 运行时白名单校验（拒绝 `linear._BaseMap`、未知前缀及越界 `render_queue`）；`find_transparent_donor` 选择真实官方透明 donor 材质。
 - **遮罩直方图硬门禁与离线 D3D11 UV 着色器评估/探针（`studio/pipeline/efmi/shader_probe.py` + `_d3d11_eval_worker.py`）**：
-  - `analyze_mask_histogram`（纯 NumPy，支持可选三角形 UV 覆盖光栅化）识别二值遮罩与连续渐变遮罩；`cutouts.py` 提供 `threshold_to_uint8_cutoff`（`0.995 -> 254`）与 `should_block_cutout_for_gradient`（渐变像素 ≥ 1% 时硬拦截）。
+  - `analyze_mask_histogram` 统计 UV 覆盖内的中间值比例，并在原图检查这些像素是否紧邻透明或不透明端点。`should_block_cutout_for_gradient` 对占比达到 1% 的遮罩只豁免窄边缘：两端都存在、中间值不超过 2%，且中间像素中至多 5% 不邻接端点。连续渐变不追加二值裁切，保留现有材质（包括已烘焙的 TTL 透明度），在 `cutout_variants` 与 `effect_diagnostics` 记录依据、损失及实际回退。摘要只统计实际像素裁切与几何裁切，不将拦截或跳过算作几何裁切。`threshold_to_uint8_cutoff` 仍按着色器阈值换算（`0.995 -> 254`）。
   - `evaluate_uv_shader_d3d11` / `probe_shader_d3d11` 提供**非循环的独立 UV/遮罩着色器离屏 D3D11 评估与探针**（仅执行独立全屏三角/计算着色器，非全游戏画面 SSIM 对比），带 SHA-256 磁盘缓存与不可用平滑回退。设备创建按 `D3D_DRIVER_TYPE_HARDWARE` → `D3D_DRIVER_TYPE_WARP` 顺序：Windows 优先 GPU、无头回退 WARP；Linux 经 Wine 调用 Windows Python + `d3d11.dll` 走 `HARDWARE`（WineD3D / DXVK，不受缺失 `d3d10warp.dll` 阻塞）。探针通过 32×32 常量 UV 与线性 UV 双帧方差区分 `screen`/`uv`/`constant`，并在 256×1 哨兵清屏 `(-1,-1,-1,-1)` 线性渐变上实测 `discard_threshold` 与 `alpha_is_continuous`。
 - **能力规划器与非静默诊断（`studio/pipeline/efmi/effect_planner.py`）**：
+  - 只有输出主颜色的像素着色器才可能生成 `_BaseMap` 静态求值配方；顶点、描边、深度和阴影 pass 不参与。配方不代表已经烘焙，未执行时报告明确说明原贴图未改变。交互命中检测、状态缓冲和手柄等辅助 pass 不按材质分层合成处理，缺少 alpha 来源也不推断逐像素透明。
   - 按 `exact` / `bake` / `approximate` / `unsupported` 四级输出 `EffectCapability`、`TransparencyDecision`、`BakeRecipe`、`GeometryOp` 与结构化 `EffectDiagnostic`（无任何非 `exact` 能力静默丢弃）。
   - 双模透明着色器保留精确裁剪阈值（不回退硬编码 `0.5`；`> 0.9` 标注待实机验证），平滑半透明分支绝不静默退化为 `alpha_test(0.5)`，且从不写入 `tag.RenderType=Transparent`。
   - 未验证的推测映射（加法 `1/1`、动态时间变色、视角 `_SilkStockings`/`_EnableStylizedFresnel`、雨雪湿润、时间顶点动画等）在默认 `allow_experimental_approximations=False` 下保持 `unsupported`，不自动写入实验性材质覆盖，并在诊断中说明待实机验证的候选方案。

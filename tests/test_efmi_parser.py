@@ -158,6 +158,54 @@ class BinaryDecodeTests(unittest.TestCase):
         np.testing.assert_array_equal(out['faces'], [[2, 1, 0]])
         self.assertEqual(len(out['positions']), 3)
 
+    def test_draw_helper_saves_switches_and_restores_caller_buffers(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'mod.ini').write_text('''
+[TextureOverride_Component0]
+hash = 11112222
+match_index_count = 120
+run = CommandList_Draw_Component0
+[CommandList_Draw_Component0]
+ib = ref ResourceIB
+vb0 = ref ResourceBase
+run = CommandListOuter
+drawindexed = 12, 0, 0
+[CommandListOuter]
+run = CommandListInner
+drawindexed = 15, 0, 0
+[CommandListInner]
+run = CommandListSave
+ib = ref ResourceAltIB
+drawindexed = 18, 0, 0
+vb0 = ref ResourceAlt
+drawindexed = 21, 0, 0
+run = CommandListRestore
+[CommandListSave]
+Resource099 = ref vb0
+Resource098 = ref ib
+[CommandListRestore]
+vb0 = ref Resource099
+ib = ref Resource098
+drawindexed = 24, 0, 0
+[Resource099]
+[Resource098]
+[ResourceIB]
+filename = base.ib
+[ResourceBase]
+filename = base.vb
+[ResourceAltIB]
+filename = alt.ib
+[ResourceAlt]
+filename = alt.vb
+''', encoding='utf-8')
+            comp = emr.parse_mod(root).components[0]
+        self.assertEqual({d.count: (d.resources['ib'], d.resources['vb0']) for d in comp.draws}, {
+            12: ('ResourceIB', 'ResourceBase'), 15: ('ResourceIB', 'ResourceBase'),
+            18: ('ResourceAltIB', 'ResourceBase'), 21: ('ResourceAltIB', 'ResourceAlt'),
+            24: ('ResourceIB', 'ResourceBase'),
+        })
+
     def test_helper_commandlist_mesh_buffer_bindings_and_mid_callback_switch(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

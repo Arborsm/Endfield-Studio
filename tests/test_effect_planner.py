@@ -3,19 +3,23 @@ from __future__ import annotations
 
 from pathlib import Path
 import tempfile
+from textwrap import dedent
 import unittest
 
 import numpy as np
 
-from studio.pipeline.adapters import AdapterContext, apply_adapters
+from studio.pipeline.adapters import AdapterContext, adapter_names, apply_adapters, decide_materials
 from studio.pipeline.adapters.rabbitfx_textures import decide_rabbitfx_draws
 from studio.pipeline.efmi.effect_planner import (
     analyze_mod_effects,
+    build_effect_material_decision,
     mod_effect_plan_to_json,
     plan_regex_effect,
     plan_shader_effects,
 )
-from studio.pipeline.efmi.material_decisions import EffectTier, TransparencyMode
+from studio.pipeline.efmi.material_decisions import (
+    EffectTier, TransparencyMode, decode_material_decision, serialize_material_decision,
+)
 from studio.pipeline.efmi.model import ComponentDef, DrawRange
 from studio.pipeline.efmi.official_mat_caps import (
     find_transparent_donor,
@@ -201,6 +205,28 @@ class StockingDualModeAndPolicyTests(unittest.TestCase):
         self.assertNotIn('float._AlphaClipThreshold', blocked_plan.material_props)
         self.assertNotIn('tag.RenderType', blocked_plan.material_props)
 
+    def test_spatial_edge_and_gradient_with_same_intermediate_share(self):
+        analysis = analyze_hlsl('''
+            Texture2D<float4> Mask : register(t100);
+            SamplerState S : register(s0);
+            float4 main(float2 uv : TEXCOORD0) : SV_Target0 {
+                return float4(1, 1, 1, Mask.Sample(S, uv).a);
+            }
+        ''')
+        mask = np.zeros((80, 80), dtype=np.uint8)
+        mask[:, 40:] = 255
+        mask[:, 39] = 128
+        edge = analyze_mask_histogram(mask)
+        mask[:, 39] = 0
+        mask[30:40, 20:28] = np.arange(32, 225, 25, dtype=np.uint8)
+        gradient = analyze_mask_histogram(mask)
+        self.assertEqual(edge.intermediate_ratio, gradient.intermediate_ratio)
+        edge_plan = plan_shader_effects(analysis, mask_histogram=edge)
+        gradient_plan = plan_shader_effects(analysis, mask_histogram=gradient)
+        self.assertEqual(edge_plan.transparency.mode, TransparencyMode.ALPHA_TEST.value)
+        self.assertEqual(gradient_plan.transparency.mode, TransparencyMode.ALPHA_BLEND.value)
+        self.assertNotIn('float._AlphaClipThreshold', gradient_plan.material_props)
+
     def test_hlsl_prioritized_over_sibling_bin(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -314,6 +340,7 @@ class SpeculativeMappingPolicyTests(unittest.TestCase):
         self.assertEqual(va_plan.overall_tier, EffectTier.UNSUPPORTED.value)
         self.assertNotIn('float._VertexAnimationEnable', va_plan.material_props)
         self.assertTrue(any(d.capability == 'vertex_displacement' for d in va_plan.diagnostics))
+        self.assertNotIn('dynamic_time_color', {d.capability for d in va_plan.diagnostics})
 
 
 class OfficialMatCapsTests(unittest.TestCase):
@@ -576,7 +603,7 @@ class CorpusAccuracyRegressionTests(unittest.TestCase):
         self.assertNotIn('screen_space_effect', kinds)
         self.assertNotIn('per_pixel_alpha', kinds)
 
-    def test_rwtexture_compute_shader_without_time_is_bakeable_static_color(self):
+    def test_rwtexture_compute_shader_only_plans_a_static_color_recipe(self):
         hlsl = """
         Texture2D<float4> SrcTex : register(t0);
         RWTexture2D<float4> DstTex : register(u0);
@@ -594,8 +621,10 @@ class CorpusAccuracyRegressionTests(unittest.TestCase):
         self.assertIn('static_color_tex_op', kinds)
         self.assertNotIn('vertex_displacement', kinds)
         cap = next(c for c in plan.capabilities if c.kind == 'static_color_tex_op')
-        self.assertEqual(cap.tier, EffectTier.BAKE.value)
-        self.assertEqual(cap.eff_lowering, 'bake_uv_cs')
+        self.assertEqual(cap.tier, EffectTier.UNSUPPORTED.value)
+        self.assertIsNone(cap.eff_lowering)
+        self.assertEqual([r.op for r in plan.bake_recipes], ['bake_uv_cs'])
+        self.assertIn('not executed', plan.diagnostics[0].applied_fallback)
 
     def test_match_only_shader_regex_is_exact_with_no_loss_diagnostic(self):
         entry = ShaderRegexEntry(
@@ -802,6 +831,186 @@ class CorpusAccuracyRegressionTests(unittest.TestCase):
         plan = plan_shader_effects(helper_ps, pass_nodes=[node])
         self.assertNotIn('per_pixel_alpha', {c.kind for c in plan.capabilities})
         self.assertIsNone(plan.transparency)
+
+
+class PassRoleClassificationTests(unittest.TestCase):
+    _SURFACE_PS = '''
+        Texture2D<float4> Base : register(t0);
+        SamplerState S : register(s0);
+        float4 main(float2 uv : TEXCOORD0) : SV_Target0 {
+            float4 b = Base.Sample(S, uv);
+            return float4(b.rgb * 0.8, 1.0);
+        }
+    '''
+
+    def test_compute_and_vertex_reads_are_not_graphics_composites(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'mod.ini').write_text(dedent('''
+                [CustomShaderSurface]
+                ps = surface.hlsl
+                o0 = set_viewport ResourceSurfaceRT
+                drawindexed = 1687, 0, 0
+                [CustomShaderProbe]
+                ps = probe.hlsl
+                o0 = set_viewport ResourceProbeRT
+                drawindexed = 64, 0, 0
+                [CustomShaderHit]
+                cs = hit.hlsl
+                cs-t0 = ref ResourceSurfaceRT
+                cs-t1 = ref ResourceProbeRT
+                cs-u0 = ref ResourceHits
+                dispatch = 1, 1, 1
+                [CustomShaderHandles]
+                vs = handles.hlsl
+                ps = handles.hlsl
+                vs-t0 = ref ResourceProbeRT
+                blend = ADD SRC_ALPHA INV_SRC_ALPHA
+                draw = 6, 0
+                [CustomShaderBlend]
+                ps = blend.hlsl
+                blend = ADD ONE INV_SRC_ALPHA
+                ps-t0 = ref ResourceSurfaceRT
+                ps-t1 = ref ResourceProbeRT
+                draw = 3, 0
+            '''), encoding='utf-8')
+            (root / 'surface.hlsl').write_text(self._SURFACE_PS, encoding='utf-8')
+            (root / 'handles.hlsl').write_text('''
+                float4 main(float2 uv : TEXCOORD0) : SV_Target {
+                    return float4(1, 0, 0, uv.x);
+                }
+            ''', encoding='utf-8')
+            (root / 'blend.hlsl').write_text('''
+                Texture2D<float4> Layer : register(t0);
+                float4 main(float4 pos : SV_Position) : SV_Target {
+                    return Layer.Load(int3(pos.xy, 0));
+                }
+            ''', encoding='utf-8')
+            plan = analyze_mod_effects(root)
+        graph = plan.pass_graph
+        self.assertEqual({e.consumer_slot for e in graph.edges}, {'ps-t0', 'ps-t1', 'cs-t0', 'cs-t1', 'vs-t0'})
+        self.assertEqual([g.composite_pass_id for g in graph.multi_layer_groups], ['mod.ini:CustomShaderBlend'])
+        self.assertEqual(graph.multi_layer_groups[0].layer_count, 2)
+        shaders = {s.filename: s for s in plan.shaders}
+        self.assertIn('multi_layer_composite', {c.kind for c in shaders['blend.hlsl'].capabilities})
+        for name in ('surface.hlsl', 'handles.hlsl'):
+            shader = shaders[name]
+            self.assertFalse({'multi_layer_composite', 'per_pixel_alpha'} & {c.kind for c in shader.capabilities})
+            self.assertIsNone(shader.transparency)
+            self.assertFalse(shader.bake_recipes)
+            self.assertFalse(shader.material_props)
+
+    def test_pick_buffer_using_viewport_in_time_row_is_not_emission(self):
+        analysis = analyze_hlsl('''
+            Texture1D<float4> IniParams : register(t120);
+            RWBuffer<float4> Hits : register(u0);
+            [numthreads(32, 1, 1)]
+            void main(uint i : SV_DispatchThreadID) {
+                Hits[i] = float4(IniParams[94].xy, 0, 1);
+            }
+        ''', filename='pick.hlsl')
+        self.assertIn(94, analysis.ini_params_reads)
+        plan = plan_shader_effects(analysis, file_time_rows={94})
+        self.assertNotIn('dynamic_time_color', {d.capability for d in plan.diagnostics})
+        self.assertFalse(plan.material_props)
+
+    def test_vertex_shader_texture_sample_is_never_a_static_bake(self):
+        analysis = analyze_hlsl('''
+            Texture2D<float4> Displacement : register(t1);
+            SamplerState S : register(s0);
+            float4 main(float4 pos : POSITION, float2 uv : TEXCOORD0) : SV_Position {
+                return pos + Displacement.SampleLevel(S, uv, 0);
+            }
+        ''', filename='smooth.hlsl')
+        self.assertIn(CoordSpace.UV, {s.coord_space for s in analysis.samples})
+        plan = plan_shader_effects(analysis)
+        self.assertIn('vertex_displacement', {c.kind for c in plan.capabilities})
+        self.assertFalse(plan.bake_recipes)
+        self.assertEqual(plan.overall_tier, 'unsupported')
+        self.assertFalse(build_effect_material_decision(0, 0, 'surface', plan).geometry_ops)
+
+    def test_clip_only_shadow_does_not_change_surface_transparency(self):
+        plan = plan_shader_effects(analyze_hlsl('''
+            Texture2D<float4> Mask : register(t107);
+            SamplerState S : register(s0);
+            void main(float2 uv : TEXCOORD0) { clip(Mask.Sample(S, uv).a - 0.3); }
+        ''', filename='mask.hlsl'))
+        self.assertEqual({c.kind for c in plan.capabilities}, {'shadow_depth_mask'})
+        self.assertFalse(plan.bake_recipes)
+        self.assertIsNone(plan.transparency)
+        self.assertFalse(plan.material_props)
+
+    def test_auxiliary_and_non_rgb_samples_do_not_plan_base_map(self):
+        cases = {
+            'LitOutline.hlsl': self._SURFACE_PS,
+            'DepthOnly.hlsl': self._SURFACE_PS,
+            'Shadow.hlsl': self._SURFACE_PS,
+            'secondary.hlsl': self._SURFACE_PS.replace('SV_Target0', 'SV_Target1'),
+            'alpha_only.hlsl': self._SURFACE_PS.replace('b.rgb * 0.8, 1.0', '1, 1, 1, b.a'),
+            'mask.hlsl': self._SURFACE_PS.replace('b.rgb * 0.8, 1.0', '1, 1, 1, 1'),
+            'out.hlsl': self._SURFACE_PS.replace(
+                'float4 main(float2 uv : TEXCOORD0) : SV_Target0',
+                'void main(float2 uv : TEXCOORD0, out float4 aux : SV_Target1)',
+            ).replace('return float4', 'aux = float4'),
+        }
+        for filename, source in cases.items():
+            with self.subTest(filename=filename):
+                plan = plan_shader_effects(analyze_hlsl(source, filename=filename))
+                self.assertFalse(plan.bake_recipes)
+                self.assertFalse(any('static_eval' in d.applied_fallback for d in plan.diagnostics))
+
+    def test_only_primary_scene_rgb_gets_a_plan_and_no_bake_is_reported(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'mod.ini').write_text(dedent('''
+                [CustomShaderLit]
+                ps = lit.hlsl
+                if vs == 203
+                    drawindexed = 300, 0, 0
+                else
+                    drawindexed = 150, 0, 0
+                endif
+                [CustomShaderOutline]
+                ps = edge.hlsl
+                drawindexed = 300, 0, 0
+                [CustomShaderOther]
+                ps = alternate.hlsl
+                if vs == 201
+                    drawindexed = 300, 0, 0
+                endif
+            '''), encoding='utf-8')
+            for name in ('lit', 'edge', 'alternate'):
+                (root / f'{name}.hlsl').write_text(self._SURFACE_PS, encoding='utf-8')
+            ctx = AdapterContext(mod_root=root, package=root / 'pkg', official_package=None)
+            switches = {name: name == 'effect_diagnostics' for name in adapter_names()}
+            reports = apply_adapters(ctx, switches=switches)
+            self.assertEqual(decide_materials(ctx, switches=switches), {})
+        plan = ctx.extras['effect_plan']
+        self.assertEqual([(s.filename, r.op) for s in plan.shaders for r in s.bake_recipes], [('lit.hlsl', 'static_eval')])
+        shader = next(s for s in plan.shaders if s.filename == 'lit.hlsl')
+        decision = build_effect_material_decision(0, 0, 'surface', shader)
+        decoded = decode_material_decision(serialize_material_decision(decision))
+        self.assertFalse(decoded.bake_recipes)
+        self.assertEqual(decoded.diagnostics[0].tier, 'unsupported')
+        self.assertEqual(decoded.diagnostics[0].draw_name, 'surface')
+        report = next(r for r in reports if r['name'] == 'effect_diagnostics')
+        self.assertFalse(report['applied'])
+        self.assertNotIn('bake', report['evidence']['tier_counts'])
+        for rows in (report['diagnostics'], report['evidence']['diagnostics'], mod_effect_plan_to_json(plan)['diagnostics']):
+            diag = next(d for d in rows if d['draw_name'] == 'lit.hlsl')
+            self.assertEqual(diag['tier'], 'unsupported')
+            self.assertIn('not executed', diag['applied_fallback'])
+
+    def test_static_regex_recipe_is_not_reported_as_executed(self):
+        plan = plan_regex_effect(ShaderRegexEntry(
+            ini_file='mod.ini', section='ShaderRegexTint', target_hashes=(),
+            pattern_lines=('sample r0.xyzw, v1.xyxx, t0.xyzw, s0',),
+            replace_lines=(r'\1', 'sample r1.xyzw, v1.xyxx, t100.xyzw, s0', 'mul r0.xyz, r0.xyzx, r1.xyzx'),
+            decl_lines=('dcl_resource_texture2d (float,float,float,float) t100',),
+        ))
+        self.assertEqual(plan['bake_recipes'][0]['op'], 'static_regex_patch')
+        self.assertEqual(plan['diagnostics'][0]['tier'], 'unsupported')
+        self.assertIn('not executed', plan['diagnostics'][0]['applied_fallback'])
 
 
 if __name__ == '__main__':

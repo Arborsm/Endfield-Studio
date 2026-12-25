@@ -39,6 +39,7 @@ from studio.pipeline.efmi.buffers import read_structured  # noqa: E402
 from studio.pipeline.efmi.buffers import resource_path  # noqa: E402
 from studio.pipeline.efmi.deformers import extract_linear_delta  # noqa: E402
 from studio.pipeline.efmi.deformers import scan_linear_shape_keys  # noqa: E402
+from studio.pipeline.efmi.dense_morphs import MorphFrame, dense_draw_shapes  # noqa: E402
 from studio.pipeline.efmi.parser import compact_range  # noqa: E402
 from studio.pipeline.efmi.parser import default_condition_visible  # noqa: E402
 from studio.pipeline.efmi.parser import load_mesh_buffers  # noqa: E402
@@ -830,6 +831,11 @@ def apply_boss_palette(
     )
 
 
+def _has_native_delta(values: np.ndarray) -> bool:
+    """EFF_Blender.export_blend_shapes retains vectors of squared length > 1e-10."""
+    return bool(np.any(np.einsum('ij,ij->i', values, values, dtype=np.float64) > 1e-10))
+
+
 def add_linear_shape_keys(
     obj: Any,
     positions: np.ndarray,
@@ -841,12 +847,16 @@ def add_linear_shape_keys(
     added: list[str] = []
     if not shape_keys or len(src_ids) == 0:
         return added
-    if obj.data.shape_keys is None:
-        obj.shape_key_add(name='Basis', from_mix=False)
     frames: dict[str, list[dict[str, Any]]] = {}
+    interpolated: set[str] = set()
     specs = shape_specs or {}
+    need = int(src_ids.max())
     for part, variable, dense_delta, *weights in shape_keys:
-        need = int(src_ids.max())
+        frame = dense_delta if isinstance(dense_delta, MorphFrame) else None
+        if frame is not None:
+            dense_delta = frame.positions
+            if need >= len(dense_delta):
+                raise ValueError(f'{part}: source vertex outside dense morph buffer')
         if len(dense_delta) <= need:
             # EFMIv1 shape buffers only cover the vertices they actually move; a
             # draw can reference higher vertex ids from the same VB.  Pad with
@@ -855,35 +865,55 @@ def add_linear_shape_keys(
             padded = np.zeros((need + 1, 3), dtype=np.float32)
             padded[: len(dense_delta)] = np.asarray(dense_delta, dtype=np.float32)
             dense_delta = padded
-        local = np.asarray(dense_delta)[src_ids].astype(np.float32).copy()
+        local = np.asarray(dense_delta, dtype=np.float32)[src_ids]
         local[:, 0] *= -1.0
-        if not np.any(np.abs(local) > 1e-7):
-            continue
+        attributes = {}
+        if frame is not None:
+            for kind, values in (('Normal', frame.normals), ('Tangent', frame.tangents)):
+                vectors = values[src_ids]
+                if not _has_native_delta(vectors):
+                    continue
+                vectors[:, 0] *= -1.0
+                attr = obj.data.attributes.new(
+                    name=f'EFF_Morph{kind}_{len(added):03d}', type='FLOAT_VECTOR', domain='POINT',
+                )
+                attr.data.foreach_set('vector', vectors.ravel())
+                attributes[kind.lower() + '_attribute'] = attr.name
+        if not attributes:
+            if frame is not None:
+                if not _has_native_delta(local):
+                    continue
+            elif not np.any(np.abs(local) > 1e-7):
+                continue
+        if obj.data.shape_keys is None:
+            obj.shape_key_add(name='Basis', from_mix=False)
         short_var = str(variable).lstrip('$').rsplit('\\', 1)[-1]
         spec = specs.get(short_var) or {}
         s_min = float(spec.get('min_value', 0.0))
         s_max = float(spec.get('max_value', 1.0))
         key = obj.shape_key_add(name=str(part), from_mix=False)
-        co = positions + local
-        flat = np.empty(len(co) * 3, dtype=np.float32)
-        flat[:] = co.reshape(-1)
-        key.data.foreach_set('co', flat)
+        local += positions
+        key.data.foreach_set('co', local.ravel())
         key.slider_min = min(0.0, s_min)
         key.slider_max = max(1.0, s_max)
         key.value = 0.0
-        obj[f'efmi_shapekey_{part}_variable'] = short_var
+        obj[f'efmi_shapekey_{key.name}_variable'] = short_var
         if weights:
-            frames.setdefault(short_var, []).append({
-                'key': key.name,
-                'weight': weights[0],
+            interpolated.add(short_var)
+        if weights or attributes:
+            frames.setdefault(short_var if weights else key.name, []).append({
+                'key': key.name, 'weight': weights[0] if weights else 100.0, **attributes,
             })
-        added.append(str(part))
+        added.append(key.name)
+        if frame is not None:
+            obj['efmi_dense_morph'] = True
     if frames:
         obj.data['eiem_blend_shapes_json'] = json.dumps([
             {'name': name, 'frames': entries}
             for name, entries in frames.items()
         ])
-        obj['efmi_interpolated_channels'] = json.dumps(sorted(frames))
+    if interpolated:
+        obj['efmi_interpolated_channels'] = json.dumps(sorted(interpolated))
     return added
 
 
@@ -1248,7 +1278,7 @@ def clone_mesh_object(
 
 
 def load_draw_shape_keys(mod_root: Path, parsed: Any) -> dict[Path, list[Any]]:
-    """Collect linear, packed, and interpolated shape-key deltas per VB0 path."""
+    """Collect linear, dense, packed, and interpolated shape-key deltas per VB0 path."""
     by_buffer: dict[Path, list[Any]] = {}
     sections = getattr(parsed, 'all_sections', None) or parsed.sections
     linear_keys = scan_linear_shape_keys(sections, parsed.resources)
@@ -1268,6 +1298,8 @@ def load_draw_shape_keys(mod_root: Path, parsed: Any) -> dict[Path, list[Any]]:
     from studio.pipeline.efmi.packed_shapes import interpolated_draw_shapes
     from studio.pipeline.efmi.packed_shapes import packed_draw_shapes
 
+    for base, shape in dense_draw_shapes(mod_root, parsed.dense_morphs, parsed.resources):
+        by_buffer.setdefault(base, []).append(shape)
     for base, shape in packed_draw_shapes(mod_root, sections, parsed.resources):
         by_buffer.setdefault(base, []).append(shape)
     for base, shape in interpolated_draw_shapes(
@@ -1295,7 +1327,7 @@ def unclaimed_shape_warnings(parsed: Any) -> list[str]:
         f'{pass_["where"]}: cs={pass_["shader"]} morphs vertex buffer '
         f'{pass_["writes"]} from {pass_["reads"]}; no shape extractor '
         f'converts this binding, its shape channels are not exported as shape keys'
-        for pass_ in unclaimed_shape_passes(sections, parsed.resources)
+        for pass_ in unclaimed_shape_passes(sections, parsed.resources, dense_morphs=parsed.dense_morphs)
     ]
 
 
@@ -1514,6 +1546,7 @@ def main(argv: list[str] | None = None) -> int:
                     'triangles': triangle_count,
                     'unique_vertices': unique_vertices,
                     'commented_vertex_count': draw.commented_vertex_count,
+                    'shape_keys': obj.get('efmi_shape_keys', '').split(',') if obj.get('efmi_shape_keys') else [],
                     'hidden_by_default_key_state': bool(
                         obj.get('hidden_by_default_key_state', False)
                     ),

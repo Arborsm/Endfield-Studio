@@ -6,6 +6,7 @@ import unittest
 import numpy as np
 
 from studio.pipeline.blender.export.cutouts import (
+    gradient_cutout_diagnostic,
     should_block_cutout_for_gradient,
     threshold_to_uint8_cutoff,
 )
@@ -16,6 +17,7 @@ from studio.pipeline.blender.export.effect_bake import (
     build_inverted_hull_mesh_data,
     build_shell_mesh_data,
 )
+from studio.pipeline.efmi.shader_probe import analyze_mask_histogram
 
 
 class NormalBlendRnmTests(unittest.TestCase):
@@ -179,6 +181,58 @@ class CutoutHelperTests(unittest.TestCase):
         blocked_bin, ratio_bin = should_block_cutout_for_gradient(binary_mask)
         self.assertFalse(blocked_bin)
         self.assertEqual(ratio_bin, 0.0)
+
+    def test_same_intermediate_share_fringe_vs_translucent_patch(self):
+        # Same histogram, but only the fringe is adjacent to binary texels.
+        plane = np.zeros((90, 90), dtype=np.uint8)
+        plane[:, 45:] = 254
+        plane[:, 44] = 128
+        blocked, ratio = should_block_cutout_for_gradient(plane)
+        self.assertFalse(blocked)
+        self.assertAlmostEqual(ratio, 1 / 90)
+        plane[:, 44] = 0
+        plane[10:19, 20:30] = 128
+        blocked, patch_ratio = should_block_cutout_for_gradient(plane)
+        self.assertTrue(blocked)
+        self.assertEqual(patch_ratio, ratio)
+        self.assertAlmostEqual(analyze_mask_histogram(plane).interior_ratio, 56 / 90)
+
+    def test_dense_partial_pattern_and_one_sided_stripe_stay_blocked(self):
+        mask = np.full((80, 80), 255, dtype=np.uint8)
+        mask[:, 5] = 100
+        self.assertTrue(should_block_cutout_for_gradient(mask)[0])
+        mask[:, 0] = 0
+        mask[:, 1::3] = 100
+        self.assertTrue(should_block_cutout_for_gradient(mask)[0])
+
+    def test_uv_fringe_uses_texture_neighbours_and_counts_each_texel_once(self):
+        mask = np.full((8, 128, 4), 255, dtype=np.uint8)
+        mask[3, :45, 3] = 3
+        mask[3, 45, 3] = 120
+        mask[5:, :, 3] = 100  # uncovered gradient elsewhere on the atlas
+        # 90 unique point samples plus repeated faces on the fringe. Only
+        # unsampled texels above and below the fringe are opaque in its column.
+        centres = np.column_stack(((np.arange(90) + 0.5) / 128, np.full(90, 3.5 / 8)))
+        centres = np.vstack((centres, np.repeat(centres[45:46], 500, axis=0)))
+        triangles = np.repeat(centres[:, None], 3, axis=1)
+        hist = analyze_mask_histogram(mask, triangles)
+        self.assertEqual(hist.total_pixels, 90)
+        self.assertAlmostEqual(hist.intermediate_ratio, 1 / 90)
+        self.assertAlmostEqual(hist.transparent_ratio, 0.5)
+        self.assertEqual(hist.interior_ratio, 0.0)
+        self.assertTrue(hist.is_edge_antialiased)
+        self.assertFalse(should_block_cutout_for_gradient(mask[..., 3], triangles)[0])
+        mask[2:5, 44:47, 3] = 120
+        self.assertTrue(should_block_cutout_for_gradient(mask[..., 3], triangles)[0])
+
+    def test_gradient_diagnostic_preserves_prior_opacity_bake(self):
+        diag = gradient_cutout_diagnostic('Draw', 'ResourceMask', 0.47)
+        self.assertEqual(diag['tier'], 'unsupported')
+        self.assertIn('ResourceMask', diag['effect_summary'])
+        self.assertIn('47.00%', diag['why_not_exact'])
+        self.assertIn('layer compositing', diag['what_is_lost'])
+        self.assertIn('any baked opacity', diag['applied_fallback'])
+        self.assertIn('no additional alpha test', diag['applied_fallback'])
 
 
 if __name__ == '__main__':

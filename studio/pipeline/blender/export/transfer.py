@@ -131,6 +131,7 @@ def filter_unmodified_targets(
                 or bool(item.get('efmi_colour_conditions_json'))
                 or bool(item.get('efmi_ttl_draw'))
                 or bool(item.get('efmi_cutout_applied'))
+                or bool(item.get('efmi_shape_keys'))
                 or overrides_by_obj.get(item.name, False)
                 for item in unit
             )

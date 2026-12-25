@@ -3,19 +3,32 @@
 The adapter is read-only, so every test asserts the report and that the files
 it read are byte-for-byte unchanged afterwards.
 """
+from dataclasses import replace
 import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
-from studio.pipeline.adapters import AdapterContext, apply_adapters, get_adapter
+from studio.pipeline.adapters import (
+    AdapterContext,
+    apply_adapters,
+    decide_materials,
+    get_adapter,
+)
 from studio.pipeline.adapters.rabbitfx_textures import (
     MATERIAL_TARGET_SLOTS,
     MATERIAL_TARGETS,
     _UNMAPPED_REASONS,
 )
+from studio.pipeline.blender.export.entry import (
+    _diffuse_part_origins,
+    _diffuse_parts_cover,
+    _reconcile_diffuse_parts,
+)
 from studio.pipeline.blender.export.textures import resolve_material_slot_for_kind
+from studio.pipeline.efmi.material_decisions import decode_material_decision, serialize_material_decision
 
 
 def _write_mod(root: Path, ini_text: str) -> Path:
@@ -132,6 +145,16 @@ def _apply(mod_root: Path) -> tuple[list[dict], dict[str, bytes]]:
 
 def _rabbitfx(reports: list[dict]) -> dict:
     return next(report for report in reports if report['name'] == 'rabbitfx_textures')
+
+
+def _decide(mod_root: Path) -> tuple[dict, Any]:
+    from studio.pipeline.efmi.parser import parse_mod
+
+    parsed = parse_mod(mod_root)
+    decisions = decide_materials(AdapterContext(
+        mod_root=mod_root, package=None, official_package=None, parsed=parsed,
+    ))
+    return decisions, parsed
 
 
 class RabbitFxTexturesTests(unittest.TestCase):
@@ -334,6 +357,88 @@ class RabbitFxTexturesTests(unittest.TestCase):
             '(switch branches); a Part holds one material, so each variant needs its own Part',
             report['downgrade'],
         )
+
+    def test_only_complete_draws_clear_branch_losses_even_with_shared_mesh_names(self):
+        # The parser records the last arm, not the selected state. Neither
+        # this hand-off nor another draw's successful split proves coverage.
+        ini = _WITH_RABBITFX.replace(
+            'Resource\\RabbitFX\\Diffuse = ref Resource_Diffuse\n',
+            'if $haircolor == 0\n'
+            '    Resource\\RabbitFx\\Diffuse = ref Resource_Diffuse\n'
+            'else\n'
+            '    Resource\\RabbitFx\\Diffuse = ref Resource_Normal\n'
+            'endif\n',
+        )
+        with tempfile.TemporaryDirectory() as td:
+            mod = _write_mod(Path(td) / 'mod', ini)
+            decisions, parsed = _decide(mod)
+            decision = decisions[(0, 0)]
+            rows = [
+                {'object': name, 'material_decision': serialize_material_decision(
+                    replace(decision, source_index=index)
+                )}
+                for name, index in [('hair', 0), ('sleeve', 1), ('sleeve_pass', 1)]
+            ]
+            cells = [({'$haircolor': (0,)}, 'base.dds'), ({'$haircolor': (1,)}, 'other.dds')]
+            diagnostics = []
+            resolved = _reconcile_diffuse_parts(
+                rows, {row['object']: cells for row in rows},
+                {'hair': cells, 'sleeve': cells, 'sleeve_pass': cells[:1]},
+                {'$haircolor': [0, 1]}, diagnostics,
+            )
+            report = _rabbitfx(apply_adapters(AdapterContext(
+                mod, None, None, parsed=parsed, extras={'resolved_diffuse_draws': resolved},
+            )))
+        self.assertEqual(resolved, {(0, 0)})
+        self.assertEqual([(d['source_index'], d['tier']) for d in diagnostics], [(1, 'approximate')])
+        self.assertIn('Per-branch Diffuse', diagnostics[0]['what_is_lost'])
+        self.assertFalse(any('Component0' in d and 'Diffuse:' in d for d in report['downgrade']))
+        cleaned = decode_material_decision(rows[0]['material_decision'])
+        self.assertFalse(any('Diffuse:' in line for line in cleaned.downgrade))
+        self.assertTrue(any('custom VFX' in d.effect_summary for d in cleaned.diagnostics))
+        self.assertTrue(any('Per-branch Diffuse' in d.what_is_lost for d in
+                            decode_material_decision(rows[1]['material_decision']).diagnostics))
+
+    def test_only_emitted_descendants_of_the_right_draw_supply_switch_coverage(self):
+        copies = [
+            {'source': 'hair', 'kind': 'cvar', 'object': 'truncated'},
+            {'source': 'truncated', 'kind': 'cut', 'object': 'cut'},
+            {'source': 'body', 'kind': 'diffuse', 'object': 'baked'},
+            {'source': 'body', 'kind': 'alt', 'object': 'unrelated'},
+        ]
+        switches = [{'variable': '$color', 'states': {
+            '0': ['hair', 'body'], '1': ['cut', 'baked', 'unrelated'],
+        }}]
+        parts = _diffuse_part_origins(['hair', 'body'], copies, switches)
+        actual = {}
+        for name, texture in [('hair', 'a'), ('cut', 'b'), ('body', 'a')]:
+            source, box = parts[name]
+            actual.setdefault(source, []).append((box, texture))
+        expected = [({'$color': (0,)}, 'a'), ({'$color': (1,)}, 'b')]
+        self.assertTrue(_diffuse_parts_cover(expected, actual['hair'], {'$color': [0, 1]}))
+        self.assertFalse(_diffuse_parts_cover(expected, actual['body'], {'$color': [0, 1]}))
+        self.assertNotIn('unrelated', parts)
+        source, box = parts['baked']
+        actual[source].append((box, 'b'))
+        self.assertTrue(_diffuse_parts_cover(expected, actual['body'], {'$color': [0, 1]}))
+
+    def test_switch_coverage_requires_correct_textures_and_all_subdivisions(self):
+        domains = {'$color': [0, 1], '$cut': [0, 1]}
+        cells = [({'$color': (0,)}, 'a.dds'), ({'$color': (1,)}, 'b.dds')]
+        complete = [cells[0]] + [
+            ({'$color': (1,), '$cut': (v,)}, 'b.dds') for v in (0, 1)
+        ]
+        self.assertTrue(_diffuse_parts_cover(cells, complete, domains))
+        self.assertFalse(_diffuse_parts_cover(cells, complete[:-1], domains))
+        self.assertFalse(_diffuse_parts_cover(cells, [(box, 'a.dds') for box, _ in cells], domains))
+        self.assertFalse(_diffuse_parts_cover(cells, [(box, 'b.dds') for box, _ in complete], domains))
+        self.assertFalse(_diffuse_parts_cover(cells, cells, {}))
+        self.assertFalse(_diffuse_parts_cover(cells, [({}, 'a.dds'), ({}, 'b.dds')], domains))
+        self.assertFalse(_diffuse_parts_cover([], complete, domains))
+        # An unrelated glow switch only proves a stable diffuse if each
+        # resulting Part still carries this draw's original texture.
+        self.assertTrue(_diffuse_parts_cover([({}, 'a.dds')], [({}, 'a.dds')], domains))
+        self.assertFalse(_diffuse_parts_cover([({}, 'a.dds')], cells, domains))
 
     def test_the_report_is_the_one_apply_adapters_serialises(self):
         with tempfile.TemporaryDirectory() as td:

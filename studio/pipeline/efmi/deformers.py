@@ -439,6 +439,8 @@ def scan_shape_controls(
     sections: list[Any],
     defaults: dict[str, int | float] | None = None,
     key_swaps: dict[str, dict[str, Any]] | None = None,
+    *,
+    dense_drivers: set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, ShapeControlSpec]:
     """Scan INI sections for shape-key control ranges, labels, and switch drivers."""
     defaults_map = defaults or {}
@@ -479,6 +481,9 @@ def scan_shape_controls(
             if max_val > spec.max_value:
                 spec.max_value = max_val
         return spec
+
+    for driver in sorted(dense_drivers):
+        _ensure_spec(driver)
 
     # 1. Discover shape variables from packed, linear, and interpolated compute shaders.
     for section in sections:
@@ -693,4 +698,10 @@ def scan_shape_controls(
                 spec.min_value = min(spec.min_value, min(table.values()))
                 spec.max_value = max(spec.max_value, max(table.values()))
 
+    for driver in dense_drivers:
+        spec = by_cf[driver.casefold()]
+        spec.min_value, spec.max_value = 0.0, 1.0
+        spec.default_value = min(1.0, max(0.0, spec.default_value))
+        if spec.driver_values:
+            spec.driver_values = {k: min(1.0, max(0.0, v)) for k, v in spec.driver_values.items()}
     return specs

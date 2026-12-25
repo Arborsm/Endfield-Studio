@@ -29,6 +29,7 @@ if str(ROOT) not in sys.path:
 
 from studio.ecosystems.eff.blender_runner import put_eff_addon_on_path  # noqa: E402
 from studio.i18n import tr  # noqa: E402
+from studio.pipeline.adapters.rabbitfx_textures import diffuse_branch_resource  # noqa: E402
 from studio.pipeline.blender.bone_slots import _load_or_compute_official_texture_hashes  # noqa: E402
 from studio.pipeline.blender.export.bones import json_prop  # noqa: E402
 from studio.pipeline.blender.export.bones import object_bone_source_catalog  # noqa: E402
@@ -51,6 +52,7 @@ from studio.pipeline.blender.export.cutouts import load_cutout_plane_from_resour
 from studio.pipeline.blender.export.cutouts import parse_object_cutout_refs  # noqa: E402
 from studio.pipeline.blender.export.cutouts import partition_cutout_states  # noqa: E402
 from studio.pipeline.blender.export.cutouts import partition_pixel_cutout_states  # noqa: E402
+from studio.pipeline.blender.export.cutouts import gradient_cutout_diagnostic  # noqa: E402
 from studio.pipeline.blender.export.cutouts import should_block_cutout_for_gradient  # noqa: E402
 from studio.pipeline.blender.export.cutouts import threshold_to_uint8_cutoff  # noqa: E402
 from studio.pipeline.blender.export.naming import colour_cell_name  # noqa: E402
@@ -88,7 +90,9 @@ from studio.pipeline.blender.export.textures import ttl_variants_are_stepped  # 
 from studio.pipeline.blender.export.textures import decided_texture_overrides  # noqa: E402
 from studio.pipeline.blender.export.textures import decided_ttl_bake_plan  # noqa: E402
 from studio.pipeline.efmi.material_decisions import decode_material_decision  # noqa: E402
+from studio.pipeline.efmi.material_decisions import MaterialDecision  # noqa: E402
 from studio.pipeline.efmi.official_mat_caps import validate_effmat_edits  # noqa: E402
+from studio.pipeline.efmi.switch_states import condition_variables  # noqa: E402
 from studio.pipeline.blender.export.textures import emissive_texture_is_nonblack  # noqa: E402
 from studio.pipeline.blender.export.textures import ensure_eff_supported_texture  # noqa: E402
 from studio.pipeline.blender.export.textures import file_sha256  # noqa: E402
@@ -687,6 +691,110 @@ def _refine_state_partition(
     return [
         (coalesced_boxes[sig], coalesced_maps[sig]) for sig in coalesced_boxes
     ]
+
+
+def _diffuse_part_origins(
+    sources: Iterable[str], copies: list[dict[str, Any]], switches: list[dict[str, Any]],
+) -> dict[str, tuple[str, Box]]:
+    """Resolve colour/bake/cut descendants and their actual switch collection memberships."""
+    parts: dict[str, tuple[str, Box]] = {name: (name, {}) for name in sources}
+    if not parts:
+        return parts
+    for copy in copies:
+        if copy['kind'] in ('cvar', 'diffuse', 'cut') and copy['source'] in parts:
+            parts[copy['object']] = (parts[copy['source']][0], {})
+    for switch in switches:
+        var = switch['variable']
+        for state, names in switch['states'].items():
+            for name in names:
+                if name in parts:
+                    box = parts[name][1]
+                    box[var] = (*box.get(var, ()), int(state))
+    return parts
+
+
+def _diffuse_parts_cover(
+    expected: list[tuple[Box, str]],
+    exported: list[tuple[Box, str]],
+    domains: Mapping[str, list[int]],
+) -> bool:
+    """Every reachable cell must have the right diffuse, not just a copy.
+
+    Use the same box algebra as the exporter. A cutout can further subdivide
+    a colour cell; a missing Part, overlapping wrong texture, or a switch
+    that never reached the package cannot be evidence of a complete split.
+    """
+    if not expected or not exported:
+        return False
+    for box, texture in expected:
+        if not texture or any(not set(states).issubset(domains.get(var, ()))
+                              for var, states in box.items()):
+            return False
+        covers = []
+        for actual, bound in exported:
+            if bound == texture:
+                covers.append(actual)
+            elif and_condition_boxes([box], [actual], domains):
+                return False
+        if subtract_condition_boxes([box], covers, domains):
+            return False
+    return True
+
+
+def _reconcile_diffuse_parts(
+    reports: list[dict[str, Any]],
+    expected: dict[str, list[tuple[Box, str]]],
+    exported: dict[str, list[tuple[Box, str]]],
+    domains: Mapping[str, list[int]],
+    diagnostics: list[dict[str, Any]],
+) -> set[tuple[int, int]]:
+    """Settle the provisional RabbitFX notes before deduplicating by text.
+
+    Render passes and disjunction copies carry the same decision. Require
+    coverage for every source object of that draw; a namesake, a sibling or
+    a copy created and later filtered out cannot discharge its warning.
+    """
+    if not expected:
+        return set()
+    pending: dict[tuple[int, int], list[dict[str, Any]]] = {}
+    decisions: dict[tuple[int, int], MaterialDecision] = {}
+    for row in reports:
+        if row['object'] not in expected or not row.get('material_decision'):
+            continue
+        decision = decode_material_decision(row['material_decision'])
+        if decision is not None:
+            pending.setdefault(decision.key, []).append(row)
+            decisions[decision.key] = decision
+    resolved = set()
+    for key, rows in pending.items():
+        complete = all(
+            _diffuse_parts_cover(expected[row['object']], exported.get(row['object'], []), domains)
+            for row in rows
+        )
+        # All of a draw's pass and disjunction copies inherited one decision.
+        decision = decisions[key]
+        payload = decision.to_json()
+        kept = []
+        for diag, item in zip(decision.diagnostics, payload['diagnostics']):
+            if not diffuse_branch_resource(diag):
+                kept.append(item)
+            elif not complete:
+                diagnostics.append(dict(item, component=key[0], source_index=key[1]))
+            else:
+                prefix = diag.evidence[0].rsplit(' = ', 1)[0] + ': '
+                payload['downgrade'] = [
+                    note for note in payload['downgrade'] if not note.startswith(prefix)
+                ]
+        if complete:
+            resolved.add(key)
+            if kept:
+                payload['diagnostics'] = kept
+            else:
+                del payload['diagnostics']
+            cleaned = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
+            for row in rows:
+                row['material_decision'] = cleaned
+    return resolved
 
 
 def bake_shape_defaults_into_geometry(
@@ -1379,6 +1487,9 @@ def main(argv: list[str] | None = None) -> int:
     material_reports: list[dict[str, Any]] = []
     effect_diagnostics: list[dict[str, Any]] = []
     seen_effect_diagnostics: set[tuple[Any, ...]] = set()
+    diffuse_expected: dict[str, list[tuple[Box, str]]] = {}
+    diffuse_inputs: dict[str, str] = {}
+    diffuse_handoffs: dict[str, str] = {}
     mod_root = Path(slot_map.get('mod_root', ''))
     if not mod_root.is_absolute():
         mod_root = (ROOT / mod_root).resolve()
@@ -1627,6 +1738,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         if decoded_decision is not None and decoded_decision.diagnostics:
             for diag in decoded_decision.diagnostics:
+                branch_resource = diffuse_branch_resource(diag)
+                if branch_resource:
+                    # A section-level ambiguity is only provisional. The
+                    # effective Part, texture and state are known after export.
+                    diffuse_handoffs[ef.name] = branch_resource
+                    diffuse_expected[ef.name] = []
+                    continue
                 diag_key = (
                     diag.draw_name,
                     diag.layer,
@@ -1881,6 +1999,11 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     ttl_baked = True
 
+            if ttl_baked and ef.name in diffuse_handoffs:
+                diffuse_inputs[material_spec['_BaseMap']] = raw_base_map
+                for variant in json_prop(ef, 'efmi_baked_diffuse_variants_json', []):
+                    if variant.get('source') == TTL_VARIANT_SOURCE:
+                        diffuse_inputs[variant['texture']] = raw_base_map
             apply_section_textures(base_mat, material_spec, material_warnings)
             transfer_coverage = float(
                 (transfer_result or {}).get('coverage', 0.0)
@@ -2204,6 +2327,50 @@ def main(argv: list[str] | None = None) -> int:
             return None, f'file not found: {path}'
         return path, ''
 
+    # The first colour cell reuses the source object. Track that cell too,
+    # and match subsequent copies by lineage, never by truncated mesh names.
+    diffuse_paths: dict[str, str] = {}
+
+    def diffuse_path(resource: str) -> str:
+        if resource not in diffuse_paths:
+            path, _ = efmi_resource_raw_path(resource)
+            diffuse_paths[resource] = str(path) if path else ''
+        return diffuse_paths[resource]
+
+    def diffuse_requirements(
+        obj: Any, cells: list[tuple[Box, dict[str, str]]],
+        arms: list[tuple[str, dict[str, str]]] | None = None,
+    ) -> None:
+        # A selector with no known domain may have been folded to a
+        # default. That is not proof that its other textures were exported.
+        if arms:
+            selectors = condition_variables(
+                condition for condition, kinds in arms if 'Diffuse' in kinds
+            )
+            if not selectors or not selectors.issubset(switch_domains):
+                return
+        resource = diffuse_handoffs[obj.name]
+        diffuse_expected[obj.name] = [
+            (box, diffuse_path(kinds.get('Diffuse', resource))) for box, kinds in cells
+        ]
+
+    def colour_cells(obj: Any, arms: list[tuple[str, dict[str, str]]]) -> list[tuple[Box, dict[str, str]]]:
+        partition = _refine_state_partition(
+            [_assignment_to_box(switchable.get(obj.name))], arms,
+            switch_domains, efmi_defaults, dynamic_variables, toggle_aliases,
+            persist_variables, float_switch_domains, time_variables,
+        )
+        return _reset_uncovered_color_cells(
+            [(box, kinds) for boxes, kinds in partition for box in boxes], arms, efmi_defaults,
+        )
+
+    if not use_efmi_color_switches and diffuse_handoffs:
+        for obj in bound:
+            if obj.name in diffuse_handoffs:
+                arms = _normalize_color_binding_arms(json_prop(obj, 'efmi_color_bindings_json', None))
+                if not any('Diffuse' in kinds for _, kinds in arms):
+                    diffuse_requirements(obj, [(_assignment_to_box(switchable.get(obj.name)), {})])
+
     colour_variant_reports: list[dict[str, Any]] = []
     if use_efmi_color_switches:
         additions = []
@@ -2211,6 +2378,14 @@ def main(argv: list[str] | None = None) -> int:
             joint_variants = json_prop(
                 obj, 'efmi_baked_diffuse_variants_json', []
             )
+            arms = _normalize_color_binding_arms(json_prop(obj, 'efmi_color_bindings_json', None))
+            arms = _prune_redundant_color_complements(arms, switch_domains)
+            check_diffuse = obj.name in diffuse_handoffs
+            has_diffuse_arms = check_diffuse and any('Diffuse' in kinds for _, kinds in arms)
+            if check_diffuse and not has_diffuse_arms:
+                # Static draw-local bindings may be copied for a glow or
+                # opacity switch. Check the original diffuse on every Part.
+                diffuse_requirements(obj, [(_assignment_to_box(switchable.get(obj.name)), {})])
             if joint_variants:
                 cid = int(obj['efmi_component'])
                 slot = material_slot_for_object(obj, components[cid])
@@ -2230,6 +2405,8 @@ def main(argv: list[str] | None = None) -> int:
                             f'{variant}'
                         )
                     prepared.append((conditions, str(texture.resolve())))
+                if has_diffuse_arms:
+                    diffuse_requirements(obj, colour_cells(obj, arms), arms)
                 if obj.get('efmi_ttl_draw'):
                     # TTL capture draws need the coverage mask baked into EVERY
                     # colour variant, not just the base material — otherwise
@@ -2246,6 +2423,9 @@ def main(argv: list[str] | None = None) -> int:
                         (conds, tex) for (conds, _), tex in zip(prepared, textures)
                     ]
                 for index, (conditions, texture) in enumerate(prepared):
+                    variant = joint_variants[index]
+                    if check_diffuse and variant.get('base_input'):
+                        diffuse_inputs[texture] = str(Path(variant['base_input']).resolve())
                     target = obj
                     if index:
                         target = obj.copy()
@@ -2300,9 +2480,6 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 continue
 
-            raw_color_bindings = json_prop(obj, 'efmi_color_bindings_json', None)
-            arms = _normalize_color_binding_arms(raw_color_bindings)
-            arms = _prune_redundant_color_complements(arms, switch_domains)
             if not arms:
                 continue
 
@@ -2319,32 +2496,11 @@ def main(argv: list[str] | None = None) -> int:
             if 'efmi_donor_snapshot_json' not in base_variant_mat:
                 snapshot_material_donor_state(base_variant_mat)
 
-            parent_boxes = (
-                [_assignment_to_box(switchable.get(obj.name))]
-                if obj.name in switchable
-                else [{}]
-            )
-            partition = _refine_state_partition(
-                parent_boxes,
-                arms,
-                switch_domains,
-                efmi_defaults,
-                dynamic_variables,
-                toggle_aliases,
-                persist_variables,
-                float_switch_domains,
-                time_variables,
-            )
-            flat_cells: list[tuple[Box, dict[str, str]]] = [
-                (box, slot_map_cell)
-                for p_boxes, slot_map_cell in partition
-                for box in p_boxes
-            ]
-            flat_cells = _reset_uncovered_color_cells(
-                flat_cells, arms, efmi_defaults
-            )
+            flat_cells = colour_cells(obj, arms)
             if not flat_cells:
                 continue
+            if has_diffuse_arms:
+                diffuse_requirements(obj, flat_cells, arms)
 
             # Resolve `{kind: resource_name}` into `{eff_prop: final_path}` per cell.
             resolved_cells: list[tuple[Box, dict[str, str]]] = []
@@ -2360,6 +2516,7 @@ def main(argv: list[str] | None = None) -> int:
                     # otherwise switching colour states falls back to opaque.
                     # Same rule as the baked-variant loop above: a diffuse
                     # the exporter already baked per opacity state keeps it.
+                    cell_input = prop_overrides['_BaseMap']
                     prop_overrides['_BaseMap'] = bake_ttl_colour_variants(
                         obj, [prop_overrides['_BaseMap']], mod_root,
                         map_path.parent / 'ttl-textures',
@@ -2367,6 +2524,8 @@ def main(argv: list[str] | None = None) -> int:
                             json_prop(obj, 'efmi_baked_diffuse_variants_json', [])
                         ),
                     )[0]
+                    if check_diffuse:
+                        diffuse_inputs[prop_overrides['_BaseMap']] = cell_input
                 resolved_cells.append((box, prop_overrides))
 
             if cell_warnings:
@@ -2624,15 +2783,17 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     if plane is None:
                         continue
-                    blocked, inter_ratio = should_block_cutout_for_gradient(
-                        plane, tri_uv
-                    )
+                    blocked, inter_ratio = should_block_cutout_for_gradient(plane, tri_uv)
                     if blocked:
+                        diagnostic = gradient_cutout_diagnostic(obj.name, res_clean, inter_ratio)
+                        effect_diagnostics.append(diagnostic)
                         cutout_reports.append({
                             'source_object': obj.name,
                             'mode': 'blocked_gradient_cutout',
                             'resource': res_clean,
                             'intermediate_ratio': inter_ratio,
+                            'what_is_lost': diagnostic['what_is_lost'],
+                            'applied_fallback': diagnostic['applied_fallback'],
                             'all_culled': False,
                             'variants': [],
                         })
@@ -2753,6 +2914,8 @@ def main(argv: list[str] | None = None) -> int:
                                 preserve_base_alpha=preserve_alpha,
                             )
                             baked_path_str = str(baked_dds)
+                            if diffuse_handoffs:
+                                diffuse_inputs[baked_path_str] = str(base_tex_path)
                             mat_key = (
                                 active_mat.name,
                                 f'{baked_path_str}@{pixel_cutoff}',
@@ -3641,6 +3804,17 @@ def main(argv: list[str] | None = None) -> int:
             continue
         addon.sync_new_shape_controls(obj)
         key_blocks = obj.data.shape_keys.key_blocks
+        # The addon excludes keys with native frame metadata from auto-discovery.
+        # Single-frame authored normals/tangents still need the regular slider.
+        for channel in json_prop(obj.data, 'eiem_blend_shapes_json', []):
+            frames = channel.get('frames', [])
+            if len(frames) != 1:
+                continue
+            key = frames[0]['key']
+            if (frames[0].get('normal_attribute') or frames[0].get('tangent_attribute')) and (
+                obj.get(f'efmi_shapekey_{key}_variable') and key in key_blocks
+            ):
+                addon.add_shape_control(obj, key)
         for control in obj.data.eiem_shape_controls:
             variable = obj.get('efmi_shapekey_' + control.shape + '_variable')
             short_var = (
@@ -3784,7 +3958,22 @@ def main(argv: list[str] | None = None) -> int:
     # Decisions live on the reconstructed objects; colour/cutout copies may
     # swap the material datablock, so collect the final material links here.
     final_material_decisions: list[dict[str, Any]] = []
+    diffuse_exported: dict[str, list[tuple[Box, str]]] = {}
+    origins = _diffuse_part_origins(diffuse_expected, derived_copies, switch_info)
+    if origins:
+        diffuse_inputs.update({row['output']: row['source'] for row in _TRANSCODED_REPORT})
     for _obj in export_objects:
+        if _obj.name in origins and _obj.data.polygons:
+            origin, box = origins[_obj.name]
+            slot = _obj.data.polygons[0].material_index
+            material = _obj.material_slots[slot].material
+            path = ''
+            if material is not None:
+                path = material.get('eiem_texture._BaseMap') or material.get('eiem_texture._MainTex') or ''
+            # A cutout can follow an opacity bake of a transcoded diffuse.
+            while path in diffuse_inputs and diffuse_inputs[path] != path:
+                path = diffuse_inputs[path]
+            diffuse_exported.setdefault(origin, []).append((box, path))
         _raw_dec = _obj.get('efmi_material_decision_json')
         if not _raw_dec:
             continue
@@ -3828,6 +4017,10 @@ def main(argv: list[str] | None = None) -> int:
                 'exportSeconds',
             )
         },
+    )
+    resolved_diffuse_draws = _reconcile_diffuse_parts(
+        material_reports, diffuse_expected, diffuse_exported,
+        {item['variable']: item['values'] for item in switch_info}, effect_diagnostics,
     )
     failures: list[dict[str, str]] = []
 
@@ -3883,6 +4076,11 @@ def main(argv: list[str] | None = None) -> int:
         if adapter_switches['body_base']:
             print('BODY_BASE_SKIPPED_LOCAL_PALETTE', len(local_palettes))
 
+    dense_shape_keys = {
+        obj.name: obj['efmi_shape_keys'].split(',') for obj in export_objects
+        if obj.get('efmi_dense_morph') and obj.get('efmi_shape_keys')
+    }
+
     def _adapters() -> list[dict[str, Any]]:
         from EFF_Blender import eiem_format as _mesh_format
         from studio.pipeline.adapters import AdapterContext, apply_adapters
@@ -3897,6 +4095,8 @@ def main(argv: list[str] | None = None) -> int:
                     # Whether the export may bake one diffuse per switch state;
                     # the TTL adapter's report is written for this export.
                     'stepped_allowed': use_efmi_color_switches,
+                    'resolved_diffuse_draws': resolved_diffuse_draws,
+                    'dense_shape_keys': dense_shape_keys,
                 },
             ),
             adapter_switches,
@@ -4078,6 +4278,7 @@ def main(argv: list[str] | None = None) -> int:
         'derived_copies': derived_copies,
         'material_ids': material_ids,
         'driven_shape_bindings': driven_shape_reports,
+        'dense_shape_keys': dense_shape_keys,
         'auto_ttl_donor': auto_ttl_donor_info,
         'skipped_unmodified_targets': skipped_unmodified_targets,
         'skipped_unmapped_components': skipped_unmapped_components,

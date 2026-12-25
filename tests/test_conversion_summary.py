@@ -10,6 +10,24 @@ from studio.core.conversion_summary import build_conversion_summary
 
 
 class ConversionSummaryTests(unittest.TestCase):
+    def test_blocked_and_skipped_masks_do_not_claim_geometry_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            report = {
+                'cutout_variants': [
+                    {'mode': 'blocked_gradient_cutout'}, {'mode': 'skipped_by_decision'},
+                ],
+                'effect_diagnostics': [{
+                    'draw_name': 'C1_Skirt', 'capability': 'alpha_test',
+                    'tier': 'unsupported', 'applied_fallback': 'retain baked opacity',
+                }],
+            }
+            (Path(tmp) / 'Mask-conversion-report.json').write_text(json.dumps(report))
+            summary = build_conversion_summary(status='done', artifacts={'reports': tmp})
+        self.assertEqual(summary['counts']['geometryCutouts'], 0)
+        self.assertEqual(summary['counts']['pixelCutouts'], 0)
+        self.assertNotIn('geometry_cutouts', [f['id'] for f in summary['features']])
+        self.assertIn('retain baked opacity', summary['diagnostics'][0]['detail'])
+
     def test_rich_report_extraction_v3_adapters_feats_and_diagnostics(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             reports_dir = Path(tmp) / 'reports'

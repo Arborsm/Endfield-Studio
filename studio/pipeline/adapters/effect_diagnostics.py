@@ -75,13 +75,6 @@ def _compute_plan(context: AdapterContext) -> Any:
     return plan
 
 
-def _get_or_compute_plan(context: AdapterContext) -> Any:
-    plan = context.extras.get('effect_plan')
-    if plan is not None:
-        return plan
-    return _compute_plan(context)
-
-
 def _evidence(context: AdapterContext) -> dict[str, Any]:
     plan = _compute_plan(context)
     shader_count = len(getattr(plan, 'shaders', ()) or ())
@@ -89,6 +82,25 @@ def _evidence(context: AdapterContext) -> dict[str, Any]:
     multi_layer_count = len(getattr(plan, 'multi_layer_plans', ()) or ())
     raw_diagnostics = tuple(getattr(plan, 'diagnostics', ()) or ())
     serialized = [_serialize_diagnostic(diag) for diag in raw_diagnostics]
+    dense_keys = context.extras.get('dense_shape_keys')
+    if dense_keys:
+        exported = {name for keys in dense_keys.values() for name in keys}
+        by_shader: dict[str, set[str]] = {}
+        for item in context.parse().dense_morphs:
+            shader = item.shader.relative_to(context.mod_root).as_posix().casefold()
+            by_shader.setdefault(shader, set()).update(
+                var.lstrip('$').rsplit('\\', 1)[-1] for var in item.drivers
+            )
+        for row in serialized:
+            channels = by_shader.get(row['draw_name'].replace('\\', '/').casefold())
+            if row['capability'] == 'vertex_displacement' and channels and channels <= exported:
+                row.update(
+                    tier=EffectTier.APPROXIMATE.value,
+                    effect_summary='密集 Morph 已转换为原生形态键 / Dense morph exported as shape keys',
+                    why_not_exact='Native shape interpolation replaces the compute shader.',
+                    what_is_lost='No per-dispatch tangent-frame orthogonalization or packed quantization.',
+                    applied_fallback='Shape keys: ' + ', '.join(sorted(channels)),
+                )
     tier_counts = dict(sorted(Counter(diag['tier'] for diag in serialized).items()))
     return {
         'shader_count': shader_count,
@@ -113,63 +125,18 @@ def _preconditions(context: AdapterContext) -> dict[str, bool]:
 def _apply(
     context: AdapterContext,
 ) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
-    plan = _get_or_compute_plan(context)
-    raw_diagnostics = tuple(getattr(plan, 'diagnostics', ()) or ())
-    applied: list[str] = []
+    # Whole-mod analyses have no draw identity. They neither apply edits nor
+    # authorize attaching a shader plan to every draw in a component.
+    serialized = context.extras['evidence']['diagnostics']
     downgrade: list[str] = []
     warnings: list[str] = []
-    serialized: list[dict[str, Any]] = []
-
-    for diag in raw_diagnostics:
-        serialized.append(_serialize_diagnostic(diag))
+    for diag in serialized:
         line = format_effect_diagnostic(diag)
-        if diag.tier in (EffectTier.EXACT.value, EffectTier.BAKE.value):
-            applied.append(line)
-        elif diag.tier == EffectTier.APPROXIMATE.value:
-            downgrade.append(line)
-        else:
-            downgrade.append(line)
+        downgrade.append(line)
+        if diag['tier'] == EffectTier.UNSUPPORTED.value:
             warnings.append(line)
-
-    if serialized:
-        context.extras['adapter_diagnostics'] = serialized
-    return applied, [], [], downgrade, warnings
-
-
-def _decide(context: AdapterContext) -> list[Any]:
-    from studio.pipeline.efmi.effect_planner import build_effect_material_decision
-
-    plan = _get_or_compute_plan(context)
-    parsed = context.parse()
-    decisions: list[Any] = []
-    for component in getattr(parsed, 'components', {}).values():
-        for index, draw in enumerate(getattr(component, 'draws', ()) or ()):
-            draw_name = getattr(draw, 'mesh_name', '') or (
-                f'component{component.component_id}_draw{index}'
-            )
-            decision = build_effect_material_decision(
-                component.component_id,
-                index,
-                draw_name,
-                plan,
-            )
-            if decision is None:
-                continue
-            has_payload = any((
-                decision.textures,
-                decision.downgrade,
-                decision.opacity is not None,
-                decision.emission is not None,
-                decision.param_rules,
-                decision.transparency is not None,
-                decision.material_props,
-                decision.bake_recipes,
-                decision.geometry_ops,
-                decision.diagnostics,
-            ))
-            if has_payload:
-                decisions.append(decision)
-    return decisions
+    context.extras['adapter_diagnostics'] = serialized
+    return [], [], [], downgrade, warnings
 
 
 register_adapter(Adapter(
@@ -181,5 +148,4 @@ register_adapter(Adapter(
     evidence=_evidence,
     preconditions=_preconditions,
     apply=_apply,
-    decide=_decide,
 ))

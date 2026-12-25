@@ -32,6 +32,7 @@ from studio.pipeline.blender.export.conditions import (
     draw_switch_conditions,
 )
 from studio.pipeline.efmi.buffers import decode_blend, decode_indices
+from studio.pipeline.efmi.dense_morphs import dense_draw_shapes
 from studio.pipeline.efmi.expressions import eval_default_expression
 from studio.pipeline.efmi.packed_shapes import packed_draw_shapes
 from studio.pipeline.efmi.parser import parse_mod
@@ -197,18 +198,34 @@ def _normalize_weights_unorm16(weights: np.ndarray) -> np.ndarray:
     return np.clip(q, 0, 65535).astype('<u2')
 
 
+def _shared_stream_indices(
+    chunks: list[tuple[np.ndarray, Any]], counts: tuple[int, int, int],
+) -> np.ndarray | None:
+    """A shorter sibling stream is valid if every selected draw stays inside it."""
+    if counts[0] == counts[1] == counts[2]:
+        return None
+    ids = np.unique(np.concatenate([indices for indices, _ in chunks]))
+    if int(ids[-1]) >= min(counts):
+        raise ValueError(f'VERTEX_LAYOUT: vertex {ids[-1]} outside shared stream counts {counts}')
+    return ids
+
+
 def remap_vb2_to_bem(
     vb2_path: Path,
     vb2_stride: int,
     efmi_cid: int,
     native_comp: dict[str, Any],
     slot_map: dict[str, Any],
+    *,
+    source_ids: np.ndarray | None = None,
 ) -> tuple[bytes, int, list[dict[str, Any]]]:
     """Remap an EFMI vb2 buffer (including merged-skeleton 16-bit stride 16/24) to BEM stream 2.
 
     Returns ``(stream2_bytes, output_stride, bem_bones_palette)``.
     """
     weights, indices, _blend_kind = decode_blend(vb2_path, vb2_stride)
+    if source_ids is not None:
+        weights, indices = weights[source_ids], indices[source_ids]
     vcount = len(indices)
     has_merged = bool(slot_map.get('has_merged_skeleton'))
     global_slots = slot_map.get('global_slots') or {}
@@ -731,12 +748,23 @@ def convert_efmi_to_bem(
 
     # Discover optional packed EFMI shape keys keyed by resolved base VB0 path
     shapes_by_vb0: dict[Path, list[tuple[str, str, np.ndarray]]] = {}
+    dense_defaults: dict[str, int] = {}
     if enable_morphs:
         try:
             for vb0_p, shape_item in packed_draw_shapes(parsed.root, parsed.all_sections or parsed.sections, parsed.resources):
                 shapes_by_vb0.setdefault(vb0_p.resolve(), []).append(shape_item)
         except (OSError, ValueError, KeyError, struct.error):
             shapes_by_vb0 = {}
+        for base, (pid, driver, frame) in dense_draw_shapes(
+            parsed.root, parsed.dense_morphs, parsed.resources,
+        ):
+            shapes_by_vb0.setdefault(base, []).append((pid, driver, frame.positions.copy()))
+        if parsed.dense_morphs:
+            defaults = {var.casefold(): spec.default_value for var, spec in parsed.shape_controls.items()}
+            for item in parsed.dense_morphs:
+                for var in item.drivers:
+                    name = var.lstrip('$').rsplit('\\', 1)[-1]
+                    dense_defaults[name] = round(defaults[var.casefold()] * 100)
 
     composable = bool(option_groups) or bool(shapes_by_vb0)
 
@@ -895,20 +923,11 @@ def convert_efmi_to_bem(
         vb2_stride = int(vb2_res.stride or 12)
         if vb0_stride != 16 or len(vb0_bytes) % vb0_stride != 0:
             raise ValueError(f'VERTEX_LAYOUT: component {efmi_cid} unexpected vb0 stride {vb0_stride}')
-        vcount = len(vb0_bytes) // vb0_stride
-        if len(vb1_bytes) != vcount * vb1_stride:
-            raise ValueError(f'VERTEX_LAYOUT: component {efmi_cid} vb1 vertex count mismatch')
-
-        vb2_out_bytes, vb2_out_stride, bem_palette = remap_vb2_to_bem(
-            vb2_path, vb2_stride, efmi_cid, native_comp, slot_map,
-        )
-
+        original_count = len(vb0_bytes) // vb0_stride
+        if len(vb1_bytes) % vb1_stride:
+            raise ValueError(f'VERTEX_LAYOUT: component {efmi_cid} incomplete vb1 record')
         all_indices = decode_indices(ib_path, ib_res)
-        use_u32 = vcount > 65535 or int(all_indices.max()) > 65535 if len(all_indices) else False
-        index_size = 4 if use_u32 else 2
-        idx_dtype = '<u4' if use_u32 else '<u2'
-
-        selected_chunks: list[tuple[int, bytes, Any]] = []
+        selected: list[tuple[np.ndarray, Any]] = []
         for d, pred in candidate_draws:
             d_res = d.resources or efmi_comp.resources
             d_key = (d_res.get('vb0', ''), d_res.get('vb1', ''), d_res.get('vb2', ''), d_res.get('ib', ''))
@@ -917,17 +936,37 @@ def convert_efmi_to_bem(
                 continue
             start = int(d.first)
             count = int(d.count)
-            if count <= 0 or count % 3 != 0 or start + count > len(all_indices):
+            if count <= 0 or count % 3 != 0 or start < 0 or start + count > len(all_indices):
                 warnings.append({'code': 'INVALID_DRAW_RANGE', 'efmi_cid': efmi_cid, 'draw': d.mesh_name})
                 continue
-            chunk_arr = all_indices[start:start + count].astype(idx_dtype)
-            selected_chunks.append((count, chunk_arr.tobytes(), pred))
+            selected.append((all_indices[start:start + count], pred))
 
-        if not selected_chunks:
+        if not selected:
             operations_v10[nid] = {'target': nid, 'operation': 'hide'}
             component_rules_v11[nid] = {'target': nid, 'candidates': [{'when': True, 'operation': 'hide'}]}
             hidden_count += 1
             continue
+
+        source_ids = _shared_stream_indices(selected, (
+            original_count, len(vb1_bytes) // vb1_stride, vb2_path.stat().st_size // vb2_stride,
+        ))
+        vcount = original_count
+        if source_ids is not None:
+            vcount = len(source_ids)
+            vb0_bytes = np.frombuffer(vb0_bytes, 'V16')[source_ids].tobytes()
+            vb1_bytes = np.frombuffer(vb1_bytes, f'V{vb1_stride}')[source_ids].tobytes()
+        vb2_out_bytes, vb2_out_stride, bem_palette = remap_vb2_to_bem(
+            vb2_path, vb2_stride, efmi_cid, native_comp, slot_map, source_ids=source_ids,
+        )
+        index_size = 4 if vcount > 65535 else 2
+        idx_dtype = '<u4' if index_size == 4 else '<u2'
+        selected_chunks = []
+        for indices, pred in selected:
+            if source_ids is not None:
+                indices = np.searchsorted(source_ids, indices)
+            elif int(indices.max()) >= vcount:
+                raise ValueError(f'VERTEX_LAYOUT: component {efmi_cid} index outside VB0')
+            selected_chunks.append((len(indices), indices.astype(idx_dtype, copy=False).tobytes(), pred))
 
         native_materials = list(native_comp.get('materials') or [])
         native_mat_tex = list(native_comp.get('material_textures') or [])
@@ -1011,8 +1050,10 @@ def convert_efmi_to_bem(
         # Attach BEM 1.3 morph channels if this VB0 has packed shape keys
         if enable_morphs and vb0_path.resolve() in shapes_by_vb0:
             for raw_pid, raw_pname, dense in shapes_by_vb0[vb0_path.resolve()]:
-                if len(dense) != vcount:
+                if len(dense) != original_count:
                     continue
+                if source_ids is not None:
+                    dense = dense[source_ids]
                 delta_bytes, delta_cnt = encode_sparse_position_deltas(dense)
                 if delta_cnt == 0:
                     continue
@@ -1025,7 +1066,7 @@ def convert_efmi_to_bem(
                         'min': 0,
                         'max': 100,
                         'neutral': 0,
-                        'default': 0,
+                        'default': dense_defaults.get(raw_pname, 0),
                         'step': 1,
                     })
                 deformations_list.append({

@@ -5,7 +5,10 @@ from dataclasses import dataclass
 from dataclasses import field
 from pathlib import Path
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from studio.pipeline.efmi.dense_morphs import DenseMorphPass
 
 _FIRST_EQ_RE = re.compile(r'(\$[\\\w]+)\s*==\s*(-?\d+)')
 
@@ -208,6 +211,7 @@ class ParsedMod:
     )
     native_ib_overrides: list[NativeIbOverride] = field(default_factory=list)
     shape_controls: dict[str, Any] = field(default_factory=dict)
+    dense_morphs: list[DenseMorphPass] = field(default_factory=list)
     # What ``command_parser.drop_shader_variant_draws`` removed, for the
     # conversion report.  ``collapsed``: one row per draw merged into another
     # of the same range (``component``, ``first``, ``count``, ``kept``,

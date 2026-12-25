@@ -724,7 +724,9 @@ def _official_live_ib_hashes(eff_dir: Path) -> set[str]:
 
 _FINGERPRINT_CACHE: dict[str, set[int]] = {}
 _LIVE_HASH_CACHE: dict[str, set[str]] = {}
-_STATIC_FP_CACHE: dict[str, dict[str, tuple[frozenset[str], frozenset[int]]]] = {}
+_StaticFingerprints = dict[str, tuple[frozenset[str], frozenset[int]]]
+_IbAliases = dict[str, dict[str, str]]
+_STATIC_FP_CACHE: dict[str, tuple[_StaticFingerprints, _IbAliases]] = {}
 
 _AUX_INI_STEMS = frozenset({
     'crossibclassifier',
@@ -791,13 +793,14 @@ _REPLACE_PATTERN_RE = re.compile(
 )
 
 
-def _load_static_fingerprints(res_root: Path) -> dict[str, tuple[frozenset[str], frozenset[int]]]:
+def _load_static_fingerprints(res_root: Path) -> tuple[_StaticFingerprints, _IbAliases]:
     """Load precomputed IB-hash and index-count fingerprints from character_fingerprints.json."""
     key = str(res_root.resolve())
     cached = _STATIC_FP_CACHE.get(key)
     if cached is not None:
         return cached
-    out: dict[str, tuple[frozenset[str], frozenset[int]]] = {}
+    out: _StaticFingerprints = {}
+    aliases: _IbAliases = {}
     fp_path = res_root / 'config' / 'character_fingerprints.json'
     if fp_path.is_file():
         try:
@@ -817,11 +820,27 @@ def _load_static_fingerprints(res_root: Path) -> dict[str, tuple[frozenset[str],
                         for c in (payload.get('index_counts') or ())
                         if int(c) >= 100
                     )
-                    out[str(internal).lower()] = (hashes, counts)
+                    name = str(internal).lower()
+                    legacy = payload.get('ib_hash_aliases')
+                    if isinstance(legacy, dict):
+                        aliases[name] = {
+                            old.lower(): new.lower() for old, new in legacy.items()
+                            if re.fullmatch('[0-9a-fA-F]{8}', old)
+                            and isinstance(new, str) and new.lower() in hashes
+                        }
+                        hashes = hashes.union(aliases[name])
+                    out[name] = (hashes, counts)
         except (OSError, ValueError, TypeError):
             pass
-    _STATIC_FP_CACHE[key] = out
-    return out
+    _STATIC_FP_CACHE[key] = out, aliases
+    return _STATIC_FP_CACHE[key]
+
+
+def official_ib_aliases(eff_dir: Path) -> dict[str, str]:
+    """Verified older IB -> current IB pairs scoped to this official prefab."""
+    _, aliases = _load_static_fingerprints(_default_resource_root())
+    internal = eff_dir.stem.lower().removesuffix('_postmodel')
+    return aliases.get(internal, {})
 
 
 def _alias_matches(alias: str, raw_texts: list[str], compact_texts: list[str]) -> bool:
@@ -910,7 +929,7 @@ def auto_detect_character(
     mod_dir = Path(mod_dir).resolve()
     roster = list_characters(root)
     by_id = {entry['id']: entry for entry in roster}
-    static_fps = _load_static_fingerprints(res_root)
+    static_fps, _ = _load_static_fingerprints(res_root)
 
     mod_hashes: set[str] = set()
     mod_counts: set[int] = set()

@@ -633,7 +633,10 @@ class _DataflowState:
         self.regs[(op.name, lane)] = state
         # Track output registers (oN or semantic SV_TargetN / SV_Position)
         if op.name.startswith('o_rt') and op.name[4:].isdigit():
-            self.written_outputs.add(int(op.name[4:]))
+            # Out-parameter order need not match the SV_TargetN index.
+            semantic = self.prog.reg_output_semantics.get(op.name, '')
+            suffix = semantic[len('SV_Target'):]
+            self.written_outputs.add(int(suffix) if suffix.isdigit() else 0)
         elif op.name.startswith('o') and op.name[1:].isdigit():
             idx = int(op.name[1:])
             sem = self.prog.reg_output_semantics.get(op.name)

@@ -1,7 +1,7 @@
 """Command-list execution, texture slot state, cutouts, and variant harvesting."""
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from dataclasses import field
 from itertools import product
@@ -45,6 +45,9 @@ _COLOR_CONDITION_NEGATED_RE = re.compile(
     re.IGNORECASE,
 )
 _REF_KW = r'(?:(?:ref|res|reference)\s+)?'
+_MESH_SAVE_RE = re.compile(
+    r'^(Resource[^\s=;]+)\s*=\s*(?:ref|res|reference)\s+(ib|vb[0-3])$', re.I
+)
 _ATOM_EQ_RE = re.compile(r'^\(?\s*(\$[\\\w]+)\s*==\s*(-?\d+)\s*\)?$')
 _VAR_ASSIGN_RE = re.compile(r'^(?:local\s+)?\$([\\\w]+)\s*=\s*(-?\d+)\s*$', re.IGNORECASE)
 _VAR_TOKEN_RE = re.compile(r'\$([\\\w]+)')
@@ -1576,9 +1579,7 @@ def collect_component_draws(
     protected_variables=None,
 ):
     """Collect DrawRange records across active component draw command lists."""
-    external_invocations: list[
-        tuple[str, int, list[str], dict[str, str], dict[str, str], list[tuple[tuple[str, ...], str]]]
-    ] = []
+    external_invocations: list[tuple] = []
     has_explicit_entrypoints = bool(draw_section_to_cids)
     switch_domains_cf: dict[str, list[int]] = {}
     for k, v in (key_swaps or {}).items():
@@ -1675,6 +1676,7 @@ def collect_component_draws(
         pending_mask_res: str | None = None
         pending_mask_alpha: float | None = None
         current_resources: dict[str, str] = {}
+        mesh_saves: dict[str, str] = {}
         current_texture_refs: dict[str, str] = {}
         current_ps_slots: dict[str, tuple[str, str]] = {}
         # Resource aliases (``Diffuse = ref ResourceX``) the caller holds, and
@@ -2337,6 +2339,8 @@ def collect_component_draws(
                 )
                 continue
 
+            if _save_mesh_binding(code, current_resources, mesh_saves):
+                continue
             alias_assign = _RESOURCE_ALIAS_ASSIGN_RE.match(code)
             if alias_assign and not cutout_alias_re.match(code):
                 alias_name = alias_assign.group(1).casefold()
@@ -2382,6 +2386,8 @@ def collect_component_draws(
                     # a GPU-side shape-key/deformer scratch copy; fall back to
                     # the CPU-side resource it was initialised from.
                     resource_name = resolve_pool_copy(bind.group(3), cid)
+                else:
+                    resource_name = mesh_saves.get(resource_name.casefold(), resource_name)
             if bind and resource_name:
                 if not is_non_lod0_branch(condition_stack):
                     current_resources[key] = resource_name
@@ -2661,16 +2667,23 @@ def collect_component_draws(
                         if section_map is not None
                         else None
                     )
+                    # Replay starts with the caller's buffers, not the helper's
+                    # final bindings (which may be a restore after the last draw).
+                    entry_resources = current_resources
+                    entry_saves = mesh_saves.copy() if mesh_saves else None
                     if target_sec is not None:
                         helper_mesh_res = _extract_mesh_buffer_bindings(
                             target_sec,
                             section_map,
                             resolve_pool_copy,
                             cid,
+                            current=entry_resources,
+                            saves=mesh_saves,
                         )
                         if helper_mesh_res and not any(
                             _is_shadow_only_guard(c) for c in condition_stack
                         ):
+                            current_resources = dict(current_resources)
                             for _mk, _mr in helper_mesh_res.items():
                                 if not is_non_lod0_branch(condition_stack):
                                     current_resources[_mk] = _mr
@@ -2845,7 +2858,7 @@ def collect_component_draws(
                         helper_name,
                         cid,
                         list(condition_stack),
-                        dict(current_resources),
+                        dict(entry_resources) if entry_resources is current_resources else entry_resources,
                         dict(current_texture_refs),
                         list(active_cutouts),
                         dict(variables),
@@ -2870,6 +2883,7 @@ def collect_component_draws(
                         # ``run`` (same arm, or unconditional): the invoked
                         # helper's guards on them are decidable per invocation.
                         set(variable_branches.assigned_on_path),
+                        entry_saves,
                     ))
                     continue
                 dm = draw_re.search(
@@ -2964,12 +2978,32 @@ def collect_component_draws(
     return external_invocations
 
 
+def _save_mesh_binding(
+    code: str, current: Mapping[str, str], saves: dict[str, str],
+    updates: Mapping[str, str] | None = None,
+) -> bool:
+    """A slot snapshot names its current buffer, not a file-backed resource."""
+    save = _MESH_SAVE_RE.fullmatch(code)
+    if not save:
+        return False
+    name, slot = save[1].casefold(), save[2].casefold()
+    if updates and slot in updates:
+        saves[name] = updates[slot]
+    elif slot in current:
+        saves[name] = current[slot]
+    else:
+        saves.pop(name, None)
+    return True
+
+
 def _extract_mesh_buffer_bindings(
     section: Any,
     section_map: Mapping[str, Any] | None,
     resolve_pool_copy: Callable[[str, int], str | None],
     cid: int,
     *,
+    current: Mapping[str, str],
+    saves: dict[str, str],
     visited: set[int] | None = None,
     depth: int = 0,
 ) -> dict[str, str]:
@@ -3000,6 +3034,8 @@ def _extract_mesh_buffer_bindings(
             continue
         if cond_depth > 0:
             continue
+        if _save_mesh_binding(code, current, saves, found):
+            continue
         bind = re.match(
             rf'^(ib|vb0|vb1|vb2|vb3)\s*=\s*{_REF_KW}(?:(Resource[^\s,;]+)|(Pool\w+)\s*\[[^\]]*\])',
             code,
@@ -3011,7 +3047,7 @@ def _extract_mesh_buffer_bindings(
             if rname is None:
                 rname = resolve_pool_copy(bind.group(3), cid)
             if rname:
-                found[key] = rname
+                found[key] = saves.get(rname.casefold(), rname)
             continue
         sub = re.fullmatch(r'run\s*=\s*(\S+)', code, re.IGNORECASE)
         if sub and section_map is not None:
@@ -3023,10 +3059,13 @@ def _extract_mesh_buffer_bindings(
                         section_map,
                         resolve_pool_copy,
                         cid,
+                        current={**current, **found} if found else current,
+                        saves=saves,
                         visited=visited,
                         depth=depth + 1,
                     )
                 )
+    visited.remove(sec_id)
     return found
 
 
@@ -3151,6 +3190,7 @@ def replay_external_draws(
         ] = (None, None, None, None, None),
         inherited_mask: tuple[str, float | None] | None = None,
         inherited_parameters: Iterable[str] | None = None,
+        inherited_saves: dict[str, str] | None = None,
     ) -> None:
         if depth >= 8:
             return
@@ -3183,6 +3223,7 @@ def replay_external_draws(
             target_component, ComponentDef(target_component)
         )
         target_resources = dict(inherited_resources)
+        mesh_saves = inherited_saves or {}
         target_texture_refs = dict(inherited_textures)
         runtime_slots = dict(inherited_runtime_slots or {})
         slot_branches = []
@@ -3329,6 +3370,8 @@ def replay_external_draws(
 
             local_conditions = local_branches.conditions
 
+            if _save_mesh_binding(code, target_resources, mesh_saves):
+                continue
             bind = re.match(
                 rf'^(ib|vb0|vb1|vb2|vb3)\s*=\s*{_REF_KW}(?:(Resource[^\s,;]+)|(Pool\w+)\s*\[[^\]]*\])',
                 code,
@@ -3341,6 +3384,8 @@ def replay_external_draws(
                     resource_name = resolve_pool_copy(
                         bind.group(3), target_component
                     )
+                else:
+                    resource_name = mesh_saves.get(resource_name.casefold(), resource_name)
             if bind and resource_name:
                 if not is_non_lod0_branch(prefix_conditions + local_conditions):
                     target_comp.resources.setdefault(key, resource_name)
@@ -3411,15 +3456,20 @@ def replay_external_draws(
                         for c in prefix_conditions + local_conditions
                     )
                 ):
+                    entry_saves = mesh_saves.copy() if mesh_saves else None
                     nested_mesh_res = _extract_mesh_buffer_bindings(
                         nested_sec,
                         section_map,
                         resolve_pool_copy,
                         target_component,
+                        current=target_resources,
+                        saves=mesh_saves,
                     )
+                    entry_resources = target_resources
                     if nested_mesh_res and not is_non_lod0_branch(
                         prefix_conditions + local_conditions
                     ):
+                        target_resources = dict(target_resources)
                         for _mk, _mr in nested_mesh_res.items():
                             target_comp.resources.setdefault(_mk, _mr)
                             target_resources[_mk] = _mr
@@ -3445,8 +3495,8 @@ def replay_external_draws(
                         nested_name,
                         prefix_conditions + local_conditions,
                         target_component,
-                        dict(target_resources),
-                        dict(target_texture_refs),
+                        entry_resources,
+                        target_texture_refs,
                         depth + 1,
                         local_variables,
                         runtime_slots,
@@ -3461,6 +3511,7 @@ def replay_external_draws(
                         ),
                         inherited_mask,
                         set(local_variable_branches.assigned_on_path),
+                        entry_saves,
                     )
                 continue
 
@@ -3684,6 +3735,7 @@ def replay_external_draws(
             inherited_ttl,
             inherited_mask,
             inherited_params,
+            rest[10] if len(rest) > 10 else None,
         )
 
 

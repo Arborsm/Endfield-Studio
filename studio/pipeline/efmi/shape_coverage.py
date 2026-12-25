@@ -5,8 +5,8 @@ The shape extractors (``deformers.scan_linear_shape_keys``,
 ``efmi_v1_shapes.efmi_v1_draw_shapes``) each recognise one binding signature
 and stay silent on every other one.  A mod whose morph compute shader uses a
 signature of its own therefore loses its shape channels without a word in any
-report.  This module names such passes from the INI alone, so a report can say
-what was not converted.  It reads nothing and changes nothing.
+report. This module identifies unconverted INI passes. Dense morphs additionally
+require a verified HLSL layout; a matching slot signature alone is insufficient.
 
 A pass is *unclaimed* when it dispatches a ``.hlsl`` compute shader that
 writes a vertex buffer (a ``cs-uN`` slot bound to a ``bind_flags`` carrying
@@ -22,6 +22,7 @@ import re
 from typing import Any
 
 from studio.pipeline.efmi.deformers import LINEAR_SHADER_TOKENS
+from studio.pipeline.efmi.dense_morphs import DenseMorphPass, dispatch_bindings, scan_dense_morphs
 
 __all__ = ['unclaimed_shape_passes']
 
@@ -31,25 +32,6 @@ _REF_PREFIX_RE = re.compile(r'^(?:copy|ref|res|reference)\s+', re.I)
 _CS_ASSIGN_RE = re.compile(r'^cs\s*=', re.I)
 _Z88_RE = re.compile(r'z88\s*=\s*\$[\\\w]+\s*\*\s*(\d+)\s*-\s*(\d+)', re.I)
 _PAIR_BIND_RE = re.compile(r'cs-t(50|51)\s*=\s*(?:copy|ref|res|reference)\s+(Resource[\\\w.-]+)', re.I)
-
-
-def _binds_before_dispatch(section: Any) -> dict[str, str]:
-    """Return the ``{key: value}`` lines of ``section`` up to its dispatch.
-
-    The same walk ``packed_draw_shapes`` does: the bindings in force when the
-    shader runs are those written before ``dispatch``; the ``= null`` lines
-    after it only unbind the slots.
-    """
-    binds: dict[str, str] = {}
-    for raw in section.lines:
-        left, sep, right = raw.partition(';')[0].partition('=')
-        if not sep:
-            continue
-        key = left.strip().lower()
-        if key == 'dispatch':
-            break
-        binds[key] = right.strip()
-    return binds
 
 
 def _resource_name(value: str) -> str:
@@ -164,19 +146,26 @@ def _reads_shape_data(binds: dict[str, str], resources: dict[str, Any]) -> bool:
     return False
 
 
-def unclaimed_shape_passes(sections: list[Any], resources: dict[str, Any]) -> list[dict[str, str]]:
+def unclaimed_shape_passes(
+    sections: list[Any], resources: dict[str, Any], *, dense_morphs: list[DenseMorphPass] | None = None,
+) -> list[dict[str, str]]:
     """Return one record per compute pass that morphs a vertex buffer and is converted by nothing.
 
     Each record names the INI and section, the shader, and the buffers the
     pass reads and overwrites, so the report line can be followed to its
     source without opening the parser.
     """
+    if dense_morphs is None:
+        dense_morphs = scan_dense_morphs(sections, resources)
+    claimed = {id(item.section) for item in dense_morphs}
     flags = _resource_flags(sections)
     found: list[dict[str, str]] = []
     for section in sections:
         if not section.name.lower().startswith('customshader'):
             continue
-        binds = _binds_before_dispatch(section)
+        if id(section) in claimed:
+            continue
+        binds = dispatch_bindings(section)
         shader = (binds.get('cs') or '').strip()
         if not shader.lower().endswith('.hlsl'):
             continue
