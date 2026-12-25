@@ -503,6 +503,7 @@ def run_conversion(
                 args.ttl_material_token or opts.get('ttl_material_token') or ''
             ),
             'efmi_switches': bool(opts.get('switches', True) and not args.no_switches),
+            'generate_studio_panel': not args.no_studio_panel,
             'color_switches': bool(
                 not args.no_colors and opts.get('color_switches', True) is not False
             ),
@@ -668,6 +669,8 @@ def run_conversion(
         ))
         if opts.get('switches', True) and not args.no_switches:
             export_args.append('--efmi-switches')
+        if args.no_studio_panel:
+            export_args.append('--no-studio-panel')
         if args.no_colors or opts.get('color_switches', True) is False:
             export_args.append('--no-color-switches')
         if switch_overrides_path is not None:
@@ -779,21 +782,21 @@ def run_conversion(
                 drop_parts = tuple(str(item) for item in raw_drops) + tuple(
                     getattr(args, 'drop_part', None) or ()
                 )
-                reports = collapse_switch_variable(
+                collapse_reports = collapse_switch_variable(
                     out, label, frozen, drop_parts=drop_parts
                 )
-                if not reports:
+                if not collapse_reports:
                     print(
                         f'[collapse] switch {label!r} not found; package unchanged',
                         flush=True,
                     )
                     continue
-                report = reports[0]
+                collapse_report = collapse_reports[0]
                 print(
-                    f"[collapse] {report['switch']}={frozen}: removed "
-                    f"{report['removed_parts']} parts, "
-                    f"{report['removed_resources']} resources; "
-                    f"{report['remaining_parts']} parts remain",
+                    f"[collapse] {collapse_report['switch']}={frozen}: removed "
+                    f"{collapse_report['removed_parts']} parts, "
+                    f"{collapse_report['removed_resources']} resources; "
+                    f"{collapse_report['remaining_parts']} parts remain",
                     flush=True,
                 )
         copy_mod_preview(mod, out, dry=False)
@@ -953,6 +956,19 @@ def run_conversion(
                 flush=True,
             )
 
+    if not args.dry_run:
+        from studio.ecosystems.eff.exact_texture_opt import package_exact_textures
+        from studio.ecosystems.eff.package_budget import package_budget
+        from studio.ecosystems.eff.texture_dedupe import dedupe_texture_files
+
+        report_data = json.loads(report.read_text(encoding='utf-8'))
+        if run_tex_opt:
+            exact = package_exact_textures(out, out / 'mod.ini', apply=True)
+            report_data['exact_texture_optimization'] = exact
+            print(f"[texopt] exact={exact['optimized']} saved={exact['savedBytes']} bytes", flush=True)
+        dedupe = dedupe_texture_files(out, apply=True)
+        report_data['texture_dedupe'] = dedupe
+
     if args.audit and not args.dry_run:
         validate_export_audits(mod, out, bone_rep, import_rep, geom_rep)
 
@@ -966,6 +982,8 @@ def run_conversion(
             )
         except OSError as exc:
             print('[export] WARNING failed to write export manifest:', exc, flush=True)
+        report_data['package_budget'] = package_budget(out, detailed=True)
+        report.write_text(json.dumps(report_data, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
     if getattr(args, 'emit_dissolve_logic_pack', False) and not args.dry_run:

@@ -187,6 +187,18 @@ class ViewerMaterialBindingTests(unittest.TestCase):
             },
         )
 
+    def test_native_elseif_preserves_middle_material_mode(self):
+        sections = {
+            'Mod': {'script_version': '2'}, 'MaterialBody': {},
+            'RuleSurface': {'target': 'MaterialBody', 'do': (
+                'if $mode == 0\ntarget.float._Metallic = 0\n'
+                'elseif $mode == 1\ntarget.float._Metallic = $metal\n'
+                'else\ntarget.float._Metallic = 1\nendif'
+            )},
+        }
+        rule, = _viewer_bindings(sections)['viewerBindings']['materials']['MaterialBody']
+        self.assertEqual(rule['value'], '($mode == 0) ? (0) : (($mode == 1) ? ($metal) : (1))')
+
     def test_rule_elif_and_single_branch_if_with_when_guard(self):
         sections = {
             'Mod': {'script_version': '2'},
@@ -259,6 +271,25 @@ class ViewerMaterialBindingTests(unittest.TestCase):
             _viewer_bindings(sections)['viewerBindings']['materials'],
             {'MaterialM': [{'property': '_EmissionBrightness', 'value': 'max(0, $glow)', 'part': 'Body'}]},
         )
+
+    def test_endpoint_visibility_keeps_one_continuous_parameter(self):
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td)
+            (pkg / 'mod.ini').write_text(
+                '[Mod]\nformat=3\nid=endpoint\nscript_version=2\n'
+                '[ParameterFit]\nvariable=$fit\ntype=float\nmin=0\nmax=1\ndefault=0.25\n'
+                'public=true\npersist=true\nui.type=slider\n'
+                '[PartCurve]\nmesh=Mesh1\nvisible=$fit < 1\n'
+                '[PartEndpoint]\nmesh=Mesh2\nvisible=$fit == 1\n'
+                '[BindingFit]\ntarget=shape.weight\npart=PartCurve\nchannel=fit\nvalue=$fit\n',
+                encoding='utf-8',
+            )
+            model = describe_package(pkg)
+        self.assertEqual(model['switchGroups'], [])
+        self.assertEqual([item['variable'] for item in model['shapeControls']], ['$fit'])
+        self.assertEqual(model['constants']['$fit']['value'], 0.25)
+        self.assertEqual(model['parts']['Curve']['shapeBindings'], {'fit': '$fit'})
+        self.assertEqual(model['parts']['Endpoint']['visible'], '$fit == 1')
 
     def test_describe_package_parses_m23_rules_parameters_and_ui_without_duplicating_switches(self):
         with tempfile.TemporaryDirectory() as td:

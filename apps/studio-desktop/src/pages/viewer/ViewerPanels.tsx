@@ -39,6 +39,7 @@ export interface ViewerPanelsProps {
   diskLodPending: number | null;
   onSelectDiskLod: (lodLevel: 0 | 1 | 2 | 3) => void;
   onSetVariable: (variable: string, value: number) => void;
+  onSetVariables: (patch: Record<string, number>) => void;
   onPreviewVariable: (variable: string | null, value?: number) => void;
   onResetVariables: () => void;
   onSaveStateIni: () => void;
@@ -148,7 +149,7 @@ export function ViewerPanels(props: ViewerPanelsProps) {
         position
           ? {
             left: `clamp(0px, ${position.left}px, 100% - var(--wf-panel-width))`,
-            top: position.top,
+            top: `clamp(0px, ${position.top}px, 100% - var(--wf-panel-height, 0px))`,
             right: 'auto',
             transform: 'none',
           }
@@ -262,6 +263,7 @@ export function ViewerPanels(props: ViewerPanelsProps) {
             variables={props.variables}
             partVisibility={props.partVisibility}
             onSetVariable={props.onSetVariable}
+            onSetVariables={props.onSetVariables}
             onPreviewVariable={props.onPreviewVariable}
             onResetVariables={props.onResetVariables}
             onSaveStateIni={props.onSaveStateIni}

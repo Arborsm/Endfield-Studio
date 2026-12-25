@@ -17,6 +17,7 @@ import { bindViewerMaterials } from '../../viewer/materialBindings';
 import { MaterialFactory } from '../../viewer/materials';
 import { buildPackageRig, parseEffSkeleton, rebuildSkeleton, skeletonForMesh } from '../../viewer/skeleton';
 import { mergeLodPartsWithBase } from './diskLod';
+import { bindViewerShapes, viewerVariableDefaults, viewerVariableState, type UpdateViewerShapes } from './viewerVariables';
 import type {
   DescribePackageParams,
   PackageModel,
@@ -38,6 +39,7 @@ interface DecodedPart {
 interface PackageRuntime {
   result: PackageModel;
   updateBindings: ReturnType<typeof bindViewerMaterials>;
+  updateShapes: UpdateViewerShapes;
   factory: MaterialFactory;
   baseFactory?: MaterialFactory;
   packageSkeletons: Map<number, RebuiltSkeleton>;
@@ -87,7 +89,8 @@ async function buildSceneParts(
           slots,
         );
       }
-      const geometry = buildGeometry(mesh, packageIndex > 0 ? 'mirror-x' : 'legacy-z-up');
+      const mode = packageIndex > 0 ? 'mirror-x' : 'legacy-z-up';
+      const geometry = buildGeometry(mesh, mode);
       let shared = packageSkeletons.get(packageIndex) ?? null;
       if (
         conflictingPackages.has(packageIndex) &&
@@ -132,13 +135,6 @@ async function buildSceneParts(
           }
         }
       }
-      const morphs = buildMorphTargets(mesh);
-      let partMorphNames: string[] | undefined;
-      if (morphs) {
-        geometry.morphTargetsRelative = true;
-        geometry.morphAttributes.position = morphs.positions;
-        partMorphNames = morphs.names;
-      }
       loaded.push({
         name: partName,
         targetAsset: part.targetAsset,
@@ -149,7 +145,7 @@ async function buildSceneParts(
         skeleton,
         skeletonRoot: shared?.root,
         packageIndex,
-        morphNames: partMorphNames,
+        morphs: buildMorphTargets(mesh, geometry, mode),
         shapeBindings: part.shapeBindings,
         defaultVisible: part.defaultVisible,
       });
@@ -191,7 +187,7 @@ export function useViewerPackage({
   const [model, setModel] = useState<PackageModel | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [variables, setVariables] = useState<Record<string, number>>({});
+  const [variables, renderVariables] = useState<Record<string, number>>({});
   const [parts, setParts] = useState<ScenePart[]>([]);
   const [savingStateIni, setSavingStateIni] = useState(false);
   const [presets, setPresets] = useState<TogglePreset[]>([]);
@@ -222,9 +218,10 @@ export function useViewerPackage({
     partsRef.current = parts;
   }, [parts]);
 
-  useEffect(() => {
-    variablesRef.current = variables;
-  }, [variables]);
+  const setVariables = useCallback((values: Record<string, number>) => {
+    variablesRef.current = values;
+    renderVariables(values);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -277,6 +274,7 @@ export function useViewerPackage({
     const update = runtimeRef.current?.updateBindings?.(vars);
     const resolved = update?.vars ?? vars;
     sceneHandle.current?.updateBoneInteractionVars(resolved);
+    runtimeRef.current?.updateShapes(resolved, sceneHandle.current, !preserveVisibility);
     if (preserveVisibility && update?.visibilityChanged === false) return;
     const visibility: Record<string, boolean> = {};
     for (const [partName, part] of Object.entries(modelValue.parts)) {
@@ -324,6 +322,7 @@ export function useViewerPackage({
       setDiskLodPending(null);
       resetPlaybackForNewPackage();
       sceneHandle.current?.setBoneInteractions(undefined, undefined);
+      sceneHandle.current?.resetMorphs();
       setModel(null);
       const fallbackLabel =
         displayLabel ||
@@ -368,18 +367,7 @@ export function useViewerPackage({
         }
         loadPresetsForPackage(result.id);
 
-        const initialVars: Record<string, number> = {};
-        for (const [name, info] of Object.entries(result.constants)) {
-          initialVars[name.replace(/^\$/, '')] = info.value;
-        }
-        if (result.stateIni) {
-          for (const [key, rawVal] of Object.entries(result.stateIni)) {
-            const num = Number(rawVal);
-            if (Number.isFinite(num)) {
-              initialVars[key.replace(/^\$/, '')] = num;
-            }
-          }
-        }
+        const initialVars = viewerVariableState(result);
         setVariables(initialVars);
 
         const nextShading = applyActorLighting(result.actor, texSizeOverride);
@@ -551,6 +539,7 @@ export function useViewerPackage({
           result,
           factory: factories[0],
           updateBindings: bindViewerMaterials(result, loaded),
+          updateShapes: bindViewerShapes(loaded),
           baseFactory: result.baseParts ? factories[sources.indexOf(result.baseParts)] : undefined,
           packageSkeletons,
           conflictingPackages,
@@ -612,6 +601,7 @@ export function useViewerPackage({
       onPackageDirResolved,
       resetPlaybackForNewPackage,
       sceneHandle,
+      setVariables,
     ],
   );
 
@@ -695,6 +685,7 @@ export function useViewerPackage({
           activeLodLevel: lodLevel,
         };
         runtime.updateBindings = bindViewerMaterials(nextModel, loadedPrimary);
+        runtime.updateShapes = bindViewerShapes(loadedPrimary);
         setModel(nextModel);
         setParts([...preserved, ...loadedPrimary]);
         evaluateAll(variablesRef.current, nextModel);
@@ -721,14 +712,28 @@ export function useViewerPackage({
     onOpenPicker();
   }, [cancelClipRequests, onOpenPicker]);
 
-  const setVariableValue = useCallback(
-    (variable: string, value: number) => {
-      const name = variable.replace(/^\$/, '');
-      const updated = { ...variables, [name]: value };
+  // A color or scoped reset is one transaction. Never evaluate a frame with only
+  // some channels updated, or lose preceding edits to a stale render closure.
+  const setVariableValues = useCallback(
+    (patch: Record<string, number>) => {
+      const current = variablesRef.current;
+      let updated: Record<string, number> | undefined;
+      for (const [variable, value] of Object.entries(patch)) {
+        const name = variable.replace(/^\$/, '');
+        if (current[name] === value) continue;
+        updated ??= { ...current };
+        updated[name] = value;
+      }
+      if (!updated) return;
       setVariables(updated);
       evaluateAll(updated, model, true);
     },
-    [evaluateAll, model, variables],
+    [evaluateAll, model, setVariables],
+  );
+
+  const setVariableValue = useCallback(
+    (variable: string, value: number) => setVariableValues({ [variable]: value }),
+    [setVariableValues],
   );
 
   const previewVariable = useCallback(
@@ -737,41 +742,35 @@ export function useViewerPackage({
         return;
       }
       if (!variable || value === undefined) {
-        evaluateAll(variables, model, true);
+        evaluateAll(variablesRef.current, model, true);
         return;
       }
       const name = variable.replace(/^\$/, '');
-      evaluateAll({ ...variables, [name]: value }, model, true);
+      evaluateAll({ ...variablesRef.current, [name]: value }, model, true);
     },
-    [evaluateAll, model, variables],
+    [evaluateAll, model],
   );
 
   const resetVariables = useCallback(() => {
     if (!model) {
       return;
     }
-    const initialVars: Record<string, number> = {};
-    for (const [name, info] of Object.entries(model.constants)) {
-      initialVars[name.replace(/^\$/, '')] = info.value;
-    }
+    const initialVars = viewerVariableDefaults(model);
     setVariables(initialVars);
     evaluateAll(initialVars, model);
-  }, [evaluateAll, model]);
+  }, [evaluateAll, model, setVariables]);
 
   const resetAndSetVariable = useCallback(
     (name: string, value: number) => {
       if (!model) {
         return;
       }
-      const clean: Record<string, number> = {};
-      for (const [key, info] of Object.entries(model.constants)) {
-        clean[key.replace(/^\$/, '')] = info.value;
-      }
+      const clean = viewerVariableDefaults(model);
       clean[name.replace(/^\$/, '')] = value;
       setVariables(clean);
       evaluateAll(clean, model);
     },
-    [evaluateAll, model],
+    [evaluateAll, model, setVariables],
   );
 
   const saveStateIni = useCallback(async () => {
@@ -780,13 +779,13 @@ export function useViewerPackage({
     }
     setSavingStateIni(true);
     try {
-      await call('viewer.saveState', { packageDir: model.packageDir, variables });
+      await call('viewer.saveState', { packageDir: model.packageDir, variables: variablesRef.current });
     } catch (err) {
       setError(String(err));
     } finally {
       setSavingStateIni(false);
     }
-  }, [model, variables]);
+  }, [model]);
 
   const savePreset = useCallback(
     (name: string) => {
@@ -800,11 +799,11 @@ export function useViewerPackage({
 
   const applyPreset = useCallback(
     (preset: TogglePreset) => {
-      const next = { ...variables, ...preset.vars };
+      const next = { ...variablesRef.current, ...preset.vars };
       setVariables(next);
       evaluateAll(next, model);
     },
-    [evaluateAll, model, variables],
+    [evaluateAll, model, setVariables],
   );
 
   const deletePreset = useCallback(
@@ -853,7 +852,7 @@ export function useViewerPackage({
   const morphNames = useMemo(() => {
     const names = new Set<string>();
     for (const part of parts) {
-      for (const morphName of part.morphNames ?? []) {
+      for (const morphName of part.morphs?.names ?? []) {
         names.add(morphName);
       }
     }
@@ -871,15 +870,6 @@ export function useViewerPackage({
       );
     }
   }, [sceneHandle, parts, partVisibility, potential, effects, showProps]);
-
-  useEffect(() => {
-    for (const part of parts) {
-      for (const [channel, binding] of Object.entries(part.shapeBindings ?? {})) {
-        const variable = binding.replace(/^\$/, '');
-        sceneHandle.current?.setMorphInfluence(channel, variables[variable] ?? 0, part.name);
-      }
-    }
-  }, [sceneHandle, parts, variables]);
 
   const reloadActorMotion = useCallback(
     (fallbackActor?: string) => {
@@ -935,6 +925,7 @@ export function useViewerPackage({
     diskLodPending,
     cancelLoading,
     setVariableValue,
+    setVariableValues,
     previewVariable,
     resetVariables,
     resetAndSetVariable,

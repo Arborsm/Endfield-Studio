@@ -232,6 +232,7 @@ export function QueuePage({
       installDir: activeTargetEco === 'eff' ? installDir || undefined : undefined,
       lods: (settings.lods as string) || '0,1,2,3',
       switches: settings.switches !== false,
+      generateStudioPanel: activeTargetEco === 'eff' ? true : undefined,
       colors: settings.colors !== false,
       ttl: settings.ttl !== false,
       physics:
@@ -346,6 +347,7 @@ export function QueuePage({
       shapeProbe: false,
       physics: 'off',
       switches: true,
+      ...(effectiveTargetFor(item) === 'eff' ? { generateStudioPanel: true } : {}),
       colors: true,
       ttl: true,
       ttlMaterialToken: '',
@@ -371,6 +373,7 @@ export function QueuePage({
   };
 
   const syncSelectedToAll = async (source: QueueItemRecord) => {
+    const targetEcosystem = effectiveTargetFor(source);
     const sharedPatch: Record<string, unknown> = {
       lods: source.lods || '0,1,2,3',
       maxTextureSize: Number(source.maxTextureSize ?? 0),
@@ -388,6 +391,7 @@ export function QueuePage({
       shapeProbe: Boolean(source.shapeProbe),
       physics: source.physics || 'off',
       switches: source.switches !== false,
+      ...(targetEcosystem === 'eff' ? { generateStudioPanel: source.generateStudioPanel !== false } : {}),
       colors: source.colors !== false,
       ttl: source.ttl !== false,
       regenerateSource: Boolean(source.regenerateSource),
@@ -400,7 +404,7 @@ export function QueuePage({
       deploy: source.deploy !== false,
       autoEnable: Boolean(source.autoEnable),
       staticOnly: Boolean(source.staticOnly),
-      targetEcosystem: effectiveTargetFor(source),
+      targetEcosystem,
     };
     const targets = items.filter((i) => i.queueId !== source.queueId && i.status !== 'running');
     await Promise.all(targets.map((it) => patchItem(it.queueId, sharedPatch)));
@@ -546,8 +550,8 @@ export function QueuePage({
                 typeof job?.progress?.percent === 'number' ? job.progress.percent : undefined;
               const stepName =
                 typeof job?.progress?.name === 'string' ? job.progress.name : '';
-              const ov = countItemOverrides(item);
               const itemEco = effectiveTargetFor(item);
+              const ov = countItemOverrides(item, itemEco);
               const outDir = item.artifacts?.installed || item.artifacts?.out;
 
               const statusLabelMap: Record<string, string> = {

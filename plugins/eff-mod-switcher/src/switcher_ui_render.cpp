@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
+#include <optional>
 
 namespace SwitcherUI {
 
@@ -35,13 +36,30 @@ int FindEncoderClsid(const WCHAR* format, CLSID* clsid) {
 void OverlayWindow::Render() {
   if (!hwnd) return;
 
-  std::vector<SwitcherCore::CharacterGroup> groups;
+  struct SidebarRow {
+    std::string charKey;
+    std::wstring charDisplay;
+    size_t count;
+    int activeCount;
+  };
+  std::vector<SidebarRow> groups;
+  SwitcherCore::CharacterGroup selected;
+  const SwitcherCore::CharacterGroup* selGroup = nullptr;
   bool suspended = false;
   bool blockHotkeys = true;
   std::wstring status;
   {
     std::lock_guard<std::mutex> lk(mgr->mtx);
-    groups = mgr->groups;
+    // Sliders and color drags repaint continuously. Don't copy every installed
+    // mod's parameter definitions just to render the sidebar.
+    groups.reserve(mgr->groups.size());
+    for (const auto& group : mgr->groups) {
+      groups.push_back({group.charKey, group.charDisplay, group.mods.size(), group.activeCount});
+      if (group.charKey == selectedCharKey) {
+        selected = group;
+        selGroup = &selected;
+      }
+    }
     suspended = mgr->globalSuspended;
     blockHotkeys = mgr->blockModHotkeys;
     status = mgr->lastStatus;
@@ -49,8 +67,8 @@ void OverlayWindow::Render() {
 
   BITMAPINFO bmi{};
   bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-  bmi.bmiHeader.biWidth = kW;
-  bmi.bmiHeader.biHeight = -kH;
+  bmi.bmiHeader.biWidth = windowWidth;
+  bmi.bmiHeader.biHeight = -windowHeight;
   bmi.bmiHeader.biPlanes = 1;
   bmi.bmiHeader.biBitCount = 32;
   bmi.bmiHeader.biCompression = BI_RGB;
@@ -62,6 +80,7 @@ void OverlayWindow::Render() {
   HGDIOBJ oldBmp = SelectObject(memDC, dib);
 
   hits.clear();
+  panelHint.clear();
 
   {
     Gdiplus::Graphics g(memDC);
@@ -69,7 +88,11 @@ void OverlayWindow::Render() {
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
     g.Clear(Gdiplus::Color(0, 0, 0, 0));
 
-    Gdiplus::FontFamily fontFam(L"Microsoft YaHei UI");
+    Gdiplus::FontFamily preferred(L"Microsoft YaHei UI");
+    // GenericSansSerif under Wine often has no glyphs for author captions.
+    std::optional<Gdiplus::FontFamily> cjk;
+    if (!preferred.IsAvailable()) cjk.emplace(L"Noto Sans CJK SC");
+    const auto& fontFam = *UiFont(cjk ? *cjk : preferred);
     Gdiplus::Font fTitle(&fontFam, 13.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
     Gdiplus::Font fSub(&fontFam, 11.0f, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     Gdiplus::Font fBody(&fontFam, 12.5f, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
@@ -97,21 +120,21 @@ void OverlayWindow::Render() {
 
     // Main rounded dark panel
     Gdiplus::SolidBrush bgMain(Gdiplus::Color(250, 17, 20, 27));
-    FillRoundRect(g, bgMain, 1, 1, kW - 2.0f, kH - 2.0f, 12.0f);
+    FillRoundRect(g, bgMain, 1, 1, windowWidth - 2.0f, windowHeight - 2.0f, 12.0f);
 
     Gdiplus::GraphicsPath clipWin;
-    AddRoundedPath(clipWin, 1, 1, kW - 2.0f, kH - 2.0f, 12.0f);
+    AddRoundedPath(clipWin, 1, 1, windowWidth - 2.0f, windowHeight - 2.0f, 12.0f);
     g.SetClip(&clipWin);
 
     // Top Endfield gold accent stripe
     Gdiplus::SolidBrush goldBar(Gdiplus::Color(255, 242, 194, 0));
-    g.FillRectangle(&goldBar, 0, 0, kW, 3);
+    g.FillRectangle(&goldBar, 0, 0, windowWidth, 3);
 
     // Header bar background
     Gdiplus::SolidBrush bgHeader(Gdiplus::Color(255, 23, 27, 36));
-    g.FillRectangle(&bgHeader, 0, 3, kW, kHeaderH - 3);
+    g.FillRectangle(&bgHeader, 0, 3, windowWidth, kHeaderH - 3);
     Gdiplus::Pen sepPen(Gdiplus::Color(255, 42, 49, 64), 1.0f);
-    g.DrawLine(&sepPen, 0, kHeaderH, kW, kHeaderH);
+    g.DrawLine(&sepPen, 0, kHeaderH, windowWidth, kHeaderH);
 
     Gdiplus::SolidBrush txtLight(Gdiplus::Color(255, 241, 245, 249));
     Gdiplus::SolidBrush txtMuted(Gdiplus::Color(255, 148, 163, 184));
@@ -149,7 +172,7 @@ void OverlayWindow::Render() {
       g.MeasureString(label, -1, &fBtn, Gdiplus::RectF(0.0f, 0.0f, 1024.0f, 40.0f), &bb);
       return bb.Width + 24.0f;
     };
-    float bx = static_cast<float>(kW) - 12.0f;
+    float bx = static_cast<float>(windowWidth) - 12.0f;
     auto placeBtn = [&](const wchar_t* label, int kind, Gdiplus::Color bg, Gdiplus::Color fg,
                         Gdiplus::Color bd, float fixedW) {
       float w = fixedW > 0.0f ? fixedW : measureBtn(label);
@@ -182,7 +205,7 @@ void OverlayWindow::Render() {
 
     // Body region
     float bodyTop = static_cast<float>(kHeaderH);
-    float bodyH = static_cast<float>(kH - kHeaderH - kStatusH);
+    float bodyH = static_cast<float>(windowHeight - kHeaderH - kStatusH);
 
     // Left sidebar (Characters)
     Gdiplus::SolidBrush bgLeft(Gdiplus::Color(255, 14, 17, 23));
@@ -207,11 +230,9 @@ void OverlayWindow::Render() {
         Gdiplus::RectF(0.0f, leftListY, static_cast<float>(kLeftW), leftListH));
     g.SetClip(&leftClip, Gdiplus::CombineModeIntersect);
 
-    const SwitcherCore::CharacterGroup* selGroup = nullptr;
     for (size_t i = 0; i < groups.size(); ++i) {
       const auto& grp = groups[i];
       bool isSel = (grp.charKey == selectedCharKey);
-      if (isSel) selGroup = &grp;
 
       float ry =
           leftListY + static_cast<float>(i) * (kCharRowH + 4) - static_cast<float>(leftScroll);
@@ -246,7 +267,7 @@ void OverlayWindow::Render() {
                    Gdiplus::RectF(r.X + 43.0f, r.Y, r.Width - 80.0f, r.Height), &fmtLeft,
                    &txtLight);
 
-      std::wstring badge = std::to_wstring(grp.mods.size());
+      std::wstring badge = std::to_wstring(grp.count);
       Gdiplus::RectF brRect(r.X + r.Width - 34.0f, r.Y + 12.0f, 25.0f, 20.0f);
       Gdiplus::SolidBrush badgeBg(isSel ? Gdiplus::Color(255, 59, 130, 246)
                                         : Gdiplus::Color(255, 36, 42, 56));
@@ -260,7 +281,7 @@ void OverlayWindow::Render() {
     g.SetClip(&clipWin);
 
     float rx0 = static_cast<float>(kLeftW) + 14.0f;
-    float rw = static_cast<float>(kW - kLeftW) - 28.0f;
+    float rw = static_cast<float>(windowWidth - kLeftW) - 28.0f;
 
     if (selGroup) {
       // Fixed right header: Character avatar + title + compact restore-original button on right
@@ -309,38 +330,50 @@ void OverlayWindow::Render() {
       float cardW =
           (rw - kCardGap * static_cast<float>(kCardCols - 1)) / static_cast<float>(kCardCols);
 
-      // Pre-compute row layout: every row of <=3 cards, and if any card in that row is active
-      // with switches, attach a full-width inline switch drawer directly beneath that row.
-      struct RowBlock {
-        size_t startIdx = 0;
-        size_t endIdx = 0;
-        int activeModIdx = -1;  // index in selGroup->mods if active & has switches
-        float drawerH = 0.0f;
+      // Every active mod gets its own drawer, even in the non-exclusive Other group.
+      struct Drawer {
+        size_t modIndex;
+        PanelView* view;
+        float height;
         std::vector<ChipLayout> chips;
+      };
+      struct RowBlock {
+        size_t startIdx;
+        size_t endIdx;
+        std::vector<Drawer> drawers;
       };
       std::vector<RowBlock> rows;
       float totalContentH = 0.0f;
       const size_t nMods = selGroup->mods.size();
-      for (size_t i = 0; i < nMods; i += static_cast<size_t>(kCardCols)) {
-        RowBlock rb;
-        rb.startIdx = i;
-        rb.endIdx = std::min(nMods, i + static_cast<size_t>(kCardCols));
-        for (size_t k = rb.startIdx; k < rb.endIdx; ++k) {
-          const auto& m = selGroup->mods[k];
-          if (m.active && (!m.switches.empty() || !m.sliders.empty()) && rb.activeModIdx < 0) {
-            rb.activeModIdx = static_cast<int>(k);
-            float chipsH =
-                LayoutSwitchChips(g, fChip, fBadge, m, !blockHotkeys, rw - 24.0f, rb.chips);
-            // Caption 30 + bottom 12 when slider-only.
-            float base = chipsH > 0.0f ? chipsH : 42.0f;
-            float slidersH =
-                m.sliders.empty() ? 0.0f : (22.0f + static_cast<float>(m.sliders.size()) * 30.0f);
-            rb.drawerH = base + slidersH;
-          }
-        }
+      for (size_t i = 0; i < nMods; i += kCardCols) {
+        rows.push_back({i, std::min(nMods, i + kCardCols), {}});
+        auto& row = rows.back();
         totalContentH += kCardH + 12.0f;
-        if (rb.drawerH > 0.0f) totalContentH += rb.drawerH + 12.0f;
-        rows.push_back(std::move(rb));
+        for (size_t k = i; k < row.endIdx; ++k) {
+          const auto& m = selGroup->mods[k];
+          if (!m.active) continue;
+          const bool opening = visible && selGroup->activeCount == 1 && !panelCache.count(m.iniPath);
+          PanelView* view = GetPanel(m);
+          if (!view && m.switches.empty() && m.sliders.empty()) continue;
+          row.drawers.push_back({k, view, 0, {}});
+          auto& drawer = row.drawers.back();
+          if (view) {
+            drawer.height = PanelHeight(*view, galleryH);
+            // Keep the whole original sheet in the viewport on selection,
+            // without snapping back when the user scrolls up to other mods.
+            if (view->focus || (opening && view->mode == OriginalPanel)) {
+              rightScroll = static_cast<int>(totalContentH) - 8;
+              view->focus = false;
+            }
+          }
+          if (!view || view->mode == AllControls) {
+            float chipsH = LayoutSwitchChips(g, fChip, fBadge, m, !blockHotkeys, rw - 24.0f,
+                                             drawer.chips);
+            drawer.height += chipsH > 0.0f ? chipsH : 42.0f;
+            if (!m.sliders.empty()) drawer.height += 22.0f + m.sliders.size() * 30.0f;
+          }
+          totalContentH += drawer.height + 12.0f;
+        }
       }
 
       int maxRightScroll =
@@ -478,25 +511,33 @@ void OverlayWindow::Render() {
           }
         }
 
-        // Render attached full-width inline switch drawer directly below this active card's row
-        if (rb.activeModIdx >= 0 && rb.drawerH > 0.0f) {
-          const auto& am = selGroup->mods[static_cast<size_t>(rb.activeModIdx)];
+        for (const auto& drawer : rb.drawers) {
+          const auto& am = selGroup->mods[drawer.modIndex];
           float dy = curY - 4.0f;
-          curY += rb.drawerH + 12.0f;
-          if (dy + rb.drawerH >= galleryY && dy <= galleryY + galleryH) {
-            Gdiplus::RectF drawerRect(rx0, dy, rw, rb.drawerH);
-            Gdiplus::SolidBrush dBg(Gdiplus::Color(255, 18, 34, 30));
-            Gdiplus::Pen dBd(Gdiplus::Color(255, 34, 197, 94), 1.3f);
+          curY += drawer.height + 12.0f;
+          if (dy + drawer.height >= galleryY && dy <= galleryY + galleryH) {
+            Gdiplus::RectF drawerRect(rx0, dy, rw, drawer.height);
+            Gdiplus::SolidBrush dBg(drawer.view ? Gdiplus::Color(17, 23, 32)
+                                               : Gdiplus::Color(18, 34, 30));
+            Gdiplus::Pen dBd(drawer.view ? Gdiplus::Color(54, 69, 85)
+                                         : Gdiplus::Color(34, 197, 94), 1.3f);
             FillRoundRect(g, dBg, drawerRect.X, drawerRect.Y, drawerRect.Width, drawerRect.Height,
                           9.0f);
             DrawRoundRect(g, dBd, drawerRect.X, drawerRect.Y, drawerRect.Width, drawerRect.Height,
                           9.0f);
 
             // Small indicator notch aligned under the active card's column
-            size_t actCol = static_cast<size_t>(rb.activeModIdx) - rb.startIdx;
+            size_t actCol = drawer.modIndex - rb.startIdx;
             float notchX = rx0 + static_cast<float>(actCol) * (cardW + kCardGap) + cardW * 0.5f;
             Gdiplus::SolidBrush notchBr(Gdiplus::Color(255, 34, 197, 94));
             g.FillRectangle(&notchBr, notchX - 18.0f, dy - 2.0f, 36.0f, 3.0f);
+
+            if (drawer.view) {
+              DrawPanel(g, drawerRect, am, *drawer.view, galleryY, galleryY + galleryH, fBody,
+                        fBodyBold);
+              if (drawer.view->mode != AllControls) continue;
+              drawerRect.Y += PanelHeight(*drawer.view, galleryH);
+            }
 
             std::wstring modeTxt = blockHotkeys ? SwitcherI18n::tr("overlay.keyboard.blocked")
                                                 : SwitcherI18n::tr("overlay.keyboard.enabled");
@@ -522,7 +563,7 @@ void OverlayWindow::Render() {
 
             float chipsOriginX = drawerRect.X + 12.0f;
             float chipsOriginY = drawerRect.Y + 30.0f;
-            for (const auto& cl : rb.chips) {
+            for (const auto& cl : drawer.chips) {
               Gdiplus::RectF cr(chipsOriginX + cl.relX, chipsOriginY + cl.relY, cl.w, cl.h);
               Gdiplus::RectF clippedCr = ClipRectVert(cr, galleryY, galleryY + galleryH);
               bool chipHov = false;
@@ -568,7 +609,7 @@ void OverlayWindow::Render() {
             // Continuous shape sliders (EFF ShapeControl declarations) below the chips
             if (!am.sliders.empty()) {
               float chipsBodyH =
-                  rb.chips.empty() ? 0.0f : (rb.chips.back().relY + rb.chips.back().h + 7.0f);
+                  drawer.chips.empty() ? 0.0f : (drawer.chips.back().relY + drawer.chips.back().h + 7.0f);
               float slTitleY = drawerRect.Y + 30.0f + chipsBodyH;
               bool captured = EffControlApi::Available();
               std::wstring slCap = captured ? SwitcherI18n::tr("overlay.sliders_title")
@@ -589,7 +630,7 @@ void OverlayWindow::Render() {
                 const auto& sl = am.sliders[si];
                 float ry = rowY + static_cast<float>(si) * 30.0f;
 
-                g.DrawString(sl.label.c_str(), -1, &fChip,
+                g.DrawString(SwitcherCore::CleanPanelLabel(sl.label).c_str(), -1, &fChip,
                              Gdiplus::RectF(drawerRect.X + 12.0f, ry, labelW, 24.0f), &fmtLeft,
                              &txtLight);
 
@@ -601,6 +642,9 @@ void OverlayWindow::Render() {
                   int tHit = static_cast<int>(hits.size());
                   hits.push_back(
                       {clippedT, 12, static_cast<int>(si), selGroup->charKey, am.folderName});
+                  hits.back().track = trackHit;
+                  hits.back().minimum = sl.minimum;
+                  hits.back().maximum = sl.maximum;
                   trHov = (hoverHitIdx == tHit && lightboxPath.empty());
                 }
 
@@ -636,6 +680,13 @@ void OverlayWindow::Render() {
           }
         }
       }
+      if (maxRightScroll > 0) {
+        g.SetClip(&clipWin);
+        float thumbH = std::max(24.0f, galleryH * galleryH / totalContentH);
+        float thumbY = galleryY + (galleryH - thumbH) * rightScroll / maxRightScroll;
+        Gdiplus::SolidBrush thumb(Gdiplus::Color(185, 110, 143, 162));
+        FillRoundRect(g, thumb, rx0 + rw + 5.0f, thumbY, 4.0f, thumbH, 2.0f);
+      }
     } else {
       g.DrawString(SwitcherI18n::tr("overlay.empty").c_str(), -1, &fBody,
                    Gdiplus::RectF(rx0, bodyTop + 60, rw, 40), &fmtCenter, &txtMuted);
@@ -643,25 +694,33 @@ void OverlayWindow::Render() {
 
     // Bottom status bar
     g.SetClip(&clipWin);
-    float stY = static_cast<float>(kH - kStatusH);
+    float stY = static_cast<float>(windowHeight - kStatusH);
     Gdiplus::SolidBrush bgStatus(Gdiplus::Color(255, 14, 17, 23));
-    g.FillRectangle(&bgStatus, 0.0f, stY, static_cast<float>(kW), static_cast<float>(kStatusH));
-    g.DrawLine(&sepPen, 0.0f, stY, static_cast<float>(kW), stY);
+    g.FillRectangle(&bgStatus, 0.0f, stY, static_cast<float>(windowWidth), static_cast<float>(kStatusH));
+    g.DrawLine(&sepPen, 0.0f, stY, static_cast<float>(windowWidth), stY);
     Gdiplus::SolidBrush stFg(Gdiplus::Color(255, 203, 213, 225));
+    float statusWidth = panelHint.empty() ? windowWidth - 32.0f : kLeftW + 74.0f;
     g.DrawString(status.c_str(), -1, &fSub,
-                 Gdiplus::RectF(16.0f, stY, kW - 32.0f, static_cast<float>(kStatusH)), &fmtLeft,
-                 &stFg);
+                 Gdiplus::RectF(16, stY, statusWidth, kStatusH), &fmtLeft, &stFg);
+    if (!panelHint.empty()) {
+      const float hintX = statusWidth + 32;
+      Gdiplus::SolidBrush hintInk(Gdiplus::Color(253, 221, 134));
+      g.DrawLine(&sepPen, hintX - 10, stY + 7, hintX - 10, stY + kStatusH - 7);
+      g.DrawString(panelHint.c_str(), -1, &fBodyBold,
+                   Gdiplus::RectF(hintX, stY, windowWidth - hintX - 12, kStatusH),
+                   &fmtLeft, &hintInk);
+    }
 
     // Preview lightbox overlay
     if (!lightboxPath.empty()) {
       Gdiplus::SolidBrush scrim(Gdiplus::Color(218, 8, 10, 15));
-      g.FillRectangle(&scrim, 0, 0, kW, kH);
+      g.FillRectangle(&scrim, 0, 0, windowWidth, windowHeight);
       hits.push_back(
-          {Gdiplus::RectF(0, 0, static_cast<float>(kW), static_cast<float>(kH)), 11, -1, "", L""});
+          {Gdiplus::RectF(0, 0, static_cast<float>(windowWidth), static_cast<float>(windowHeight)), 11, -1, "", L""});
 
       Gdiplus::Bitmap* lbBmp = GetPreviewBitmap(lightboxPath);
-      float maxImgW = static_cast<float>(kW) - 120.0f;
-      float maxImgH = static_cast<float>(kH) - 130.0f;
+      float maxImgW = static_cast<float>(windowWidth) - 120.0f;
+      float maxImgH = static_cast<float>(windowHeight) - 130.0f;
       float drawW = 480.0f;
       float drawH = 360.0f;
       if (lbBmp && lbBmp->GetWidth() > 0 && lbBmp->GetHeight() > 0) {
@@ -673,8 +732,8 @@ void OverlayWindow::Render() {
       }
       float frameW = std::max(320.0f, drawW + 24.0f);
       float frameH = drawH + 56.0f;
-      float fx = (static_cast<float>(kW) - frameW) * 0.5f;
-      float fy = (static_cast<float>(kH) - frameH) * 0.5f;
+      float fx = (static_cast<float>(windowWidth) - frameW) * 0.5f;
+      float fy = (static_cast<float>(windowHeight) - frameH) * 0.5f;
 
       Gdiplus::SolidBrush frameBg(Gdiplus::Color(255, 22, 26, 36));
       Gdiplus::Pen frameBd(Gdiplus::Color(255, 242, 194, 0), 1.5f);
@@ -708,11 +767,11 @@ void OverlayWindow::Render() {
     // Outer border
     g.ResetClip();
     Gdiplus::Pen outerBorder(Gdiplus::Color(255, 58, 67, 88), 1.2f);
-    DrawRoundRect(g, outerBorder, 1, 1, kW - 2.0f, kH - 2.0f, 12.0f);
+    DrawRoundRect(g, outerBorder, 1, 1, windowWidth - 2.0f, windowHeight - 2.0f, 12.0f);
   }
 
   POINT ptSrc{0, 0};
-  SIZE sz{kW, kH};
+  SIZE sz{windowWidth, windowHeight};
   BLENDFUNCTION bf{};
   bf.BlendOp = AC_SRC_OVER;
   bf.SourceConstantAlpha = 255;
@@ -721,10 +780,11 @@ void OverlayWindow::Render() {
 
   std::wstring& shotPath = DevScreenshotPath();
   if (!shotPath.empty()) {
+    screenshotSaved = false;
     CLSID pngClsid;
     if (FindEncoderClsid(L"image/png", &pngClsid) == 0) {
-      Gdiplus::Bitmap bmp(kW, kH, kW * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(bits));
-      bmp.Save(shotPath.c_str(), &pngClsid, nullptr);
+      Gdiplus::Bitmap bmp(windowWidth, windowHeight, windowWidth * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(bits));
+      screenshotSaved = bmp.Save(shotPath.c_str(), &pngClsid, nullptr) == Gdiplus::Ok;
     }
     shotPath.clear();
   }

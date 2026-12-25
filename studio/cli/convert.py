@@ -323,6 +323,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument('--no-switches', action='store_true')
     ap.add_argument(
+        '--no-studio-panel',
+        action='store_true',
+        help='skip the plugin appearance panel and its artwork without disabling native controls',
+    )
+    ap.add_argument(
         '--force-out',
         action='store_true',
         help=(

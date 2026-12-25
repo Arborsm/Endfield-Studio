@@ -42,6 +42,7 @@ function useSummaryLabels() {
       switches: t('queue.summary.feat.switches', '按键开关'),
       bone_drag_3d: t('queue.summary.feat.bone_drag_3d', '3D 骨骼拖拽'),
       cs_material_sliders: t('queue.summary.feat.cs_material_sliders', 'CS 实时滑条'),
+      studio_panel: t('queue.summary.feat.studio_panel', '交互面板'),
       driven_shapes: t('queue.summary.feat.driven_shapes', '联动形态键'),
       shape_controls: t('queue.summary.feat.shape_controls', '形态滑条'),
       pixel_cutouts: t('queue.summary.feat.pixel_cutouts', '像素裁剪遮罩'),

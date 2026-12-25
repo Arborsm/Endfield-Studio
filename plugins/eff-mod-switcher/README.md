@@ -1,4 +1,4 @@
-# EFF Mod Switcher (`eff_mod_switcher.dll` v1.1.5)
+# EFF Mod Switcher (`eff_mod_switcher.dll` v1.2.0)
 
 《明日方舟：终末地》EFF 框架配套的游戏内角色换装与部件切换插件（ApplePie Plugin API）。按下 **`END`** 即可在游戏内呼出悬浮面板，支持 3 列大图卡片预览、同角色与多形态（本体/大招/首领）互斥换皮热重载、卡片内联部件开关与体型滑条，以及默认开启的防冲突键盘热键屏蔽。
 
@@ -18,9 +18,9 @@
    - 点击任意卡片自动停用同角色旧 Mod、启用目标 Mod，并通过 EFF 导出的 `AP_ReloadConfig` 触发异步热重载（带自动重试与 `eff_log.txt` 结果回读）；
    - **零文件锁停用机制**：停用通过重命名 `mod.ini` → `mod.ini.off` 实现，即使游戏正在读取贴图/网格也能稳定停用，热重载释放句柄后再静默整理回 `plugin\mod_library\`；
    - 支持单角色「**恢复官方原皮**」及顶部栏「**临时关闭全部 / 恢复全部 Mod**」。
-3. **生效卡片内联部件开关与体型滑条（无需打开第二个 EFF 面板）**：
-   - 当前生效中的 Mod 卡片行下方直接展开整宽抽屉，列出该 Mod 自身的全部 `[KeySwitchN]` 项及实时状态（`开`/`关` 或多档位 `2/4`，与 `<mod>/state.ini` 实时同步），以及 `[ShapeControlN]` 连续体型滑条（点击/拖动即时生效）；
-   - 切换与滑条写入均通过 EFF v2.0.19+ 官方控制 API（`EFF_InvokeModBinding` / `EFF_SetModControlValue`）提交，线程安全、无需热重载。**需要 EFF v2.0.19 或更新版本**。
+3. **生效卡片的外观面板与全部参数**：
+   - 带有效布局的 `studio_panel.json` 默认打开「原版面板」。悬停查看名称和状态，左键正向、右键反向循环，双态两键均切换。可直接拖动原位滑条和色板。分页中保留完整参数、复位和独立颜色控制；同图多态只占一个格子，点下方分段直达某一档。全部控件列表仍显示 `[Key*]`、`[ShapeControl*]` 与公开 `[Parameter*]`，`[UI*]` 提供友好标签。
+   - **需要 EFF v2.0.19 或更新版本**。公开参数走官方 `EFF_SetModControlValue`，RGB 分三次提交；旧版只读按键入口或拒绝直接设值的循环开关回退到 `EFF_InvokeModBinding`。游戏端由 EFF 写入偏好后异步回读，无需热重载，不使用 `legacy_lua_panels`。
 4. **默认开启的全局热键屏蔽（避免多 Mod 按键冲突）**：
    - 顶部栏提供「**`● 热键已屏蔽 · 仅GUI`**」按钮（**默认开启**，持久化在 `eff_mod_switcher_state.ini` 的 `block_hotkeys=1/0`）；
    - 通过安全 Hook `eff.dll` 的 `user32.dll!GetAsyncKeyState` IAT 槽位拦截所有物理键盘触发的 Mod 开关（自动放行 `eff.ini` 中配置的全局热重载 `F10` 与 EFF 面板 `INSERT`）；
@@ -30,6 +30,24 @@
    - 语言优先级为 `eff_mod_switcher.ini` 显式设置 > 宿主 `AP_SetLanguage()` > Windows UI 语言 > `zh-CN`。
 
 ---
+
+## 包内外观面板 v1
+
+`studio_panel.json` 与 `mod.ini` 同级，UTF-8、最多 512 KiB。顶层为 `version: 1`、`title`、`sourceKind: "efmi_ui_panel"`、可选 `background` 和 `tabs`。页和组用 `id`、`label` 标识，页包含 `groups`，组包含 `items`。每项有 `type`、`id`、`label`，支持：
+
+| 类型 | 数据 |
+| --- | --- |
+| `choice` | `variable`、`keySection`、`default`、`options`；每个选项有 `value`、`label` 和可选 `icon`、`uv`（左上、右下归一化坐标） |
+| `toggle` | `variable`、按键的 `keySection`、`default`、`onValue`、`offValue`、可选 `icon`；无按键的布尔参数省略 `keySection` |
+| `slider` | `variable`、`min`、`max`、`default`、`step` |
+| `color_rgb` | 同范围的三个浮点变量 `vars`、`defaults`（均按 RGB 顺序）、`min`、`max` |
+| `reset` | `variables`，从原始声明恢复这些变量的默认值 |
+
+最多 16 页、64 组、256 项、每项 128 个选项、128 张图片。背景和图标只能是包内 `ui/` 下的相对 PNG/JPEG；不允许绝对路径、`..`、重解析点或网络资源。图片在可见时加载，重载时释放。控件名、默认值或值域与 INI 不符、图片缺失、未知字段或非法 JSON 会回退到普通列表。Studio 3D 查看器使用同一份声明和包内 `state.ini`；在查看器中点「保存 state.ini」写入，另一端重新载入后读取。不要同时从两处改写同一个文件。
+
+可选 `canvas` 由 `width`、`height`、`aspectRatio`、`layers`、`hotspots` 和可选 `widgets` 组成。`rect`、`iconRect`、`hueRect` 和画布 `uv` 一律为左上原点的 `[x,y,宽,高]`，不同于旧版选项 UV 的右下端点。图层按 `zOrder` 排序；热区的 `values` 为 EFF 实际值，可用 `stateIcons` 和 `valueLabels` 按值覆盖，`offValue` 对应暗态。若画布缺图、失效或没有可操作热区，仍保留流式页，不把背景铺到卡片下方。游戏确认 `state.ini` 已写入后更新 `studio_preferences.json` 快照；仅在缺少 INI 时按相同 Mod ID 回读。不要手工复制别的 Mod 的快照。
+
+`canvas.variants` 可为同一服装开关提供不同页面。每项包含 `variable`、`value` 和一份不再嵌套变体的完整 `canvas`。当前值匹配时，绘制和点击均使用对应页面；未匹配时使用基础画布。
 
 ## 安装方式
 
@@ -84,7 +102,7 @@ cmd /c plugins\eff-mod-switcher\build.bat
 
 - `bin\eff_mod_switcher.dll` — 游戏内插件 DLL
 - `bin\eff_mod_switcher_preview.exe` — 桌面离线预览器（可传游戏 `plugin` 目录直接预览界面，加 `--self-test` 可执行自动化扫描与放大浮层自检，加 `--screenshot <png>` / `--lightbox` 可导出宣传截图，加 `--lang zh-CN|en-US` 可验证指定语言界面）
-- `bin\test_core.exe` — 离线核心回归测试套件（64 项断言，覆盖互斥冲突、文件锁停用、状态持久化、`[KeySwitchN]`/`[ShapeControlN]` 解析、`state.ini` 同步、预览图检测、默认热键屏蔽、语言优先级与角色显示名）
+- `bin\test_core.exe` — 离线回归套件，覆盖互斥、文件锁、偏好回读、按键与参数、面板解析、直接设值、RGB、复位与旧版回退等。
 
 构建版本号由 `studio/version.py` 的 `SWITCHER_VERSION` 统一生成：DLL 会带 Windows 文件版本资源、嵌入式 ASCII 版本标记以及 `EFFModSwitcher_GetVersion()` 导出，Studio 依赖管理据此按语义版本判断是否升级，不再比较文件哈希。
 
@@ -92,6 +110,11 @@ Linux 侧可用 MinGW-w64 生成同一份带版本资源的 DLL 与测试 harnes
 
 ```bash
 plugins/eff-mod-switcher/build_mingw.sh
+wine plugins/eff-mod-switcher/bin/test_core.exe
+wine plugins/eff-mod-switcher/bin/test_manifest.exe
+# 测试目录下放置 mods/<包>/mod.ini、studio_panel.json 和 ui/。
+# --panel 默认原版画布；--panel outfit 强制流式服装页；--hover 0 预览首个热区悬停。
+wine plugins/eff-mod-switcher/bin/preview.exe "$(winepath -w /tmp/plugin)" --lang zh-CN --screenshot "$(winepath -w /tmp/panel.png)" --panel
 ```
 
 脚本会调用 `generate_version.py` 生成 `version.rc`，经 `windres -O coff` 编译后链接进 `eff_mod_switcher.dll`，可用 `DependencyResolver.read_switcher_version()` 校验版本。MSVC 构建仍是正式发布参考。
@@ -103,6 +126,7 @@ plugins/eff-mod-switcher/build_mingw.sh
 | `src/eff_mod_switcher.cpp` | ApplePie 插件入口、`END` 热键监听、UI 线程与 Hook 生命周期 |
 | `src/switcher_core.h` | core 类型、helper 与 `Manager` 声明 |
 | `src/switcher_manager_*.cpp` | `Manager` 实现，按 scan / ini / files / control / activation 分编译单元 |
+| `src/switcher_panel.h/.cpp` | 声明式面板读取、路径和控件约束 |
 | `src/switcher_ui.h` | overlay 类型声明、`NoDestructor<T>` 静态安全封装与轻量布局 helper |
 | `src/switcher_ui_*.cpp` | overlay 图片/绘制、Render、窗口过程与输入命中 |
 | `src/eff_control_api.h` | EFF v2.0.19+ 官方控制 API 客户端（`EFF_InvokeModBinding` / `EFF_SetModControlValue`）与包实例 ID 算法 |

@@ -36,6 +36,7 @@ _EDITABLE_KEYS = {
     'audit', 'maxTextureSize', 'allowDownload', 'targetEcosystem',
     'optimizeTextures', 'textureTier', 'textureGenerateMips', 'textureCompressRgba',
     'autoLod', 'autoLodPreset', 'autoLodProtectFace', 'autoLodProtectHair', 'autoLodLockBorder',
+    'generateStudioPanel',
     'deploy', 'autoEnable', 'staticOnly', 'bemName', 'bemAuthor', 'bemDir',
 }
 
@@ -96,6 +97,7 @@ class SessionQueue:
                 item.setdefault('enabled', True)
                 # Enable texture optimization (4K UV repack + mips + BC7) and quality auto-LOD by default for EFF conversions.
                 if item.get('targetEcosystem') != 'bem':
+                    item.setdefault('generateStudioPanel', True)
                     item.setdefault('optimizeTextures', True)
                     item.setdefault('textureTier', '4k')
                     item.setdefault('textureGenerateMips', True)
@@ -436,6 +438,7 @@ def register(registry: dict) -> None:
             'audit', 'maxTextureSize', 'allowDownload', 'targetEcosystem',
             'optimizeTextures', 'textureTier', 'textureGenerateMips', 'textureCompressRgba',
             'autoLod', 'autoLodPreset', 'autoLodProtectFace', 'autoLodProtectHair', 'autoLodLockBorder',
+            'generateStudioPanel',
             'deploy', 'autoEnable', 'bemDir',
         ):
             if key in params and params[key] not in (None, ''):

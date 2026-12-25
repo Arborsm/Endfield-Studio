@@ -13,19 +13,18 @@ namespace fs = std::filesystem;
 
 namespace EffControlApi {
 
-FnSetModControlValue SetValueFn() {
-  HMODULE hEff = GetModuleHandleW(L"eff.dll");
-  if (!hEff) return nullptr;
-  return reinterpret_cast<FnSetModControlValue>(GetProcAddress(hEff, "EFF_SetModControlValue"));
+Exports Probe() {
+  HMODULE eff = GetModuleHandleW(L"eff.dll");
+  if (!eff) return {};
+  return {true,
+          reinterpret_cast<FnSetModControlValue>(GetProcAddress(eff, "EFF_SetModControlValue")),
+          reinterpret_cast<FnInvokeModBinding>(GetProcAddress(eff, "EFF_InvokeModBinding"))};
 }
 
-FnInvokeModBinding InvokeBindingFn() {
-  HMODULE hEff = GetModuleHandleW(L"eff.dll");
-  if (!hEff) return nullptr;
-  return reinterpret_cast<FnInvokeModBinding>(GetProcAddress(hEff, "EFF_InvokeModBinding"));
+bool Available() {
+  const auto api = Probe();
+  return api.setValue && api.invoke;
 }
-
-bool Available() { return SetValueFn() != nullptr && InvokeBindingFn() != nullptr; }
 
 std::string Sha256Hex(const unsigned char* data, size_t size) {
   BCRYPT_ALG_HANDLE alg = nullptr;
@@ -65,12 +64,19 @@ std::string NormalizeCanonicalPath(const fs::path& root) {
   std::error_code ec;
   fs::path p = fs::weakly_canonical(root, ec);
   if (ec) p = fs::absolute(root, ec);
-  std::string s = p.u8string();
-  std::replace(s.begin(), s.end(), '\\', '/');
-  for (char& c : s) {
-    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  // EiemFileIo::LowerInvariantUtf8Path lowercases Unicode, not just ASCII.
+  std::wstring path = p.wstring();
+  std::replace(path.begin(), path.end(), L'\\', L'/');
+  const int length = static_cast<int>(path.size());
+  const int needed = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, path.data(), length,
+                                   nullptr, 0, nullptr, nullptr, 0);
+  if (needed > 0) {
+    std::wstring lower(needed, L'\0');
+    if (LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, path.data(), length,
+                      lower.data(), needed, nullptr, nullptr, 0)) path.swap(lower);
   }
-  return s;
+  const auto utf8 = fs::path(path).u8string();
+  return {reinterpret_cast<const char*>(utf8.data()), utf8.size()};
 }
 
 std::string InstalledInstanceId(const std::string& authorId, const fs::path& root) {

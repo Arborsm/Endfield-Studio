@@ -16,6 +16,8 @@ from typing import Any
 from studio.core.effres import EffresError, read_material_resource, read_mesh_resource_meta
 from studio.core.export_manifest import read_export_manifest
 from studio.core.official_sources import find_official_character_source
+from studio.core.studio_panel import load_panel
+from studio.viewer.preferences import PREFERENCES, read_preferences
 from studio.viewer.warfarin_clips import resolve_character_key
 
 _VAR_RE = re.compile(r'\$([A-Za-z0-9_]+)')
@@ -269,11 +271,12 @@ def _parse_rule_do(do_body: str) -> list[tuple[str, str, str]]:
                     break
                 if nested > 0:
                     continue
-                if cur_low.startswith(('elif ', 'elif\t', 'elif(')):
+                branch = re.match(r'(?:elseif|elif)(?=\s|\()', cur_low)
+                if branch:
                     if seen_else:
                         valid = False
                         continue
-                    elif_cond = cur[4:].strip()
+                    elif_cond = cur[branch.end():].strip()
                     if not elif_cond:
                         valid = False
                         continue
@@ -1164,6 +1167,8 @@ def _build_switch_groups(
         vis = pinfo.get('visible') or ''
         for vm in _VAR_EQ_RE.finditer(vis):
             var, val_s = vm.group(1), vm.group(2)
+            if var.casefold() in slider_only_vars:
+                continue
             try:
                 val = int(val_s)
             except ValueError:
@@ -1335,6 +1340,14 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
                 }
             )
 
+    # Explicit program bindings may precede their Part declaration. The viewer
+    # evaluates their expressions after the derived Parameter dependency graph.
+    for name, fields in sections.items():
+        if name.startswith('Binding') and fields.get('target') == 'shape.weight':
+            part = parts.get(_normalize_part_name(fields.get('part', '')))
+            if part is not None and fields.get('channel') and fields.get('value'):
+                part['shapeBindings'][fields['channel']] = fields['value']
+
     param_by_var, public_parameters, ui_controls = _parse_parameters_and_ui(sections)
     key_switch_vars = {
         (ks.get('variable') or '').lstrip('$').casefold()
@@ -1396,7 +1409,10 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
             }
         )
 
-    slider_only_vars = existing_shape_vars - key_switch_vars - part_vis_vars
+    # A declared float slider remains continuous even when used by a
+    # visibility test. A real [Key*] still takes precedence over inference.
+    float_sliders = {var for var in existing_shape_vars if param_by_var.get(var, {}).get('type') == 'float'}
+    slider_only_vars = ((existing_shape_vars - part_vis_vars) | float_sliders) - key_switch_vars
 
     key_switches.sort(key=lambda ks: natural_key(ks.get('label') or ks.get('section') or ''))
 
@@ -1463,19 +1479,10 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
 
     state_ini = None
     state_path = pkg_dir / 'state.ini'
-    if state_path.is_file():
+    if state_path.is_file() or (pkg_dir / PREFERENCES).is_file():
         try:
-            state_ini = {
-                key.strip(): value.strip()
-                for key, value in (
-                    line.split('=', 1)
-                    for line in state_path.read_text(
-                        encoding='utf-8', errors='replace'
-                    ).splitlines()
-                    if '=' in line and not line.strip().startswith((';', '['))
-                )
-            }
-        except OSError:
+            state_ini, _ = read_preferences(state_path, mod.get('id') or pkg_dir.name)
+        except (OSError, ValueError):
             state_ini = None
 
     constants = _parse_parameter_constants(sections)
@@ -1654,8 +1661,10 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
         },
     }
 
+    panel = load_panel(pkg_dir, sections)
     return {
         'id': mod.get('id', pkg_dir.name),
+        **({'studioPanel': panel} if panel else {}),
         'format': mod.get('format', ''),
         'actor': actor,
         'sourceCharacter': source_character,

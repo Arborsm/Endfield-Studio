@@ -354,6 +354,7 @@ export interface QueueItemRecord {
   out?: string;
   lods?: string;
   switches?: boolean;
+  generateStudioPanel?: boolean;
   colors?: boolean;
   ttl?: boolean;
   ttlMaterialToken?: string;
@@ -418,6 +419,7 @@ export interface QueueAddItemInput {
   out?: string;
   lods?: string;
   switches?: boolean;
+  generateStudioPanel?: boolean;
   colors?: boolean;
   ttl?: boolean;
   physics?: string;
@@ -443,6 +445,7 @@ export interface QueueIngestParams {
   installDir?: string;
   lods?: string;
   switches?: boolean;
+  generateStudioPanel?: boolean;
   colors?: boolean;
   ttl?: boolean;
   physics?: string;
@@ -602,11 +605,38 @@ export interface EffOptimizeTextureGroup {
   analysisState: 'pending' | 'ready' | 'skipped';
 }
 
+export interface EffExactTexture {
+  path: string;
+  mirrorX: boolean;
+  mirrorY: boolean;
+  width: number;
+  height: number;
+  targetWidth: number;
+  targetHeight: number;
+  eligibleBytes: number;
+}
+
+export interface EffPackageBudget {
+  totalBytes: number;
+  nativeBytes: number;
+  authorBytes: number;
+  textureBytesByKind: Record<string, number>;
+  lodBytes: Record<string, number>;
+  detail?: {
+    analyzedVertices: number;
+    duplicateBaseVerticesUpperBound: number;
+    orphanVertices: number;
+    sparseShapeBytes: number;
+  };
+}
+
 export interface EffOptimizeInspectResult {
   packageDir: string;
   modId: string;
   health: EffOptimizeHealth;
   textureGroups: EffOptimizeTextureGroup[];
+  packageBudget?: EffPackageBudget;
+  exactTextures?: EffExactTexture[];
   hasTextureBackup: boolean;
   textureBackupMb: number;
   hasAtlasRepackMeta: boolean;
@@ -619,7 +649,7 @@ export interface EffOptimizeInspectResult {
 
 export interface EffOptimizeTexturesParams {
   packageDir: string;
-  mode: 'lossless' | 'tight4k' | 'downscale';
+  mode: 'exact' | 'lossless' | 'tight4k' | 'downscale';
   maxDim?: number;
   generateMips?: boolean;
   compressRgba?: boolean;

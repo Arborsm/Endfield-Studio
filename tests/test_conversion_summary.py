@@ -10,6 +10,22 @@ from studio.core.conversion_summary import build_conversion_summary
 
 
 class ConversionSummaryTests(unittest.TestCase):
+    def test_filtered_lods_are_informational_but_missing_components_and_global_overrides_warn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = {
+                'filtered_lod_components': [{'component': 7, 'family': 'body', 'lod': 2, 'kept_lod': 1}],
+                'skipped_unmapped_components': [8],
+                'skipped_global_textures': [{'hash': '11223344', 'path': 'rain.dds', 'warning': 'global rain skipped'}],
+            }
+            (Path(tmp) / 'LOD-conversion-report.json').write_text(json.dumps(report))
+            summary = build_conversion_summary(status='done', artifacts={'reports': tmp})
+        by_source = {item['source']: item for item in summary['diagnostics']}
+        self.assertEqual(by_source['lod']['severity'], 'info')
+        self.assertIn('C7 body: LOD2 → LOD1', by_source['lod']['detail'])
+        self.assertEqual(by_source['components']['detail'], 'C8')
+        self.assertEqual(by_source['TextureOverride 11223344']['severity'], 'warning')
+        self.assertEqual(summary['warningCount'], 2)
+
     def test_blocked_and_skipped_masks_do_not_claim_geometry_changes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             report = {

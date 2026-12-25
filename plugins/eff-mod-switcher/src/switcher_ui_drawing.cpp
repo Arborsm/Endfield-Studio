@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cwchar>
 #include <fstream>
 #include <system_error>
 
@@ -37,7 +38,8 @@ Gdiplus::Bitmap* OverlayWindow::LoadBitmapUnlocked(const fs::path& filePath, UIN
   if (decoded && decoded->GetLastStatus() == Gdiplus::Ok) {
     UINT srcW = decoded->GetWidth();
     UINT srcH = decoded->GetHeight();
-    if (srcW > 0 && srcH > 0) {
+    // Bound expanded image memory as well as the compressed stream size.
+    if (srcW > 0 && srcH > 0 && static_cast<UINT64>(srcW) * srcH <= 32 * 1024 * 1024) {
       UINT dstW = srcW;
       UINT dstH = srcH;
       if (maxDim > 0 && (srcW > maxDim || srcH > maxDim)) {
@@ -51,8 +53,12 @@ Gdiplus::Bitmap* OverlayWindow::LoadBitmapUnlocked(const fs::path& filePath, UIN
         Gdiplus::Graphics cg(copy);
         cg.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
         cg.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-        cg.DrawImage(decoded, Gdiplus::Rect(0, 0, static_cast<INT>(dstW), static_cast<INT>(dstH)));
+        okRead = cg.DrawImage(decoded, Gdiplus::Rect(0, 0, static_cast<INT>(dstW),
+                                                     static_cast<INT>(dstH))) == Gdiplus::Ok;
       } else {
+        okRead = false;
+      }
+      if (!okRead) {
         delete copy;
         copy = nullptr;
       }
@@ -99,10 +105,15 @@ Gdiplus::Bitmap* OverlayWindow::GetPreviewBitmap(const fs::path& previewPath) {
 }
 
 void OverlayWindow::ClearImageCaches() {
+  ClearPanels();
   for (auto& kv : avatarCache) delete kv.second;
   avatarCache.clear();
   for (auto& kv : previewCache) delete kv.second;
   previewCache.clear();
+}
+
+const Gdiplus::FontFamily* OverlayWindow::UiFont(const Gdiplus::FontFamily& preferred) {
+  return preferred.IsAvailable() ? &preferred : Gdiplus::FontFamily::GenericSansSerif();
 }
 
 void OverlayWindow::AddTopRoundedPath(Gdiplus::GraphicsPath& path, float x, float y, float w,
@@ -132,7 +143,7 @@ void OverlayWindow::DrawAvatar(Gdiplus::Graphics& g, Gdiplus::Bitmap* bmp,
     g.DrawImage(bmp, Gdiplus::RectF(x, y, sz, sz));
   } else {
     Gdiplus::FontFamily ff(L"Microsoft YaHei UI");
-    Gdiplus::Font f(&ff, sz * 0.48f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    Gdiplus::Font f(UiFont(ff), sz * 0.48f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
     Gdiplus::StringFormat sf;
     sf.SetAlignment(Gdiplus::StringAlignmentCenter);
     sf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
@@ -193,7 +204,7 @@ void OverlayWindow::DrawCardCover(Gdiplus::Graphics& g, Gdiplus::Bitmap* bmp, fl
     Gdiplus::SolidBrush phBg(Gdiplus::Color(255, 22, 27, 38));
     g.FillRectangle(&phBg, x, y, w, h);
     Gdiplus::FontFamily ff(L"Microsoft YaHei UI");
-    Gdiplus::Font f(&ff, 12.0f, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    Gdiplus::Font f(UiFont(ff), 12.0f, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     Gdiplus::StringFormat sf;
     sf.SetAlignment(Gdiplus::StringAlignmentCenter);
     sf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
@@ -207,8 +218,8 @@ void OverlayWindow::DrawCardCover(Gdiplus::Graphics& g, Gdiplus::Bitmap* bmp, fl
 std::pair<std::wstring, bool> OverlayWindow::FormatSwitchBadge(
     const SwitcherCore::SwitchEntry& sw) {
   if (sw.values.size() == 2) {
-    int a = sw.values[0];
-    int b = sw.values[1];
+    double a = sw.values[0];
+    double b = sw.values[1];
     if ((a == 0 && b == 1) || (a == 1 && b == 0)) {
       bool on = (sw.currentVal != 0);
       return {on ? SwitcherI18n::tr("common.on") : SwitcherI18n::tr("common.off"), on};
@@ -226,7 +237,9 @@ std::pair<std::wstring, bool> OverlayWindow::FormatSwitchBadge(
       return {badge, sw.currentVal != sw.defaultVal};
     }
   }
-  return {std::to_wstring(sw.currentVal), sw.currentVal != sw.defaultVal};
+  wchar_t value[32];
+  std::swprintf(value, 32, L"%.6g", static_cast<double>(sw.currentVal));
+  return {value, sw.currentVal != sw.defaultVal};
 }
 
 float OverlayWindow::LayoutSwitchChips(Gdiplus::Graphics& g, Gdiplus::Font& fChip,
@@ -247,7 +260,7 @@ float OverlayWindow::LayoutSwitchChips(Gdiplus::Graphics& g, Gdiplus::Font& fChi
   for (size_t j = 0; j < m.switches.size(); ++j) {
     const auto& sw = m.switches[j];
     auto [badge, isOn] = FormatSwitchBadge(sw);
-    std::wstring title = sw.label;
+    std::wstring title = SwitcherCore::CleanPanelLabel(sw.label);
     if (showKeyHints && !sw.keyExpr.empty()) {
       title += L" [" + SwitcherCore::Utf8ToWide(sw.keyExpr) + L"]";
     }

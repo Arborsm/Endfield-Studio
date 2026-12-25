@@ -223,6 +223,8 @@ APPLEPIE_PLUGIN_EXPORT bool AP_PluginDisable() {
 APPLEPIE_PLUGIN_EXPORT bool AP_ReloadConfig() {
   LoadConfig(GetPluginDir());
   GetManager().Refresh();
+  auto& ui = GetOverlayUi();
+  if (ui.hwnd) PostMessageW(ui.hwnd, SwitcherUI::OverlayWindow::kRefreshPanel, 0, 0);
   return true;
 }
 

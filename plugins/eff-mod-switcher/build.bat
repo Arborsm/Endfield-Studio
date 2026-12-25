@@ -50,8 +50,10 @@ cl /nologo /std:c++17 /O2 /MT /utf-8 /EHsc /LD /I"%~dp0bin" ^
    "%~dp0src\switcher_manager_files.cpp" ^
    "%~dp0src\switcher_manager_ini.cpp" ^
    "%~dp0src\switcher_manager_scan.cpp" ^
+   "%~dp0src\switcher_panel.cpp" ^
    "%~dp0src\switcher_ui_drawing.cpp" ^
    "%~dp0src\switcher_ui_render.cpp" ^
+   "%~dp0src\switcher_ui_panel.cpp" ^
    "%~dp0src\switcher_ui_window.cpp" ^
    /Fe:"%~dp0bin\eff_mod_switcher.dll" ^
    /Fo:"%~dp0bin\\" ^
@@ -69,8 +71,10 @@ cl /nologo /std:c++17 /O2 /MT /utf-8 /EHsc ^
    "%~dp0src\switcher_manager_files.cpp" ^
    "%~dp0src\switcher_manager_ini.cpp" ^
    "%~dp0src\switcher_manager_scan.cpp" ^
+   "%~dp0src\switcher_panel.cpp" ^
    "%~dp0src\switcher_ui_drawing.cpp" ^
    "%~dp0src\switcher_ui_render.cpp" ^
+   "%~dp0src\switcher_ui_panel.cpp" ^
    "%~dp0src\switcher_ui_window.cpp" ^
    /Fe:"%~dp0bin\eff_mod_switcher_preview.exe" ^
    /Fo:"%~dp0bin\\" ^
@@ -87,6 +91,7 @@ cl /nologo /std:c++17 /O2 /MT /utf-8 /EHsc ^
    "%~dp0src\switcher_manager_files.cpp" ^
    "%~dp0src\switcher_manager_ini.cpp" ^
    "%~dp0src\switcher_manager_scan.cpp" ^
+   "%~dp0src\switcher_panel.cpp" ^
    /Fe:"%~dp0bin\test_core.exe" ^
    /Fo:"%~dp0bin\\" ^
    user32.lib gdi32.lib gdiplus.lib ole32.lib bcrypt.lib

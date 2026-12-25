@@ -103,7 +103,7 @@ run = CommandList\EFMITTL\Draw
 
 TTL alpha、mask channel、lit/unlit 分支和精确 render queue 仍不是完整复刻；当前导出是透明材质近似，并在报告中记录 warning。
 
-`run = CustomShader...` / `run = CommandList...Draw` 这类外部 command list 会继承调用点的 Component、buffer 和 texture 状态。转换器可以提取其中的几何和贴图绑定，但不会复刻自定义 HLSL、blend factor、compute shader 或 XXMI 菜单/UI。
+`run = CustomShader...` / `run = CommandList...Draw` 这类外部 command list 会继承调用点的 Component、buffer 和 texture 状态。转换器可以提取其中的几何、贴图绑定及有明确关联的菜单控件，不会逐像素复刻自定义 HLSL、blend factor、compute shader 或 XXMI 菜单动画。
 
 `ResourceX = ref vb0`（同理 `vb1..3`、`ib`）保存的是当时的槽位绑定。后续 `vb0 = ref ResourceX` 恢复该绑定，不要求快照资源声明 `filename`。进入嵌套 helper 时继承调用前的缓冲，不能用 helper 退出时的绑定回填前面的 draw。没有可追溯来源的无文件资源仍会报告。
 
@@ -216,6 +216,20 @@ endif
 此外，面板按钮也可以在命令段内用整数加一和上限回绕表达状态循环（可先对命名空间变量加一，再在大于上限时回到起点；仅一个命名空间声明该全局变量时，局部绘制中的短变量名沿用同一值域），或用显式的 `if/elif/else` 逐态赋值形成闭环。应依据写入逻辑确定完整值域，再在这个值域内计算 `!=` 的补集和各个绘制谓词下每态可见的部件集合；没有可见部件的状态仍是有效选项，显隐标志也可能在同一命令后段被覆盖。
 
 
+## 2D 菜单资源与状态关联
+
+**原版布局**取菜单展开且鼠标离开时的一帧。按 1920×1080 的 `res_*`、`window_*` 和 `rt_*` 计算，使用 `[Constants]` 初值、可见性守卫和打开动画的终值。解析数量表达式、条件分支和嵌套调用，不运行 INI 脚本或 HLSL。每帧调用深度最多 16，最多 8,000 条活动命令；递归、未知坐标、重叠页面或无法确认的绘制不作为可操作布局。悬停图通过命中格子中心的探针帧确认；只有指针条件分派时，比较按下与未按下时实际写入的变量。
+
+- 只有核对绑定的 VS 顶点变换和 PS 取样方向，才把 `x87/y87` 当宽高、`z87/w87` 当位置。左上角与中心锚点分别处理，图集裁剪取决于实际使用的寄存器。按绘制矩形并集还原像素比例，不把源贴图的文件尺寸当成布局尺寸。
+- 同槽位的框和图标保留各自矩形；装饰层按绘制顺序保存，不绑定临时计时器。多个互斥页面不叠成一张图。滚轮、动画、选择器仅保留可证明的静止状态；其余可用参数仍可从分页操作。
+- 当同一换装开关决定互斥的绘制分支时，分别求值各页，并按各页自己的槽位分派绑定按钮。图标相同不代表操作同一变量。
+
+静态扫描主 INI 和包内的辅助菜单 INI。`[Present]` 和绘制命令中的 `ps-t100` 图像、背景资源、按槽位分派的按钮图与点击后写入的变量必须能对应。比如 `$slot == 3` 下的 `ResourceMenuItem.3` 是第三个按钮；只有另有 `$clickedSlot == 3` 写入某个换装变量的证据，才能把该图标给这个变量，**不能**据此假定变量的值为 3。命名空间短名有多个候选时不跨命名空间猜测。
+
+- 状态条件能确定图片时按 `(变量, 值)` 关联；只有按钮级证据时使用公共图标。只在有确切图集坐标时使用归一化 `[u0,v0,u1,v1]`，原点为左上，右下界必须严格大于左上界。
+- 槽位框、悬停高亮、着色器计算出的颜色不是独立的服装图标；纯程序绘制的菜单可仅导出文字按钮。不会将 INI 命令、点击脚本或外部图片地址复制进包。
+- 可用控件来自最终 EFF 声明而非原作者菜单里的全部临时变量。`$hoveredSlot`、拖动中间值、只读表达式、已裁剪的开关都不能仅凭原始菜单被添加为交互变量。
+
 ## Shape Keys 池化位置缓冲（EFMIv1 ShapeKeys 系统）
 
 部分 mod（如 Rossi writing 系）使用 EFMIv1 的 shape key 形变系统：
@@ -310,6 +324,14 @@ $Pool_MergedSkeleton_Component_VertexGroupCounts[$component_id] = <count>
 `studio/pipeline/shared/bone_slots.py`（`studio/pipeline/blender/bone_slots.py` 重导出）负责把全局 slot 映射到官方 EFF mesh palette 的 local index 和 bone path，并硬性校验各组件全局 slot 不可冲突。官方 mesh 匹配必须包含 `*_lod0*.mesh`，不能只匹配严格的 `*_lod0.mesh`；Ardelia 的高质量 fur mesh 文件名是 `S_actor_ardelia_fur_01_lod0_20.mesh`，component12/13 分别对应它内部两个 submesh。匹配按 lod0→lod4 全档扫描（先整 mesh、再 submesh），因此只携带 LOD1/LOD2 入口的 mod 仍能绑定到正确档位的官方 mesh 并取其 palette；若同一 mesh 族（去 `_lodN` 后缀）被多个组件分别匹配到不同 LOD 文件，保留最低 LOD 档位的组件、丢弃其余（重建几何本来就发布到全部 LOD，重复绑定会双重覆盖）。
 
 同一骨骼 path 可能重复出现在多个 Component palette。`studio/pipeline/blender/bone_names.py` 会在同一个 mesh object 内合并这些完全同 path 的重复 vertex group；否则 Blender 会自动生成 `<bone>.001` 名称，导出器会把它误当成不存在的骨骼。不同 path 但 leaf 相同的骨骼仍保留确定性后缀。
+
+### 形态计算和全局贴图的判别
+
+- 已识别的插值形态还需要检查 `[Present]` 及其调用的命令列表。按执行顺序区分静止基底、开放区间的计算缓冲与上限的文件引用；上限并不一定等同于最后一个形态关键帧。只处理能证明受同一滑条端点控制的资源，不能把无关换装条件冻结成默认值。验证以每段实际引用的 IB、顶点流、蒙皮和贴图为准，包括只换贴图、不带形态的绘制；不按文件名中的 `big` 或 `small` 推断。
+
+- 对稀疏频率表、索引位移、分段插值三类形态，联合检查实际 HLSL 运算、资源布局、寄存器及控制变量。只出现在注释里的公式、单独的寄存器号或文件名都不是形态证据。开关对自身的反转是用户控制，不是额外的形态驱动器。
+- 仅把包含实际形变或着色的通道当作独立效果。读取常量、复制骨骼调色板、恢复同槽快照及 2D 菜单鼠标事件不单独证明存在形变或 3D 拖拽。
+- 公共雨雪纹理与角色材质贴图分开解析。比如 `7d330dbd` 对应全局 `_CharacterRainEffectTex`；未修改的原生副本可跳过，修改过但缺少角色目标的替换写入 `skipped_global_textures`，保留警告和游戏默认效果。不能仅凭文件名或条件中的组件号把它填入角色材质。
 
 ## EFF bone_sources 约束
 

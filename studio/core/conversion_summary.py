@@ -134,7 +134,7 @@ def _extract_adapters(
         lost = str(item.get('what_is_lost') or '').strip()
         fallback = str(item.get('applied_fallback') or '').strip()
         parts = (why, f'lost: {lost}' if lost else '', f'fallback: {fallback}' if fallback else '')
-        severity = 'info' if tier in ('baked', 'exact') else 'warning'
+        severity = 'info' if tier in ('baked', 'exact', 'disabled') else 'warning'
         source = f'{draw} ({cap})' if cap else draw
         push_diag(severity, 'shader', source, title, ' | '.join(filter(None, parts)), tier=tier)
 
@@ -158,31 +158,30 @@ def _extract_adapters(
         meaningful_downgrades = [d for d in downgrades if not _is_benign_adapter_note(d)]
 
         # Extract structured shader effect diagnostics if present (effect_diagnostics adapter).
+        active_diag_count = warning_count = 0
         if structured_diags:
-            for item in structured_diags:
-                if not isinstance(item, dict):
+            for diag in structured_diags:
+                if not isinstance(diag, dict):
                     continue
-                push_effect(item, name)
-        elif name != 'effect_diagnostics':
-            for w in warnings:
-                push_diag('warning', 'adapter', name, w)
-            for dg in meaningful_downgrades:
-                push_diag('warning', 'adapter', name, dg, tier='downgraded')
-
-        applied_count = len(real_applied) + len(added_parts) + len(removed_parts)
-        if structured_diags:
-            warning_count = sum(
-                1 for d in structured_diags
-                if isinstance(d, dict) and str(d.get('tier') or '').lower() not in ('baked', 'exact')
-            )
+                push_effect(diag, name)
+                tier = str(diag.get('tier') or '').strip().lower()
+                if tier != 'disabled':
+                    active_diag_count += 1
+                    warning_count += tier not in ('baked', 'exact')
         else:
             warning_count = len(warnings) + len(meaningful_downgrades)
+            if name != 'effect_diagnostics':
+                for w in warnings:
+                    push_diag('warning', 'adapter', name, w)
+                for dg in meaningful_downgrades:
+                    push_diag('warning', 'adapter', name, dg, tier='downgraded')
 
+        applied_count = len(real_applied) + len(added_parts) + len(removed_parts)
         if not enabled:
             ad_status = 'disabled'
         elif applied_count > 0:
             ad_status = 'applied'
-        elif warning_count > 0 or structured_diags:
+        elif warning_count > 0 or active_diag_count:
             ad_status = 'warning'
         else:
             ad_status = 'skipped'
@@ -191,8 +190,8 @@ def _extract_adapters(
             reason = raw_reason or 'disabled'
         elif real_applied:
             reason = real_applied[0]
-        elif structured_diags:
-            reason = f'{len(structured_diags)} shader effects analyzed'
+        elif active_diag_count:
+            reason = f'{active_diag_count} shader effects analyzed'
         elif meaningful_downgrades:
             reason = meaningful_downgrades[0]
         elif skipped_applied:
@@ -347,13 +346,16 @@ def build_conversion_summary(
     dedupe_mats = res_dedupe.get('materials') if isinstance(res_dedupe.get('materials'), dict) else {}
     dedupe_parts = res_dedupe.get('parts') if isinstance(res_dedupe.get('parts'), dict) else {}
     dedupe_switches = res_dedupe.get('switches') if isinstance(res_dedupe.get('switches'), dict) else {}
+    shared_textures = report.get('texture_dedupe') if isinstance(report.get('texture_dedupe'), dict) else {}
     deduped_resources = (
-        _safe_int(dedupe_meshes.get('removed_meshes'))
+        _safe_int(shared_textures.get('files'))
+        + _safe_int(dedupe_meshes.get('removed_meshes'))
         + _safe_int(dedupe_mats.get('removed_materials'))
         + _safe_int(dedupe_parts.get('removed_parts'))
     )
     deduped_bytes = (
-        _safe_int(dedupe_meshes.get('removed_bytes'))
+        _safe_int(shared_textures.get('savedBytes'))
+        + _safe_int(dedupe_meshes.get('removed_bytes'))
         + _safe_int(dedupe_mats.get('removed_bytes'))
         + _safe_int(dedupe_parts.get('removed_bytes'))
     )
@@ -459,6 +461,27 @@ def build_conversion_summary(
             'detail': ', '.join(f'C{c}' for c in unmapped_components[:8]),
         })
 
+    for item in report.get('skipped_global_textures') or []:
+        if len(diagnostics) >= _MAX_DIAGNOSTICS:
+            break
+        if isinstance(item, dict) and item.get('warning'):
+            diagnostics.append({
+                'severity': 'warning', 'category': 'shader',
+                'source': f"TextureOverride {item.get('hash', '')}",
+                'title': str(item['warning']), 'detail': str(item.get('path', '')),
+            })
+
+    filtered_lods = report.get('filtered_lod_components') or []
+    if filtered_lods and len(diagnostics) < _MAX_DIAGNOSTICS:
+        diagnostics.append({
+            'severity': 'info', 'category': 'component', 'source': 'lod',
+            'title': f'{len(filtered_lods)} duplicate LOD components filtered',
+            'detail': '; '.join(
+                f"C{row['component']} {row['family']}: LOD{row['lod']} → LOD{row['kept_lod']}"
+                for row in filtered_lods[:8]
+            ),
+        })
+
     # Exported feature badges ("feats")
     features: list[dict[str, Any]] = []
 
@@ -483,6 +506,9 @@ def build_conversion_summary(
 
         if switches_count > 0:
             add_feat('switches', count=switches_count, tone='info')
+        panel = report.get('studio_panel')
+        if isinstance(panel, dict) and _safe_int(panel.get('widget_count')) > 0:
+            add_feat('studio_panel', count=_safe_int(panel['widget_count']), tone='accent')
         if bone_drag_interacts:
             regions = sorted({
                 str(i.get('region') or '').strip()

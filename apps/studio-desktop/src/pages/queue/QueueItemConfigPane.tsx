@@ -85,7 +85,7 @@ function logLineColor(line: string): string | undefined {
   return undefined;
 }
 
-export function countItemOverrides(item: QueueItemRecord): number {
+export function countItemOverrides(item: QueueItemRecord, targetEco = item.targetEcosystem ?? 'eff'): number {
   let n = 0;
   if ((item.lods || '0,1,2,3') !== '0,1,2,3') n++;
   if (item.optimizeTextures === false) n++;
@@ -111,6 +111,7 @@ export function countItemOverrides(item: QueueItemRecord): number {
   if (item.bakeShapes || item.shapeProbe) n++;
   if (item.physics === 'inherit') n++;
   if (item.switches === false) n++;
+  if (targetEco === 'eff' && item.generateStudioPanel === false) n++;
   if (item.colors === false) n++;
   if (item.ttl === false) n++;
   if (item.ttlMaterialToken?.trim()) n++;
@@ -184,6 +185,7 @@ export function buildCliPreview(item: QueueItemRecord, targetEco: 'eff' | 'bem')
   if (item.shapeProbe) a.push('--shape-probe');
   if (item.physics === 'inherit') a.push('--physics inherit');
   if (item.switches === false) a.push('--no-switches');
+  if (item.generateStudioPanel === false) a.push('--no-studio-panel');
   if (item.colors === false) a.push('--no-colors');
   if (item.ttl === false) a.push('--no-ttl');
   if (item.ttlMaterialToken?.trim()) a.push(`--ttl-material-token ${item.ttlMaterialToken.trim()}`);
@@ -328,7 +330,7 @@ export function QueueItemConfigPane({
     [item.lods],
   );
   const isLocked = item.status === 'running';
-  const overrides = countItemOverrides(item);
+  const overrides = countItemOverrides(item, targetEco);
   const cli = useMemo(() => buildCliPreview(item, targetEco), [item, targetEco]);
 
   const toggleLod = (lod: string) => {
@@ -816,6 +818,23 @@ export function QueueItemConfigPane({
                     <div className="studio-cfg-row">
                       <strong style={{ fontSize: 12.5 }}>{t('workspace.ttl', 'TTL 透明')}</strong>
                       <Switch checked={item.ttl !== false} disabled={isLocked} onChange={(_e, d) => onPatch({ ttl: d.checked })} />
+                    </div>
+                    <div className="studio-cfg-row">
+                      <div>
+                        <strong id="queue-studio-panel-label" style={{ fontSize: 12.5 }}>
+                          {t('queue.generateStudioPanel', '生成插件外观面板')}
+                        </strong>
+                        <div id="queue-studio-panel-hint" style={{ fontSize: 11, color: 'var(--studio-text-muted)' }}>
+                          {t('queue.generateStudioPanelHint', '关闭后仅省略面板和配图，保留原生按键、滑条和形变控制。')}
+                        </div>
+                      </div>
+                      <Switch
+                        aria-labelledby="queue-studio-panel-label"
+                        aria-describedby="queue-studio-panel-hint"
+                        checked={item.generateStudioPanel !== false}
+                        disabled={isLocked}
+                        onChange={(_e, d) => onPatch({ generateStudioPanel: d.checked })}
+                      />
                     </div>
                   </div>
 

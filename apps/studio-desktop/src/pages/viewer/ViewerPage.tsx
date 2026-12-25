@@ -147,7 +147,7 @@ export function ViewerPage() {
       return;
     }
     const isMod = Boolean(pkg.model.ecosystem && pkg.model.ecosystem !== 'official');
-    if (isMod) {
+    if (isMod || pkg.model.studioPanel) {
       setFrontPanel('right');
       setRightTab('model');
     } else {
@@ -344,6 +344,7 @@ export function ViewerPage() {
       className="wf-viewport"
       data-hud={stage.showHud}
       data-axes={stage.showAxes}
+      data-timeline={stage.showPlayback && playback.clips.length > 0}
       style={{
         position: 'relative',
         width: '100%',
@@ -493,6 +494,7 @@ export function ViewerPage() {
               diskLodPending={pkg.diskLodPending}
               onSelectDiskLod={(lodLevel) => void pkg.loadDiskLod(lodLevel)}
               onSetVariable={pkg.setVariableValue}
+              onSetVariables={pkg.setVariableValues}
               onPreviewVariable={pkg.previewVariable}
               onResetVariables={pkg.resetVariables}
               onSaveStateIni={() => void pkg.saveStateIni()}

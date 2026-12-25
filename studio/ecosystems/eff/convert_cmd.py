@@ -63,6 +63,8 @@ def build_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
         cmd += ['--eff-addon', str(eff_addon)]
     if opts.get('switches') is False:
         cmd.append('--no-switches')
+    if opts.get('generateStudioPanel') is False:
+        cmd.append('--no-studio-panel')
     if opts.get('bakeShapes'):
         cmd.append('--bake-shapes')
     if opts.get('shapeProbe'):

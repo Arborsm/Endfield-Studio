@@ -3,16 +3,12 @@
 #include <algorithm>
 
 namespace SwitcherUI {
-namespace {
 
-double SliderValueFromX(const Gdiplus::RectF& track, float x, double minimum, double maximum) {
-  if (track.Width <= 0.0f) return minimum;
-  float frac = (x - track.X) / track.Width;
-  frac = std::clamp(frac, 0.0f, 1.0f);
-  return minimum + static_cast<double>(frac) * (maximum - minimum);
+void OverlayWindow::CancelDrag() {
+  dragging = false;
+  controlDrag = {};
+  if (hwnd && GetCapture() == hwnd) ReleaseCapture();
 }
-
-}  // namespace
 
 bool OverlayWindow::Create(SwitcherCore::Manager* manager, bool showNow) {
   mgr = manager;
@@ -29,11 +25,14 @@ bool OverlayWindow::Create(SwitcherCore::Manager* manager, bool showNow) {
 
   int sx = GetSystemMetrics(SM_CXSCREEN);
   int sy = GetSystemMetrics(SM_CYSCREEN);
-  int px = std::max(40, (sx - kW) / 2);
-  int py = std::max(40, (sy - kH) / 2);
+  windowWidth = std::clamp(sx - 40, 980, windowWidth);
+  windowHeight = std::clamp(sy - 40, 600, windowHeight);
+  int px = std::max(0, (sx - windowWidth) / 2);
+  int py = std::max(0, (sy - windowHeight) / 2);
 
   hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, wc.lpszClassName,
-                         SwitcherI18n::tr("overlay.title").c_str(), WS_POPUP, px, py, kW, kH,
+                         SwitcherI18n::tr("overlay.title").c_str(), WS_POPUP, px, py,
+                         windowWidth, windowHeight,
                          nullptr, nullptr, wc.hInstance, this);
   if (!hwnd) return false;
 
@@ -61,6 +60,7 @@ void OverlayWindow::SetVisible(bool show) {
   if (show) {
     lightboxPath.clear();
     lightboxTitle.clear();
+    ClearPanels();
     mgr->Refresh();
     EnsureValidSelection();
     ClipCursor(nullptr);
@@ -73,6 +73,7 @@ void OverlayWindow::SetVisible(bool show) {
   } else {
     lightboxPath.clear();
     lightboxTitle.clear();
+    ClearPanels();
     ShowWindow(hwnd, SW_HIDE);
   }
 }
@@ -137,6 +138,21 @@ LRESULT CALLBACK OverlayWindow::StaticWndProc(HWND h, UINT msg, WPARAM wp, LPARA
 
 LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
   switch (msg) {
+    case kRefreshPanel:
+      ClearImageCaches();
+      EnsureValidSelection();
+      if (visible) Render();
+      return 0;
+    case WM_CANCELMODE:
+    case WM_CAPTURECHANGED:
+      CancelDrag();
+      return 0;
+    case WM_MOUSELEAVE:
+      if (hoverHitIdx >= 0 && !controlDrag.kind) {
+        hoverHitIdx = -1;
+        Render();
+      }
+      return 0;
     case WM_MOUSEMOVE: {
       float x = static_cast<float>(GET_X_LPARAM(lp));
       float y = static_cast<float>(GET_Y_LPARAM(lp));
@@ -148,43 +164,30 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                      SWP_NOSIZE | SWP_NOZORDER);
         return 0;
       }
-      if (sliderDragging) {
-        double minimum = 0.0;
-        double maximum = 1.0;
-        bool found = false;
-        {
-          std::lock_guard<std::mutex> lk(mgr->mtx);
-          for (const auto& grp : mgr->groups) {
-            if (grp.charKey != sliderCharKey) continue;
-            for (const auto& m : grp.mods) {
-              if (m.folderName != sliderFolderName) continue;
-              if (sliderIdx >= 0 && sliderIdx < static_cast<int>(m.sliders.size())) {
-                const auto& sl = m.sliders[static_cast<size_t>(sliderIdx)];
-                minimum = sl.minimum;
-                maximum = sl.maximum;
-                found = true;
-              }
-            }
-          }
-        }
-        if (found) {
-          double v = SliderValueFromX(sliderTrackRect, x, minimum, maximum);
-          mgr->SetSliderValue(sliderCharKey, sliderFolderName, sliderIdx, v);
-          Render();
-        }
+      if (controlDrag.kind) {
+        ApplyControlDrag(x, y);
+        Render();
         return 0;
       }
       int idx = HitTest(x, y);
       if (idx != hoverHitIdx) {
+        if (hoverHitIdx < 0) {
+          TRACKMOUSEEVENT leave{sizeof(TRACKMOUSEEVENT), TME_LEAVE, h, 0};
+          TrackMouseEvent(&leave);
+        }
         hoverHitIdx = idx;
         Render();
       }
       return 0;
     }
+    case WM_RBUTTONDOWN:
     case WM_LBUTTONDOWN: {
       float x = static_cast<float>(GET_X_LPARAM(lp));
       float y = static_cast<float>(GET_Y_LPARAM(lp));
       int idx = HitTest(x, y);
+      if (controlDrag.kind || dragging) return 0;
+      if (msg == WM_RBUTTONDOWN && (idx < 0 || hits[idx].kind != Cycle)) return 0;
+      hoverHitIdx = idx;
       if (idx >= 0) {
         const HitRect hr = hits[idx];
         if (hr.kind == 11) {
@@ -194,6 +197,7 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (hr.kind == 1) {
           SetVisible(false);
         } else if (hr.kind == 2) {
+          ClearPanels();
           mgr->ToggleGlobalSuspend();
           EnsureValidSelection();
           Render();
@@ -203,6 +207,7 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
           EnsureValidSelection();
           Render();
         } else if (hr.kind == 4) {
+          ClearImageCaches();
           std::wstring note;
           mgr->TriggerEffReload(note);
           {
@@ -211,13 +216,16 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
           }
           Render();
         } else if (hr.kind == 5) {
+          ClearPanels();
           selectedCharKey = hr.charKey;
           rightScroll = 0;
           Render();
         } else if (hr.kind == 6) {
+          ClearPanels();
           mgr->DisableCharacter(hr.charKey);
           Render();
         } else if (hr.kind == 7) {
+          ClearPanels();
           mgr->SelectMod(hr.charKey, hr.folderName);
           Render();
         } else if (hr.kind == 8) {
@@ -228,33 +236,47 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (hr.kind == 10) {
           mgr->InvokeModSwitch(hr.charKey, hr.folderName, hr.index);
           Render();
-        } else if (hr.kind == 12) {
-          // Begin slider drag: snapshot the track rect, apply the value at once.
-          sliderDragging = true;
-          sliderTrackRect = hr.rect;
-          sliderCharKey = hr.charKey;
-          sliderFolderName = hr.folderName;
-          sliderIdx = hr.index;
+        } else if (hr.kind == Appearance || hr.kind == OriginalPanel ||
+                   hr.kind == AllControls || hr.kind == SelectTab) {
+          hr.view->mode = hr.kind == SelectTab ? Appearance : static_cast<PanelAction>(hr.kind);
+          if (hr.kind == SelectTab) hr.view->tab = hr.index;
+          if (hr.kind == Appearance && hr.view->panel->canvas && hr.view->parameterTab >= 0) {
+            hr.view->tab = hr.view->parameterTab;
+          }
+          hr.view->focus = true;
+          hoverHitIdx = -1;
+          Render();
+        } else if (hr.kind == Cycle) {
+          const int direction = msg == WM_RBUTTONDOWN ? -1 : 1;
+          if (hr.item) {
+            mgr->SetControlValue(hr.charKey, hr.folderName, hr.item->variable,
+                                 CyclePanelValue(*hr.item, hr.value, direction));
+          } else {
+            const auto& spot = hr.view->drawnCanvas->hotspots[hr.index];
+            mgr->SetControlValue(hr.charKey, hr.folderName, spot.variable,
+                                 CyclePanelValue(spot, hr.value, direction));
+          }
+          Render();
+        } else if (hr.kind == SetOption) {
+          mgr->SetControlValue(hr.charKey, hr.folderName, hr.item->variable, hr.value);
+          Render();
+        } else if (hr.kind == Reset) {
+          const auto& item = *hr.item;
+          if (item.type == "color_rgb") {
+            mgr->SetColorRgb(hr.charKey, hr.folderName, item.vars[0], item.vars[1], item.vars[2],
+                             item.defaults[0], item.defaults[1], item.defaults[2]);
+            hr.view->pickers.erase(&item);
+          } else if (item.type == "slider") {
+            mgr->SetControlValue(hr.charKey, hr.folderName, item.variable, item.defaultValue);
+          } else {
+            mgr->ResetControlVariables(hr.charKey, hr.folderName, item.variables);
+            hr.view->pickers.clear();
+          }
+          Render();
+        } else if (hr.kind == 12 || hr.kind == Slider || hr.kind == SV || hr.kind == Hue) {
+          controlDrag = hr;
           SetCapture(h);
-          double v = 0.0;
-          bool found = false;
-          {
-            std::lock_guard<std::mutex> lk(mgr->mtx);
-            for (const auto& grp : mgr->groups) {
-              if (grp.charKey != hr.charKey) continue;
-              for (const auto& m : grp.mods) {
-                if (m.folderName != hr.folderName) continue;
-                if (hr.index >= 0 && hr.index < static_cast<int>(m.sliders.size())) {
-                  const auto& sl = m.sliders[static_cast<size_t>(hr.index)];
-                  v = SliderValueFromX(hr.rect, x, sl.minimum, sl.maximum);
-                  found = true;
-                }
-              }
-            }
-          }
-          if (found) {
-            mgr->SetSliderValue(hr.charKey, hr.folderName, hr.index, v);
-          }
+          ApplyControlDrag(x, y);
           Render();
         }
         return 0;
@@ -269,19 +291,17 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_LBUTTONUP: {
-      if (dragging) {
-        dragging = false;
-        ReleaseCapture();
-      }
-      if (sliderDragging) {
-        sliderDragging = false;
-        sliderIdx = -1;
-        ReleaseCapture();
+      CancelDrag();
+      int idx = HitTest(static_cast<float>(GET_X_LPARAM(lp)), static_cast<float>(GET_Y_LPARAM(lp)));
+      if (idx != hoverHitIdx) {
+        hoverHitIdx = idx;
+        Render();
       }
       return 0;
     }
     case WM_MOUSEWHEEL: {
-      if (!lightboxPath.empty()) return 0;
+      if (!lightboxPath.empty() || controlDrag.kind) return 0;
+      hoverHitIdx = -1;
       POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
       ScreenToClient(h, &pt);
       int delta = GET_WHEEL_DELTA_WPARAM(wp);

@@ -18,9 +18,14 @@ namespace EffControlApi {
 using FnSetModControlValue = bool (*)(const char*, const char*, double, const char*);
 using FnInvokeModBinding = bool (*)(const char*, const char*, const char*);
 
-// Probed per call (cheap): eff.dll may finish loading after this plugin.
-FnSetModControlValue SetValueFn();
-FnInvokeModBinding InvokeBindingFn();
+// Resolve once per gesture/update, not at plugin startup: eff.dll may load later.
+// A loaded but incompatible DLL must never be mistaken for standalone preview.
+struct Exports {
+  bool loaded = false;
+  FnSetModControlValue setValue = nullptr;
+  FnInvokeModBinding invoke = nullptr;
+};
+Exports Probe();
 bool Available();
 
 // ---- Instance id algorithm (must match upstream InstalledInstanceId) ----

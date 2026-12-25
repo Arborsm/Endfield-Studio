@@ -177,6 +177,21 @@ class ConvertCommandTest(unittest.TestCase):
         cmd = build_convert_command(self._ctx(), {'modDir': 'x', 'maxTextureSize': 0})
         self.assertNotIn('--max-texture-size', ' '.join(cmd))
 
+    def test_studio_panel_opt_out_leaves_native_controls_enabled(self):
+        from studio.cli.convert import build_arg_parser
+        from studio.ecosystems.bem.adapter import build_bem_convert_command
+        from studio.server.methods.efmi import build_convert_command
+
+        ctx = self._ctx()
+        base = {'modDir': 'x'}
+        off = {**base, 'generateStudioPanel': False}
+        parser = build_arg_parser()
+        defaults = vars(parser.parse_args(build_convert_command(ctx, base)[2:]))
+        disabled = vars(parser.parse_args(build_convert_command(ctx, off)[2:]))
+        self.assertFalse(defaults['no_studio_panel'])
+        self.assertEqual(disabled, {**defaults, 'no_studio_panel': True})
+        self.assertEqual(build_bem_convert_command(ctx, off), build_bem_convert_command(ctx, base))
+
     def test_force_out_is_opt_in(self):
         from studio.server.methods.efmi import build_convert_command
         on = build_convert_command(self._ctx(), {'modDir': 'x', 'forceOut': True})
@@ -400,12 +415,14 @@ class JobLifecycleTest(unittest.TestCase):
         s = self.session
         s.send({'jsonrpc': '2.0', 'id': 1, 'method': 'queue.add',
                 'params': {'items': [{'modDir': 'D:/mods/a', 'character': 'lino'},
-                                     {'modDir': 'D:/mods/b'}]}})
+                                     {'modDir': 'D:/mods/b', 'generateStudioPanel': False}]}})
         resp = s.wait_response(1)
         added = resp['result']['added']
         self.assertEqual(len(added), 2)
         self.assertEqual(added[0]['status'], 'pending')
         self.assertTrue(added[0]['queueId'])
+        self.assertIs(added[0]['generateStudioPanel'], True)
+        self.assertIs(added[1]['generateStudioPanel'], False)
         # The mutation must also surface as a notification eventually; the
         # list method reflects it immediately.
         s.send({'jsonrpc': '2.0', 'id': 2, 'method': 'queue.list'})
@@ -420,13 +437,16 @@ class JobLifecycleTest(unittest.TestCase):
         self.assertEqual(resp['result']['added'], [])
         # queue.update toggles enabled & overrides character.
         s.send({'jsonrpc': '2.0', 'id': 4, 'method': 'queue.update',
-                'params': {'queueId': qid_b, 'patch': {'enabled': False, 'character': 'ardelia'}}})
+                'params': {'queueId': qid_b, 'patch': {
+                    'enabled': False, 'character': 'ardelia', 'generateStudioPanel': True,
+                }}})
         resp = s.wait_response(4)
         self.assertTrue(resp['result']['updated'])
         s.send({'jsonrpc': '2.0', 'id': 5, 'method': 'queue.list'})
         items = s.wait_response(5)['result']['items']
         self.assertFalse(items[1]['enabled'])
         self.assertEqual(items[1]['character'], 'ardelia')
+        self.assertIs(items[1]['generateStudioPanel'], True)
         # queue.clear clears non-running items.
         s.send({'jsonrpc': '2.0', 'id': 6, 'method': 'queue.clear', 'params': {'onlyFinished': False}})
         resp = s.wait_response(6)

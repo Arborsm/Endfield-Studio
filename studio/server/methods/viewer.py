@@ -30,6 +30,7 @@ from studio.viewer.package_descriptor import (
     resolve_package_ini,
     resolve_toon_textures,
 )
+from studio.viewer.preferences import save_preferences
 from studio.viewer.warfarin_clips import (
     ensure_clip_downloaded,
     get_character_deco_clip,
@@ -566,13 +567,11 @@ def register(registry: dict) -> None:
         if resolve_package_ini(pkg_dir) is None:
             raise invalid_params(f'mod.ini not found in {pkg_dir}')
         state_path = pkg_dir / 'state.ini'
-        lines = ['; EFF runtime preferences, not Mod actions',
-                 f'; EFF Mod ID: {package_mod_id(pkg_dir)}', '[Values]']
-        for k, v in sorted(variables.items(), key=lambda kv: natural_key(kv[0])):
-            name = k if str(k).startswith('$') else f'${k}'
-            lines.append(f'{name}={v}')
-        state_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-        return {'ok': True, 'path': str(state_path), 'count': len(lines)}
+        try:
+            save_preferences(state_path, package_mod_id(pkg_dir), variables)
+        except (ValueError, OverflowError) as exc:
+            raise invalid_params(str(exc)) from exc
+        return {'ok': True, 'path': str(state_path), 'count': len(variables)}
 
     def viewer_save_preview(ctx: ServerContext, params):
         """Save a 4:3 JPEG cover image (preview.jpg) into a mod folder."""

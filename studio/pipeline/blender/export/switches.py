@@ -1,7 +1,6 @@
 """EFF switch collection construction for reconstructed EFMI exports."""
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from typing import Any
@@ -13,6 +12,7 @@ except ImportError:  # pragma: no cover - imported outside Blender
 
 from studio.core.effkeys import allocate_switch_key
 from studio.core.effkeys import allocate_switch_label
+from studio.core.effkeys import switch_control_id
 from studio.core.effkeys import switch_order
 from studio.pipeline.efmi.switch_states import intersect_switch_conditions
 from studio.pipeline.efmi.switch_states import switch_states
@@ -167,9 +167,7 @@ def create_efmi_switch_collections(
             variable, bpy.data.collections, raw_label
         )
         group = bpy.data.collections.new(col_name)
-        group['eiem_control_id'] = hashlib.sha256(
-            f'{identity_namespace}\0{variable}'.encode('utf-8')
-        ).hexdigest()[:16]
+        group['eiem_control_id'] = switch_control_id(identity_namespace, variable)
         group['eiem_control_owner'] = group.name
         group['eiem_switch_group'] = True
         group['eiem_key'] = key
@@ -199,6 +197,7 @@ def create_efmi_switch_collections(
             'label': label,
             'source_key': info.get('key', ''),
             'values': values,
+            **({'float_values': info['float_values']} if info.get('float_values') else {}),
             'default': default,
             'states': {
                 str(value): [o.name for o in states[value].objects]

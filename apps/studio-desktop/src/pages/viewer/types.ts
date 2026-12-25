@@ -81,6 +81,140 @@ export interface ViewerUiControl {
   max: number | null;
 }
 
+export interface StudioPanelChoiceOption {
+  value: number;
+  label: string;
+  icon?: string;
+  uv?: [number, number, number, number];
+}
+
+export interface StudioPanelChoiceItem {
+  type: 'choice';
+  id: string;
+  label: string;
+  variable: string;
+  keySection?: string;
+  default: number;
+  options: StudioPanelChoiceOption[];
+}
+
+export interface StudioPanelToggleItem {
+  type: 'toggle';
+  id: string;
+  label: string;
+  variable: string;
+  keySection?: string;
+  default: number;
+  onValue: number;
+  offValue: number;
+  icon?: string;
+}
+
+export interface StudioPanelSliderItem {
+  type: 'slider';
+  id: string;
+  label: string;
+  variable: string;
+  min: number;
+  max: number;
+  default: number;
+  step: number;
+}
+
+export interface StudioPanelColorItem {
+  type: 'color_rgb';
+  id: string;
+  label: string;
+  vars: [string, string, string];
+  defaults: [number, number, number];
+  min: number;
+  max: number;
+}
+
+export interface StudioPanelResetItem {
+  type: 'reset';
+  id: string;
+  label: string;
+  variables: string[];
+}
+
+export type StudioPanelItem =
+  | StudioPanelChoiceItem
+  | StudioPanelToggleItem
+  | StudioPanelSliderItem
+  | StudioPanelColorItem
+  | StudioPanelResetItem;
+
+export interface StudioPanelGroup {
+  id: string;
+  label: string;
+  items: StudioPanelItem[];
+}
+
+export interface StudioPanelTab {
+  id: string;
+  label: string;
+  groups: StudioPanelGroup[];
+}
+
+// Canvas geometry (including UVs) uses x, y, width, height. Legacy choice
+// options above use u0, v0, u1, v1 instead.
+export type StudioPanelRect = [number, number, number, number];
+
+interface StudioPanelImage {
+  image: string;
+  uv?: StudioPanelRect;
+}
+
+export interface StudioPanelHotspot {
+  id: string;
+  rect: StudioPanelRect;
+  variable: string;
+  keySection?: string;
+  label: string;
+  values: number[];
+  default: number;
+  offValue?: number;
+  slotImage?: string;
+  hoverImage?: string;
+  icon?: string;
+  iconRect?: StudioPanelRect;
+  uv?: StudioPanelRect;
+  stateIcons?: Record<string, StudioPanelImage>;
+  valueLabels?: Record<string, string>;
+}
+
+export type StudioPanelWidget = { rect: StudioPanelRect } & (
+  | (Omit<StudioPanelSliderItem, 'step'> & { step?: number; trackImage?: string })
+  | (StudioPanelColorItem & { hueRect?: StudioPanelRect })
+);
+
+export interface StudioPanelCanvas {
+  width: number;
+  height: number;
+  aspectRatio: number;
+  layers: (StudioPanelImage & {
+    id: string;
+    kind: 'image';
+    rect: StudioPanelRect;
+    opacity?: number;
+    zOrder?: number;
+  })[];
+  hotspots: StudioPanelHotspot[];
+  widgets?: StudioPanelWidget[];
+}
+
+export interface StudioPanelSpec {
+  version: 1;
+  title: string;
+  sourceKind: 'efmi_ui_panel';
+  background?: string;
+  canvas?: StudioPanelCanvas & {
+    variants?: { variable: string; value: number; canvas: StudioPanelCanvas }[];
+  };
+  tabs: StudioPanelTab[];
+}
+
 export interface PackageModel {
   id: string;
   format: string;
@@ -168,6 +302,7 @@ export interface PackageModel {
   companions?: PackageModel[];
   baseParts?: PackageModel;
   inheritedMaterials?: Record<string, string>;
+  studioPanel?: StudioPanelSpec;
 }
 
 export interface ViewerPackageItem {

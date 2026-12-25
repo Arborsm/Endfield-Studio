@@ -49,6 +49,7 @@ from studio.pipeline.blender.export.conditions import eval_scalar_expression  # 
 from studio.pipeline.blender.export.conditions import or_condition_boxes  # noqa: E402
 from studio.pipeline.blender.export.conditions import subtract_condition_boxes  # noqa: E402
 from studio.pipeline.blender.export.conditions import switch_condition_alternatives  # noqa: E402
+from studio.pipeline.blender.export.cutouts import assign_pixel_cutout_material  # noqa: E402
 from studio.pipeline.blender.export.cutouts import build_culled_blender_object  # noqa: E402
 from studio.pipeline.blender.export.cutouts import extract_object_triangle_uvs  # noqa: E402
 from studio.pipeline.blender.export.cutouts import load_cutout_plane_from_resource  # noqa: E402
@@ -401,22 +402,6 @@ def _official_material_slot_patch(native_export: Any, objects: list[Any]) -> Any
             native_export.inherited_source_material_slot = original_slot
 
     return patch()
-
-
-def _hsv_to_rgb(hue: float, saturation: float, value: float) -> tuple[float, float, float]:
-    """Convert RabbitFX's hue degrees / saturation % / value % to RGB."""
-    h = (float(hue) % 360.0) / 360.0
-    s = max(0.0, min(1.0, float(saturation) / 100.0))
-    v = max(0.0, min(1.0, float(value) / 100.0))
-    i = int(h * 6.0)
-    f = h * 6.0 - i
-    p = v * (1.0 - s)
-    q = v * (1.0 - f * s)
-    t = v * (1.0 - (1.0 - f) * s)
-    return [
-        (v, t, p), (q, v, p), (p, v, t),
-        (p, q, v), (t, p, v), (v, p, q),
-    ][i % 6]
 
 
 def _id_property_value(value: Any) -> Any:
@@ -1059,6 +1044,17 @@ def main(argv: list[str] | None = None) -> int:
     efmi_user_state = dict(
         _parse_json_scene_prop(scene, 'efmi_user_state_json', {}) or {}
     )
+    from studio.pipeline.efmi.morph_endpoints import driver_key
+
+    endpoint_controls = dict(_parse_json_scene_prop(scene, 'efmi_morph_endpoints_json', {}) or {})
+    endpoint_defaults = {driver: resolve_shape_default(channel, shape_specs, efmi_defaults, efmi_user_state)
+                         for driver, channel in endpoint_controls.items()}
+    condition_defaults = dict(efmi_defaults) if endpoint_controls else efmi_defaults
+    for var in tuple(condition_defaults):
+        driver = driver_key(var)
+        if driver in endpoint_defaults:
+            condition_defaults[var] = int((endpoint_defaults[driver] or 0) >= 1)
+    condition_defaults.update({driver: int((value or 0) >= 1) for driver, value in endpoint_defaults.items()})
 
     if use_efmi_color_switches:
         use_efmi_switches = True
@@ -1070,7 +1066,7 @@ def main(argv: list[str] | None = None) -> int:
     switch_domains: dict[str, list[int]] = {}
     float_switch_domains: dict[str, list[float]] = {}
     efmi_defaults_int: dict[str, int] = {}
-    for d_var, d_val in efmi_defaults.items():
+    for d_var, d_val in condition_defaults.items():
         if isinstance(d_val, (int, float)) and math.isfinite(float(d_val)):
             if abs(float(d_val) - round(float(d_val))) <= 1e-6:
                 efmi_defaults_int[str(d_var)] = int(round(float(d_val)))
@@ -1142,6 +1138,20 @@ def main(argv: list[str] | None = None) -> int:
             ]
             _register_float_switch(svar, fvals)
 
+    # Keep the finite selector internal. It participates in the same draw,
+    # material and cutout partition as every other switch, then disappears
+    # from the package in favor of a predicate on the real slider.
+    if endpoint_controls:
+        for var in tuple(key_swaps):
+            if driver_key(var) in endpoint_controls:
+                key_swaps.pop(var)
+                switch_domains.pop(var, None)
+                float_switch_domains.pop(var, None)
+        for driver in endpoint_controls:
+            switch_domains[driver] = [0, 1]
+            key_swaps[driver] = {'values': [0, 1]}
+        dynamic_variables = {v for v in dynamic_variables if driver_key(v) not in endpoint_controls}
+
     # Namespace tail aliases: GUI click cycles are recorded under the fully
     # namespaced variable (`$\gujun\luoxischoolmizugi\swapkey3`) while draw
     # conditions inside the namespaced mod INI use the local tail (`$swapkey3`).
@@ -1186,7 +1196,8 @@ def main(argv: list[str] | None = None) -> int:
     ]
     synthesized_persist = synthesize_persist_switch_domains(
         condition_texts,
-        persist_variables,
+        {var for var in persist_variables if driver_key(var) not in endpoint_controls}
+        if endpoint_controls else persist_variables,
         switch_domains,
         float_switch_domains,
         dynamic_variables,
@@ -1295,25 +1306,26 @@ def main(argv: list[str] | None = None) -> int:
     for obj in all_reconstructed:
         if obj.name in always_hidden:
             continue
-        if not obj.get('hidden_by_default_key_state', False):
+        if use_efmi_switches and obj.name in switchable:
             reconstructed.append(obj)
-        elif use_efmi_switches and obj.name in switchable:
+        elif not obj.get('hidden_by_default_key_state', False):
             reconstructed.append(obj)
 
     mapped_cids = set(components)
     all_recon_cids = {int(o['efmi_component']) for o in all_reconstructed}
-    missing_map = sorted(all_recon_cids - mapped_cids)
-    skipped_unmapped_components: list[int] = []
+    filtered_lods = slot_map.get('filtered_lod_components', [])
+    missing_map = all_recon_cids - mapped_cids
+    skipped_unmapped_components = sorted(missing_map.difference(row['component'] for row in filtered_lods))
     if missing_map:
-        skipped_unmapped_components = list(missing_map)
         reconstructed = [
             o for o in reconstructed if int(o['efmi_component']) in mapped_cids
         ]
-        print('SKIPPED_UNMAPPED_COMPONENTS', skipped_unmapped_components)
+        if skipped_unmapped_components:
+            print('SKIPPED_UNMAPPED_COMPONENTS', skipped_unmapped_components)
         if not reconstructed and not has_non_geom_work:
             raise RuntimeError(
-                'components missing from slot map (no mapped components '
-                'remain): ' + str(missing_map)
+                f'no mapped components remain: unmapped {skipped_unmapped_components}, '
+                f'filtered LODs {filtered_lods}'
             )
     recon_cids = {int(o['efmi_component']) for o in reconstructed}
 
@@ -1406,6 +1418,9 @@ def main(argv: list[str] | None = None) -> int:
     seen_effect_diagnostics: set[tuple[Any, ...]] = set()
     expected: PartTextures = {}
     texture_inputs: dict[str, str] = {}
+    from studio.pipeline.blender.export.emission import EmissionCoverage
+
+    glow = EmissionCoverage()
     branch_handoffs: dict[str, dict[str, str]] = {}
     mod_root = Path(slot_map.get('mod_root', ''))
     if not mod_root.is_absolute():
@@ -1658,6 +1673,8 @@ def main(argv: list[str] | None = None) -> int:
                 branch = branch_texture(diag)
                 if branch:
                     kind, resource = branch
+                    if ef.get('efmi_morph_endpoint_json'):
+                        resource = decoded_decision.textures.get(kind, resource)
                     branch_handoffs.setdefault(ef.name, {})[kind] = resource
                     expected.setdefault(ef.name, {})[kind] = []
                     continue
@@ -1711,6 +1728,10 @@ def main(argv: list[str] | None = None) -> int:
                     material_entry['textures'] = decided_textures
             if ttl_transparent:
                 material_entry['ttl_mask_used'] = True
+            if decoded_decision is not None and decoded_decision.emission is not None:
+                material_entry['glow_resource'] = decoded_decision.emission.glow_resource
+                if decoded_decision.emission.glow_resource:
+                    glow.resources.add(decoded_decision.emission.glow_resource)
             material_spec, material_warnings = material_texture_overrides(
                 material_entry, base_mat, mod_root, out, inputs=texture_inputs,
             )
@@ -2107,16 +2128,6 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     for prop_key, prop_val in safe_props.items():
                         clone['eiem_' + prop_key] = prop_val
-                if decoded_decision is not None and decoded_decision.emission is not None:
-                    emission = decoded_decision.emission
-                    if emission.kind == 'static' and emission.brightness is not None:
-                        clone['eiem_float._EmissionBrightness'] = f'{emission.brightness:g}'
-                    if emission.has_hsv:
-                        r, g, b = _hsv_to_rgb(
-                            emission.hue, emission.saturation, emission.value
-                        )
-                        clone['eiem_value4._EmissionColor'] = f'{r:g},{g:g},{b:g},1'
-                        clone['eiem_float._UseEmission'] = '1'
                 ef.data.materials[material_slot] = clone
         if len(ef.data.polygons):
             ef.data.polygons.foreach_set(
@@ -2215,7 +2226,7 @@ def main(argv: list[str] | None = None) -> int:
                 ):
                     continue
             overrides[prop] = prepare_material_texture(
-                raw_path, kind, prop, out, warnings, texture_inputs,
+                raw_path, 'GlowMap' if res_name in glow.resources else kind, prop, out, warnings, texture_inputs,
             )
         return overrides, warnings
 
@@ -2819,6 +2830,7 @@ def main(argv: list[str] | None = None) -> int:
                             pass
 
                     baked_path_str = ''
+                    cut_mat = None
                     if res_name:
                         plane = load_cutout_plane_from_resource(
                             res_name,
@@ -2834,7 +2846,7 @@ def main(argv: list[str] | None = None) -> int:
                                 preserve_base_alpha=preserve_alpha,
                             )
                             baked_path_str = str(baked_dds)
-                            if branch_handoffs:
+                            if branch_handoffs or endpoint_controls:
                                 texture_inputs[baked_path_str] = str(base_tex_path)
                             mat_key = (
                                 active_mat.name,
@@ -2858,8 +2870,7 @@ def main(argv: list[str] | None = None) -> int:
                                         f'{obj_transparency.threshold:g}'
                                     )
                                 cutout_mat_cache[mat_key] = cut_mat
-                            variant_obj.data.materials[material_slot] = cut_mat
-                            variant_obj['efmi_cutout_applied'] = True
+                    assign_pixel_cutout_material(variant_obj, material_slot, active_mat, cut_mat)
 
                     if narrowed_domain and use_efmi_switches:
                         if 'efmi_colour_conditions_json' in variant_obj:
@@ -3787,7 +3798,7 @@ def main(argv: list[str] | None = None) -> int:
     if not export_objects:
         raise RuntimeError(
             f'no exportable EFMI objects: every reconstructed component was '
-            f'unmapped ({skipped_unmapped_components}) or filtered as '
+            f'unmapped ({skipped_unmapped_components}), duplicate LOD ({filtered_lods}) or filtered as '
             f'unmodified ({[x["target_token"] for x in skipped_unmodified_targets]})'
         )
     print(
@@ -3849,6 +3860,8 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             current_source_object = None
 
+    glow.collect(export_objects, derived_copies, switch_info, texture_inputs,
+                 _TRANSCODED_REPORT, efmi_resource_raw_path, use_efmi_materials)
     material_ids = assign_stable_material_ids(export_objects)
     print('MATERIAL_IDS', len(material_ids))
     # Decisions live on the reconstructed objects; colour/cutout copies may
@@ -3856,7 +3869,7 @@ def main(argv: list[str] | None = None) -> int:
     final_material_decisions: list[dict[str, Any]] = []
     exported_textures: PartTextures = {}
     origins = part_origins(expected, derived_copies, switch_info)
-    if origins:
+    if origins or endpoint_controls:
         texture_inputs.update({row['output']: row['source'] for row in _TRANSCODED_REPORT})
     for _obj in export_objects:
         if _obj.name in origins and _obj.data.polygons:
@@ -3876,6 +3889,7 @@ def main(argv: list[str] | None = None) -> int:
                 final_material_decisions.append({
                     'exported_material': _mat.name,
                     'material_decision': _raw_dec,
+                    'glow_target': glow.target(_obj, _mat),
                 })
     addon.shared_bone_source_candidates = scoped_shared_candidates
     addon.export_skin_binding = scoped_export_skin_binding
@@ -3915,6 +3929,21 @@ def main(argv: list[str] | None = None) -> int:
         material_reports, expected, exported_textures,
         {item['variable']: item['values'] for item in switch_info}, effect_diagnostics,
     )
+    from EFF_Blender import eiem_format
+    from studio.pipeline.blender.export.endpoint_controls import rewrite_endpoint_controls
+    from studio.pipeline.efmi.packed_shapes import bind_interpolated_channels
+
+    read_mesh = eiem_format.read_format3_mesh_resource
+    endpoint_variables = rewrite_endpoint_controls(out / 'mod.ini', mod_root.name, endpoint_controls)
+    endpoint_channels = {endpoint_controls[driver] for driver in endpoint_variables}
+    switch_info = [item for item in switch_info if item['variable'] not in endpoint_variables]
+    interpolated = {
+        name
+        for obj in bound
+        for name in json_prop(obj, 'efmi_interpolated_channels', [])
+    }
+    shape_defaults = {name: resolve_shape_default(name, shape_specs, efmi_defaults, efmi_user_state)
+                      for name in interpolated | endpoint_channels}
     failures: list[dict[str, str]] = []
 
     def _stage(name: str, action: Callable[[], Any], default: Any) -> Any:
@@ -3994,6 +4023,8 @@ def main(argv: list[str] | None = None) -> int:
                     'stepped_allowed': use_efmi_color_switches,
                     'resolved_texture_branches': resolved_branches,
                     'dense_shape_keys': dense_shape_keys,
+                    'cutout_plane_cache': cutout_plane_cache,
+                    'export_objects': export_objects,
                     'cs_slider_candidates': cs_slider_candidates,
                 },
             ),
@@ -4015,6 +4046,9 @@ def main(argv: list[str] | None = None) -> int:
     dedupe_reports = _stage('resource_dedupe', _resource_dedupe, {})
     if any(dedupe_reports.get(key) for key in ('meshes', 'materials', 'parts')):
         print('RESOURCE_DEDUPE', dedupe_reports)
+    if endpoint_channels:
+        bind_interpolated_channels(out, interpolated, read_mesh, defaults=shape_defaults,
+                                   endpoint_channels=endpoint_channels)
 
     def _interactions() -> dict[str, Any]:
         from studio.pipeline.efmi.interactions import scan_interactions
@@ -4022,6 +4056,8 @@ def main(argv: list[str] | None = None) -> int:
         return scan_interactions(mod_root)
 
     interaction_report = _stage('interactions', _interactions, {})
+
+    parsed_source = None
 
     def _ini_rules() -> dict[str, Any]:
         import io as _io
@@ -4032,7 +4068,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         from studio.pipeline.efmi.parser import parse_mod
 
-        parsed_source = None
+        nonlocal parsed_source
         try:
             with contextlib.redirect_stdout(_io.StringIO()):
                 parsed_source = parse_mod(mod_root)
@@ -4071,10 +4107,13 @@ def main(argv: list[str] | None = None) -> int:
             mod_root=mod_root,
             material_reports=material_reports + final_material_decisions,
             emitted_cs_sliders=emitted_cs_sliders,
+            cs_slider_candidates=cs_slider_candidates,
+            official_package=Path(slot_map.get('source_package') or ''),
             material_ids=material_ids,
             dedupe_reports=dedupe_reports,
             parsed=parsed_source,
             switch_info=switch_info,
+            source_controls=endpoint_variables,
             surface_rules=surface_rules,
             synthesize_rain_controls='--synthesize-rain-controls' in args,
             dissolve_transitions=dissolve_transitions,
@@ -4083,6 +4122,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     ini_rules_report = _stage('ini_rules', _ini_rules, {})
+    glow.reconcile(material_reports, adapter_reports, effect_diagnostics, final_material_decisions, ini_rules_report)
     if cs_slider_candidates:
         from studio.pipeline.adapters.effect_diagnostics import reconcile_cs_sliders
 
@@ -4144,17 +4184,8 @@ def main(argv: list[str] | None = None) -> int:
 
     print('INI_NORMALIZED', _stage('ini_normalize', _normalize_ini, None))
 
-    from EFF_Blender import eiem_format
-    from studio.pipeline.efmi.packed_shapes import bind_interpolated_channels
-
-    interpolated = {
-        name
-        for obj in bound
-        for name in json_prop(obj, 'efmi_interpolated_channels', [])
-    }
-    bind_interpolated_channels(
-        out, interpolated, eiem_format.read_format3_mesh_resource
-    )
+    if not endpoint_channels:
+        bind_interpolated_channels(out, interpolated, read_mesh, defaults=shape_defaults)
     driven_shape_reports = (
         bind_switch_driven_shapes_in_ini(
             out,
@@ -4165,12 +4196,78 @@ def main(argv: list[str] | None = None) -> int:
         if driven_shape_channels and switch_info
         else []
     )
+    if (interpolated or endpoint_channels) and parsed_source is not None:
+        from studio.pipeline.blender.export.morph_proof import reconcile_interpolated_morphs
+        from studio.pipeline.efmi.morph_endpoints import discover_morph_endpoints
+
+        endpoint_paths = {
+            parsed_source.resources[name].normalized_filename
+            for endpoint in discover_morph_endpoints(parsed_source)
+            if endpoint.driver in endpoint_variables
+            for name in set(endpoint.full.values())
+        } if use_efmi_materials and endpoint_variables else set()
+        endpoint_textures = {}
+        if endpoint_paths:
+            for obj in export_objects:
+                if not obj.get('efmi_morph_endpoint_changes_json'):
+                    continue
+                table, _ = decided_texture_overrides(
+                    json_prop(obj, 'efmi_texture_overrides_json', {}),
+                    obj.get('efmi_material_decision_json'), efmi_resources,
+                )
+                paths = {kind: row['path'] for kind, row in (table or {}).items()
+                         if row.get('path') in endpoint_paths}
+                if paths:
+                    endpoint_textures[obj.name] = paths
+        _stage('interpolated_morphs', lambda: reconcile_interpolated_morphs(
+            adapter_reports, effect_diagnostics, Path(out), parsed_source, read_mesh,
+            export_objects, addon.native_export.mesh_part_id, defaults=shape_defaults,
+            endpoint_controls=endpoint_variables, endpoint_textures=endpoint_textures,
+            texture_inputs=texture_inputs, materials_enabled=use_efmi_materials,
+        ), None)
+
+    packed_shapes = []
+    indexed_shapes = []
+    if parsed_source is not None:
+        from studio.pipeline.adapters.effect_diagnostics import reconcile_shape_exports
+        from studio.pipeline.blender.export.indexed_shape_proof import indexed_shape_evidence
+        from studio.pipeline.efmi.packed_shapes import export_packed_shapes
+
+        packed_shapes = _stage('packed_shapes', lambda: export_packed_shapes(
+            parsed_source, Path(out), read_mesh, export_objects, addon.native_export.mesh_part_id,
+        ), [])
+        indexed_shapes = _stage('indexed_shapes', lambda: indexed_shape_evidence(
+            parsed_source, Path(out), read_mesh, driven_shape_reports, export_objects, addon.native_export.mesh_part_id,
+        ), [])
+        reconcile_shape_exports(adapter_reports, packed_shapes, indexed_shapes)
+
     print('INTERACTIONS', len(interaction_report.get('interactions') or []))
+
+    def _panel() -> dict[str, Any]:
+        from studio.pipeline.adapters.effect_diagnostics import reconcile_studio_panel
+
+        if '--no-studio-panel' in args:
+            panel = {'disabled': True}
+        else:
+            from studio.pipeline.blender.export.studio_panel import export_studio_panel
+
+            has_ui = any(
+                diag.get('capability') == 'ui_panel'
+                for adapter in adapter_reports for diag in adapter.get('diagnostics', [])
+            )
+            panel = export_studio_panel(
+                out, mod_root, switch_info, ini_rules_report.get('variables', {}), detected=has_ui,
+            )
+        reconcile_studio_panel(adapter_reports, effect_diagnostics, panel)
+        return panel
+
+    studio_panel = _stage('studio_panel', _panel, {})
     report = {
         'bone_slot_map': str(map_path),
         'interactions': interaction_report,
         'native_ib_overrides': native_ib_override_reports,
         'ini_rules': ini_rules_report,
+        'studio_panel': studio_panel,
         'bindings': bindings,
         'material_assignments': material_reports,
         'effect_diagnostics': effect_diagnostics,
@@ -4184,10 +4281,14 @@ def main(argv: list[str] | None = None) -> int:
         'derived_copies': derived_copies,
         'material_ids': material_ids,
         'driven_shape_bindings': driven_shape_reports,
+        'packed_shapes': packed_shapes,
+        'indexed_shapes': indexed_shapes,
         'dense_shape_keys': dense_shape_keys,
         'auto_ttl_donor': auto_ttl_donor_info,
         'skipped_unmodified_targets': skipped_unmodified_targets,
         'skipped_unmapped_components': skipped_unmapped_components,
+        'filtered_lod_components': filtered_lods,
+        'skipped_global_textures': slot_map.get('skipped_global_textures', []),
         'degenerate_triangles_repaired': degenerate_triangle_reports,
         'hidden_targets': [o.name for o in hidden_targets],
         'switches': switch_info,

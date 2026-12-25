@@ -11,11 +11,13 @@
 
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "switcher_core.h"
+#include "switcher_panel.h"
 
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "user32.lib")
@@ -27,6 +29,31 @@ namespace SwitcherUI {
 // Dev-only: when non-empty, the next Render() also writes the frame to this PNG path.
 std::wstring& DevScreenshotPath();
 
+// The picker retains the last useful hue at grey, and saturation at black.
+struct Picker {
+  double hue = 0;
+  double saturation = 0;
+  double value = 0;
+};
+
+enum PanelAction {
+  Appearance = 13, OriginalPanel, AllControls, SelectTab, Cycle, SetOption, Reset, Slider, SV, Hue
+};
+
+struct PanelView {
+  std::optional<SwitcherCore::StudioPanel> panel;
+  const SwitcherCore::PanelCanvas* drawnCanvas = nullptr;  // Owns the current hotspot indices.
+  fs::path root;
+  int tab = 0;
+  PanelAction mode = Appearance;
+  int parameterTab = -1;
+  bool focus = false;
+  std::map<const SwitcherCore::PanelItem*, Picker> pickers;
+  std::map<fs::path, std::unique_ptr<Gdiplus::Bitmap>> images;
+
+  Gdiplus::Bitmap* Image(const fs::path& path, UINT maxDim);
+};
+
 struct HitRect {
   Gdiplus::RectF rect;
   // 1=close, 2=globalToggle, 3=refresh, 4=reload, 5=charItem, 6=origSkin,
@@ -36,6 +63,13 @@ struct HitRect {
   int index = -1;
   std::string charKey;
   std::wstring folderName;
+  // Panel pointers refer to the stable, UI-owned cache, never to a frame snapshot.
+  PanelView* view = nullptr;
+  const SwitcherCore::PanelItem* item = nullptr;
+  double value = 0;
+  Gdiplus::RectF track{};  // unclipped even when the hit region is scrolled out in part
+  double minimum = 0;
+  double maximum = 1;
 };
 
 struct ChipLayout {
@@ -51,8 +85,9 @@ struct ChipLayout {
 
 class OverlayWindow {
  public:
-  static constexpr int kW = 980;
-  static constexpr int kH = 650;
+  static constexpr UINT kRefreshPanel = WM_APP + 1;
+  int windowWidth = 1200;
+  int windowHeight = 1000;
   static constexpr int kHeaderH = 54;
   static constexpr int kStatusH = 34;
   static constexpr int kLeftW = 216;
@@ -70,6 +105,7 @@ class OverlayWindow {
   int leftScroll = 0;
   int rightScroll = 0;
   int hoverHitIdx = -1;
+  std::wstring panelHint;
   std::vector<HitRect> hits;
 
   // Preview lightbox state
@@ -81,17 +117,14 @@ class OverlayWindow {
   POINT dragStartScreen{};
   RECT dragStartWin{};
 
-  // Slider dragging state: track rect snapshot + target identity so hit list
-  // rebuilds during re-render cannot break an in-progress drag.
-  bool sliderDragging = false;
-  Gdiplus::RectF sliderTrackRect{};
-  std::string sliderCharKey;
-  std::wstring sliderFolderName;
-  int sliderIdx = -1;
+  // Snapshot survives hit-list rebuilds during slider / color drags.
+  HitRect controlDrag;
+  bool screenshotSaved = false;
 
   ULONG_PTR gdipToken = 0;
   std::map<std::string, Gdiplus::Bitmap*> avatarCache;
   std::map<std::wstring, Gdiplus::Bitmap*> previewCache;
+  std::map<fs::path, PanelView> panelCache;
 
   // Load an image into a standalone memory Bitmap (scaled down to <= maxDim)
   // so zero OS file handles remain open against mod folders during folder moves.
@@ -102,6 +135,11 @@ class OverlayWindow {
   Gdiplus::Bitmap* GetPreviewBitmap(const fs::path& previewPath);
 
   void ClearImageCaches();
+
+  PanelView* GetPanel(const SwitcherCore::ModEntry& mod);
+  void ClearPanels();
+
+  static const Gdiplus::FontFamily* UiFont(const Gdiplus::FontFamily& preferred);
 
   static void AddTopRoundedPath(Gdiplus::GraphicsPath& path, float x, float y, float w, float h,
                                 float r);
@@ -147,6 +185,13 @@ class OverlayWindow {
 
  private:
   int HitTest(float x, float y) const;
+
+  float PanelHeight(const PanelView& view, float galleryHeight) const;
+  void DrawPanel(Gdiplus::Graphics& g, const Gdiplus::RectF& drawer,
+                 const SwitcherCore::ModEntry& mod, PanelView& view, float clipTop,
+                 float clipBottom, Gdiplus::Font& text, Gdiplus::Font& bold);
+  void ApplyControlDrag(float x, float y);
+  void CancelDrag();
 
   static LRESULT CALLBACK StaticWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
 

@@ -1,6 +1,7 @@
 """Qt-free EFF hotkey validation, formatting, and default-key resolution."""
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 
@@ -96,6 +97,11 @@ _DISPLAY_NAMES = {
     'NUMPADDIVIDE': 'Numpad/',
     'NUMPADDECIMAL': 'Numpad.',
 }
+
+
+def switch_control_id(namespace: str, variable: str) -> str:
+    """Stable ID shared with EFF_Blender's `$switch_<eiem_control_id>` name."""
+    return hashlib.sha256(f'{namespace}\0{variable}'.encode('utf-8')).hexdigest()[:16]
 
 
 def canonical_primary_eff_key(key: str) -> str | None:

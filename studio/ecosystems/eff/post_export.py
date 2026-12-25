@@ -312,6 +312,7 @@ def summarize_export_health(pkg_dir: Path, logs_dir: Path | None = None) -> dict
         for p in pkg_dir.rglob('*')
         if p.is_file()
         and p.suffix.lower() in ('.dds', '.png')
+        and not p.is_relative_to(pkg_dir / 'ui')
         and not p.stem.lower().startswith('preview')
     )
     has_preview = any(

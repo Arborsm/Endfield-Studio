@@ -2,11 +2,14 @@
 #include "seh_compat.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <fstream>
-#include <iterator>
+#include <set>
+#include <string_view>
 #include <system_error>
 
 namespace SwitcherCore {
@@ -54,146 +57,193 @@ void Manager::ToggleBlockModHotkeys() {
   Log(std::string("ToggleBlockModHotkeys -> ") + (blockModHotkeys ? "BLOCKED" : "ALLOWED"));
 }
 
-bool Manager::EnsureModKeySwitchEnabledLocked(const fs::path& iniPath) {
-  std::ifstream ifs(iniPath, std::ios::binary);
-  if (!ifs) return false;
-  std::string text((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-  ifs.close();
-  size_t pos = text.find("key_switch_enabled=0");
-  if (pos == std::string::npos) return true;
-  text.replace(pos, 20, "key_switch_enabled=1");
-  std::ofstream ofs(iniPath, std::ios::binary | std::ios::trunc);
-  if (!ofs) return false;
-  ofs << text;
-  return ofs.good();
+ModEntry* Manager::ActiveModLocked(const std::string& charKey, const std::wstring& folderName) {
+  for (auto& group : groups) {
+    if (group.charKey != charKey) continue;
+    for (auto& mod : group.mods) {
+      if (mod.folderName != folderName) continue;
+      if (mod.active) return &mod;
+      lastStatus = SwitcherI18n::trf("core.switch.load_first", {{L"name", mod.displayName}});
+      return nullptr;
+    }
+  }
+  return nullptr;
 }
+
+namespace {
+
+struct Write {
+  SliderEntry* slider = nullptr;
+  SwitchEntry* binding = nullptr;
+  double value = 0;
+
+  void SetSlider(SliderEntry& sl, double target, bool reset = false) {
+    slider = &sl;
+    if (reset) {
+      value = sl.defaultVal;  // A valid author default may lie outside the UI range.
+    } else if (sl.type == "int") {
+      value = std::clamp(std::round(target), std::ceil(sl.minimum), std::floor(sl.maximum));
+    } else {
+      value = std::clamp(target, sl.minimum, sl.maximum);
+    }
+  }
+
+  bool Prepare(ModEntry& mod, const std::string& variable, double target, bool reset = false) {
+    if (!std::isfinite(target)) return false;
+    for (auto& sl : mod.sliders) {
+      if (sl.variable != variable) continue;
+      SetSlider(sl, target, reset);
+      return true;
+    }
+    for (auto& sw : mod.switches) {
+      if (sw.variable != variable || sw.type != "cycle") continue;
+      binding = &sw;
+      value = reset ? sw.defaultVal : target;
+      return std::find(sw.values.begin(), sw.values.end(), value) != sw.values.end();
+    }
+    return false;
+  }
+};
+
+double Advance(const SwitchEntry& sw) {
+  auto it = std::find(sw.values.begin(), sw.values.end(), sw.currentVal);
+  return it == sw.values.end() || ++it == sw.values.end() ? sw.values.front() : *it;
+}
+
+// Both exports only enqueue commands. In particular, ExternalValue silently
+// drops private Parameters and bare Key variables when the queue is drained.
+// Never queue such a write: advance the actual Key binding instead.
+bool Submit(Manager& manager, ModEntry& mod, const EffControlApi::Exports& api, const Write& write) {
+  const auto* sw = write.binding;
+  const auto& variable = sw ? sw->variable : write.slider->variable;
+  auto accept = [&](double value) {
+    for (auto& entry : mod.switches) {
+      if (entry.variable == variable) entry.currentVal = value;
+    }
+    for (auto& sl : mod.sliders) {
+      if (sl.variable == variable) sl.currentVal = value;
+    }
+    manager.pendingStateSyncTick = GetTickCount64() + 550;
+  };
+  if (!api.loaded) {
+    accept(write.value);  // Standalone preview has no EFF queue or preference writer.
+    return true;
+  }
+  if (mod.runtimeInstanceId.empty()) {
+    manager.lastStatus = SwitcherI18n::tr("core.switch.missing_runtime_id");
+    return false;
+  }
+  const char* id = mod.runtimeInstanceId.c_str();
+  const char* root = mod.rootUtf8.c_str();
+  if ((!sw || sw->direct) && api.setValue && api.setValue(id, variable.c_str(), write.value, root)) {
+    accept(write.value);
+    return true;
+  }
+  if (sw && !sw->section.empty() && api.invoke && mod.keySwitchEnabled) {
+    // Stop at the first rejected step. Earlier steps were already queued;
+    // keep the shadow aligned with them until EFF flushes preferences.
+    for (size_t i = 0; i < sw->values.size(); ++i) {
+      if (sw->type == "cycle" && sw->currentVal == write.value) return true;
+      if (!api.invoke(id, sw->section.c_str(), root)) break;
+      accept(Advance(*sw));
+      if (sw->currentVal == write.value) return true;
+    }
+  }
+  manager.lastStatus = SwitcherI18n::tr(!api.setValue && !api.invoke
+                                           ? "core.switch.unrecognized_eff"
+                                           : "core.switch.rejected");
+  manager.Log("Control rejected: mod=" + mod.runtimeInstanceId + " variable=" + variable +
+              " value=" + std::to_string(write.value));
+  return false;
+}
+
+}  // namespace
 
 bool Manager::InvokeModSwitch(const std::string& charKey, const std::wstring& folderName,
                               int switchIdx) {
   std::lock_guard<std::mutex> lk(mtx);
-  for (auto& grp : groups) {
-    if (grp.charKey != charKey) continue;
-    for (auto& m : grp.mods) {
-      if (m.folderName != folderName) continue;
-      if (!m.active) {
-        lastStatus = SwitcherI18n::trf("core.switch.load_first", {{L"name", m.displayName}});
-        return false;
-      }
-      if (switchIdx < 0 || switchIdx >= static_cast<int>(m.switches.size())) {
-        return false;
-      }
-      auto& sw = m.switches[static_cast<size_t>(switchIdx)];
-      if (!m.keySwitchEnabled && !m.iniPath.empty()) {
-        if (EnsureModKeySwitchEnabledLocked(m.iniPath)) {
-          m.keySwitchEnabled = true;
-          std::wstring note;
-          TriggerEffReload(note);
-        }
-      }
-      bool effLoaded = GetModuleHandleW(L"eff.dll") != nullptr;
-      auto invokeFn = EffControlApi::InvokeBindingFn();
-      if (effLoaded && !invokeFn) {
-        lastStatus = SwitcherI18n::tr("core.switch.unrecognized_eff");
-        Log("InvokeModSwitch blocked: EFF_InvokeModBinding export missing (needs EFF v2.0.19+)");
-        return false;
-      }
-      if (effLoaded && m.runtimeInstanceId.empty()) {
-        lastStatus = SwitcherI18n::tr("core.switch.missing_runtime_id");
-        Log("InvokeModSwitch blocked: empty runtime instance id mod=" + WideToUtf8(folderName));
-        return false;
-      }
-
-      // Advance optimistically to match EFF's exact cycle semantics.
-      if (sw.type == "cycle" && !sw.values.empty()) {
-        auto it = std::find(sw.values.begin(), sw.values.end(), sw.currentVal);
-        if (it == sw.values.end() || ++it == sw.values.end()) {
-          sw.currentVal = sw.values.front();
-        } else {
-          sw.currentVal = *it;
-        }
-      } else if (!sw.values.empty()) {
-        sw.currentVal = sw.values.front();
-      }
-      if (invokeFn) {
-        std::string rootUtf8;
-        if (!m.iniPath.empty()) {
-          rootUtf8 = WideToUtf8(m.iniPath.parent_path().wstring());
-        }
-        if (!invokeFn(m.runtimeInstanceId.c_str(), sw.section.c_str(),
-                      rootUtf8.empty() ? nullptr : rootUtf8.c_str())) {
-          lastStatus = SwitcherI18n::tr("core.switch.unrecognized_eff");
-          Log("InvokeModSwitch: official API rejected mod=" + m.runtimeInstanceId +
-              " binding=" + sw.section);
-          return false;
-        }
-      }
-      pendingStateSyncTick = GetTickCount64() + 550;
-      lastStatus = SwitcherI18n::trf(
-          "core.switch.done",
-          {{L"label", sw.label},
-           {L"value", std::to_wstring(sw.currentVal)},
-           {L"preview",
-            effLoaded ? std::wstring() : SwitcherI18n::tr("core.switch.preview_suffix")}});
-      Log("InvokeModSwitch: mod=" + WideToUtf8(folderName) + " sw=" + sw.section + " key=" +
-          sw.keyExpr + " target=" + m.runtimeInstanceId + " next=" + std::to_string(sw.currentVal));
-      return true;
-    }
-  }
-  return false;
+  auto* mod = ActiveModLocked(charKey, folderName);
+  if (!mod || switchIdx < 0 || static_cast<size_t>(switchIdx) >= mod->switches.size()) return false;
+  auto& sw = mod->switches[switchIdx];
+  const auto api = probe_();
+  if (!Submit(*this, *mod, api, {nullptr, &sw, Advance(sw)})) return false;
+  wchar_t value[32];
+  std::swprintf(value, 32, L"%.8g", sw.currentVal);
+  lastStatus = SwitcherI18n::trf("core.switch.done",
+      {{L"label", sw.label}, {L"value", value},
+       {L"preview", api.loaded ? std::wstring() : SwitcherI18n::tr("core.switch.preview_suffix")}});
+  return true;
 }
 
 bool Manager::SetSliderValue(const std::string& charKey, const std::wstring& folderName,
                              int sliderIdx, double value) {
   std::lock_guard<std::mutex> lk(mtx);
-  for (auto& grp : groups) {
-    if (grp.charKey != charKey) continue;
-    for (auto& m : grp.mods) {
-      if (m.folderName != folderName) continue;
-      if (!m.active) return false;
-      if (sliderIdx < 0 || sliderIdx >= static_cast<int>(m.sliders.size())) {
-        return false;
-      }
-      auto& sl = m.sliders[static_cast<size_t>(sliderIdx)];
-      double clamped = (std::max)(sl.minimum, (std::min)(sl.maximum, value));
-      sl.currentVal = clamped;
-      if (m.runtimeInstanceId.empty()) return false;
-      // Prefer the official v2.0.19+ thread-safe API when present; it is
-      // callable from any thread and needs no capture. When it rejects
-      // the write (unknown mod/variable, out of range, mods hidden) the
-      // hook path would fail the same validation, so do not fall through.
-      auto fn = EffControlApi::SetValueFn();
-      if (!fn) {
-        Log("SetSliderValue: EFF_SetModControlValue export missing (needs EFF v2.0.19+)");
-        return false;
-      }
-      std::string rootUtf8;
-      if (!m.iniPath.empty()) {
-        rootUtf8 = WideToUtf8(m.iniPath.parent_path().wstring());
-      }
-      if (fn(m.runtimeInstanceId.c_str(), sl.variable.c_str(), clamped,
-             rootUtf8.empty() ? nullptr : rootUtf8.c_str())) {
-        return true;
-      }
-      Log("SetSliderValue: official API rejected mod=" + m.runtimeInstanceId +
-          " var=" + sl.variable + " value=" + std::to_string(clamped));
-      return false;
-    }
+  auto* mod = ActiveModLocked(charKey, folderName);
+  if (!mod || sliderIdx < 0 || static_cast<size_t>(sliderIdx) >= mod->sliders.size() ||
+      !std::isfinite(value)) return false;
+  Write write;
+  write.SetSlider(mod->sliders[sliderIdx], value);
+  return Submit(*this, *mod, probe_(), write);
+}
+
+bool Manager::SetControlValue(const std::string& charKey, const std::wstring& folderName,
+                              const std::string& variable, double value) {
+  std::lock_guard<std::mutex> lk(mtx);
+  auto* mod = ActiveModLocked(charKey, folderName);
+  Write write;
+  return mod && write.Prepare(*mod, variable, value) && Submit(*this, *mod, probe_(), write);
+}
+
+bool Manager::SetColorRgb(const std::string& charKey, const std::wstring& folderName,
+                          const std::string& rVar, const std::string& gVar, const std::string& bVar,
+                          double r, double g, double b) {
+  std::lock_guard<std::mutex> lk(mtx);
+  auto* mod = ActiveModLocked(charKey, folderName);
+  if (!mod || rVar == gVar || gVar == bVar || rVar == bVar) return false;
+  Write rgb[3];
+  if (!rgb[0].Prepare(*mod, rVar, r) || !rgb[1].Prepare(*mod, gVar, g) ||
+      !rgb[2].Prepare(*mod, bVar, b)) return false;
+  for (const auto& write : rgb) {
+    if (!write.slider || write.slider->type != "float") return false;
   }
-  return false;
+  const auto api = probe_();
+  for (const auto& write : rgb) {
+    if (!Submit(*this, *mod, api, write)) return false;
+  }
+  return true;
+}
+
+bool Manager::ResetControlVariables(const std::string& charKey, const std::wstring& folderName,
+                                    const std::vector<std::string>& variables) {
+  std::lock_guard<std::mutex> lk(mtx);
+  auto* mod = ActiveModLocked(charKey, folderName);
+  if (!mod || variables.empty()) return false;
+  std::vector<Write> writes;
+  writes.reserve(variables.size());
+  std::set<std::string_view> seen;
+  for (const auto& name : variables) {
+    if (!seen.insert(name).second) continue;
+    if (!writes.emplace_back().Prepare(*mod, name, 0, true)) return false;
+  }
+  const auto api = probe_();
+  for (const auto& write : writes) {
+    if (!Submit(*this, *mod, api, write)) return false;
+  }
+  return true;
 }
 
 bool Manager::PollSwitchStateSync() {
   std::lock_guard<std::mutex> lk(mtx);
-  if (pendingStateSyncTick == 0) return false;
-  if (GetTickCount64() < pendingStateSyncTick) return false;
-  pendingStateSyncTick = 0;
+  const auto now = GetTickCount64();
+  if (now < pendingStateSyncTick) return false;
+  // Catch delayed flushes and edits made through EFF or Studio. Only reopen
+  // files whose timestamps changed, never roll back a drag to a stale file.
+  pendingStateSyncTick = now + 1000;
   bool changed = false;
-  for (auto& grp : groups) {
-    for (auto& m : grp.mods) {
-      if (!m.active || m.switches.empty() || m.iniPath.empty()) continue;
-      if (LoadModStateIni(m.iniPath.parent_path() / L"state.ini", m)) {
-        changed = true;
-      }
+  for (auto& group : groups) {
+    for (auto& mod : group.mods) {
+      if (!mod.active || (mod.switches.empty() && mod.sliders.empty())) continue;
+      if (LoadModStateIni(mod.iniPath.parent_path() / L"state.ini", mod, true)) changed = true;
     }
   }
   return changed;

@@ -190,6 +190,32 @@ EFMITTL 原本还会按正/背面分层捕获并排序；当前 EFF 单 pass 材
 
 上游 `EFF_Blender` 在写出 `[KeySwitchN]` 时使用 Blender switch collection 的 `group.name` 作为 `label=`（忽略 `group['eiem_label']`）。因此 `studio/pipeline/blender/export/entry.py` 会直接将自定义显示名（UTF-8 长度裁剪至 58 字节以内并去重）设为 collection 名称，支持中文显示名。`--switch-overrides` 文件使用 `utf-8-sig` 读取以兼容带 BOM 的 JSON。
 
+### 声明式外观面板（`studio_panel.json` v1）
+
+转换队列的「生成插件外观面板」默认开启。仅针对 EFMI → EFF，关闭等同于 `--no-studio-panel`：跳过 `studio_panel.json` 和专用 `ui/` 图片，报告标注 `studio_panel.disabled`。不关闭源菜单的开关解析，也不删除 EFF 原生按键、形态、透明度或材质控制。Switcher 和预览器共用此文件，因此两端同时退回普通参数视图；这不是 `--no-switches`。
+
+在删除无效开关、写入材质规则和绑定形态键之后，转换器重新读取最终 `mod.ini`。包内至少有一个有效控件，且存在原 UI、滑条、调色盘或两个以上开关时，额外写入 UTF-8 `studio_panel.json`。这个文件不含脚本，不需要在 INI 中注册，也不依赖 `legacy_lua_panels`。不识别它的客户端仍能使用原生控制。
+
+- 面板写入最终 `[Key*]` 的真实值及默认值；双态为 `toggle`，多态为 `choice`。源按钮通过开关的稳定 ID 关联，不能按源 INI 与导出 INI 的行序配对。Blender 会重编号负数状态，连续浮点档位也可能转换成整数序号；仅在同一循环内按状态顺序还原源图标和显示值，不把源值直接发给 EFF。只有实际保留的、由转换器生成的循环参数才补 `public=true`，供 EFF 外部设值；显式私有和只读参数不提升权限。
+- 公开参数与 `[ShapeControl*]` 使用实际上下界和默认值。只有同一目标、部件、条件下绑定到 `_BaseColor.r/g/b` 的三个独立同范围浮点参数才合成 `color_rgb`。无法确认的组合保留独立滑条，透明度、金属度、光滑度不并入 RGB。`reset` 按变量恢复作者默认值，不是全部清零。
+- 图片只从输入包内选取，按内容去重，图标和格子框最长边 256、旧式选项图集 512、背景和大图层 1024 像素，DDS 转 PNG。无可靠图标时仍有文字按钮。侧车上限 512 KiB、16 页、64 组、256 个条目、128 张图；单个选择控件最多 128 个选项。引用只允许现存的 `ui/` 相对 PNG/JPEG，不能穿越目录或链接到包外。
+- 可选 `canvas` 记录原版菜单的静止布局，包括按比例居中的背景和装饰、单格多态按钮、悬停图和已绑定的滑条或色板。图层、热区、控件各最多 256 个。至少两个独立热区，或一个热区配合图层或控件，才显示原版视图。布局无效时仅舍弃 `canvas`；`tabs` 保留全部控件，流式卡片不绘制构图背景。
+- 若换装开关同时切换菜单，`canvas.variants` 按最终 EFF 变量和值选择整页布局。切换或载入存档时，图标、点击位置和目标变量一起更换；旧包需重新生成面板才能获得其他页面。
+- 报告的 `studio_panel` 给出实际控件数 `widget_count`（不含复位）、唯一图标数 `icon_count`、`color_pickers`、`sliders`、`toggles`、`choices`，以及原版视图的 `canvas_hotspots` 和 `canvas_widgets`。有控件的面板写出后，`ui_panel` 降级说明才改为 `approximate`：游戏内按 `END` 或在 Studio 3D 查看器的「模型 → 外观面板」操作，不执行作者的动画或 HLSL。
+- 同一个声明式面板只汇总一次 UI 诊断。`canvas_variants` 是基础页之外的布局数，`canvas_control_count` 按所有布局覆盖的控件去重，不是当前一页的按钮数。报告另列流式页独有的控件、滚动、过渡动画和没有对应布局的绘制通道。原始绘制脚本不会随包分发或执行。
+- 查看器保存包内 `state.ini` 的 `[Values]`，保留 `[Settings]` 和 `[Stage]`；游戏端通过官方 C ABI 写入并回读运行时刷盘后的同一文件。面板包保存时也更新 `studio_preferences.json`（`version: 1`、`modId`、`values`）。仅当 `state.ini` 不存在且 Mod ID 一致时读取该快照，不以旧 JSON 覆盖 EFF 存档。两端共用变量名和默认值，不提供跨进程即时广播。无面板时仍可使用普通参数列表。
+
+### 形态滑条与端点资源
+
+如果同一个 0–1 滑条在中间区间驱动插值、到上限时另换网格或贴图，导出包用一个公开浮点参数驱动形态与 Part 可见性。原换装条件仍须成立。低于 1 使用连续形态，达到 1 才显示端点资源；回退时恢复连续形态。已经是最终姿态的替代网格不再叠加同一形变。仅更换材质的绘制仍可共用网格。报告在相应形态诊断的 `morph_endpoint_parts` 列出端点证据；证据不全时保留差异说明。旧包需重新转换。
+
+### 包体构成和精确贴图缩减
+
+- `*-conversion-report.json` 的 `package_budget` 按文件统计实际磁盘字节，不计备份。按烘焙类型区分裁切、透明、发光和合成贴图；网格拆分原生数据、编辑快照和封装。跨 LOD 共用的网格只计入 `shared`。带形态的网格是网格总量的子集，形态稀疏记录按**解压后**字节单列，不与文件大小相加。`detail.duplicateBaseVerticesUpperBound` 是位置、法线、切线、颜色、UV、蒙皮等基础属性完全相同的重复数量上限，尚未证明各形态帧相同，不据此焊接。
+- 新导出的包用 `texture_dedupe` 记录相同 DDS 文件的共享路径，保留逻辑贴图 ID、模板和采样参数。不会删除仍有直接路径引用的文件，不改有签名或恢复数据的存量包。共享文件不单独参与不同 UV 布局的重排；线性设置冲突时不重新编码。
+- 查看器「LOD → 贴图瘦身」的详细分析检查各 mip 含 Alpha 的左右/上下镜像。「精确贴图缩减」只处理已知材质槽、普通采样及恒色或整行/列相同的 DDS，直接保留原像素或压缩块，不改 UV、切线、顶点，也不把镜像两半当成可直接删除的相同行列。多 mip 只在整条链为同一颜色时缩减。带游戏源模板时保留最后一个能作原生基底的 mip 的最长边（BC 基底至少 4×4），避免改变游戏端 `mod_texture_max_size` 回退判定。开启备份可用原来的还原操作恢复。
+- 队列开启贴图优化、或按层级批量优化时，在原有图集和缩放处理后检查剩余可精确缩减的贴图。仅希望做精确缩减的已转换包可在查看器中单独执行该模式。诊断的理论机会不等于实际节省；已有 mip、不同采样器或非标准用途都可能令候选跳过。
+
 ### 预览图复制与 `eff_mod_switcher` 集成控制
 
 - `studio/ecosystems/eff/post_export.py`（由 `studio/cli/convert.py` 调用）在导出后会自动查找源 Mod 根目录（及最多两层包装父目录）中的 `preview.*` / `1.*` / `cover.*` 等预览图，缩放到 `<=768px` 并保存为导出包内的 `preview.jpg`（过滤 `Textures/` 与 `UI*.png` 等界面小图标）；桌面端 3D 查看器亦支持一键将当前 3D 镜头居中裁切为 4:3 高清 `preview.jpg`（`viewer.savePreview`）。
@@ -427,11 +453,20 @@ EFF 写入单帧位置、法线和切线增量，保留原 VB0 帧基底。该�
 - **按包 `script_version`**：不写 v3 语法的包继续 `script_version=2`；新增 `studio/pipeline/efmi/ini_rules.py` 在 `material_repairs` + `resource_dedupe` 之后、`normalize_package_ini` 之前写 INI。纯 A3 材质数值规则（`target=Material…`、`[Parameter*]`、`[UI*]`）保持 `script_version=2`；只有实际写出 `target.per_draw.character_*`、`[Spring*]` 等 v3 语法时才升级到 3。最低运行时为 `EFF v2.0.37`（`studio/deps/constants.py` 的 `EFF_MIN_RUNTIME_VERSION`；支持 script_version 1/2/3）；`EFF_ADDON_INI_SCRIPT_VERSION = 3` 让共享工具链检查要求支持 v3。
 - **A1 湿润/积雪/淋雨**：作者声明的 weather 变量（`detect_surface_rules`）按 `scope=mod` 写成 `[Rule*]` 的 `target.per_draw.character_wetness|snow|rain = $var`，并按各 Part 写出；EFF 明确禁止角色替换 Mod 使用 `scope=global` / `[CharacterSurface*]` / `[Dissolve*]`。独立 `type=logic` 功能包由 `emit_logic_character_surface_sections()` 生成，不写入角色包。
 - **A2 溶解**：`DissolveMap`/`DissolveTex` 识别并绑定 `texture._DissolveTex`；`--dissolve-transitions`（或检测到溶解引用）为 Part 写 `script_version=3` 的 `[Spring*]` + `[Rule*]`（`target.material.keyword.VFX_CHARACTER_DISSOLVE`、`_UseDissolve`、`_DissolveScheduleOffset`），并把 Part `visible=` 接到弹簧起始条件；`--emit-dissolve-logic-pack` 另写独立 `type=logic`、`script_version=2` 的 `[RuleOutfitDissolve]` + `[TransitionOutfit]`（`game:assets/` 前缀）伴生包。
-- **A3 材质数值**：RabbitFX `$\RabbitFX\brightness` 捕获四种模式——if/else 双分支开关（Arcane `$glowkey` 10/0）、单分支 GlowMap+静态亮度（Serena `$glowToggle` 50/0）、`$var > 0` 连续滑块（NoM `$SiMD1_Val_A`）、静态亮度（Neurolink 50，写 `eiem_float._EmissionBrightness`）；`$\RabbitFX\h/s/v` 按 RabbitFX.ini 接口读取（静态换算 `_EmissionColor`）。EFMITTL 连续滑块（Arcane `$gauze_op`）在 `OpacityDecision` 记录滑块域并产出 `_BaseColor.a = clamp($efmi_gauze_op / 0.8, 0, 1)` 的 v2 绑定。变量优先复用导出器已发布且**默认值仍等于源默认值**的 `$switch_<hash>`（浮点循环导出为整数索引时不复用）；复用并挂 `[UI*]` 时同步给对应 `[Parameter*]` 补上 `public=true`（满足 `eiem_control_program.h:3787` 公开参数约束）；`[Key*]` 布尔循环使用数值 `0,1`；新增控件进 `[UIEfmiMaterialControls]` 折叠组；同一 `(target, property, component)` 只写一次。`_BaseMap` / `_EmissionMap` 等映射与材质槽见 `export/textures.py`。
+- **A3 材质数值**：RabbitFX `Run` 按每次调用前的发光图和亮度判断，支持有依据的静态亮度、开关和连续参数。HSV 偏移作用于每个像素，不能当作固定的 `_EmissionColor`。EFMITTL 透明度可与 RGB 染色分别驱动 `_BaseColor.a` 和 `_BaseColor.r/g/b`。同一材质属性的每个分量只允许一个写入者，复用开关时必须保留源值含义，不把浮点循环的序号当连续值。
+- **CS 调色**：能识别的灰度混合模式用灰阶拟合得到实时染色增益；LightMap 的 R/G/A 分别近似映射到金属度、镜面反射、光滑度，可区分偏移和覆盖。B 通道遮蔽、逐像素细节及合并到同一组件后的独立调节不能等价还原。只有最终写出的规则才计入已转换控件。
 - **贴图资源防护（EFF v2.0.23+）**：`export/textures.py::_dds_is_eff_supported` 对宽或高 `< 4px` 的 BC5/BC7 DDS 返回 `narrow-bc-format`，`ensure_eff_supported_texture` 改为经 texconv 输出 `R8G8B8A8_UNORM_SRGB`（sRGB 槽）或 `R8G8B8A8_UNORM`（linear 槽），避免运行时 `[MOD-DDS-SOURCE-FALLBACK]` 回退原皮；`studio.cli.analyze` 的 `check_textures` 同步把窄边 BC5/BC7 判 `fail`，`check_ini_rules` 校验 `[Rule*]`/`[Spring*]`/`[Interact*]`/`[UI*]` 的 `script_version`、`type=logic`、引用、UI 公开参数/类型约束与无环图、单写入者。
 - **B6 鼠标交互**：`studio/pipeline/efmi/interactions.py` 区分 2D 换装菜单（`draw_2d.hlsl` / `cursor_x/y`）与真正的 3D 逐顶点软体交互（`cursor_window_x/y` + 鼠标 hold + 计算着色器写 `RWBuffer`），后者在 `conversion-report.json` 的 `interactions` 输出结构化降级（按键、脚本、buffer、弹簧参数），默认 Level 1 不改几何。
 
 ### 线性形态键与 RabbitFX 原版几何
+
+3D 预览器按 EFF 的 `shape.weight` 语义将滑条值乘以 100，再按各通道的权重结点分段插值。单帧权重 100 对应滑条值 1。位置、法线、切线在蒙皮前一起更新；同一部件的多个形态可叠加。此前导出的 EFF 包不需要重新转换。
+
+- 同一网格族已有更精细替换时，槽位表和转换报告在 `filtered_lod_components` 记录过滤的组件、原档及保留档。它是信息，不是 `skipped_unmapped_components`。原始 CrossIB 未采用的低精度入口不作为遗漏贴图分支；仍被实际绘制引用的交接继续核查。
+- `packed_shapes` 对比最终 Part、网格通道及其控制变量，分别记录已验证、缺失、手动和有采样轨道的形态。可重现的周期以 60 Hz 按作者默认值采样为 EFF 动画；这不代表源菜单触发、进出动画、运行时调度也已还原。`indexed_shapes` 另核对索引位移的开关条件。仅用于捕获和转发骨骼常量的辅助通道在 `rig_helpers` 留证，不等同于运行时重定向骨骼。
+- 分段插值形态按每个保留 Part 验证控制器、权重结点和顶点增量。法线和切线使用相对基准的方向差，保留回到基准的零结点。滑条存在不代表替换了极值处另一套拓扑或材质。
+- RabbitFX 的亮度只对实际激活且匹配输入的发光槽生效；按导出后的材质、发光图和规则核对开关分支。原生自发光不是在着色后直接覆写像素，仍属近似。只绑定 `ps-t61` 而没有发光源时，不凭亮度推断存在发光。
+- 材质计算着色器的原图与无文件 UAV 输出不算两张独立贴图。实时颜色与 LightMap 规则按可写材质属性近似，不能保留逐像素混合。方向性高光依赖切线和副切线时，保留实际使用的官方材质，不能把一维 Ramp 标成已完成烘焙。
 
 除 EFMIv1 packed shape-key 外，导出器也识别 body_writing 类简单形变 shader：当 `[CustomShader*]` 的 `cs` 指向 `Shapes.hlsl`，并连续出现 `x88 = $Var` + `cs-t50/cs-t51` 时，每个 pass 的 `_VB0.boobs/.preg` 都会作为独立线性 morph target 导出（同一 `x88` 槽位不再只保留最后一组），并生成 `Boobsize`/`Pregnant` 滑条。
 

@@ -57,21 +57,26 @@ static_assert(std::is_trivially_destructible_v<NoDestructor<std::wstring>>);
 std::wstring& ToggleKeyName();
 
 struct SwitchEntry {
-  std::string section;         // e.g. "KeySwitch1"
+  std::string section;         // Full Key ID; empty for an unbound bool Parameter.
   std::string keyExpr;         // e.g. "CTRL+5"
-  std::string type = "cycle";  // "cycle" / "press" / "hold"
+  std::string type = "cycle";  // ExternalInvoke supports cycle and press, not hold.
   std::string variable;        // e.g. "$switch"
   std::wstring label;          // clean display label
-  std::vector<int> values;     // e.g. {0, 1} or {0, 1, 2}
-  int defaultVal = 0;
-  int currentVal = 0;
+  std::vector<double> values;
+  double defaultVal = 0;
+  double currentVal = 0;
+  bool direct = false;         // Public writable Parameter or legacy shape control.
 };
 
 struct SliderEntry {
   std::string variable;  // e.g. "$shape_xxx_yyy"
-  std::wstring label;    // display label from [ShapeControl*]
-  double minimum = 0.0;
+  std::wstring label;    // [UI*] label overrides the declaration label.
+  std::string type = "float";  // float / int
+  std::string uiType;           // slider / number
+  double minimum = 0.0;         // UI range
   double maximum = 1.0;
+  double hardMinimum = 0.0;     // Parameter validation range
+  double hardMaximum = 1.0;
   double defaultVal = 0.0;
   double currentVal = 0.0;  // state.ini / shadow / default fallback
 };
@@ -81,6 +86,8 @@ struct ModEntry {
   std::wstring displayName;  // clean UI label
   std::string modId;         // [Mod] id=...
   std::string runtimeInstanceId;
+  std::string rootUtf8;  // EFF disambiguates copies by installation directory.
+  fs::file_time_type stateWriteTime = fs::file_time_type::min();
   std::string charKey;       // e.g. "zhuangfangyi" or "other"
   std::wstring charDisplay;  // e.g. L"庄方宜" or L"其他 / 特效"
   bool inMods = false;       // physically located in plugin/mods (vs mod_library)
@@ -144,12 +151,18 @@ class Manager {
 
   void ToggleBlockModHotkeys();
 
-  // Ensure key_switch_enabled=1 inside mod.ini so EFF honors our virtual chord pulse.
-  bool EnsureModKeySwitchEnabledLocked(const fs::path& iniPath);
+  explicit Manager(EffControlApi::Exports (*probe)() = EffControlApi::Probe) : probe_(probe) {}
 
   bool InvokeModSwitch(const std::string& charKey, const std::wstring& folderName, int switchIdx);
   bool SetSliderValue(const std::string& charKey, const std::wstring& folderName, int sliderIdx,
                       double value);
+  bool SetControlValue(const std::string& charKey, const std::wstring& folderName,
+                       const std::string& variable, double value);
+  bool SetColorRgb(const std::string& charKey, const std::wstring& folderName,
+                   const std::string& rVar, const std::string& gVar, const std::string& bVar,
+                   double r, double g, double b);
+  bool ResetControlVariables(const std::string& charKey, const std::wstring& folderName,
+                             const std::vector<std::string>& variables);
 
   // Re-read state.ini for active mods after EFF finishes its 250ms preference flush.
   bool PollSwitchStateSync();
@@ -193,6 +206,8 @@ class Manager {
   bool ToggleGlobalSuspend();
 
  private:
+  EffControlApi::Exports (*probe_)();
+  ModEntry* ActiveModLocked(const std::string& charKey, const std::wstring& folderName);
   const CharacterGroup* FindGroupLocked(const std::string& key) const;
 
   // Rename a file within the same directory with short retry backoff.
@@ -210,7 +225,7 @@ class Manager {
 
   void SetManagedMarkerLocked(const fs::path& folder, bool mark);
 
-  static bool LoadModStateIni(const fs::path& stateIniPath, ModEntry& out);
+  static bool LoadModStateIni(const fs::path& stateIniPath, ModEntry& out, bool polling);
 
   static void ParseModIni(const fs::path& iniPath, const fs::path& modRoot,
                           const std::wstring& folderName, ModEntry& out);

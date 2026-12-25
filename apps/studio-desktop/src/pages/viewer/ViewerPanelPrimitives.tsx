@@ -96,8 +96,12 @@ export function SliderRow({
 }
 
 export function formatSwitchLabel(raw: string): string {
-  const clean = raw.replace(/^EFMI_/i, '').replace(/swapkey/i, 'Swap ');
-  return clean.replace(/_/g, ' ').trim();
+  // Only prettify identifiers. Captions written by authors may include
+  // punctuation, mixed case, spaces or non-Latin text.
+  if (!/^\$?[A-Za-z0-9_]+$/.test(raw)) return raw;
+  const clean = raw.replace(/^\$/, '').replace(/^(?:swapvar_toggle_|efmi_shape_|efmi_)/i, '')
+    .replace(/_mode$/i, '').replace(/^swapkey/i, 'Swap ');
+  return clean.replace(/_+/g, ' ').trim().replace(/\b[a-z]/g, (letter) => letter.toUpperCase()) || raw;
 }
 
 export function clipBucket(clip: ClipInfo): string {
