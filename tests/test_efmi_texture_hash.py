@@ -6,9 +6,12 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
+from studio.pipeline.efmi.model import IniSection, ResourceDef
+from studio.pipeline.efmi.postprocess import collect_native_ib_overrides
 from studio.pipeline.efmi.texture_hash import (
     _is_pure_runtime_guard,
     crc32c_append,
+    extract_conditional_texture_overrides,
     is_unmodified_texture_dump,
     official_texture_hashes,
     resolve_texture_sections,
@@ -162,6 +165,52 @@ class TextureHashTests(unittest.TestCase):
             self.assertEqual(res_edit, {'TextureFace': 'edit.dds'})
             self.assertEqual(warn_edit, [])
 
+    def test_no_character_match_requires_self_hash_not_a_filename(self):
+        mip = bytes(range(16))
+        digest = texture2d_hash(mip, 4, 4, 3, 98)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'source').mkdir()
+            (root / 'source' / 'manifest.json').write_text('{"resources": []}', encoding='utf-8')
+            section = IniSection('TextureOverrideShared', {'hash': digest}, [
+                f'hash = {digest}', 'if $object_detected', 'this = ResourceShared', 'endif',
+            ])
+            for folder, data in [('original', mip), ('edited', mip[::-1]), ('truncated', mip[:8])]:
+                with self.subTest(folder=folder):
+                    rel = f'{folder}/t={digest}.dds'
+                    (root / folder).mkdir()
+                    (root / rel).write_bytes(_make_dx10_dds(4, 4, 98, data))
+                    parsed = SimpleNamespace(root=root, sections=[section], resources={
+                        'ResourceShared': ResourceDef('ResourceShared', filename=rel),
+                    })
+                    expected = [] if folder == 'original' else [
+                        f'TextureOverride {digest}: no verified official texture ({rel})'
+                    ]
+                    self.assertEqual(resolve_texture_sections(parsed, root), ({}, expected))
+                    self.assertEqual(resolve_texture_variants(parsed, root), ({}, [], expected))
+
+    def test_native_ib_is_not_a_texture_but_keep_ambiguous_resource_warning(self):
+        digest = 'f00d1234'
+        section = IniSection('TextureOverrideSubset', {'hash': digest, 'match_index_count': '6'}, [
+            f'hash = {digest}', 'match_index_count = 6', 'if $visible == 0',
+            'this = ResourceSubset', 'endif',
+        ])
+        resource = ResourceDef('ResourceSubset', filename='subset.buf', type='Buffer', format='R32_UINT')
+        resources = {resource.name: resource}
+        parsed = SimpleNamespace(sections=[section], resources=resources)
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)
+            (package / 'source').mkdir()
+            (package / 'source' / 'manifest.json').write_text('{"resources": []}', encoding='utf-8')
+            native = collect_native_ib_overrides([section], resources, {})
+            self.assertEqual([(i.ib_filename, i.conditions) for i in native], [('subset.buf', ('$visible == 0',))])
+            self.assertEqual(extract_conditional_texture_overrides([section], resources), [])
+            self.assertEqual(resolve_texture_sections(parsed, package), ({}, []))
+            self.assertEqual(resolve_texture_variants(parsed, package), ({}, [], []))
+            resource.type = 'Texture2D'
+            self.assertEqual(extract_conditional_texture_overrides([section], resources)[0]['hash'], digest)
+            self.assertIn('conditional or conflicting', resolve_texture_sections(parsed, package)[1][0])
+
     def test_official_texture_hashes_indexes_reduced_mip_levels(self):
         # 256x256 BC7 sRGB with mipCount=9 -> mip0 (64KB), mip1 (16KB, 128x128), mip2 (4KB, 64x64)
         mip0 = bytes((i * 3) & 0xFF for i in range((256 // 4) * (256 // 4) * 16))
@@ -195,6 +244,40 @@ class TextureHashTests(unittest.TestCase):
             self.assertEqual(hashes.get(d0), 'TextureT_actor_hair_01_D')
             self.assertEqual(hashes.get(d1), 'TextureT_actor_hair_01_D')
             self.assertEqual(hashes.get(d2), 'TextureT_actor_hair_01_D')
+
+            # The primary-INI pass must not reintroduce low-quality vanilla dumps,
+            # but full-size explicit bindings are needed on replacement meshes.
+            def resolve(digest, width, payload):
+                rel = f'{digest}-{width}-{payload[0]}.dds'
+                (pkg / rel).write_bytes(_make_dx10_dds(width, width, 99, payload))
+                section = IniSection('TextureOverrideHair', {'hash': digest}, [
+                    f'hash = {digest}', 'this = ResourceHair',
+                ])
+                parsed = SimpleNamespace(root=pkg, sections=[section], resources={
+                    'ResourceHair': ResourceDef('ResourceHair', filename=rel),
+                })
+                return rel, resolve_texture_variants(parsed, pkg)
+
+            self.assertEqual(resolve(d2, 64, mip2)[1], ({}, [], []))
+            rel, result = resolve(d0, 256, mip0)
+            self.assertEqual(result, ({'TextureT_actor_hair_01_D': rel}, [], []))
+            rel, result = resolve(d2, 64, mip2[::-1])
+            self.assertEqual(result, ({'TextureT_actor_hair_01_D': rel}, [], []))
+
+            # Different quality aliases of the same selector are one variant.
+            sections = [IniSection('TextureOverrideHair', {'hash': d}, [
+                f'hash = {d}', 'if $dye == 1', 'this = ResourceA', 'else',
+                'this = ResourceB', 'endif',
+            ]) for d in (d1, d2)]
+            parsed = SimpleNamespace(root=pkg, sections=sections, resources={
+                'ResourceA': ResourceDef('ResourceA', 'red.dds'),
+                'ResourceB': ResourceDef('ResourceB', 'blue.dds'),
+            })
+            static, variants, warnings = resolve_texture_variants(parsed, pkg)
+            self.assertEqual((static, warnings), ({}, []))
+            self.assertEqual([(v['section'], v['choices'], v['fallback']) for v in variants], [
+                ('TextureT_actor_hair_01_D', {1: 'red.dds'}, 'blue.dds'),
+            ])
 
 
 class RuntimeWrappedVariantTests(unittest.TestCase):

@@ -77,11 +77,13 @@
 
 ## 5. 材质和贴图
 
+`material_assignments` 的 `target` 和 `material` 分别标明目标网格及检查贴图槽时使用的材质，`source_material` 与 `exported_material` 区分原始材质和最终分配。特殊叠加材质可能只有 `_BaseMap` 缩放、偏移而没有任何贴图绑定；这种情况下保留官方材质并说明跳过的槽位，不根据同一组 DDS 在其他网格上的用途强制绑定。
+
 RabbitFX GlowMap 的透明遮罩会预乘到发光贴图 RGB。烘焙缓存 `.eff_glow_cache` 与输出目录同级，避免重建输出目录时丢失材质和分支副本仍在引用的贴图。
 
 `--efmi-materials` 启用当前材质链路：
 
-- 贴图哈希与未修改转储过滤（`studio/pipeline/efmi/texture_hash.py` + `postprocess.py`）：官方贴图哈希缓存（`.texture-hashes.json` `version=2`）同时索引 `mip 0 / 1 / 2`（尺寸 ≥ 64×64），兼容作者在 Unity 中/低贴图画质下转储并编辑的 `t=<hash>` 贴图；`is_unmodified_texture_dump()` 校验 `[TextureOverride_Texture*]` 指向的 DDS mip-0 字节是否自哈希回 `t=<hash>`，对 100% 未修改的原版转储在静态解析与回退采集阶段直接跳过，避免冗余打包、低分辨率 mip 覆盖官方高模贴图以及误分类；
+- 贴图哈希与未修改转储过滤：静态、变体解析共用官方贴图的 `mip 0 / 1 / 2` 索引。若 DDS 首层字节和有效 D3D11 描述符能重算出目标哈希，未命中角色源的原样转储或低清原样转储无需覆盖；保留已有的官方全尺寸显式绑定。修改过的低清替换仍能按官方 mip 定位，无法验证的替换按哈希报告一次并附来源路径。不会因为跨角色重复就忽略未知贴图或猜测材质槽；
 - 贴图语义分类（`studio/pipeline/efmi/texture_heuristics.py` + `texture_pixels.py`）分三层：①官方后缀体系优先——`_D→Diffuse`、`_N/_HN→NormalMap`、`_P→LightMap`、`_E→Emissive`、`_RD→DiffRamp`、`_RS→SpecRamp`、`_ST→OutlineMask`、`cm_M→SDFMask`、`hl_M→Highlight`、`sw_M→HairBrowMask`、`*_lut*_D→ShadowLut`、`_MRO→MRO`，裸 `_M` 模糊不落定论（对 995 个官方 `.mat` 的 1011 张去重贴图验证，名字层精确率 92.7%，其余主要是官方命名噪声与 `_M` 模糊类）；②linear 容器（`BC7_UNORM`/dxgi 98/bc7-linear 文件名）内用移植自 nahida-desktop 的像素裁决——ramp 形状（宽≥64、高≤8、alpha 左暗右亮）→`DiffRamp`，法线圆盘投票（≥85% 采样落在单位圆盘、平均半径≤0.5）→`NormalMap`，近纯灰（≥98% 像素通道极差≤8）→`Mask`，其余→`LightMap`；像素投票只在 linear 容器内有效，sRGB diffuse 在同样投票下噪声太大（官方 `_D` 语料上 40% 假阳性），不能当无条件分类器；③sRGB 容器走 `_classify_srgb_dds` 的 diffuse/emission/高透明表情 decal（`EmotionMap` 路由至 `_EmotionMap` 且按目标材质槽位存在性过滤；未命中的多组件高透明 `t=` 贴图归类 `DecalOverlay` 跳过）裁决。验证脚本：`scripts/research/validate_texture_classifier.py`（名字层）、`tests/test_texture_pixels.py`（像素层，用官方 PNG 语料）；
 - 加叠 `CustomShader*` 重复绘制去重（`studio/pipeline/efmi/command_parser.py`）：任意 `blend = ADD <src> ONE`（如 `ADD ONE ONE`、`ADD SRC_ALPHA ONE`）的 `CustomShader*` 若与已有 base draw 共享完全相同的 `(ib, first, count)`，有新增 `Emissive` 贴图则折叠到 base draw，纯程序化加叠 pass（无新贴图）直接丢弃，防止导出双层共面实体网格引发 z-fighting；
 - 兄弟 `LOD*.ini` 提供的是官方 LOD 的独立简化替换路径；若其与主 INI 声明同一 Component，转换器优先主 INI 的 LOD0 draw，避免把 LOD1/LOD2 同一几何作为并行 mesh 重复导出；
@@ -411,7 +413,7 @@ EFF 写入单帧位置、法线和切线增量，保留原 VB0 帧基底。该�
 - **写入**：`reconstruct.py` / `fast_pipeline.py` 重建每个 draw 的对象时调用 `decide_materials()`，把结果写到 `efmi_material_decision_json`；`--adapter NAME=off` 关掉的适配器不做决策。
 - **消费**：`export/entry.py` 经 `decided_texture_overrides()`（`export/textures.py`）把决策合并进该 draw 的贴图表——决策覆盖的语义槽取决策给出的资源及其文件，其余语义槽保持解析器的绑定。属性缺失、不可读或版本更新时，等同于没有决策。
 - **回退保证**：没有决策的 draw 不进入这段逻辑，导出路径与引入决策之前一致。
-- **分支贴图对账**：同一段里多次绑定 Diffuse 不等于导出丢失。按原始 draw 核对实际导出的 `cvar` / `diffuse` 材质分支；已覆盖的分支不再报需要拆分，未覆盖的仍报 `approximate`。其他 draw 的副本不能作为核销依据。
+- **分支贴图对账**：Diffuse、NormalMap、LightMap、GlowMap（Emissive）按原始 draw 和贴图种类分别核对。每个可达开关状态下，所有导出 pass 和分支 Part 的实际材质槽都须指向正确输入，包括 DDS 转码、Glow 预乘、TTL 及裁切烘焙前的源文件。关闭发光还需恢复原槽并禁用发光。缺少分支、重叠错绑、无槽或未知选择条件均保留 `approximate`；其他 draw 或槽位的成功不能抵消。只有同段的相关 draw 均通过，该槽才在适配器报告中记为已覆盖。
 - **多适配器冲突**：同一 draw 被多个适配器决定时，按注册表顺序（适配器名升序）逐个合并；同一个语义槽先到者保留，后来者若给出不同资源则不采用，并在 `downgrade` 里写明它想要的资源与胜出的资源；两者一致则不冲突。各适配器的 `downgrade` 行按同一顺序拼接。产出决策的是 `rabbitfx_textures` 与 `efmittl_translucency` 两个适配器，同一 draw 两者都决定时即按此顺序合并，合并后决策的 `source` 保留第一个适配器（如 Arcane 的 C3 显示 `efmittl_translucency`）；`source` 只用于快照与报告/警告文本，不驱动导出行为。各语义键和 `opacity` 实际由哪个适配器定下，看 `kind_sources`。`SERENAGILBERTA` 同时命中 RabbitFx 与 Zenkashiki，但 `zenkashiki_overlay` 不产决策。
 
 交接的识别与槽位语义表：
@@ -550,7 +552,7 @@ studio/pipeline/blender/audits/import_geometry.py     # 要求坏顶点/坏权�
 - 行里带 `"source": "ttl_states"` 标记、且整份列表每一行都带（`ttl_variants_are_stepped` 为真）时，跳过重烘焙，直接使用每行已烘焙好的贴图，各档位的 alpha 因此保留。标记出现之前写出的属性没有这一项；只要有任何一行没有标记、列表读不出来或两种行混在一起，都按无标记处理。
 - 无标记的行是 mod 原图的贴图变体（`reconstruct.py` 写入）。它们仍按原方式重烘焙：用该绘制的 `Mask`、`efmi_ttl_alpha`、mask 通道和反相设置，把遮罩合成进每张底图，否则切换颜色状态会退回不透明。
 - 该绘制没有可用的 `Mask` 时，重烘焙得到的 alpha 是均匀值，见上一段。
-- 纯 Python 测试覆盖了以上两条规则，并用样本库里 Typhoeus Nya Tech 与 Arcane 的真实决策计划验证逐状态 alpha 不再被抹平（`tests/test_diffuse_bake.py` 的 `TtlSteppedVariantTests`）。Blender 内的端到端导出尚未验证。
+- 已烘焙的底色或 TTL 透明度只负责 `_BaseMap`。同一绘制还切换法线、LightMap 或发光图时，取两组开关条件的交集，为每个可达组合保留对应的烘焙贴图与其他材质槽，避免只切换透明度而忽略关灯或换图。
 
 ### 有限域布尔可见性求解、动态 UV 裁切、多槽位材质变体与无骨骼静态武器链路
 
@@ -605,6 +607,7 @@ EFMI 替换的是 DX11 绘制调用里的像素/顶点着色器；EFF 替换的�
   - `evaluate_uv_shader_d3d11` / `probe_shader_d3d11` 提供**非循环的独立 UV/遮罩着色器离屏 D3D11 评估与探针**（仅执行独立全屏三角/计算着色器，非全游戏画面 SSIM 对比），带 SHA-256 磁盘缓存与不可用平滑回退。设备创建按 `D3D_DRIVER_TYPE_HARDWARE` → `D3D_DRIVER_TYPE_WARP` 顺序：Windows 优先 GPU、无头回退 WARP；Linux 经 Wine 调用 Windows Python + `d3d11.dll` 走 `HARDWARE`（WineD3D / DXVK，不受缺失 `d3d10warp.dll` 阻塞）。探针通过 32×32 常量 UV 与线性 UV 双帧方差区分 `screen`/`uv`/`constant`，并在 256×1 哨兵清屏 `(-1,-1,-1,-1)` 线性渐变上实测 `discard_threshold` 与 `alpha_is_continuous`。
 - **能力规划器与非静默诊断（`studio/pipeline/efmi/effect_planner.py`）**：
   - 只有输出主颜色的像素着色器才可能生成 `_BaseMap` 静态求值配方；顶点、描边、深度和阴影 pass 不参与。配方不代表已经烘焙，未执行时报告明确说明原贴图未改变。交互命中检测、状态缓冲和手柄等辅助 pass 不按材质分层合成处理，缺少 alpha 来源也不推断逐像素透明。
+  - 对 `RWTexture2D` 统一调色和 LightMap 控制，`slider_groups` 是识别结果，`emitted_slider_group_count` 统计实际写入原生材质规则的组数。已转成实时滑条的着色器标为 `approximate`，说明逐像素偏移、多混合模式等差异，不再同时报告未执行的静态烘焙。仅检测到着色器或生成候选参数不能证明已导出。
   - 按 `exact` / `bake` / `approximate` / `unsupported` 四级输出 `EffectCapability`、`TransparencyDecision`、`BakeRecipe`、`GeometryOp` 与结构化 `EffectDiagnostic`（无任何非 `exact` 能力静默丢弃）。
   - 双模透明着色器保留精确裁剪阈值（不回退硬编码 `0.5`；`> 0.9` 标注待实机验证），平滑半透明分支绝不静默退化为 `alpha_test(0.5)`，且从不写入 `tag.RenderType=Transparent`。
   - 未验证的推测映射（加法 `1/1`、动态时间变色、视角 `_SilkStockings`/`_EnableStylizedFresnel`、雨雪湿润、时间顶点动画等）在默认 `allow_experimental_approximations=False` 下保持 `unsupported`，不自动写入实验性材质覆盖，并在诊断中说明待实机验证的候选方案。

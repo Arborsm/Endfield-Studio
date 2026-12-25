@@ -19,7 +19,7 @@ from studio.core.effkeys import (
     allocate_switch_key,
     validate_eff_key,
 )
-from studio.pipeline.efmi.material_decisions import decode_material_decision
+from studio.pipeline.efmi.material_decisions import MaterialParamRule, decode_material_decision
 
 __all__ = [
     'SurfaceRuleSpec',
@@ -869,6 +869,7 @@ def apply_ini_rules(
     dissolve_transitions: bool = False,
     interaction_report: dict[str, Any] | None = None,
     official_bone_paths: list[str] | tuple[str, ...] | None = None,
+    emitted_cs_sliders: dict[tuple[tuple[int, int], MaterialParamRule], str] | None = None,
 ) -> dict[str, Any]:
     """Write all generated INI rules into an exported package.
 
@@ -897,6 +898,7 @@ def apply_ini_rules(
     source_root = Path(mod_root) if mod_root is not None else Path(package_dir)
     var_map: dict[str, str] = {}
     param_variables: set[str] = set()
+    slider_variables: set[str] = set()
     emitted_rules: list[str] = []
     emitted_params: list[str] = []
     modified = False
@@ -957,13 +959,15 @@ def apply_ini_rules(
                     if not replaced_pub:
                         sec_lines.append('public=true')
                     modified = True
-                actual_bool = (sec_kv.get('type', 'float').strip().lower() == 'bool')
+                actual_type = sec_kv.get('type', 'float').strip().lower()
+                if param_sec_name.startswith('Parameter') and actual_type == 'float':
+                    slider_variables.add(eff)
                 if ui_group is None:
                     ui_group = _ensure_material_controls_group(order, sections)
                 _ui_child(
                     order, sections, ui_group,
                     f'UIEfmiParam_{_safe_token(source_var)}', eff, label,
-                    is_bool=is_bool and actual_bool, order_index=ui_order,
+                    is_bool=is_bool and actual_type == 'bool', order_index=ui_order,
                 )
                 ui_order += 1
             return eff
@@ -980,6 +984,8 @@ def apply_ini_rules(
             ui_type=ui_type,
         ))
         emitted_params.append(param_name)
+        if not is_bool and not is_int and ui_type == 'slider':
+            slider_variables.add(eff)
         key = key_raw
         if not key and parsed is not None:
             info = (getattr(parsed, 'key_swaps', {}) or {}).get(source_var)
@@ -1120,6 +1126,14 @@ def apply_ini_rules(
                 f'do={target_path} = {expr}',
             ])
             emitted_rules.append(rule_name)
+            # A parameter alone is not proof: an earlier writer may own this
+            # target after material deduplication. Record only the winning rule.
+            if (
+                emitted_cs_sliders is not None and eff in slider_variables
+                and decision.kind_sources.get(f'param:{rule.target_prop}') == 'cs_material_controls'
+                and eff in _VAR_RE.findall(expr)
+            ):
+                emitted_cs_sliders[decision.key, rule] = eff
 
     if modified:
         _write_ini_sections(path, order, sections)

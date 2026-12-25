@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from studio.pipeline.blender.export import textures as export_textures
+from studio.pipeline.blender.export.entry import _joint_texture_cells
 from studio.pipeline.blender.export.textures import bake_ttl_diffuse, bake_untinted_diffuse
 from studio.pipeline.blender.export.textures import bake_ttl_colour_variants
 from studio.pipeline.blender.export.textures import ttl_variants_are_stepped
@@ -17,6 +18,25 @@ from studio.pipeline.efmi.linear_dds import rgba8_unorm_dds
 
 
 class DiffuseBakeTests(unittest.TestCase):
+    def test_opacity_bakes_keep_glow_and_reset_on_independent_switch(self):
+        baked = [({'$opacity': i}, f'ttl{i}.dds') for i in (0, 1)]
+        slots = [({'$glow': (0,)}, {'_EmissionMap': 'masked.dds'}),
+                 ({'$glow': (1,)}, {'_EmissionMap': ''})]
+        cells = list(_joint_texture_cells(baked, slots))
+        self.assertEqual(
+            [(c['$opacity'], c['$glow'], path, props['_EmissionMap']) for c, path, props in cells],
+            [(0, 0, 'ttl0.dds', 'masked.dds'), (1, 0, 'ttl1.dds', 'masked.dds'),
+             (0, 1, 'ttl0.dds', ''), (1, 1, 'ttl1.dds', '')],
+        )
+
+    def test_joint_bakes_do_not_emit_crossed_states_of_the_same_switch(self):
+        baked = [({'$color': i}, f'base{i}.dds') for i in (0, 1)]
+        slots = [({'$Color': (i,)}, {'_BumpMap': f'n{i}.dds'}) for i in (0, 1)]
+        self.assertEqual(list(_joint_texture_cells(baked, slots)), [
+            ({'$color': 0}, 'base0.dds', {'_BumpMap': 'n0.dds'}),
+            ({'$color': 1}, 'base1.dds', {'_BumpMap': 'n1.dds'}),
+        ])
+
     def test_linear_midgray_keeps_its_value_and_reuses_output(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

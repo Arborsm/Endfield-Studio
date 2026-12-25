@@ -268,6 +268,10 @@ shape key 形变是**稀疏顶点增量**，三个伴随缓冲的布局：
 （`phase` 可省略），`$var` 是随时间累加的变量，速率与环绕点由 INI 中的 accumulator 赋值决定；
 而用户可控滑条与 `[Present]` 服装联动形变则由 `studio/pipeline/efmi/packed_shapes.py` 与 `deformers.py` 提取增量数据及驱动参数，导出为 EFF Format 3 `[Control*]`/`[Binding*]` 或 BEM 1.3 `mesh_deformations`。
 
+### RabbitFX 槽位快照与分支条件
+
+`ResourceTmp = ref ps-t71` 保存的运行时快照，在同一分支绘制或调用命令后写回原槽，属于恢复现场，不是另一张 LightMap。不同槽位、快照被改写、仅名称含 `Saved` 等情况不能据此忽略。贴图分支的变量名按 INI 规则不区分大小写；只有与 draw 条件完全相同的顶层合取项才能作为共同守卫处理，不能从 `||` 内删除未知变量。
+
 ### 密集双通道 Morph 缓冲
 
 不同绘制可以共用同一 VB0、IB 和蒙皮缓冲，却绑定长度不同的 UV 缓冲。只要所选绘制的每个索引都落在所有流内，该组合有效。BEM 导出按所选顶点的原始编号同步压紧这些流和 Morph 增量，再重编号索引，不补造 UV。
@@ -350,7 +354,9 @@ mod 贴图常沿用官方命名，该表是分类器的第一优先级依据；`
 
 1. `CommandList*TexturesBeginC*` / RabbitFx 或 EFMITTL 命名资源，例如 `Resource_body_DiffuseMap`、`Resource_body_NormalMap`、`Resource_body_LightMap`。这类资源与 draw command 直接绑定，是第一优先级的语义化材质输入。
 2. `TextureOverride_Texture*` + `Textures/Components-* t=<hash> *.dds`。这类文件按 3dmigoto texture hash 在 `$object_detected` 时替换原 texture，文件名只说明受影响 Component 集合，不直接说明 `_BaseMap`/`_BumpMap` 等材质槽。
-   - **重要实测结论（`_EmissionMap` 与 `9750205d` 表情叠加图均同为 `BC7-sRGB`）**：终末地组件常同时拥有多张 `BC7-sRGB` 贴图——`_EmissionMap`（90–100% 纯黑，仅局部发光色块，常排在前面）、全局共用 2×2 透明脸部表情叠加图 `t=9750205d`（83.9% 像素透明，含红晕与眼部阴影），以及真正的 `_BaseMap`。解析器现对未命名 `BC7-sRGB` 做 32×32 RGBA 缩略采样：高透明叠加图（`trans_alpha > 65%` 且 `alpha_mean < 0.30`）与 `9750205d` 直接排除出漫反射；极暗稀疏图（`rgb_mean_max < 0.03` 且 `nonzero < 12%`）归类为 `Emissive`（映射至 `_EmissionMap`）；多候选按分辨率与非零覆盖率优选；同时支持主 INI 内 `[TextureOverride_IB_*]` `handling = skip`、`drawindexed = INDEX_COUNT` 共享原生透传段、`$color` 条件分支默认贴图保留，、`$outfit_draw` 变量分发式 `[TextureOverride_Texture*]` 绑定，以及主 INI `TextureOverride` 中的 `this = Resource*` / `this = ref Resource*` 纹理替换（支持无条件赋值和单层 `if $object_detected` 守卫；对 BC7 sRGB、BC7 线性和 BC5 线性官方纹理，从 manifest 指向的压缩流读取 mip 0，与 D3D11 纹理描述符依次计算 CRC32C，据此匹配官方材质引用；同一哈希的冲突绑定、其他条件分支或未命中的哈希保留诊断信息）。以及 `$outfit_draw` 变量分发式 `[TextureOverride_Texture*]` 绑定。
+   - `this = ...` 并不保证目标是贴图。能从资源类型、索引格式和绘制计数确认的原生 IB 替换不参与贴图匹配。对 DDS，先核对文件首层数据及纹理描述符，再结合角色官方流的完整或较低 mip 判断；重复出现的 hash 和文件名都不是未修改的证据。
+   - `_EmissionMap`、脸部叠加图和真正的 `_BaseMap` 都可能是 `BC7-sRGB`。例如 `t=9750205d` 是一张 1024×1024 的高透明图集，不能当作漫反射。解析器对未命名 `BC7-sRGB` 做 32×32 RGBA 缩略采样：排除高透明叠加图（`trans_alpha > 65%` 且 `alpha_mean < 0.30`），极暗稀疏图（`rgb_mean_max < 0.03` 且 `nonzero < 12%`）归类为 `Emissive`，多候选按分辨率与非零覆盖率优选。
+   - 支持主 INI 内 `[TextureOverride_IB_*]` `handling = skip`、`drawindexed = INDEX_COUNT` 共享原生透传段、`$color` 默认贴图、`$outfit_draw` 变量分发以及 `this = Resource*` / `this = ref Resource*` 替换。BC7 sRGB、BC7 线性和 BC5 线性官方纹理按 manifest 指向的压缩流及各级 D3D11 纹理描述符计算 CRC32C；冲突绑定和无法验证的替换保留诊断信息。
 
 语义槽到 EFF 材质槽的映射（`Diffuse → _BaseMap`、`NormalMap → _BumpMap`/`_SplitNormalMap`、`LightMap → _MetallicGlossMap`、`HighLightMap` 优先于 `LightMap` 等）只在 `docs/conversion-pipeline.md` 第 5 节「材质和贴图」与第 12 节「有限域布尔可见性求解…」维护；本文只说明 mod 侧的贴图来源。
 

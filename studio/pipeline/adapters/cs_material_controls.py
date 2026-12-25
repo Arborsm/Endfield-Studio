@@ -783,20 +783,6 @@ def _get_or_scan(context: AdapterContext) -> CsMaterialScanResult:
     return scan
 
 
-def _serialize_diagnostic(diag: EffectDiagnostic) -> dict[str, Any]:
-    return {
-        'draw_name': diag.draw_name,
-        'layer': diag.layer,
-        'capability': diag.capability,
-        'tier': diag.tier,
-        'effect_summary': diag.effect_summary,
-        'why_not_exact': diag.why_not_exact,
-        'what_is_lost': diag.what_is_lost,
-        'applied_fallback': diag.applied_fallback,
-        'evidence': list(diag.evidence),
-    }
-
-
 def _official_cap_flags(context: AdapterContext) -> tuple[bool, bool, bool]:
     """Return ``(has_base_color, has_metallic, has_smoothness)`` from official caps."""
     official_pkg = context.official_package
@@ -855,55 +841,18 @@ def _preconditions(context: AdapterContext) -> dict[str, bool]:
 def _apply(
     context: AdapterContext,
 ) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
-    scan = _get_or_scan(context)
-    decisions = _decide(context)
-    applied: list[str] = []
-    downgrade: list[str] = []
-    warnings: list[str] = []
-    diagnostics: list[dict[str, Any]] = []
-
-    for group in scan.slider_groups:
-        if group.kind == 'uniform_tint':
-            applied.append(
-                f'{group.group_label}: uniform_tint ({group.shader_path}) -> '
-                f'_BaseColor RGB sliders ({group.x_var}, {group.y_var}, {group.z_var})'
-            )
-        elif group.kind == 'uniform_lightmap':
-            applied.append(
-                f'{group.group_label}: uniform_lightmap ({group.shader_path}) -> '
-                f'_Metallic/_Smoothness sliders ({group.x_var}, {group.y_var})'
-            )
-    for preset in scan.preset_bindings:
-        applied.append(
-            f'{preset.section_name}: discrete_presets ({preset.shader_path}) -> '
-            f'{len(preset.presets)} preset(s) eligible for offline bake'
-        )
-
-    seen_diags: set[tuple[str, str, str]] = set()
-    for decision in decisions:
-        for diag in decision.diagnostics:
-            key = (diag.layer, diag.capability, diag.applied_fallback)
-            if key in seen_diags:
-                continue
-            seen_diags.add(key)
-            diagnostics.append(_serialize_diagnostic(diag))
-            line = (
-                f'[{diag.tier}] {diag.layer} ({diag.capability}): '
-                f'{diag.effect_summary} — {diag.why_not_exact} | '
-                f'lost: {diag.what_is_lost} | fallback: {diag.applied_fallback}'
-            )
-            if diag.tier == EffectTier.APPROXIMATE.value:
-                downgrade.append(line)
-            elif diag.tier == EffectTier.UNSUPPORTED.value:
-                downgrade.append(line)
-                warnings.append(line)
-
-    if diagnostics:
-        context.extras['adapter_diagnostics'] = diagnostics
-    return applied, [], [], downgrade, warnings
+    # The INI stage runs later. Detection and even an accepted material
+    # decision are not evidence that a slider has an exported consumer.
+    if 'cs_slider_candidates' in context.extras:
+        _decide(context, candidates=context.extras['cs_slider_candidates'])
+    return [], [], [], [], []
 
 
-def _decide(context: AdapterContext) -> list[MaterialDecision]:
+def _decide(
+    context: AdapterContext,
+    *,
+    candidates: dict[tuple[tuple[int, int], MaterialParamRule], tuple[str, EffectDiagnostic]] | None = None,
+) -> list[MaterialDecision]:
     scan = _get_or_scan(context)
     if not scan.draw_bindings:
         return []
@@ -926,6 +875,7 @@ def _decide(context: AdapterContext) -> list[MaterialDecision]:
         diags: list[EffectDiagnostic] = []
 
         for binding in bindings:
+            start = len(rules)
             group_label = binding.group_label or f'C{cid}'
             if binding.kind == 'uniform_tint':
                 if not has_base_color:
@@ -966,7 +916,7 @@ def _decide(context: AdapterContext) -> list[MaterialDecision]:
                             '(Multiply/LinearLight/Overlay/Screen)'
                         ),
                         applied_fallback=(
-                            f'Live _BaseColor RGB multiply sliders ({group_label} Tint R/G/B)'
+                            f'Planned _BaseColor tint controls ({group_label})'
                         ),
                         evidence=(
                             f'{binding.section_name} -> {binding.shader_section}',
@@ -1014,8 +964,7 @@ def _decide(context: AdapterContext) -> list[MaterialDecision]:
                             'Per-texel LightMap offset/override channels (B/A and mode switch)'
                         ),
                         applied_fallback=(
-                            f'Live _Metallic/_Smoothness sliders '
-                            f'({group_label} Metallic/Smoothness)'
+                            f'Planned LightMap controls ({group_label})'
                         ),
                         evidence=(
                             f'{binding.section_name} -> {binding.shader_section}',
@@ -1024,7 +973,11 @@ def _decide(context: AdapterContext) -> list[MaterialDecision]:
                         ),
                     ))
 
-        if rules or diags:
+            if candidates is not None:
+                for index in range(start, len(rules)):
+                    candidates[(cid, src_idx), rules[index]] = (binding.shader_path, diags[-1])
+
+        if candidates is None and (rules or diags):
             decisions.append(MaterialDecision(
                 component_id=cid,
                 source_index=src_idx,

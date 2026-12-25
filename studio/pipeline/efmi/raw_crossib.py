@@ -26,7 +26,7 @@ from studio.pipeline.efmi.model import DrawRange
 from studio.pipeline.efmi.model import IniSection
 from studio.pipeline.efmi.postprocess import is_polluted_binding
 from studio.pipeline.efmi.rabbitfx_slots import HANDOFF_KEYS, LIBRARY_SLOT_KINDS, handoff_kind
-from studio.pipeline.efmi.rabbitfx_slots import is_library_slot
+from studio.pipeline.efmi.rabbitfx_slots import is_library_slot, slot_restore_lines
 from studio.pipeline.efmi.pass_eval import simplify_main_pass_condition
 from studio.pipeline.efmi.visibility import default_condition_visible
 from studio.pipeline.efmi.visibility import is_runtime_scope_variable
@@ -552,6 +552,7 @@ def parse_raw_crossib_components(
                 block_ends = buffer_choice_blocks(
                     sec.lines, resources, key_swaps, defaults
                 )
+                restores = slot_restore_lines(sec.lines)
                 for line_no, raw in enumerate(static_instance_lines(sec.lines)):
                     stripped = raw.strip()
                     if not stripped:
@@ -1066,9 +1067,8 @@ def parse_raw_crossib_components(
                             if is_library_slot(slot_low):
                                 # A slot RabbitFX owns: its meaning is the
                                 # library's, not a guess from the resource name.
-                                # Recorded as a hand-off like on the main path
-                                # (a restore of a saved slot too), for the draw
-                                # that follows.
+                                if line_no in restores:
+                                    continue
                                 _record_handoff(
                                     sec, line_no, LIBRARY_SLOT_KINDS[slot_low],
                                     'null' if res_cf == 'null' else resource_name,

@@ -699,11 +699,11 @@ def build_bone_slot_map(
     result['texture_sections'], texture_warnings = resolve_texture_sections(
         parsed, pkg_dir
     )
-    result['warnings'].extend(texture_warnings)
     hash_static_sections, result['texture_variants'], variant_warnings = resolve_texture_variants(
         parsed, pkg_dir
     )
-    result['warnings'].extend(variant_warnings)
+    # A primary-INI static binding is inspected by both resolvers.
+    result['warnings'].extend(dict.fromkeys(texture_warnings + variant_warnings))
     # Hash-matched static overrides (`if $object_detected / this = Resource*`)
     # resolve to the same ``authorSection -> mod file`` mapping as slot-syntax
     # texture sections.  They must flow into the same consumer path or every

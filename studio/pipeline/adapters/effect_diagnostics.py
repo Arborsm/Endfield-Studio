@@ -16,9 +16,9 @@ from pathlib import Path
 from typing import Any
 
 from studio.pipeline.adapters import Adapter, AdapterContext, register_adapter
-from studio.pipeline.efmi.material_decisions import EffectDiagnostic, EffectTier
+from studio.pipeline.efmi.material_decisions import EffectDiagnostic, EffectTier, MaterialParamRule
 
-__all__ = ['format_effect_diagnostic']
+__all__ = ['format_effect_diagnostic', 'reconcile_cs_sliders']
 
 
 def _serialize_diagnostic(diag: EffectDiagnostic) -> dict[str, Any]:
@@ -86,8 +86,14 @@ def _evidence(context: AdapterContext) -> dict[str, Any]:
     if dense_keys:
         exported = {name for keys in dense_keys.values() for name in keys}
         by_shader: dict[str, set[str]] = {}
+        root = Path(context.mod_root).resolve()
         for item in context.parse().dense_morphs:
-            shader = item.shader.relative_to(context.mod_root).as_posix().casefold()
+            try:
+                shader = item.shader.resolve().relative_to(root).as_posix().casefold()
+            except ValueError:
+                # The planner only discovers in-tree shaders. An external
+                # kernel must not settle a namesake inside the mod.
+                continue
             by_shader.setdefault(shader, set()).update(
                 var.lstrip('$').rsplit('\\', 1)[-1] for var in item.drivers
             )
@@ -122,12 +128,7 @@ def _preconditions(context: AdapterContext) -> dict[str, bool]:
     return {'has_shader_or_regex_effects': total > 0}
 
 
-def _apply(
-    context: AdapterContext,
-) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
-    # Whole-mod analyses have no draw identity. They neither apply edits nor
-    # authorize attaching a shader plan to every draw in a component.
-    serialized = context.extras['evidence']['diagnostics']
+def _messages(serialized: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
     downgrade: list[str] = []
     warnings: list[str] = []
     for diag in serialized:
@@ -135,8 +136,103 @@ def _apply(
         downgrade.append(line)
         if diag['tier'] == EffectTier.UNSUPPORTED.value:
             warnings.append(line)
+    return downgrade, warnings
+
+
+def _apply(
+    context: AdapterContext,
+) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
+    # Whole-mod analyses have no draw identity. They neither apply edits nor
+    # authorize attaching a shader plan to every draw in a component.
+    serialized = context.extras['evidence']['diagnostics']
     context.extras['adapter_diagnostics'] = serialized
-    return [], [], [], downgrade, warnings
+    return [], [], [], *_messages(serialized)
+
+
+_SliderKey = tuple[tuple[int, int], MaterialParamRule]
+
+
+def reconcile_cs_sliders(
+    reports: list[dict[str, Any]],
+    draw_diagnostics: list[dict[str, Any]],
+    candidates: dict[_SliderKey, tuple[str, EffectDiagnostic]],
+    emitted: dict[_SliderKey, str],
+) -> None:
+    """Settle draw and shader reports after the INI writer selects its winners."""
+    active = {r['name']: r for r in reports if r['enabled'] and not r.get('failed')}
+    cs = active.get('cs_material_controls')
+    if not cs or not candidates:
+        return
+
+    # Match by draw *and* exact parameter rule, never by variable alone. A
+    # shared variable can drive different shaders, or just an unrelated rule.
+    by_draw: dict[EffectDiagnostic, list[str]] = {}
+    by_shader: dict[str, dict[str, str]] = {}
+    for key, (shader, diag) in candidates.items():
+        channels = by_draw.setdefault(diag, [])
+        if key not in emitted:
+            continue
+        rule = key[1]
+        prop = rule.target_prop + (f'.{rule.component}' if rule.component else '')
+        control = f'{rule.ui_label}: {prop} ({emitted[key]})'
+        channels.append(control)
+        by_shader.setdefault(shader.casefold(), {})[control] = diag.what_is_lost
+
+    # Provisional per-draw notes were copied out of the serialized decisions
+    # before material selection. Never advertise suppressed channels there.
+    notes = {}
+    groups = {}
+    for diag, channels in by_draw.items():
+        key = (diag.draw_name, diag.layer, diag.capability, diag.evidence)
+        if not channels:
+            notes[key] = None
+            continue
+        fallback = 'Live EFF Format 3 sliders: ' + ', '.join(channels)
+        notes[key] = fallback
+        group = (diag.layer, fallback)
+        if group not in groups:
+            groups[group] = _serialize_diagnostic(diag)
+            groups[group]['applied_fallback'] = fallback
+    kept = []
+    for row in draw_diagnostics:
+        key = (row['draw_name'], row['layer'], row['capability'], tuple(row['evidence']))
+        if key in notes:
+            if not notes[key]:
+                continue
+            row['applied_fallback'] = notes[key]
+        kept.append(row)
+    draw_diagnostics[:] = kept
+    cs['evidence']['emitted_slider_group_count'] = len(groups)
+    if not groups:
+        return
+    cs['applied'] = [f'{layer}: {fallback}' for layer, fallback in groups]
+    cs['diagnostics'] = list(groups.values())
+    cs['downgrade'], cs['warnings'] = _messages(cs['diagnostics'])
+
+    effects = active.get('effect_diagnostics')
+    if not effects or not effects.get('diagnostics'):
+        return
+    rows = effects['evidence']['diagnostics']
+    for row in rows:
+        if not (
+            row['tier'] == EffectTier.UNSUPPORTED.value and row['layer'] == 'pass'
+            and row['capability'] == 'static_color_tex_op'
+            and row['applied_fallback'].startswith('planned:bake_uv_cs(')
+        ):
+            continue
+        controls = by_shader.get(row['draw_name'].replace('\\', '/').casefold())
+        if controls:
+            row.update(
+                tier=EffectTier.APPROXIMATE.value,
+                effect_summary='计算着色器已转为实时材质滑条 / CS exported as live material sliders',
+                why_not_exact='Uniform material parameters replace per-texel RWTexture2D dispatch.',
+                what_is_lost='; '.join(dict.fromkeys(controls.values())),
+                applied_fallback='Live EFF Format 3 sliders: ' + ', '.join(controls),
+            )
+            row['evidence'].append('adapter=cs_material_controls')
+    effects['evidence']['tier_counts'] = dict(sorted(Counter(row['tier'] for row in rows).items()))
+    effects['diagnostics'] = rows
+    effects['downgrade'], effects['warnings'] = _messages(rows)
 
 
 register_adapter(Adapter(

@@ -658,11 +658,21 @@ class FourModFixRegressionTests(unittest.TestCase):
             pixels = np.full((4, 4, 4), 255, dtype=np.uint8)
             pixels[0, 0, 3] = 0
             (root / 'glow.dds').write_bytes(textures.rgba8_unorm_dds(pixels, srgb=True))
+            from studio.pipeline.blender.export.branch_coverage import bound_texture
+            inputs = {}
             with patch.object(textures, '_find_texconv', return_value=None):
                 spec, _ = textures.material_texture_overrides(
                     {'textures': {'GlowMap': {'path': 'glow.dds'}}},
-                    {'eiem_texture._EmissionMap': 'original.dds'}, root, output,
+                    {'eiem_texture._EmissionMap': 'original.dds'}, root, output, inputs=inputs,
                 )
+                variant_inputs = {}
+                variant = textures.prepare_material_texture(
+                    root / 'glow.dds', 'Emissive', '_EmissionMap', output, [], variant_inputs,
+                )
+            self.assertEqual(variant, spec['_EmissionMap'])
+            self.assertEqual(variant_inputs, inputs)
+            self.assertEqual(bound_texture({'eiem_texture._EmissionMap': variant}, 'Emissive', inputs),
+                             str(root / 'glow.dds'))
             output.rename(root / 'previous')
             output.mkdir()
             baked = textures._decode_rgba(Path(spec['_EmissionMap']))

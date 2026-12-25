@@ -27,6 +27,8 @@ their spelling; ``RainMap`` is the adapter's and is kept.
 """
 from __future__ import annotations
 
+import re
+
 __all__ = [
     'LIBRARY_SLOTS',
     'LIBRARY_SLOT_KINDS',
@@ -34,6 +36,7 @@ __all__ = [
     'HANDOFF_KEYS',
     'handoff_kind',
     'is_library_slot',
+    'slot_restore_lines',
 ]
 
 #: Texture name -> pixel-shader slot, as the library's command lists bind them.
@@ -86,6 +89,49 @@ def handoff_kind(key: str) -> str:
     spelling as its own kind rather than dropping the binding.
     """
     return _HANDOFF_BY_LOWER.get(key.casefold(), key)
+
+
+_SLOT_COPY = re.compile(
+    r'(resource[^\s=;]+|ps-t\d+)\s*=\s*(?:(?:ref|res|reference)\s+)?(\S+)$', re.I,
+)
+
+
+def slot_restore_lines(lines: list[str]) -> set[int]:
+    """Find same-slot PS restores, not textures named 'Saved' or 'Backup'.
+
+    Only a copy from that exact slot in the same branch, with an intervening
+    draw/run and no reassignment of the snapshot, proves a restore.
+    """
+    saved = {}
+    restores = set()
+    branch = []
+    last_draw = -1
+    for index, raw in enumerate(lines):
+        text = raw.partition(';')[0].strip().casefold()
+        if text.startswith('if '):
+            branch.append(index)
+        elif branch and (text.startswith('elif ') or text.startswith('else')):
+            branch[-1] = index
+        elif branch and text == 'endif':
+            branch.pop()
+        elif text.startswith(('draw', 'run')) and '=' in text:
+            last_draw = index
+        elif text.startswith(('resource', 'ps-t')):
+            match = _SLOT_COPY.fullmatch(text)
+            if not match:
+                saved.pop(text.partition('=')[0].strip(), None)
+                continue
+            dst, src = match.groups()
+            if dst.startswith('resource'):
+                if src in LIBRARY_SLOT_KINDS:
+                    saved[dst] = (src, tuple(branch), index)
+                else:
+                    saved.pop(dst, None)
+            elif src in saved:
+                slot, scope, start = saved[src]
+                if dst == slot and scope == tuple(branch) and start < last_draw:
+                    restores.add(index)
+    return restores
 
 
 def is_library_slot(slot_tok: str) -> bool:

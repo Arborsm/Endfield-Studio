@@ -29,7 +29,10 @@ if str(ROOT) not in sys.path:
 
 from studio.ecosystems.eff.blender_runner import put_eff_addon_on_path  # noqa: E402
 from studio.i18n import tr  # noqa: E402
-from studio.pipeline.adapters.rabbitfx_textures import diffuse_branch_resource  # noqa: E402
+from studio.pipeline.adapters.rabbitfx_textures import branch_texture  # noqa: E402
+from studio.pipeline.blender.export.branch_coverage import (  # noqa: E402
+    PartTextures, bound_texture, part_origins, reconcile_texture_parts, selectors_known,
+)
 from studio.pipeline.blender.bone_slots import _load_or_compute_official_texture_hashes  # noqa: E402
 from studio.pipeline.blender.export.bones import json_prop  # noqa: E402
 from studio.pipeline.blender.export.bones import object_bone_source_catalog  # noqa: E402
@@ -70,6 +73,7 @@ from studio.pipeline.blender.export.resource_ids import material_content_items  
 from studio.pipeline.blender.export.resource_ids import stable_material_ids  # noqa: E402
 from studio.core.export_manifest import write_export_partial  # noqa: E402
 from studio.pipeline.blender.export.outguard import check_output_dir  # noqa: E402
+from studio.pipeline.blender.export.materials import material_assignment  # noqa: E402
 from studio.pipeline.blender.export.materials import material_slot_for_object  # noqa: E402
 from studio.pipeline.blender.export.materials import should_neutralize_inherited_hair_brow_mask  # noqa: E402
 from studio.pipeline.blender.export.materials import transfer_author_channels  # noqa: E402
@@ -90,14 +94,15 @@ from studio.pipeline.blender.export.textures import ttl_variants_are_stepped  # 
 from studio.pipeline.blender.export.textures import decided_texture_overrides  # noqa: E402
 from studio.pipeline.blender.export.textures import decided_ttl_bake_plan  # noqa: E402
 from studio.pipeline.efmi.material_decisions import decode_material_decision  # noqa: E402
-from studio.pipeline.efmi.material_decisions import MaterialDecision  # noqa: E402
 from studio.pipeline.efmi.official_mat_caps import validate_effmat_edits  # noqa: E402
-from studio.pipeline.efmi.switch_states import condition_variables  # noqa: E402
+from studio.pipeline.efmi.rabbitfx_slots import handoff_kind  # noqa: E402
+from studio.pipeline.efmi.switch_states import intersect_switch_conditions  # noqa: E402
 from studio.pipeline.blender.export.textures import emissive_texture_is_nonblack  # noqa: E402
 from studio.pipeline.blender.export.textures import ensure_eff_supported_texture  # noqa: E402
 from studio.pipeline.blender.export.textures import file_sha256  # noqa: E402
 from studio.pipeline.blender.export.textures import material_supports_pixel_cutout  # noqa: E402
 from studio.pipeline.blender.export.textures import material_texture_overrides  # noqa: E402
+from studio.pipeline.blender.export.textures import prepare_material_texture  # noqa: E402
 from studio.pipeline.blender.export.textures import resolve_material_base_texture_path  # noqa: E402
 from studio.pipeline.blender.export.textures import resolve_material_slot_for_kind  # noqa: E402
 from studio.pipeline.blender.export.transfer import align_texcoord_channels  # noqa: E402
@@ -483,7 +488,7 @@ def _normalize_color_binding_arms(raw: Any) -> list[tuple[str, dict[str, str]]]:
             if not isinstance(slot_map, dict):
                 continue
             clean = {
-                str(k).strip(): ('' if v is None else str(v).strip())
+                handoff_kind(str(k).strip()): ('' if v is None else str(v).strip())
                 for k, v in slot_map.items()
                 if str(k).strip()
             }
@@ -499,7 +504,7 @@ def _normalize_color_binding_arms(raw: Any) -> list[tuple[str, dict[str, str]]]:
                 continue
             var = str(item.get('variable') or '').strip()
             res = str(item.get('resource') or '').strip()
-            kind = str(item.get('kind') or 'Diffuse').strip() or 'Diffuse'
+            kind = handoff_kind(str(item.get('kind') or 'Diffuse').strip() or 'Diffuse')
             if not var or not res:
                 continue
             try:
@@ -693,108 +698,20 @@ def _refine_state_partition(
     ]
 
 
-def _diffuse_part_origins(
-    sources: Iterable[str], copies: list[dict[str, Any]], switches: list[dict[str, Any]],
-) -> dict[str, tuple[str, Box]]:
-    """Resolve colour/bake/cut descendants and their actual switch collection memberships."""
-    parts: dict[str, tuple[str, Box]] = {name: (name, {}) for name in sources}
-    if not parts:
-        return parts
-    for copy in copies:
-        if copy['kind'] in ('cvar', 'diffuse', 'cut') and copy['source'] in parts:
-            parts[copy['object']] = (parts[copy['source']][0], {})
-    for switch in switches:
-        var = switch['variable']
-        for state, names in switch['states'].items():
-            for name in names:
-                if name in parts:
-                    box = parts[name][1]
-                    box[var] = (*box.get(var, ()), int(state))
-    return parts
-
-
-def _diffuse_parts_cover(
-    expected: list[tuple[Box, str]],
-    exported: list[tuple[Box, str]],
-    domains: Mapping[str, list[int]],
-) -> bool:
-    """Every reachable cell must have the right diffuse, not just a copy.
-
-    Use the same box algebra as the exporter. A cutout can further subdivide
-    a colour cell; a missing Part, overlapping wrong texture, or a switch
-    that never reached the package cannot be evidence of a complete split.
-    """
-    if not expected or not exported:
-        return False
-    for box, texture in expected:
-        if not texture or any(not set(states).issubset(domains.get(var, ()))
-                              for var, states in box.items()):
-            return False
-        covers = []
-        for actual, bound in exported:
-            if bound == texture:
-                covers.append(actual)
-            elif and_condition_boxes([box], [actual], domains):
-                return False
-        if subtract_condition_boxes([box], covers, domains):
-            return False
-    return True
-
-
-def _reconcile_diffuse_parts(
-    reports: list[dict[str, Any]],
-    expected: dict[str, list[tuple[Box, str]]],
-    exported: dict[str, list[tuple[Box, str]]],
-    domains: Mapping[str, list[int]],
-    diagnostics: list[dict[str, Any]],
-) -> set[tuple[int, int]]:
-    """Settle the provisional RabbitFX notes before deduplicating by text.
-
-    Render passes and disjunction copies carry the same decision. Require
-    coverage for every source object of that draw; a namesake, a sibling or
-    a copy created and later filtered out cannot discharge its warning.
-    """
-    if not expected:
-        return set()
-    pending: dict[tuple[int, int], list[dict[str, Any]]] = {}
-    decisions: dict[tuple[int, int], MaterialDecision] = {}
-    for row in reports:
-        if row['object'] not in expected or not row.get('material_decision'):
-            continue
-        decision = decode_material_decision(row['material_decision'])
-        if decision is not None:
-            pending.setdefault(decision.key, []).append(row)
-            decisions[decision.key] = decision
-    resolved = set()
-    for key, rows in pending.items():
-        complete = all(
-            _diffuse_parts_cover(expected[row['object']], exported.get(row['object'], []), domains)
-            for row in rows
-        )
-        # All of a draw's pass and disjunction copies inherited one decision.
-        decision = decisions[key]
-        payload = decision.to_json()
-        kept = []
-        for diag, item in zip(decision.diagnostics, payload['diagnostics']):
-            if not diffuse_branch_resource(diag):
-                kept.append(item)
-            elif not complete:
-                diagnostics.append(dict(item, component=key[0], source_index=key[1]))
-            else:
-                prefix = diag.evidence[0].rsplit(' = ', 1)[0] + ': '
-                payload['downgrade'] = [
-                    note for note in payload['downgrade'] if not note.startswith(prefix)
-                ]
-        if complete:
-            resolved.add(key)
-            if kept:
-                payload['diagnostics'] = kept
-            else:
-                del payload['diagnostics']
-            cleaned = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
-            for row in rows:
-                row['material_decision'] = cleaned
-    return resolved
+def _joint_texture_cells(
+    prepared: list[tuple[dict[str, Any], str]],
+    slots: list[tuple[Box, dict[str, str]]],
+) -> Iterable[tuple[dict[str, Any], str, dict[str, str]]]:
+    """Keep baked diffuse state IDs first; add only reachable companion slot cells."""
+    if not slots:
+        for conditions, texture in prepared:
+            yield conditions, texture, {}
+        return
+    for box, overrides in slots:
+        for conditions, texture in prepared:
+            joint = intersect_switch_conditions((*conditions.items(), *box.items()))
+            if joint is not None:
+                yield dict(_box_to_assignment(joint)), texture, overrides
 
 
 def bake_shape_defaults_into_geometry(
@@ -1487,9 +1404,9 @@ def main(argv: list[str] | None = None) -> int:
     material_reports: list[dict[str, Any]] = []
     effect_diagnostics: list[dict[str, Any]] = []
     seen_effect_diagnostics: set[tuple[Any, ...]] = set()
-    diffuse_expected: dict[str, list[tuple[Box, str]]] = {}
-    diffuse_inputs: dict[str, str] = {}
-    diffuse_handoffs: dict[str, str] = {}
+    expected: PartTextures = {}
+    texture_inputs: dict[str, str] = {}
+    branch_handoffs: dict[str, dict[str, str]] = {}
     mod_root = Path(slot_map.get('mod_root', ''))
     if not mod_root.is_absolute():
         mod_root = (ROOT / mod_root).resolve()
@@ -1738,12 +1655,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         if decoded_decision is not None and decoded_decision.diagnostics:
             for diag in decoded_decision.diagnostics:
-                branch_resource = diffuse_branch_resource(diag)
-                if branch_resource:
-                    # A section-level ambiguity is only provisional. The
-                    # effective Part, texture and state are known after export.
-                    diffuse_handoffs[ef.name] = branch_resource
-                    diffuse_expected[ef.name] = []
+                branch = branch_texture(diag)
+                if branch:
+                    kind, resource = branch
+                    branch_handoffs.setdefault(ef.name, {})[kind] = resource
+                    expected.setdefault(ef.name, {})[kind] = []
                     continue
                 diag_key = (
                     diag.draw_name,
@@ -1796,7 +1712,7 @@ def main(argv: list[str] | None = None) -> int:
             if ttl_transparent:
                 material_entry['ttl_mask_used'] = True
             material_spec, material_warnings = material_texture_overrides(
-                material_entry, base_mat, mod_root, out
+                material_entry, base_mat, mod_root, out, inputs=texture_inputs,
             )
             material_warnings = decision_warnings + material_warnings
 
@@ -1999,11 +1915,11 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     ttl_baked = True
 
-            if ttl_baked and ef.name in diffuse_handoffs:
-                diffuse_inputs[material_spec['_BaseMap']] = raw_base_map
+            if ttl_baked and 'Diffuse' in branch_handoffs.get(ef.name, {}):
+                texture_inputs[material_spec['_BaseMap']] = raw_base_map
                 for variant in json_prop(ef, 'efmi_baked_diffuse_variants_json', []):
                     if variant.get('source') == TTL_VARIANT_SOURCE:
-                        diffuse_inputs[variant['texture']] = raw_base_map
+                        texture_inputs[variant['texture']] = raw_base_map
             apply_section_textures(base_mat, material_spec, material_warnings)
             transfer_coverage = float(
                 (transfer_result or {}).get('coverage', 0.0)
@@ -2207,18 +2123,15 @@ def main(argv: list[str] | None = None) -> int:
                 'material_index',
                 np.full(len(ef.data.polygons), material_slot, dtype=np.int32),
             )
-        used_mat = ef.data.materials[material_slot]
-        material_reports.append({
-            'object': ef.name,
-            'component': cid,
-            'material_slot': material_slot,
-            'source_material': source_mat.name if source_mat else None,
-            'exported_material': used_mat.name if used_mat else None,
-            'texture_overrides': material_spec,
-            'ttl_transparent': ttl_transparent,
-            'material_decision': ef.get('efmi_material_decision_json'),
-            'warnings': material_warnings,
-        })
+        material_reports.append(material_assignment(
+            ef, material_slot, source_mat,
+            template=base_mat if use_efmi_materials else source_mat,
+            component=cid,
+            texture_overrides=material_spec,
+            ttl_transparent=ttl_transparent,
+            material_decision=ef.get('efmi_material_decision_json'),
+            warnings=material_warnings,
+        ))
 
         if arm is not None:
             mod = ef.modifiers.get('EFF Armature') or ef.modifiers.new(
@@ -2301,10 +2214,9 @@ def main(argv: list[str] | None = None) -> int:
                     and not emissive_texture_is_nonblack(raw_path)
                 ):
                     continue
-            final_p, note = ensure_eff_supported_texture(raw_path, prop, out)
-            if note:
-                warnings.append(note)
-            overrides[prop] = final_p
+            overrides[prop] = prepare_material_texture(
+                raw_path, kind, prop, out, warnings, texture_inputs,
+            )
         return overrides, warnings
 
     def efmi_resource_raw_path(resource_name: str) -> tuple[Path | None, str]:
@@ -2329,30 +2241,15 @@ def main(argv: list[str] | None = None) -> int:
 
     # The first colour cell reuses the source object. Track that cell too,
     # and match subsequent copies by lineage, never by truncated mesh names.
-    diffuse_paths: dict[str, str] = {}
+    resource_paths: dict[str, str] = {}
 
-    def diffuse_path(resource: str) -> str:
-        if resource not in diffuse_paths:
+    def branch_path(resource: str) -> str | None:
+        if not resource:
+            return None  # Explicit reset, never a missing file.
+        if resource not in resource_paths:
             path, _ = efmi_resource_raw_path(resource)
-            diffuse_paths[resource] = str(path) if path else ''
-        return diffuse_paths[resource]
-
-    def diffuse_requirements(
-        obj: Any, cells: list[tuple[Box, dict[str, str]]],
-        arms: list[tuple[str, dict[str, str]]] | None = None,
-    ) -> None:
-        # A selector with no known domain may have been folded to a
-        # default. That is not proof that its other textures were exported.
-        if arms:
-            selectors = condition_variables(
-                condition for condition, kinds in arms if 'Diffuse' in kinds
-            )
-            if not selectors or not selectors.issubset(switch_domains):
-                return
-        resource = diffuse_handoffs[obj.name]
-        diffuse_expected[obj.name] = [
-            (box, diffuse_path(kinds.get('Diffuse', resource))) for box, kinds in cells
-        ]
+            resource_paths[resource] = str(path) if path else ''
+        return resource_paths[resource]
 
     def colour_cells(obj: Any, arms: list[tuple[str, dict[str, str]]]) -> list[tuple[Box, dict[str, str]]]:
         partition = _refine_state_partition(
@@ -2364,12 +2261,24 @@ def main(argv: list[str] | None = None) -> int:
             [(box, kinds) for boxes, kinds in partition for box in boxes], arms, efmi_defaults,
         )
 
-    if not use_efmi_color_switches and diffuse_handoffs:
+    def record_requirements(
+        obj: Any, arms: list[tuple[str, dict[str, str]]], cells: list[tuple[Box, dict[str, str]]],
+    ) -> None:
+        for kind, resource in branch_handoffs.get(obj.name, {}).items():
+            selectors = [condition for condition, bindings in arms if kind in bindings]
+            if not selectors:
+                # A static handoff must survive every unrelated material split.
+                expected[obj.name][kind] = [(_assignment_to_box(switchable.get(obj.name)), branch_path(resource))]
+            elif cells and selectors_known(selectors, obj.get('efmi_conditions', ''), switch_domains):
+                expected[obj.name][kind] = [
+                    (box, branch_path(kinds.get(kind, resource))) for box, kinds in cells
+                ]
+
+    if not use_efmi_color_switches and branch_handoffs:
         for obj in bound:
-            if obj.name in diffuse_handoffs:
+            if obj.name in branch_handoffs:
                 arms = _normalize_color_binding_arms(json_prop(obj, 'efmi_color_bindings_json', None))
-                if not any('Diffuse' in kinds for _, kinds in arms):
-                    diffuse_requirements(obj, [(_assignment_to_box(switchable.get(obj.name)), {})])
+                record_requirements(obj, arms, [])
 
     colour_variant_reports: list[dict[str, Any]] = []
     if use_efmi_color_switches:
@@ -2380,12 +2289,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             arms = _normalize_color_binding_arms(json_prop(obj, 'efmi_color_bindings_json', None))
             arms = _prune_redundant_color_complements(arms, switch_domains)
-            check_diffuse = obj.name in diffuse_handoffs
-            has_diffuse_arms = check_diffuse and any('Diffuse' in kinds for _, kinds in arms)
-            if check_diffuse and not has_diffuse_arms:
-                # Static draw-local bindings may be copied for a glow or
-                # opacity switch. Check the original diffuse on every Part.
-                diffuse_requirements(obj, [(_assignment_to_box(switchable.get(obj.name)), {})])
+            flat_cells = colour_cells(obj, arms) if arms else []
+            record_requirements(obj, arms, flat_cells)
+            check_diffuse = 'Diffuse' in branch_handoffs.get(obj.name, {})
             if joint_variants:
                 cid = int(obj['efmi_component'])
                 slot = material_slot_for_object(obj, components[cid])
@@ -2405,8 +2311,6 @@ def main(argv: list[str] | None = None) -> int:
                             f'{variant}'
                         )
                     prepared.append((conditions, str(texture.resolve())))
-                if has_diffuse_arms:
-                    diffuse_requirements(obj, colour_cells(obj, arms), arms)
                 if obj.get('efmi_ttl_draw'):
                     # TTL capture draws need the coverage mask baked into EVERY
                     # colour variant, not just the base material — otherwise
@@ -2422,10 +2326,28 @@ def main(argv: list[str] | None = None) -> int:
                     prepared = [
                         (conds, tex) for (conds, _), tex in zip(prepared, textures)
                     ]
-                for index, (conditions, texture) in enumerate(prepared):
-                    variant = joint_variants[index]
-                    if check_diffuse and variant.get('base_input'):
-                        diffuse_inputs[texture] = str(Path(variant['base_input']).resolve())
+                if check_diffuse:
+                    for variant, (_, texture) in zip(joint_variants, prepared):
+                        if variant.get('base_input'):
+                            texture_inputs[texture] = str(Path(variant['base_input']).resolve())
+                # A stepped opacity bake already owns _BaseMap. It does not
+                # implement a simultaneous normal, light or glow switch.
+                companion_arms = [
+                    (condition, {kind: res for kind, res in kinds.items() if kind != 'Diffuse'})
+                    for condition, kinds in arms if kinds.keys() - {'Diffuse'}
+                ]
+                companion_cells = []
+                slot_warnings = []
+                if companion_arms:
+                    cells = flat_cells if companion_arms == arms else colour_cells(obj, companion_arms)
+                    for box, kinds in cells:
+                        overrides, warnings = color_cell_overrides(kinds, original)
+                        slot_warnings.extend(warnings)
+                        companion_cells.append((box, overrides))
+                if slot_warnings:
+                    material_reports.append({'object': obj.name, 'warnings': slot_warnings})
+                joint_cells = _joint_texture_cells(prepared, companion_cells)
+                for index, (conditions, texture, overrides) in enumerate(joint_cells):
                     target = obj
                     if index:
                         target = obj.copy()
@@ -2453,6 +2375,8 @@ def main(argv: list[str] | None = None) -> int:
                         'false' if _dds_is_srgb(Path(texture)) else 'true'
                     )
                     clone['eiem_texture._BaseMap'] = texture
+                    if overrides:
+                        apply_overrides_to_material_clone(clone, overrides)
                     target.data.materials[slot] = clone
                     target['efmi_colour_conditions_json'] = json.dumps(
                         conditions, sort_keys=True
@@ -2496,11 +2420,8 @@ def main(argv: list[str] | None = None) -> int:
             if 'efmi_donor_snapshot_json' not in base_variant_mat:
                 snapshot_material_donor_state(base_variant_mat)
 
-            flat_cells = colour_cells(obj, arms)
             if not flat_cells:
                 continue
-            if has_diffuse_arms:
-                diffuse_requirements(obj, flat_cells, arms)
 
             # Resolve `{kind: resource_name}` into `{eff_prop: final_path}` per cell.
             resolved_cells: list[tuple[Box, dict[str, str]]] = []
@@ -2525,14 +2446,13 @@ def main(argv: list[str] | None = None) -> int:
                         ),
                     )[0]
                     if check_diffuse:
-                        diffuse_inputs[prop_overrides['_BaseMap']] = cell_input
+                        texture_inputs[prop_overrides['_BaseMap']] = cell_input
                 resolved_cells.append((box, prop_overrides))
 
             if cell_warnings:
-                material_reports.append({
-                    'object': obj.name,
-                    'warnings': cell_warnings,
-                })
+                material_reports.append(material_assignment(
+                    obj, material_slot, base_variant_mat, component=cid, warnings=cell_warnings,
+                ))
 
             # Coalesce resolved cells whose effective EFF slot overrides match
             # (e.g. when a missing resource fell back to the base material).
@@ -2914,8 +2834,8 @@ def main(argv: list[str] | None = None) -> int:
                                 preserve_base_alpha=preserve_alpha,
                             )
                             baked_path_str = str(baked_dds)
-                            if diffuse_handoffs:
-                                diffuse_inputs[baked_path_str] = str(base_tex_path)
+                            if branch_handoffs:
+                                texture_inputs[baked_path_str] = str(base_tex_path)
                             mat_key = (
                                 active_mat.name,
                                 f'{baked_path_str}@{pixel_cutoff}',
@@ -3223,16 +3143,10 @@ def main(argv: list[str] | None = None) -> int:
                             )[:60]
                             apply_overrides_to_material_clone(clone_m, mat_spec)
                             dup.data.materials[slot_idx] = clone_m
-                            material_reports.append({
-                                'object': dup.name,
-                                'component': cid,
-                                'material_slot': slot_idx,
-                                'source_material': src_m.name,
-                                'exported_material': clone_m.name,
-                                'texture_overrides': mat_spec,
-                                'ttl_transparent': False,
-                                'warnings': mat_warn,
-                            })
+                            material_reports.append(material_assignment(
+                                dup, slot_idx, src_m, component=cid, texture_overrides=mat_spec,
+                                ttl_transparent=False, warnings=mat_warn,
+                            ))
                 dup.hide_render = False
                 try:
                     dup.hide_set(False)
@@ -3384,16 +3298,10 @@ def main(argv: list[str] | None = None) -> int:
                     clone_m.name = f'{src_m.name[:44]}_CT{v_idx}'
                     apply_overrides_to_material_clone(clone_m, overrides)
                     dup.data.materials[s_idx] = clone_m
-                    material_reports.append({
-                        'object': dup.name,
-                        'material_slot': s_idx,
-                        'source_material': src_m.name,
-                        'exported_material': clone_m.name,
-                        'texture_overrides': overrides,
-                        'warnings': list(ctex_warnings),
-                        'passthrough': True,
-                        'conditional_passthrough': True,
-                    })
+                    material_reports.append(material_assignment(
+                        dup, s_idx, src_m, texture_overrides=overrides, warnings=list(ctex_warnings),
+                        passthrough=True, conditional_passthrough=True,
+                    ))
                 if box:
                     switchable[dup.name] = _box_to_assignment(box)
                 cond_passthrough_objects.append(dup)
@@ -3637,15 +3545,9 @@ def main(argv: list[str] | None = None) -> int:
                         obj.data = obj.data.copy()
                     obj.data.materials[index] = clone
                     modified = True
-                material_reports.append({
-                    'object': obj.name,
-                    'material_slot': index,
-                    'source_material': source.name,
-                    'exported_material': obj.data.materials[index].name,
-                    'texture_overrides': overrides,
-                    'warnings': warnings,
-                    'passthrough': True,
-                })
+                material_reports.append(material_assignment(
+                    obj, index, source, texture_overrides=overrides, warnings=warnings, passthrough=True,
+                ))
             if modified:
                 passthrough_objects.append(obj)
 
@@ -3686,16 +3588,10 @@ def main(argv: list[str] | None = None) -> int:
             obj.data.materials[slot_idx] = clone
             passthrough_objects.append(obj)
             passthrough_seen.add(obj)
-            material_reports.append({
-                'object': obj.name,
-                'component': cid,
-                'material_slot': slot_idx,
-                'source_material': source.name,
-                'exported_material': clone.name,
-                'texture_overrides': overrides,
-                'warnings': warnings,
-                'passthrough': True,
-            })
+            material_reports.append(material_assignment(
+                obj, slot_idx, source, component=cid, texture_overrides=overrides,
+                warnings=warnings, passthrough=True,
+            ))
 
         # Switch-conditional textures of a component drawn on the official
         # mesh: one official-mesh copy per switch state, same partitioning and
@@ -3958,22 +3854,19 @@ def main(argv: list[str] | None = None) -> int:
     # Decisions live on the reconstructed objects; colour/cutout copies may
     # swap the material datablock, so collect the final material links here.
     final_material_decisions: list[dict[str, Any]] = []
-    diffuse_exported: dict[str, list[tuple[Box, str]]] = {}
-    origins = _diffuse_part_origins(diffuse_expected, derived_copies, switch_info)
+    exported_textures: PartTextures = {}
+    origins = part_origins(expected, derived_copies, switch_info)
     if origins:
-        diffuse_inputs.update({row['output']: row['source'] for row in _TRANSCODED_REPORT})
+        texture_inputs.update({row['output']: row['source'] for row in _TRANSCODED_REPORT})
     for _obj in export_objects:
         if _obj.name in origins and _obj.data.polygons:
             origin, box = origins[_obj.name]
             slot = _obj.data.polygons[0].material_index
             material = _obj.material_slots[slot].material
-            path = ''
-            if material is not None:
-                path = material.get('eiem_texture._BaseMap') or material.get('eiem_texture._MainTex') or ''
-            # A cutout can follow an opacity bake of a transcoded diffuse.
-            while path in diffuse_inputs and diffuse_inputs[path] != path:
-                path = diffuse_inputs[path]
-            diffuse_exported.setdefault(origin, []).append((box, path))
+            by_kind = exported_textures.setdefault(origin, {})
+            for kind in expected[origin]:
+                path = bound_texture(material, kind, texture_inputs)
+                by_kind.setdefault(kind, []).append((box, path))
         _raw_dec = _obj.get('efmi_material_decision_json')
         if not _raw_dec:
             continue
@@ -4018,8 +3911,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         },
     )
-    resolved_diffuse_draws = _reconcile_diffuse_parts(
-        material_reports, diffuse_expected, diffuse_exported,
+    resolved_branches = reconcile_texture_parts(
+        material_reports, expected, exported_textures,
         {item['variable']: item['values'] for item in switch_info}, effect_diagnostics,
     )
     failures: list[dict[str, str]] = []
@@ -4076,6 +3969,10 @@ def main(argv: list[str] | None = None) -> int:
         if adapter_switches['body_base']:
             print('BODY_BASE_SKIPPED_LOCAL_PALETTE', len(local_palettes))
 
+    # The CS adapter runs before material dedupe; only the later INI writer
+    # knows which of its draw-specific slider rules reached the package.
+    cs_slider_candidates = {}
+    emitted_cs_sliders = {}
     dense_shape_keys = {
         obj.name: obj['efmi_shape_keys'].split(',') for obj in export_objects
         if obj.get('efmi_dense_morph') and obj.get('efmi_shape_keys')
@@ -4095,8 +3992,9 @@ def main(argv: list[str] | None = None) -> int:
                     # Whether the export may bake one diffuse per switch state;
                     # the TTL adapter's report is written for this export.
                     'stepped_allowed': use_efmi_color_switches,
-                    'resolved_diffuse_draws': resolved_diffuse_draws,
+                    'resolved_texture_branches': resolved_branches,
                     'dense_shape_keys': dense_shape_keys,
+                    'cs_slider_candidates': cs_slider_candidates,
                 },
             ),
             adapter_switches,
@@ -4172,6 +4070,7 @@ def main(argv: list[str] | None = None) -> int:
             Path(out),
             mod_root=mod_root,
             material_reports=material_reports + final_material_decisions,
+            emitted_cs_sliders=emitted_cs_sliders,
             material_ids=material_ids,
             dedupe_reports=dedupe_reports,
             parsed=parsed_source,
@@ -4184,6 +4083,13 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     ini_rules_report = _stage('ini_rules', _ini_rules, {})
+    if cs_slider_candidates:
+        from studio.pipeline.adapters.effect_diagnostics import reconcile_cs_sliders
+
+        reconcile_cs_sliders(
+            adapter_reports, effect_diagnostics, cs_slider_candidates,
+            emitted_cs_sliders if ini_rules_report.get('script_version', 0) >= 2 else {},
+        )
     print('INI_RULES', ini_rules_report)
 
     def _shape_controls() -> Any:

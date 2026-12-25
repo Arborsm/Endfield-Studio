@@ -116,7 +116,7 @@ def crc32c_append(previous: int, data: bytes) -> int:
     return crc
 
 
-_UNMODIFIED_DUMP_CACHE: dict[tuple[str, int, int, str], bool] = {}
+_UNMODIFIED_DUMP_CACHE: dict[tuple[str, int, int, str], tuple[int, int] | None] = {}
 
 _OFFICIAL_STREAM_FORMATS: dict[tuple[str, int], tuple[int, int]] = {
     ('BC7', 1): (99, 16),
@@ -147,21 +147,25 @@ def is_unmodified_texture_dump(path: Path, digest: str) -> bool:
     bit-for-bit unmodified vanilla dump and applying it is a no-op (or a
     resolution downgrade in EFF).
     """
+    return _verified_dump_size(path, digest) is not None
+
+
+def _verified_dump_size(path: Path, digest: str) -> tuple[int, int] | None:
+    """Return the dimensions only when the DDS payload and descriptor match."""
     digest_low = str(digest or '').strip().lower()
     if not re.fullmatch(r'[0-9a-f]{8}', digest_low):
-        return False
+        return None
     if path.suffix.lower() != '.dds' or not path.is_file():
-        return False
+        return None
     try:
         st = path.stat()
     except OSError:
-        return False
+        return None
     cache_key = (str(path), st.st_mtime_ns, st.st_size, digest_low)
-    cached = _UNMODIFIED_DUMP_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
+    if cache_key in _UNMODIFIED_DUMP_CACHE:
+        return _UNMODIFIED_DUMP_CACHE[cache_key]
 
-    matched = False
+    matched = None
     try:
         with path.open('rb') as handle:
             hdr = handle.read(148)
@@ -228,12 +232,12 @@ def is_unmodified_texture_dump(path: Path, digest: str) -> bool:
                                     0,
                                 )
                                 if f'{crc32c_append(mip_crc, desc):08x}' == digest_low:
-                                    matched = True
+                                    matched = (width, height)
                                     break
                             if matched:
                                 break
     except OSError:
-        matched = False
+        matched = None
 
     if len(_UNMODIFIED_DUMP_CACHE) > 2048:
         _UNMODIFIED_DUMP_CACHE.clear()
@@ -386,6 +390,27 @@ def _is_pure_runtime_guard(cond: str, switch_vars_cf: set[str]) -> bool:
     return True
 
 
+def _is_index_buffer_override(section: Any, resources_cf: dict[str, Any]) -> bool:
+    """3DMigoto also calls native index-buffer replacements TextureOverrides."""
+    count = str((getattr(section, 'kv', None) or {}).get('match_index_count', '')).strip()
+    if not count.isdecimal() or int(count) <= 0:
+        return False
+    found = False
+    for raw in section.lines:
+        binding = _THIS_BIND_RE.match(raw.partition(';')[0].strip())
+        if not binding:
+            continue
+        resource = resources_cf.get(binding[1].casefold())
+        if (
+            str(getattr(resource, 'type', '')).casefold() != 'buffer'
+            or str(getattr(resource, 'format', '')).upper() not in ('R16_UINT', 'R32_UINT')
+            or not resource.normalized_filename
+        ):
+            return False
+        found = True
+    return found
+
+
 def _parse_texture_override_bindings(
     section: Any,
     resources_cf: dict[str, Any],
@@ -397,6 +422,8 @@ def _parse_texture_override_bindings(
     kv = getattr(section, 'kv', None) or {}
     digest = str(kv.get('hash', '')).strip().lower()
     if not re.fullmatch(r'[0-9a-f]{8}', digest):
+        return None, [], False
+    if _is_index_buffer_override(section, resources_cf):
         return None, [], False
 
     tracker = BranchTracker()
@@ -561,7 +588,7 @@ def resolve_texture_sections(
             )
         elif digest not in matched:
             warnings.append(
-                f'TextureOverride {digest}: no verified official texture'
+                f'TextureOverride {digest}: no verified official texture ({next(iter(candidates))})'
             )
     return sections, warnings
 
@@ -684,6 +711,8 @@ def resolve_texture_variants(parsed, package: Path):
         digest = section.kv.get('hash', '').strip().lower()
         if not re.fullmatch(r'[0-9a-f]{8}', digest):
             continue
+        if _is_index_buffer_override(section, resources):
+            continue
         plan = _classify_override(section, resources)
         if plan is None and not any(_BINDING_RE.fullmatch(line) for line in _override_lines(section)):
             continue
@@ -700,62 +729,61 @@ def resolve_texture_variants(parsed, package: Path):
         return {}, [], ['TextureOverride hashes require source/manifest.json']
     key_swaps = getattr(parsed, 'key_swaps', {}) or {}
     defaults = getattr(parsed, 'defaults', {}) or {}
-    matched = set()
-    for item in json.loads(manifest.read_text(encoding='utf-8-sig')).get('resources', []):
-        if item.get('type') != 'Texture2D' or not item.get('authorSection'):
-            continue
-        details = item['details']
-        fmt = {('BC7', 1): 99, ('BC7', 0): 98, ('BC5', 0): 83}.get(
-            (details.get('format'), details.get('colorSpace')))
-        stream = details.get('stream')
-        if fmt is None or not stream:
-            continue
-        width, height = details['width'], details['height']
-        size = ((width + 3) // 4) * ((height + 3) // 4) * 16
-        path = root / 'streams' / (Path(stream['path']).name + '.bytes')
-        if not path.is_file() or not 0 < size <= stream['size'] or stream['offset'] < 0:
-            continue
-        with path.open('rb') as handle:
-            handle.seek(stream['offset'])
-            mip = handle.read(size)
-        if len(mip) != size:
-            continue
-        digest = texture2d_hash(mip, width, height, details['mipCount'], fmt)
-        if digest not in targets:
-            continue
-        matched.add(digest)
-        candidates = targets[digest]
-        if len(candidates) == 1 and candidates[0] is not None:
-            plan = candidates[0]
-            if plan[0] == 'static':
-                sections[item['authorSection']] = plan[1]
-            else:
-                _, variable, choice_resources, else_resource = plan
-                choices = {}
-                for value, resource_name in sorted(choice_resources.items()):
-                    resource = resources.get(resource_name)
-                    if resource and resource.normalized_filename:
-                        choices[value] = resource.normalized_filename
-                key_info = key_swaps.get(variable) or next(
-                    (value for name, value in key_swaps.items() if name.casefold() == variable.casefold()), {})
-                domain = [int(value) for value in (key_info.get('values') or []) if isinstance(value, (int, float))]
-                values = sorted({*domain, *choices})
-                try:
-                    default = int(defaults.get(variable, values[0] if values else 0))
-                except (TypeError, ValueError):
-                    default = values[0] if values else 0
-                if default not in values and values:
-                    default = values[0]
-                variants.append({
-                    'section': item['authorSection'], 'variable': variable,
-                    'key': str(key_info.get('key') or ''), 'values': values,
-                    'choices': choices, 'default': default,
-                    'fallback': (resources.get(else_resource).normalized_filename
-                                 if else_resource and resources.get(else_resource) else None),
-                })
+    official = _load_or_compute_official_texture_hashes(package)
+    mod_root = getattr(parsed, 'root', None)
+    full_sizes = None
     for digest, candidates in sorted(targets.items()):
         if len(candidates) != 1 or candidates[0] is None:
             warnings.append(f'TextureOverride {digest}: conditional or conflicting replacements')
-        elif digest not in matched:
-            warnings.append(f'TextureOverride {digest}: no verified official texture')
+            continue
+        plan = candidates[0]
+        section_name = official.get(digest)
+        if plan[0] == 'static' and mod_root is not None:
+            size = _verified_dump_size(Path(mod_root) / plan[1], digest)
+            if size is not None:
+                # A shared dump has no character binding. Reduced dumps must not
+                # replace a higher-resolution source. Keep explicit full-size
+                # bindings: the exporter needs them on replacement materials.
+                if not section_name:
+                    continue
+                if full_sizes is None:
+                    full_sizes = {
+                        item['authorSection']: (item['details']['width'], item['details']['height'])
+                        for item in json.loads(manifest.read_text(encoding='utf-8-sig')).get('resources', [])
+                        if item.get('type') == 'Texture2D' and item.get('authorSection')
+                    }
+                if full_sizes.get(section_name) != size:
+                    continue
+        if not section_name:
+            detail = f' ({plan[1]})' if plan[0] == 'static' else ''
+            warnings.append(f'TextureOverride {digest}: no verified official texture{detail}')
+            continue
+        if plan[0] == 'static':
+            sections[section_name] = plan[1]
+        else:
+            _, variable, choice_resources, else_resource = plan
+            choices = {}
+            for value, resource_name in sorted(choice_resources.items()):
+                resource = resources.get(resource_name)
+                if resource and resource.normalized_filename:
+                    choices[value] = resource.normalized_filename
+            key_info = key_swaps.get(variable) or next(
+                (value for name, value in key_swaps.items() if name.casefold() == variable.casefold()), {})
+            domain = [int(value) for value in (key_info.get('values') or []) if isinstance(value, (int, float))]
+            values = sorted({*domain, *choices})
+            try:
+                default = int(defaults.get(variable, values[0] if values else 0))
+            except (TypeError, ValueError):
+                default = values[0] if values else 0
+            if default not in values and values:
+                default = values[0]
+            variant = {
+                'section': section_name, 'variable': variable,
+                'key': str(key_info.get('key') or ''), 'values': values,
+                'choices': choices, 'default': default,
+                'fallback': (resources.get(else_resource).normalized_filename
+                             if else_resource and resources.get(else_resource) else None),
+            }
+            if variant not in variants:
+                variants.append(variant)
     return sections, variants, warnings

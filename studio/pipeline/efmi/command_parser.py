@@ -22,7 +22,7 @@ from studio.pipeline.efmi.pass_eval import (
     PassPartialEvaluator,
     is_non_main_pass_condition,
 )
-from studio.pipeline.efmi.rabbitfx_slots import LIBRARY_SLOT_KINDS, handoff_kind
+from studio.pipeline.efmi.rabbitfx_slots import LIBRARY_SLOT_KINDS, handoff_kind, slot_restore_lines
 from studio.pipeline.efmi.visibility import default_condition_visible
 from studio.pipeline.efmi.visibility import is_runtime_scope_variable
 
@@ -1994,6 +1994,7 @@ def collect_component_draws(
                     ):
                         _record_tex_binding(kind, rhs_tok, from_ps_slot=slot_tok)
 
+        restores = slot_restore_lines(section.lines)
         for line_index, raw in enumerate(section.lines):
             stripped = raw.strip()
             if not stripped:
@@ -2486,7 +2487,7 @@ def collect_component_draws(
                 slot_tok = pm.group(1).lower()
                 rhs_tok = pm.group(2)
                 rhs_cf = rhs_tok.casefold()
-                if slot_tok in RABBITFX_OWNED_SLOTS:
+                if slot_tok in RABBITFX_OWNED_SLOTS and line_index not in restores:
                     _record_handoff(
                         section, line_index, _RABBITFX_SLOT_KINDS[slot_tok],
                         rhs_tok if rhs_cf != 'null' else 'null',
@@ -3276,6 +3277,7 @@ def replay_external_draws(
             ))
             pending_handoffs[:] = kept
 
+        restores = slot_restore_lines(target.lines)
         for line_index, raw in enumerate(target.lines):
             stripped = raw.strip()
             if not stripped:
@@ -3408,6 +3410,8 @@ def replay_external_draws(
                 slot_tok = ps_tex.group(1).lower()
                 res_name = ps_tex.group(2)
                 if slot_tok in RABBITFX_OWNED_SLOTS:
+                    if line_index in restores:
+                        continue
                     # A slot RabbitFX owns keeps the library's meaning (see
                     # ``collect_component_draws``); record it, do not guess.
                     _record_handoff(

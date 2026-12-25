@@ -4,6 +4,28 @@ from __future__ import annotations
 from typing import Any
 
 
+def material_assignment(
+    obj: Any, slot: int, source: Any, *, template: Any = None, **details: Any,
+) -> dict[str, Any]:
+    """Identify the target and the material checked for overrides on this pass.
+
+    The template may be a transparent donor rather than the original slot's
+    material. The assigned material can in turn be a clone of that template.
+    """
+    if template is None:
+        template = source
+    assigned = obj.data.materials[slot]
+    return {
+        'object': obj.name,
+        'target': obj.data.get('eiem_target_asset') or obj.data.get('eiem_asset'),
+        'material_slot': slot,
+        'material': template.name if template is not None else None,
+        'source_material': source.name if source is not None else None,
+        'exported_material': assigned.name if assigned is not None else None,
+        **details,
+    }
+
+
 def material_slot_for_object(obj: Any, entry: dict[str, Any]) -> int:
     """Renderer/material slot represented by this one-draw reconstructed object."""
     # Expanded renderer passes are the same EFMI draw, but must select the

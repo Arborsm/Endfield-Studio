@@ -18,7 +18,7 @@ and read by ``export/entry.py``; the report lines are rendered from the same
 data.  A hand-off the adapter cannot settle for certain (several bindings of
 one kind inside switch branches, a binding to ``null``, a resource with no
 file) is not decided: the draw keeps what the parser inferred.  The exporter
-reconciles provisional Diffuse losses after switch Parts have been emitted.
+reconciles provisional losses per draw and texture kind after Part export.
 
 Recognised spellings, all taken from the sample library:
 
@@ -44,13 +44,13 @@ from studio.pipeline.efmi.material_decisions import (
     MaterialParamRule,
 )
 from studio.pipeline.efmi.postprocess import is_polluted_binding
-from studio.pipeline.efmi.rabbitfx_slots import LIBRARY_SLOTS
+from studio.pipeline.efmi.rabbitfx_slots import LIBRARY_SLOTS, handoff_kind, slot_restore_lines
 
 __all__ = [
     'decide_rabbitfx_handoffs',
     'decide_rabbitfx_textures',
     'decide_rabbitfx_draws',
-    'diffuse_branch_resource',
+    'branch_texture',
     'scan_rabbitfx_bindings',
 ]
 
@@ -112,7 +112,7 @@ _PLAIN_REASONS = frozenset({
     'staging name or vanilla dump, not a material texture',
 })
 _PLAIN_REASON_PREFIX = 'bound '
-_DIFFUSE_BRANCH = 'rabbitfx_diffuse_branch='
+_BRANCH_TEXTURE = 'rabbitfx_branch='
 
 _NAMESPACE_RE = re.compile(
     r'^\s*Resource\\RabbitFX\\(\w+)\s*=\s*(?:(?:ref|reference|res)\s+)?(.*?)\s*$',
@@ -169,7 +169,10 @@ def scan_rabbitfx_bindings(context: AdapterContext) -> dict[str, Any]:
         draws = [index for index, raw in enumerate(section.lines, start=1)
                  if _DRAW_RE.match(code(raw))]
         offset = offsets.get(id(section), 0)
+        restores = slot_restore_lines(section.lines)
         for index, raw in enumerate(section.lines, start=1):
+            if index - 1 in restores:
+                continue
             line = code(raw)
             slot_match = _SLOT_RE.match(line)
             namespace_match = _NAMESPACE_RE.match(line)
@@ -513,21 +516,23 @@ def decide_rabbitfx_handoffs(
     return decisions
 
 
-def diffuse_branch_resource(diagnostic: EffectDiagnostic) -> str:
-    """Identify a provisional Diffuse loss without matching translated prose."""
+def branch_texture(diagnostic: EffectDiagnostic) -> tuple[str, str] | None:
+    """Return the material kind and original resource of a provisional loss."""
     if (diagnostic.capability == 'rabbitfx_effect'
             and diagnostic.tier == EffectTier.APPROXIMATE.value):
         for item in diagnostic.evidence:
-            if item.startswith(_DIFFUSE_BRANCH):
-                return item[len(_DIFFUSE_BRANCH):]
-    return ''
+            if item.startswith(_BRANCH_TEXTURE):
+                kind, _, resource = item[len(_BRANCH_TEXTURE):].partition('=')
+                if kind in ('Diffuse', 'NormalMap', 'LightMap', 'Emissive') and resource:
+                    return kind, resource
+    return None
 
 
 def decide_rabbitfx_textures(
     evidence: dict[str, Any],
     resolve: Any = lambda resource: None,
     verdicts: list[HandoffDecision] | None = None,
-    *, covered_diffuse: set[tuple[str, str]] | None = None,
+    *, covered_branches: set[tuple[str, str, str]] | None = None,
 ) -> tuple[list[str], list[str], list[str]]:
     """Render the report lines of every RabbitFX hand-off.
 
@@ -548,10 +553,9 @@ def decide_rabbitfx_textures(
                 f'{decision.label}: {decision.bound} -> '
                 f'{MATERIAL_TARGETS[decision.kind]} ({decision.file})'
             )
-        elif (covered_diffuse and decision.kind == 'Diffuse'
-              and decision.reason.startswith(_PLAIN_REASON_PREFIX)
-              and (decision.source_file, decision.section) in covered_diffuse):
-            applied.append(f'{decision.label}: Diffuse bindings covered by exported Parts')
+        elif (covered_branches and decision.reason.startswith(_PLAIN_REASON_PREFIX)
+              and (decision.source_file, decision.section, handoff_kind(decision.kind)) in covered_branches):
+            applied.append(f'{decision.label}: {decision.kind} bindings covered by exported Parts')
         elif decision.reason in _PLAIN_REASONS or decision.reason.startswith(
             _PLAIN_REASON_PREFIX
         ):
@@ -615,8 +619,7 @@ def _rabbitfx_binding_diagnostic(
                     'Left to parser fallback; split variants into separate Parts / '
                     '保留解析器回退结果；需拆分为独立 Part 才能完整呈现'
                 ),
-                evidence=(evidence_line, _DIFFUSE_BRANCH + resource)
-                if kind == 'Diffuse' else (evidence_line,),
+                evidence=(evidence_line, f'{_BRANCH_TEXTURE}{handoff_kind(kind)}={resource}'),
             )
         return EffectDiagnostic(
             draw_name=draw_name,
@@ -1067,20 +1070,21 @@ def _settle(context: AdapterContext) -> tuple[Any, list[HandoffDecision]]:
 
 def _apply(context: AdapterContext) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
     parsed, verdicts = _settle(context)
-    resolved = context.extras.get('resolved_diffuse_draws')
-    covered: set[tuple[str, str]] = set()
+    resolved = context.extras.get('resolved_texture_branches')
+    covered: set[tuple[str, str, str]] = set()
     if resolved:
         # Do not clear a section-wide note on the strength of a sibling draw.
         pending = set()
         for component in parsed.components.values():
             for index, draw in enumerate(component.draws):
                 for file, section, _, kind, resource in draw.handoffs:
-                    if kind == 'Diffuse' and resource.casefold() != 'null':
-                        target = covered if (component.component_id, index) in resolved else pending
-                        target.add((file, section))
+                    if resource.casefold() != 'null':
+                        slot = handoff_kind(kind)
+                        target = covered if (component.component_id, index, slot) in resolved else pending
+                        target.add((file, section, slot))
         covered.difference_update(pending)
     applied, downgrade, warnings = decide_rabbitfx_textures(
-        context.extras['evidence'], verdicts=verdicts, covered_diffuse=covered
+        context.extras['evidence'], verdicts=verdicts, covered_branches=covered
     )
     return applied, [], [], downgrade, warnings
 

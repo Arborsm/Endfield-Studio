@@ -1,18 +1,23 @@
 """Regression tests for UAV variant folding, dead-switch pruning, and CS material sliders."""
 from __future__ import annotations
 
+from dataclasses import asdict, replace
 from pathlib import Path
 import tempfile
 import unittest
 
 import numpy as np
 
-from studio.pipeline.adapters import AdapterContext, apply_adapters, decide_materials
+from studio.pipeline.adapters import AdapterContext, adapter_names, apply_adapters, decide_materials, load_adapters
 from studio.pipeline.adapters.cs_material_controls import (
     bake_discrete_cs_presets,
     scan_cs_material_controls,
 )
-from studio.pipeline.efmi.model import ComponentDef, DrawRange, ResourceDef
+from studio.pipeline.adapters.effect_diagnostics import reconcile_cs_sliders
+from studio.pipeline.efmi.dense_morphs import DenseMorphPass
+from studio.pipeline.efmi.ini_rules import apply_ini_rules
+from studio.pipeline.efmi.material_decisions import serialize_material_decision
+from studio.pipeline.efmi.model import ComponentDef, DrawRange, IniSection, ParsedMod, ResourceDef
 from studio.pipeline.efmi.postprocess import collapse_uav_only_material_variants
 from studio.pipeline.efmi.resource_dedupe import dedupe_resource_package, prune_noop_switches
 
@@ -253,11 +258,162 @@ class CsMaterialControlsTests(unittest.TestCase):
         unique_vars = {r.variable for r in cs_rules}
         self.assertLessEqual(len(unique_vars), 16)
 
+        candidates = {}
+        ctx.extras['cs_slider_candidates'] = candidates
         reports = apply_adapters(ctx, switches={'cs_material_controls': True})
         cs_rep = next(r for r in reports if r['name'] == 'cs_material_controls')
         self.assertTrue(cs_rep['enabled'])
         self.assertIsNone(cs_rep.get('failed'))
-        self.assertTrue(cs_rep['applied'])
+        self.assertFalse(cs_rep['applied'])  # no package was written
+
+        materials = {f'C{cid}': f'MaterialC{cid}' for cid, _ in decisions}
+        emitted = {}
+        with tempfile.TemporaryDirectory() as td:
+            package = Path(td)
+            (package / 'mod.ini').write_text(
+                '[Mod]\nscript_version=2\n' + ''.join(f'[{mid}]\n' for mid in materials.values()),
+                encoding='utf-8',
+            )
+            apply_ini_rules(
+                package, mod_root=mod_root, material_ids=materials, emitted_cs_sliders=emitted,
+                material_reports=[{
+                    'exported_material': f'C{cid}',
+                    'material_decision': serialize_material_decision(decision),
+                } for (cid, _), decision in decisions.items()],
+            )
+        reconcile_cs_sliders(reports, [], candidates, emitted)
+        self.assertEqual(cs_rep['evidence']['emitted_slider_group_count'], 4)
+        effects = next(r for r in reports if r['name'] == 'effect_diagnostics')
+        rows = {row['draw_name']: row for row in effects['diagnostics']}
+        for name in ('res/component_color.hlsl', 'res/component_lightmap.hlsl'):
+            self.assertEqual(rows[name]['tier'], 'approximate')
+            self.assertIn('Live EFF', rows[name]['applied_fallback'])
+            self.assertFalse(any(name in line for line in effects['warnings']))
+
+
+class CsSliderExportTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name) / 'mod'
+        root.mkdir()
+        package = root.parent / 'package'
+        package.mkdir()
+        self.ini = package / 'mod.ini'
+        self.ini.write_text('[Mod]\nscript_version=2\n[MaterialBody]\npath=body.mat\n', encoding='utf-8')
+        kernel = '''
+            Texture2D<float4> Src : register(t0);
+            RWTexture2D<float4> Dst : register(u0);
+            Texture1D<float4> IniParams : register(t120);
+            [numthreads(8,8,1)]
+            void main(uint3 tid : SV_DispatchThreadID) {
+                Dst[tid.xy] = Src[tid.xy] * IniParams[87];
+            }
+        '''
+        (root / 'other').mkdir()
+        for name in ('tint.hlsl', 'lightmap.hlsl', 'other/tint.hlsl'):
+            (root / name).write_text(kernel, encoding='utf-8')
+        parsed = ParsedMod(
+            root, root / 'mod.ini', {}, [
+                IniSection('CustomShaderTint', lines=['cs = tint.hlsl']),
+                IniSection('CustomShaderLightmap', lines=['cs = lightmap.hlsl']),
+                IniSection('CommandListSet', lines=[
+                    'x87 = $shared', 'y87 = $green', 'run = CustomShaderTint',
+                    'y87 = $gloss', 'run = CustomShaderLightmap',
+                ]),
+                IniSection('CommandList_Draw_Component0', lines=[
+                    'run = CommandListSet', 'drawindexed = 3, 0, 0',
+                ]),
+            ], {}, {0: ComponentDef(0, draws=[DrawRange(0, 3, 0, [], 'Body', None)])}, {}, {},
+        )
+        self.candidates = {}
+        self.ctx = AdapterContext(root, package, None, parsed=parsed,
+                                  extras={'cs_slider_candidates': self.candidates})
+        load_adapters()
+        self.switches = {name: name in ('cs_material_controls', 'effect_diagnostics')
+                         for name in adapter_names()}
+
+    def _export(self, *, disable=False, other_writer=False):
+        decision = decide_materials(self.ctx, self.switches)[0, 0]
+        if other_writer:
+            decision = replace(decision, kind_sources={'param:_BaseColor': 'other'})
+        reports = apply_adapters(self.ctx, {**self.switches, 'cs_material_controls': not disable})
+        emitted = {}
+        apply_ini_rules(
+            self.ctx.package, mod_root=self.ctx.mod_root,
+            material_reports=[{'exported_material': 'body',
+                               'material_decision': serialize_material_decision(decision)}],
+            material_ids={'body': 'MaterialBody'}, emitted_cs_sliders=emitted,
+        )
+        draw_rows = [asdict(d) for d in decision.diagnostics]
+        reconcile_cs_sliders(reports, draw_rows, self.candidates, emitted)
+        adapters = {r['name']: r for r in reports}
+        return adapters['effect_diagnostics'], adapters['cs_material_controls'], draw_rows
+
+    def test_only_winning_slider_channels_settle_their_own_pass(self):
+        with self.ini.open('a', encoding='utf-8') as f:
+            f.write('[RuleExisting]\ntarget=MaterialBody\ndo=target.float._Smoothness = 1\n')
+        effects, cs, draw_rows = self._export()
+        self.assertIn('target.float._Metallic = clamp($efmi_shared', self.ini.read_text(encoding='utf-8'))
+        self.assertEqual(cs['evidence']['emitted_slider_group_count'], 2)
+        self.assertEqual(effects['evidence']['tier_counts'], {'approximate': 2, 'unsupported': 1})
+        self.assertEqual(effects['diagnostics'], effects['evidence']['diagnostics'])
+        rows = {d['draw_name']: d for d in effects['diagnostics']}
+        self.assertEqual(rows['other/tint.hlsl']['tier'], 'unsupported')
+        self.assertIn('planned:bake_uv_cs', rows['other/tint.hlsl']['applied_fallback'])
+        self.assertIn('_BaseColor.g', rows['tint.hlsl']['applied_fallback'])
+        self.assertIn('grayscale', rows['tint.hlsl']['what_is_lost'])
+        self.assertIn('_Metallic', rows['lightmap.hlsl']['applied_fallback'])
+        self.assertIn('offset', rows['lightmap.hlsl']['what_is_lost'])
+        for row in [*draw_rows, *cs['diagnostics'], *effects['diagnostics']]:
+            if row['tier'] == 'approximate':
+                self.assertNotIn('_Smoothness', row['applied_fallback'])
+                self.assertNotIn('planned:', row['applied_fallback'])
+        self.assertEqual(len(effects['warnings']), 1)
+        self.assertIn('other/tint.hlsl', effects['warnings'][0])
+
+    def test_created_parameters_without_rules_do_not_count(self):
+        with self.ini.open('a', encoding='utf-8') as f:
+            for i, prop in enumerate(('color._BaseColor.r', 'color._BaseColor.g',
+                                      'float._Metallic', 'float._Smoothness')):
+                f.write(f'[Rule{i}]\ntarget=MaterialBody\ndo=target.{prop} = 0\n')
+        effects, cs, draw_rows = self._export()
+        self.assertIn('variable=$efmi_green', self.ini.read_text(encoding='utf-8'))
+        self.assertFalse(cs['applied'])
+        self.assertFalse(draw_rows)
+        self.assertEqual(effects['evidence']['tier_counts'], {'unsupported': 3})
+
+    def test_disabled_adapter_cannot_use_cached_decisions(self):
+        effects, cs, _ = self._export(disable=True)
+        self.assertFalse(cs['enabled'])
+        self.assertEqual(effects['evidence']['tier_counts'], {'unsupported': 3})
+
+    def test_another_adapters_rule_is_not_a_cs_fallback(self):
+        effects, _, _ = self._export(other_writer=True)
+        rows = {row['draw_name']: row for row in effects['diagnostics']}
+        self.assertEqual(rows['tint.hlsl']['tier'], 'unsupported')
+        self.assertEqual(rows['lightmap.hlsl']['tier'], 'approximate')
+
+    def test_external_dense_morph_cannot_claim_local_namesake_or_block_sibling(self):
+        root = self.ctx.mod_root
+        kernel = '''
+            RWBuffer<float> OutPos : register(u0);
+            [numthreads(64,1,1)]
+            void main(uint3 tid : SV_DispatchThreadID) { OutPos[tid.x] = 1.0; }
+        '''
+        for name in ('outside.hlsl', 'local.hlsl'):
+            (root / name).write_text(kernel, encoding='utf-8')
+        self.ctx.parsed.dense_morphs = [
+            DenseMorphPass(IniSection('CS'), path, 'base', 'morph', 'out', 1, ('$a', '$b'))
+            for path in (root.parent / 'outside.hlsl', root / 'other/../local.hlsl')
+        ]
+        self.ctx.extras['dense_shape_keys'] = {'Body': ['a', 'b']}
+        reports = apply_adapters(self.ctx, self.switches)
+        effects = next(r for r in reports if r['name'] == 'effect_diagnostics')
+        self.assertNotIn('failed', effects)
+        rows = {d['draw_name']: d for d in effects['diagnostics']}
+        self.assertEqual(rows['outside.hlsl']['tier'], 'unsupported')
+        self.assertEqual(rows['local.hlsl']['tier'], 'approximate')
 
 
 if __name__ == '__main__':

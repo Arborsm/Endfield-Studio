@@ -22,11 +22,11 @@ from studio.pipeline.adapters.rabbitfx_textures import (
     MATERIAL_TARGETS,
     _UNMAPPED_REASONS,
 )
-from studio.pipeline.blender.export.entry import (
-    _diffuse_part_origins,
-    _diffuse_parts_cover,
-    _reconcile_diffuse_parts,
+from studio.pipeline.blender.export.branch_coverage import (
+    bound_texture, part_origins, parts_cover, reconcile_texture_parts, selectors_known,
 )
+from studio.pipeline.blender.export.entry import apply_material_slot_overrides, snapshot_material_donor_state
+from studio.pipeline.efmi.rabbitfx_slots import slot_restore_lines
 from studio.pipeline.blender.export.textures import resolve_material_slot_for_kind
 from studio.pipeline.efmi.material_decisions import decode_material_decision, serialize_material_decision
 
@@ -381,15 +381,16 @@ class RabbitFxTexturesTests(unittest.TestCase):
             ]
             cells = [({'$haircolor': (0,)}, 'base.dds'), ({'$haircolor': (1,)}, 'other.dds')]
             diagnostics = []
-            resolved = _reconcile_diffuse_parts(
-                rows, {row['object']: cells for row in rows},
-                {'hair': cells, 'sleeve': cells, 'sleeve_pass': cells[:1]},
+            resolved = reconcile_texture_parts(
+                rows, {row['object']: {'Diffuse': cells} for row in rows},
+                {'hair': {'Diffuse': cells}, 'sleeve': {'Diffuse': cells},
+                 'sleeve_pass': {'Diffuse': cells[:1]}},
                 {'$haircolor': [0, 1]}, diagnostics,
             )
             report = _rabbitfx(apply_adapters(AdapterContext(
-                mod, None, None, parsed=parsed, extras={'resolved_diffuse_draws': resolved},
+                mod, None, None, parsed=parsed, extras={'resolved_texture_branches': resolved},
             )))
-        self.assertEqual(resolved, {(0, 0)})
+        self.assertEqual(resolved, {(0, 0, 'Diffuse')})
         self.assertEqual([(d['source_index'], d['tier']) for d in diagnostics], [(1, 'approximate')])
         self.assertIn('Per-branch Diffuse', diagnostics[0]['what_is_lost'])
         self.assertFalse(any('Component0' in d and 'Diffuse:' in d for d in report['downgrade']))
@@ -409,18 +410,18 @@ class RabbitFxTexturesTests(unittest.TestCase):
         switches = [{'variable': '$color', 'states': {
             '0': ['hair', 'body'], '1': ['cut', 'baked', 'unrelated'],
         }}]
-        parts = _diffuse_part_origins(['hair', 'body'], copies, switches)
+        parts = part_origins(['hair', 'body'], copies, switches)
         actual = {}
         for name, texture in [('hair', 'a'), ('cut', 'b'), ('body', 'a')]:
             source, box = parts[name]
             actual.setdefault(source, []).append((box, texture))
         expected = [({'$color': (0,)}, 'a'), ({'$color': (1,)}, 'b')]
-        self.assertTrue(_diffuse_parts_cover(expected, actual['hair'], {'$color': [0, 1]}))
-        self.assertFalse(_diffuse_parts_cover(expected, actual['body'], {'$color': [0, 1]}))
+        self.assertTrue(parts_cover(expected, actual['hair'], {'$color': [0, 1]}))
+        self.assertFalse(parts_cover(expected, actual['body'], {'$color': [0, 1]}))
         self.assertNotIn('unrelated', parts)
         source, box = parts['baked']
         actual[source].append((box, 'b'))
-        self.assertTrue(_diffuse_parts_cover(expected, actual['body'], {'$color': [0, 1]}))
+        self.assertTrue(parts_cover(expected, actual['body'], {'$color': [0, 1]}))
 
     def test_switch_coverage_requires_correct_textures_and_all_subdivisions(self):
         domains = {'$color': [0, 1], '$cut': [0, 1]}
@@ -428,17 +429,100 @@ class RabbitFxTexturesTests(unittest.TestCase):
         complete = [cells[0]] + [
             ({'$color': (1,), '$cut': (v,)}, 'b.dds') for v in (0, 1)
         ]
-        self.assertTrue(_diffuse_parts_cover(cells, complete, domains))
-        self.assertFalse(_diffuse_parts_cover(cells, complete[:-1], domains))
-        self.assertFalse(_diffuse_parts_cover(cells, [(box, 'a.dds') for box, _ in cells], domains))
-        self.assertFalse(_diffuse_parts_cover(cells, [(box, 'b.dds') for box, _ in complete], domains))
-        self.assertFalse(_diffuse_parts_cover(cells, cells, {}))
-        self.assertFalse(_diffuse_parts_cover(cells, [({}, 'a.dds'), ({}, 'b.dds')], domains))
-        self.assertFalse(_diffuse_parts_cover([], complete, domains))
+        self.assertTrue(parts_cover(cells, complete, domains))
+        self.assertFalse(parts_cover(cells, complete[:-1], domains))
+        self.assertFalse(parts_cover(cells, [(box, 'a.dds') for box, _ in cells], domains))
+        self.assertFalse(parts_cover(cells, [(box, 'b.dds') for box, _ in complete], domains))
+        self.assertFalse(parts_cover(cells, cells, {}))
+        self.assertFalse(parts_cover(cells, [({}, 'a.dds'), ({}, 'b.dds')], domains))
+        self.assertFalse(parts_cover([], complete, domains))
         # An unrelated glow switch only proves a stable diffuse if each
         # resulting Part still carries this draw's original texture.
-        self.assertTrue(_diffuse_parts_cover([({}, 'a.dds')], [({}, 'a.dds')], domains))
-        self.assertFalse(_diffuse_parts_cover([({}, 'a.dds')], cells, domains))
+        self.assertTrue(parts_cover([({}, 'a.dds')], [({}, 'a.dds')], domains))
+        self.assertFalse(parts_cover([({}, 'a.dds')], cells, domains))
+
+    def test_each_kind_needs_its_own_coverage_even_when_one_sibling_is_missing(self):
+        ini = _WITH_RABBITFX.replace(
+            '$\\RabbitFX\\brightness = 50',
+            'if $style == 1\n'
+            '  Resource\\RabbitFX\\NormalMap = ref Resource_AltNormal\n'
+            '  Resource\\RabbitFX\\LightMap = ref Resource_AltLight\n'
+            '  Resource\\RabbitFX\\GlowMap = ref Resource_AltGlow\n'
+            'endif\n$\\RabbitFX\\brightness = 50',
+        )
+        with tempfile.TemporaryDirectory() as td:
+            mod = _write_mod(Path(td) / 'mod', ini)
+            decisions, parsed = _decide(mod)
+            rows = [{'object': 'body', 'material_decision': serialize_material_decision(decisions[0, 0])}]
+            a, b = {'$style': (0,)}, {'$style': (1,)}
+            expected = {'NormalMap': [(a, 'n'), (b, 'n2')], 'LightMap': [(a, 'l'), (b, 'l2')],
+                        'Emissive': [(a, 'e'), (b, 'e2')]}
+            actual = dict(expected, LightMap=[(a, 'l'), (b, 'n2')])
+            diagnostics = []
+            resolved = reconcile_texture_parts(
+                rows, {'body': expected}, {'body': actual}, {'$style': [0, 1]}, diagnostics,
+            )
+            report = _rabbitfx(apply_adapters(AdapterContext(
+                mod, None, None, parsed=parsed, extras={'resolved_texture_branches': resolved},
+            )))
+        self.assertEqual(resolved, {(0, 0, 'NormalMap'), (0, 0, 'Emissive')})
+        self.assertEqual([d['what_is_lost'].split()[1] for d in diagnostics], ['LightMap'])
+        remaining = decode_material_decision(rows[0]['material_decision'])
+        self.assertEqual([d.what_is_lost.split()[1] for d in remaining.diagnostics
+                          if d.what_is_lost.startswith('Per-branch')], ['LightMap'])
+        self.assertTrue(any('LightMap: bound' in line for line in report['downgrade']))
+        self.assertFalse(any('GlowMap: bound' in line or 'NormalMap: bound' in line
+                             for line in report['downgrade']))
+        self.assertTrue(any('GlowMap bindings covered' in line for line in report['applied']))
+
+    def test_coverage_resolves_case_and_only_repeated_draw_conjuncts(self):
+        guard = r'$managed == $\external\active'
+        selectors = [f'({guard}) && ($color == {v})' for v in (0, 1)]
+        domains = {'$Color': [0, 1]}
+        self.assertTrue(selectors_known(selectors, f'({guard}) && ($Socks == 1)', domains))
+        self.assertFalse(selectors_known(selectors, f'({guard}) || ($Socks == 1)', domains))
+        self.assertFalse(selectors_known([f'({guard}) || $color == 0'], guard, domains))
+        self.assertFalse(selectors_known(['$unknown == 1 && $color == 0'], guard, domains))
+        self.assertFalse(selectors_known([r'$\other\color == 0'], guard, domains))
+        self.assertFalse(selectors_known(['$color =='], guard, domains))
+
+    def test_reset_needs_disabled_emission_and_original_donor_texture(self):
+        mat = {'eiem_texture._EmissiveTex': 'donor', 'eiem_float._UseEmission': '1'}
+        snapshot_material_donor_state(mat)
+        mat['eiem_texture._EmissiveTex'] = 'masked'
+        inputs = {'masked': 'transcoded', 'transcoded': 'source'}
+        self.assertEqual(bound_texture(mat, 'Emissive', inputs), 'source')
+        self.assertEqual(bound_texture(mat, 'LightMap', inputs), '')
+        mat['eiem_float._UseEmission'] = '0'
+        self.assertEqual(bound_texture(mat, 'Emissive', inputs), '')
+        apply_material_slot_overrides(mat, {'_EmissiveTex': ''})
+        self.assertIsNone(bound_texture(mat, 'Emissive', inputs))
+        self.assertFalse(parts_cover([({}, None)], [({}, '')], {}))
+        self.assertFalse(parts_cover([({}, '')], [({}, '')], {}))
+        self.assertTrue(parts_cover([({}, None)], [({}, None)], {}))
+        self.assertEqual(bound_texture({'eiem_texture._NormalMap': 'n'}, 'NormalMap', {}), 'n')
+        self.assertEqual(bound_texture({'eiem_texture._BaseMap': 'n'}, 'NormalMap', {}), '')
+
+    def test_slot_restore_after_draw_is_not_an_additional_material_branch(self):
+        ini = _WITH_RABBITFX.replace(
+            '[CommandList_Draw_Component1]',
+            '[TextureOverride_EntryPoint_Component1]\nhash = 00000002\nmatch_index_count = 12\n'
+            'handling = skip\nrun = CommandList_Draw_Component1\n[CommandList_Draw_Component1]',
+        ).replace('ps-t71 = Resource_Light\ndrawindexed = 6, 0, 0',
+            'ResourceTemp = ref ps-t71\nps-t71 = Resource_Light\ndrawindexed = 6, 0, 0\n'
+            'ps-t71 = ref ResourceTemp\nResourceTemp = null\ndrawindexed = 6, 6, 0')
+        with tempfile.TemporaryDirectory() as td:
+            mod = _write_mod(Path(td) / 'mod', ini)
+            decisions, parsed = _decide(mod)
+            report = _rabbitfx(_apply(mod)[0])
+        self.assertEqual(decisions[1, 0].textures['LightMap'], 'Resource_Light')
+        self.assertFalse(parsed.components[1].draws[1].handoffs)
+        self.assertNotIn('ResourceTemp', str(report['evidence']['bindings']))
+        save = 'ResourceTemp = ref ps-t71'
+        restore = 'ps-t71 = reference ResourceTemp'
+        self.assertFalse(slot_restore_lines([save, 'run = Draw', 'ps-t72 = ResourceTemp']))
+        self.assertFalse(slot_restore_lines([save, 'run = Draw', 'ResourceTemp = ref ResourceAlt', restore]))
+        self.assertFalse(slot_restore_lines(['if $x', save, 'run = Draw', 'else', restore]))
 
     def test_the_report_is_the_one_apply_adapters_serialises(self):
         with tempfile.TemporaryDirectory() as td:

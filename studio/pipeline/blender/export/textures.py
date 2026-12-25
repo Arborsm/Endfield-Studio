@@ -920,6 +920,15 @@ def activate_material_emission(material: Any, addon: Any = None) -> None:
             material['eiem_float._EmissionBrightness'] = '1'
 
 
+def _missing_texture_slot(
+    kind: str, source_mat: Any, path: Path, slots: str, detail: str = '',
+) -> tuple[None, str]:
+    name = getattr(source_mat, 'name', 'source material')
+    if not any(str(key).startswith('eiem_texture.') for key in source_mat.keys()):
+        detail += '; no texture bindings (scale/offset alone do not establish a slot)'
+    return None, f'{kind}: {name} has no {slots} slot for this override{detail}; skipped {path.name}'
+
+
 def resolve_material_slot_for_kind(
     kind: str,
     source_mat: Any,
@@ -934,93 +943,62 @@ def resolve_material_slot_for_kind(
             return '_BaseMap', None
         if _has_tex_slot(source_mat, '_MainTex'):
             return '_MainTex', None
-        return (
-            None,
-            f'{kind}: source material has no _BaseMap; skipped {path.name}',
-        )
+        return _missing_texture_slot(kind, source_mat, path, '_BaseMap/_MainTex')
     if kind in ('Emissive', 'GlowMap'):
         for cand in ('_EmissionMap', '_EmissiveTex', '_EmissionTex'):
             if _has_tex_slot(source_mat, cand):
                 return cand, None
-        return (
-            None,
-            f'{kind}: source material has no _EmissionMap/_EmissiveTex; skipped {path.name}',
-        )
+        return _missing_texture_slot(kind, source_mat, path, '_EmissionMap/_EmissiveTex/_EmissionTex')
     if kind == 'NormalMap':
         for cand in ('_BumpMap', '_SplitNormalMap', '_NormalMap'):
             if _has_tex_slot(source_mat, cand):
                 return cand, None
-        return (
-            None,
-            f'{kind}: source material has no normal texture slot; skipped {path.name}',
-        )
+        return _missing_texture_slot(kind, source_mat, path, '_BumpMap/_SplitNormalMap/_NormalMap')
     if kind == 'SplitNormalMap':
         if _has_tex_slot(source_mat, '_SplitNormalMap'):
             return '_SplitNormalMap', None
         if _has_tex_slot(source_mat, '_BumpMap'):
             return '_BumpMap', None
-        return (
-            None,
-            f'{kind}: source material has no _SplitNormalMap; skipped {path.name}',
-        )
+        return _missing_texture_slot(kind, source_mat, path, '_SplitNormalMap/_BumpMap')
     if kind == 'LightMap':
         if _has_tex_slot(source_mat, '_MetallicGlossMap'):
             return '_MetallicGlossMap', None
-        return (
-            None,
-            f'{kind}: source material has no _MetallicGlossMap; skipped {path.name}',
-        )
+        return _missing_texture_slot(kind, source_mat, path, '_MetallicGlossMap')
     if kind in ('HighLightMap', 'Highlight'):
         if _has_tex_slot(source_mat, '_HighlightMap'):
             return '_HighlightMap', None
         if _has_tex_slot(source_mat, '_LineMap'):
             return '_LineMap', None
+        if not _has_tex_slot(source_mat, '_SpecRampMap'):
+            return _missing_texture_slot(kind, source_mat, path, '_HighlightMap/_LineMap/_SpecRampMap')
         w, h = _texture_dimensions(path)
-        if (
-            _has_tex_slot(source_mat, '_SpecRampMap')
-            and 0 < h <= 16
-            and w >= 64
-        ):
+        if 0 < h <= 16 and w >= 64:
             return '_SpecRampMap', None
-        return (
-            None,
-            f'{kind}: source material has no 2D _HighlightMap/_LineMap slot; skipped {path.name}',
+        size = f'{w}x{h}' if w and h else 'unknown dimensions'
+        return _missing_texture_slot(
+            kind, source_mat, path, '2D _HighlightMap/_LineMap',
+            f'; _SpecRampMap requires a ramp strip (width >= 64, height 1-16; got {size})',
         )
     if kind == 'SpecRamp':
         if _has_tex_slot(source_mat, '_SpecRampMap'):
             return '_SpecRampMap', None
-        return (
-            None,
-            f'{kind}: source material has no _SpecRampMap; skipped {path.name}',
-        )
+        return _missing_texture_slot(kind, source_mat, path, '_SpecRampMap')
     if kind in ('DiffRamp', 'Ramp'):
         if _has_tex_slot(source_mat, '_DiffRampMap'):
             return '_DiffRampMap', None
-        return (
-            None,
-            f'{kind}: source material has no _DiffRampMap; skipped {path.name}',
-        )
+        return _missing_texture_slot(kind, source_mat, path, '_DiffRampMap')
     if kind == 'OutlineMask':
         if _has_tex_slot(source_mat, '_OutlineMask'):
             return '_OutlineMask', None
-        return (
-            None,
-            f'{kind}: source material has no _OutlineMask; skipped {path.name}',
-        )
+        return _missing_texture_slot(kind, source_mat, path, '_OutlineMask')
     if kind in ('HairBrowMask', 'DiscardMap'):
         if _has_tex_slot(source_mat, '_HairBrowMask'):
             return '_HairBrowMask', None
-        return (
-            None,
-            f'{kind}: source material has no _HairBrowMask; skipped {path.name}',
-        )
+        return _missing_texture_slot(kind, source_mat, path, '_HairBrowMask')
     if kind in ('DissolveMap', 'DissolveTex'):
         if _has_tex_slot(source_mat, '_DissolveTex'):
             return '_DissolveTex', None
-        return (
-            None,
-            f'{kind}: source material has no _DissolveTex; skipped {path.name}',
-        )
+        return _missing_texture_slot(kind, source_mat, path, '_DissolveTex')
     if kind == 'EmotionMap':
         if _has_tex_slot(source_mat, '_EmotionMap'):
             return '_EmotionMap', None
@@ -1268,11 +1246,33 @@ def decided_texture_overrides(
     return table, warnings
 
 
+def prepare_material_texture(
+    path: Path, kind: str, prop: str, out_dir: Path, warnings: list[str],
+    inputs: dict[str, str] | None = None,
+) -> str:
+    """Apply the same conversion and GlowMap masking to base and colour Parts."""
+    prepared, note = ensure_eff_supported_texture(path, prop, out_dir)
+    if note:
+        warnings.append(note)
+    if prop in ('_EmissionMap', '_EmissiveTex', '_EmissionTex') and (
+        kind == 'GlowMap' or 'glow' in path.name.lower()
+    ):
+        masked, note = bake_alpha_masked_emissive(prepared, out_dir.parent / '.eff_glow_cache')
+        if note:
+            warnings.append(note)
+        if inputs is not None and masked != prepared:
+            inputs[masked] = prepared
+        return masked
+    return prepared
+
+
 def material_texture_overrides(
     entry: dict[str, Any],
     source_mat: Any,
     mod_root: Path,
     out_dir: Path,
+    *,
+    inputs: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], list[str]]:
     """Map parsed EFMI texture resources onto cloned EFF material slots."""
     spec: dict[str, str] = {}
@@ -1322,17 +1322,5 @@ def material_texture_overrides(
                 and not emissive_texture_is_nonblack(path)
             ):
                 continue
-        final_path, note = ensure_eff_supported_texture(path, prop, out_dir)
-        if note:
-            warnings.append(note)
-        if prop in ('_EmissionMap', '_EmissiveTex', '_EmissionTex') and (
-            kind == 'GlowMap' or 'glow' in path.name.lower()
-        ):
-            masked_path, mask_note = bake_alpha_masked_emissive(
-                final_path, out_dir.parent / '.eff_glow_cache'
-            )
-            if mask_note:
-                warnings.append(mask_note)
-            final_path = masked_path
-        spec[prop] = final_path
+        spec[prop] = prepare_material_texture(path, kind, prop, out_dir, warnings, inputs)
     return spec, warnings
