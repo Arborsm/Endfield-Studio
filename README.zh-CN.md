@@ -79,7 +79,7 @@
 
 ### 游戏内换装面板（`END`）
 
-- 游戏内按 **`END`**（`eff_mod_switcher.dll` v1.1.5）呼出悬浮面板，支持同角色与多形态（本体/大招/首领）互斥即时热重载换装及点击封面全屏放大。
+- 游戏内按 **`END`**（`eff_mod_switcher.dll` v1.2.0）呼出悬浮面板，支持同角色与多形态（本体/大招/首领）互斥即时热重载换装及点击封面全屏放大。
 - 生效卡片内直接切换部件开关与体型滑条（基于 EFF v2.0.19+ 官方控制 API），默认屏蔽零散 Mod 物理热键防误触。
 - 完整配置说明见 **[plugins/eff-mod-switcher/README.md](plugins/eff-mod-switcher/README.md)**。
 

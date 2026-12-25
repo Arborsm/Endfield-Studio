@@ -4,6 +4,30 @@
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-26
+
+### 新增与优化
+- **声明式外观面板（`studio_panel.json` v1）、原版 EFMI 画布布局复现与 `eff_mod_switcher v1.2.0`**：
+  - **零脚本声明式侧车**：转换收尾后自动从最终 `mod.ini` 与源 2D UI 资源生成 `studio_panel.json` 与去重 `ui/*.png`（无需 INI 注册，不依赖 `legacy_lua_panels`），支持转换队列及 CLI 新增 `--no-studio-panel` 开关按需关闭（不影响原生 EFF 按键/滑条控制）。
+  - **通用单帧 2D 布局求值（`ui_canvas_eval.py` / `ui_canvas_math.py` / `ui_canvas_shader.py` / `panel_canvas.py`）**：安全静态求值 `draw_2d*.hlsl`、`*slider_ui.hlsl`、`color_picker.hlsl`、`color_hue.hlsl` 与 `x87..w87` / `ps-t100` 绘制坐标、锚点、图集裁剪、悬停图、单格多态状态与换装分支整页变体（`canvas.variants`），高保真还原庄方宜卷轴、莱万汀面板、校园 JK 圆盘色盘、陈千语雕花面板等原版布局。
+  - **游戏内原生切换器 `eff_mod_switcher v1.2.0`**：内置原生 C++ / GDI+ 原版画布视图（居中保比例渲染底图/装饰层、单格多态圆点/角标、暗灰关闭态、左键循环/右键反向或选值、画布内滑条与实时 HSV/RGB 调色盘）及精修流式回退视图（折叠同图多态为单格分段瓦片、去除卡片后糊底背景），支持 EFF v2.0.19+ 官方 C ABI 直接设值与 `state.ini` / `studio_preferences.json` 跨端偏好同步。
+  - **3D 查看器可选外观面板（`ViewerStudioPanel.tsx`）**：默认保持原有「按键开关 / 部件」视图不变，包内存在 `studio_panel.json` 时在顶部标签栏提供可选「外观面板」切换入口，与标准控件实时双向同步。
+- **形态滑条端点资源、索引/插值形态与动画采样导出**：
+  - 支持同一 0–1 滑条在中间区间驱动连续形态插值、达到上限端点时切换独立网格或材质（`morph_endpoints.py` / `endpoint_controls.py`），并保持换装条件与回退一致性；
+  - 新增索引位移形态（`indexed_shapes.py` / `indexed_shape_proof.py`）、分段插值形态（`interpolated_morphs.py` / `morph_proof.py`）、60 Hz 周期打包形态 `.effanim` 动画采样（`studio/core/effanim.py` / `shape_animation.py`）以及骨骼常量捕获辅助通道识别（`shader_ir/buffer_transfer.py`）。
+- **包体磁盘构成分析、DDS 精确去重、不变轴无损压缩与 Cutout 变体优化**：
+  - 转换报告新增 `package_budget`（`package_budget.py`），逐项拆解贴图烘焙分类、网格原生/快照/封装体积与形态解压后体积；
+  - 新导出包自动执行逐字节相同 DDS 的共享路径去重（`texture_dedupe.py`），保留独立逻辑贴图 ID、模板与采样器配置，并在 UV 合图与线性校验时避免共享文件误改；
+  - 新增不变轴精确贴图缩减（`texture_symmetry.py` / `exact_texture_opt.py`），在 3D 查看器「LOD → 贴图瘦身」与队列/批量优化中对恒色或整行/整列相同的 DDS 无损缩减维度（不改 UV/切线/顶点，并保留官方原生基底最小 mip 判定）；
+  - **Cutout 烘焙变体体积优化（`cutouts.py` / `textures.py` / `entry.py`）**：新增网格有效 UV 区域遮罩去重（仅在空白或非本网格 UV 区不同的遮罩合并复用）、单底图衍生 ≥ 4 个变体自动 2K BC7 上限（`--cutout-max-dim`）、无跨边遮罩零损自动切换几何剔除，以及 CLI/队列可选 `--cutout-mode auto|pixel|geometry`（几何模式 0 张额外 `Cutout_*.dds`）。
+- **版本与项目常量单一真源治理（`scripts/sync_version.py`）**：统一桌面端、安装器、Switcher、User-Agent 与上游仓库常量至 `studio/version.py` / `studio/deps/constants.py`，新增一键 `--bump` / `--check` 同步脚本与防漂移单测，并同步修正 `apps/studio-desktop/src-tauri/Cargo.toml` 及文档中的历史版本漂移。
+- **着色器光照、材质数值规则与全局纹理判别增强**：
+  - 新增 `shader_lighting.py`、`cs_rules.py`、`material_values.py` 与 `export/emission.py`，按最终导出 Part 与胜出规则逐槽核对 RabbitFX 发光亮度/开关、EFMITTL 透明度与 RGB 分离写入、CS 灰阶染色增益与 LightMap（金属度/镜面/光滑度）映射，以及全局雨雪纹理（如 `_CharacterRainEffectTex`）独立归类。
+
+### 修复
+- **EFFMESH Blend-Shape 顶点记录布局修复（`<I9f>`）**：修复 `studio/core/effmesh_io.py` 写出形态键增量时与运行时 `<I9f>`（顶点索引在前）字节序不一致的问题，并在前端 `effmesh.ts` / `EffLoader.ts` / `EffScene.tsx` 同步按 EFF `shape.weight`（×100、含法线/切线增量与分段权重结点）精确插值。
+- **已过滤低档 LOD 组件与辅助通道诊断纠偏**：`bone_slots.py` 与转换报告将已被高精度入口替代的低档组件记录到 `filtered_lod_components` 而非误报 `skipped_unmapped_components`；同时避免将骨骼捕获/2D 菜单事件误判为未转换形变或 3D 软体拖拽。
+
 ## [1.5.2] - 2026-12-25
 
 ### 新增与优化
