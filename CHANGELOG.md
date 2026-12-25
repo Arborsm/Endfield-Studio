@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-25
+
+### 新增与优化
+- **密集双通道 Morph 形态键提取与双生态导出（`dense_morphs.py`）**：严格从 HLSL 内核校验 6-lane（位置 / 法线 / 切线）密集形变布局与菱形切线解码符号，自动提取并导出 EFF Format 3 单帧形态键（含法线/切线属性）及 BEM 1.3 稀疏位置形变（支持共享不同长度顶点流），修复如 `Si Ink Mist` 等自定义 Morph Buffer 形变丢失问题。
+- **无 `match_index_count` 组件的原生 IB 哈希与角色别名匹配**：`bone_slots.py` 在组件未声明 `match_index_count` 时，按官方原生索引流计算 CRC32C 实时匹配，并支持 `config/character_fingerprints.json` 中角色作用域的已核对旧→新 IB 别名（`ib_hash_aliases`），彻底解决早期无计数 EFMI Mod（如 `莱万汀泳装`）全组件未映射导致空包导出的问题。
+- **Cutout 渐变门禁细化与显式诊断**：`shader_probe.py` 引入 8 邻域内部中间像素占比判定（兼顾 8K 贴图低内存采样），准确区分 1px 抗锯齿/BC7 压缩边缘与真正的连续半透明渐变，解除对近二值遮罩（如 `Typhoeus Luxuria`）的误拦截；对真实渐变遮罩通过 `gradient_cutout_diagnostic()` 输出结构化诊断而非静默跳过。
+- **RabbitFX 多槽位分支与 CS 实时滑条的导出后精确对账**：
+  - 新增 `studio/pipeline/blender/export/branch_coverage.py`，按 `(draw, kind)` 使用 Box 代数逐格验证 `Diffuse / NormalMap / LightMap / Emissive` 的实际导出覆盖（含 `GLOWMASK_*` 预乘、转码链路回溯与 donor 复位校验），并修复 TTL 变体跨分支丢失的 glow reset 分支；
+  - `ini_rules.py` 与 `effect_diagnostics.py::reconcile_cs_sliders()` 按胜出规则精确核销已转为原生 EFF Format 3 滑条的 2D `RWTexture2D` 计算着色器诊断，消除“已转滑条又报未执行”的矛盾提示。
+
+### 修复
+- **着色器 Pass 分类与未执行烘焙纠偏（`effect_planner.py` / `pass_graph.py` / `shader_ir`）**：仅基于 `SV_Target0` 与主颜色可达性判定颜色着色，按 `composite_pass_id` 精确归属多层合成；修复平滑法线 VS、描边/阴影/G-Buffer Pass 被误判为 `bake_static_eval(_BaseMap)` 及 3D 拖拽交互辅助 Pass（如 `Gilberta` `ChestHit/Probe/State/Handles`）被误判为多层透明合成的问题；未实际执行的静态烘焙配方诚实标注为 `unsupported / planned:... [not executed]`；移除 `effect_diagnostics._decide()` 防止整包分析向无关绘制注入材质属性，并加固 `relative_to` 越界路径保护。
+- **嵌套绘制缓冲快照、低阶 Mip 贴图哈希与缓存路径修复**：
+  - `command_parser.py` 跟踪 `ResourceX = ref vb0/ib` 快照并在嵌套 helper 调用间正确隔离，同时在 `rabbitfx_slots.py` / `raw_crossib.py` 过滤槽位恢复语句；
+  - `texture_hash.py` 兼容低分辨率 Mip 校验并区分未修改原版贴图转储，显著减少 `no verified official texture` 误报；
+  - `export/materials.py` 补全 `material_assignments` 中的模板与源材质标识（明确说明无贴图槽的官方叠层材质跳过原因），并将 `.eff_glow_cache` 移至输出目录同级，避免重建输出目录时丢失预乘发光贴图。
+
 ## [1.5.1] - 2026-12-24
 
 ### 修复
