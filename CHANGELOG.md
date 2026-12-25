@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-26
+
+### 修复
+- **EFF_Blender 插件误报更新与无限更新循环修复**：`studio/core/update_checker.py` 不再查询上游易变的 `continuous` 分支提交，改为按 Studio 锁定的正式发行版（`EFF_ADDON_VERSION` / `EFF_ADDON_REVISION`）比对，彻底解决上游 `main` 推送未发版提交（如 `v0.50.44` 的 `30ca8c49 → 44973f79`）时持续提示“上游有新版”但应用内点“更新”无效的循环问题，并减少 1–2 次 GitHub API 请求。
+
+### 同步
+- 同步 `reference/upstream/EFF` 上游参考子模块至 **`v2.0.38`**（含 PR #31 延迟加载材质轨注册加固与 PR #32 INI 控件右对齐特性）。
+
 ## [1.6.0] - 2026-12-26
 
 ### 新增与优化
