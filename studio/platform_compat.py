@@ -774,7 +774,10 @@ def local_app_data_dir() -> Path:
     return Path(raw) if raw else (Path.home() / '.local' / 'share')
 
 
-def launcher_config_path(app_dir: str = 'Endfield-EFF-Studio',
+from studio.version import LEGACY_PACKAGE_NAME
+
+
+def launcher_config_path(app_dir: str = LEGACY_PACKAGE_NAME,
                          name: str = 'install.json') -> Path:
     """Launcher config location for this host."""
     roaming = (os.environ.get('APPDATA') or '').strip()

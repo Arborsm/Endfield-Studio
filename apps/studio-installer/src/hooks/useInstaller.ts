@@ -34,7 +34,7 @@ import {
 
 export type InstallerStep = 'language' | 'options' | 'install' | 'modules' | 'finish' | 'uninstall'
 
-const DEFAULT_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.0'
+const DEFAULT_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0'
 
 const VALID_RADII = new Set<UiRadius>(['soft', 'crisp', 'sharp'])
 const VALID_DENSITIES = new Set<UiDensity>(['comfortable', 'compact'])

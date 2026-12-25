@@ -7,6 +7,7 @@ import time
 
 from studio import platform_compat as pc
 from studio.deps.constants import (
+    ANIMESTUDIO_REPO,
     ANIMESTUDIO_SHA256,
     ANIMESTUDIO_URL,
     ANIMESTUDIO_VERSION,
@@ -38,7 +39,7 @@ class AnimeStudioMixin:
         return (install / 'AnimeStudio.GUI.exe').resolve()
     def update_animestudio(self) -> tuple[Path, str]:
         emit_progress(stage='animestudio', name=tr('deps.progress.query_animestudio_latest'), percent=5)
-        tag, asset_name, url = self.fetch_latest_github_asset('ssice-a/AnimeStudio', 'net10.0-windows.zip')
+        tag, asset_name, url = self.fetch_latest_github_asset(ANIMESTUDIO_REPO, 'net10.0-windows.zip')
         archive = self.download(f'AnimeStudio {tag}', url, sha256=None)
         install_dir = self.deps_dir / 'animestudio'
         self.install_archive('AnimeStudio', archive, install_dir, 'AnimeStudio.GUI.exe')

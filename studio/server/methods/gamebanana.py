@@ -18,12 +18,13 @@ import urllib.request
 
 from studio.server.context import ServerContext
 from studio.server.rpc import invalid_params
+from studio.version import APP_VERSION, GITHUB_REPO, PACKAGE_NAME
 
 GAME_ID = '21842'
 SKINS_CAT_ID = 35464
 OPERATORS_CAT_ID = 42770
 BASE = 'https://gamebanana.com/apiv13'
-USER_AGENT = 'Endfield-Studio/1.1 (+https://github.com/Arborsm/Endfield-Studio)'
+USER_AGENT = f'{PACKAGE_NAME}/{APP_VERSION} (+https://github.com/{GITHUB_REPO})'
 RATE_LIMIT_SECONDS = 0.35
 CATEGORY_CACHE_TTL = 600.0
 

@@ -96,13 +96,13 @@ def register(registry: dict) -> None:
         import urllib.request
         from urllib.parse import urlparse
         from studio.server.rpc import invalid_params
-        from studio.version import APP_VERSION
 
         p = params if isinstance(params, dict) else {}
         dry_run = bool(p.get('dryRun'))
         url = str(p.get('url') or '').strip()
-        raw_name = str(p.get('name') or 'Endfield-Studio-Installer.exe').strip()
-        safe_name = re.sub(r'[^A-Za-z0-9._-]', '_', Path(raw_name).name) or 'Endfield-Studio-Installer.exe'
+        default_installer_name = f'{PACKAGE_NAME}-Installer.exe'
+        raw_name = str(p.get('name') or default_installer_name).strip()
+        safe_name = re.sub(r'[^A-Za-z0-9._-]', '_', Path(raw_name).name) or default_installer_name
         expected_sha = str(p.get('sha256') or '').strip().lower()
         launch = bool(p.get('launch', True))
 
@@ -176,7 +176,7 @@ def register(registry: dict) -> None:
             emit_log(f'[self-update] downloading {safe_name} from {url}')
             req = urllib.request.Request(
                 url,
-                headers={'User-Agent': f'Endfield-Studio/{APP_VERSION}'},
+                headers={'User-Agent': f'{PACKAGE_NAME}/{APP_VERSION}'},
             )
             hasher = hashlib.sha256()
             done_bytes = 0

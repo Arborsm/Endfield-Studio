@@ -9,6 +9,7 @@ import time
 import urllib.error
 
 from studio import platform_compat as pc
+from studio.deps.constants import EFF_REPO
 from studio.deps.progress import emit_progress
 from studio.i18n import tr
 
@@ -95,7 +96,7 @@ def run_index_update_streamed(animestudio, game, ws, cwd, log_file=None):
             log_fh.close()
 class IndexMixin:
     def find_eff_index_catalog(self):
-        api = os.environ.get('EFMI_EFF_RELEASES_API') or 'https://api.github.com/repos/ssice-a/EFF/releases?per_page=10'
+        api = os.environ.get('EFMI_EFF_RELEASES_API') or f'https://api.github.com/repos/{EFF_REPO}/releases?per_page=10'
         try:
             releases = self.fetch_json(api)
         except (OSError, urllib.error.URLError, ValueError) as exc:

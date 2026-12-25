@@ -29,12 +29,13 @@ from pathlib import Path
 from typing import Any
 
 from studio import platform_compat as _host
+from studio.version import LEGACY_PACKAGE_NAME, PACKAGE_NAME
 
 DATA_ROOT_ENV = 'EFMI2EFF_DATA_ROOT'
 ALT_DATA_ROOT_ENV = 'ENDFIELD_STUDIO_DATA_ROOT'
 
-_APP_DATA_DIR = 'Endfield-Studio'
-_LEGACY_APP_DATA_DIR = 'Endfield-EFF-Studio'
+_APP_DATA_DIR = PACKAGE_NAME
+_LEGACY_APP_DATA_DIR = LEGACY_PACKAGE_NAME
 DATA_ROOT_POINTER_FILE = 'data-root.json'
 _MIGRATABLE_DATA_DIRS = ('dependencies', 'inputs', 'outputs', 'work')
 

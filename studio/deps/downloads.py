@@ -15,6 +15,7 @@ import zipfile
 
 from studio.deps.progress import emit_progress
 from studio.i18n import tr
+from studio.version import APP_VERSION, PACKAGE_NAME
 
 
 class DownloadMixin:
@@ -211,7 +212,7 @@ class DownloadMixin:
         api_url = f'https://api.github.com/repos/{repo}/releases/latest'
         req = urllib.request.Request(
             api_url,
-            headers={'User-Agent': 'Endfield-Studio/1.0.0', 'Accept': 'application/vnd.github+json'},
+            headers={'User-Agent': f'{PACKAGE_NAME}/{APP_VERSION}', 'Accept': 'application/vnd.github+json'},
         )
         with urllib.request.urlopen(req, timeout=20) as resp:
             data = json.loads(resp.read().decode('utf-8', errors='replace'))

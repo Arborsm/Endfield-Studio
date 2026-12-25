@@ -58,6 +58,19 @@ function syncInstallerVersions(version) {
     fs.writeFileSync(cargoPath, nextCargo)
     console.log(`Synced Cargo.toml version -> ${version}`)
   }
+
+  const cargoLockPath = path.join(appRoot, 'src-tauri', 'Cargo.lock')
+  if (fs.existsSync(cargoLockPath)) {
+    const lockRaw = fs.readFileSync(cargoLockPath, 'utf8')
+    const nextLock = lockRaw.replace(
+      /(^\[\[package\]\]\r?\nname = "endfield-studio-installer"\r?\nversion = ")([^"]+)(")/m,
+      `$1${version}$3`,
+    )
+    if (nextLock !== lockRaw) {
+      fs.writeFileSync(cargoLockPath, nextLock)
+      console.log(`Synced Cargo.lock version -> ${version}`)
+    }
+  }
 }
 
 function walk(dir, base = dir, files = []) {

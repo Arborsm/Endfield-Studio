@@ -6,13 +6,14 @@ from pathlib import Path
 import shutil
 import time
 
+from studio.deps.constants import EFF_REPO
 from studio.deps.progress import emit_progress
 from studio.i18n import tr
 
 
 class RuntimeMixin:
     def fetch_latest_eff_release(self) -> tuple[str, str, str]:
-        return self.fetch_latest_github_asset('ssice-a/EFF', '_dll.zip')
+        return self.fetch_latest_github_asset(EFF_REPO, '_dll.zip')
     def install_eff_runtime(self, explicit_game=None) -> tuple[Path, str]:
         game_dir = self.resolve_game_dir(explicit_game)
         emit_progress(stage='eff_runtime', name=tr('deps.progress.query_eff_latest'), percent=5)

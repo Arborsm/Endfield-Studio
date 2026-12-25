@@ -26,10 +26,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from studio.version import APP_VERSION, GITHUB_REPO, PACKAGE_NAME
+
 if TYPE_CHECKING:
     from studio.server.context import ServerContext
 
-USER_AGENT = 'Endfield-Studio/1.1 (+https://github.com/Arborsm/Endfield-Studio)'
+USER_AGENT = f'{PACKAGE_NAME}/{APP_VERSION} (+https://github.com/{GITHUB_REPO})'
 MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
 CHUNK_BYTES = 256 * 1024
 PROGRESS_INTERVAL = 0.25

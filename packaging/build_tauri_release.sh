@@ -15,7 +15,7 @@
 # libsoup-3.0-dev, librsvg2-dev). See docs/linux.md.
 #
 # Usage:
-#   packaging/build_tauri_release.sh [--version 1.0.11] [--output DIR] [--zip]
+#   packaging/build_tauri_release.sh [--version X.Y.Z] [--output DIR] [--zip]
 #                                    [--skip-freeze] [--skip-frontend]
 #                                    [--skip-plugin] [--clean-data]
 #                                    [--seed-native-tools ZIP]

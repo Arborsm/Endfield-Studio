@@ -10,7 +10,7 @@ export async function rpcLaunchContext(): Promise<LaunchContext> {
   if (!isTauriRuntime()) {
     return {
       mode: 'install',
-      appVersion: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.0',
+      appVersion: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0',
       appLanguage: 'zh-CN',
       defaultDataPath: 'C:/Users/User/AppData/Roaming/Endfield-Studio/data',
       dataPath: 'C:/Users/User/AppData/Roaming/Endfield-Studio/data',

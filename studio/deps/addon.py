@@ -11,6 +11,7 @@ from studio import platform_compat as pc
 from studio.deps.constants import (
     EFF_ADDON_CONTINUOUS_URL,
     EFF_ADDON_INI_SCRIPT_VERSION,
+    EFF_ADDON_REPO,
     EFF_ADDON_REVISION,
     EFF_ADDON_SHA256,
     EFF_ADDON_URL,
@@ -95,7 +96,7 @@ class AddonMixin:
 
     def fetch_continuous_eff_addon(self) -> dict:
         """Return the upstream continuous-main feed used by the addon itself."""
-        release = self.fetch_json('https://api.github.com/repos/ssice-a/EFF-blender/releases/tags/continuous')
+        release = self.fetch_json(f'https://api.github.com/repos/{EFF_ADDON_REPO}/releases/tags/continuous')
         assets = [a for a in release.get('assets') or [] if a.get('name') == 'eff-blender-update.json']
         if release.get('draft') or len(assets) != 1:
             raise RuntimeError('EFF_Blender continuous update feed is not ready')
@@ -107,7 +108,7 @@ class AddonMixin:
         if (feed.get('format') != 'EFF_BLENDER_UPDATE/1' or not re.fullmatch(r'[0-9a-f]{40}', revision)
                 or not re.fullmatch(r'[0-9a-f]{64}', sha256)
                 or not isinstance(version, list) or len(version) != 3
-                or url != 'https://github.com/ssice-a/EFF-blender/releases/download/continuous/EFF_Blender_main-' + revision + '.zip'):
+                or url != f'https://github.com/{EFF_ADDON_REPO}/releases/download/continuous/EFF_Blender_main-{revision}.zip'):
             raise RuntimeError('EFF_Blender continuous update feed is invalid')
         return feed
 

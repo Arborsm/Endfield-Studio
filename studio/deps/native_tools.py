@@ -40,10 +40,11 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from studio import platform_compat as pc
-from studio.deps.constants import EFF_MIN_NATIVE_TOOLS_VERSION
+from studio.deps.constants import EFF_MIN_NATIVE_TOOLS_VERSION, EFF_REPO
+from studio.version import LEGACY_PACKAGE_NAME, PACKAGE_NAME
 from studio.versioning import is_newer_version
 
-TOOLS_API = 'https://api.github.com/repos/ssice-a/EFF/releases/latest'
+TOOLS_API = f'https://api.github.com/repos/{EFF_REPO}/releases/latest'
 TOOLS_ASSET = 'eff-native-tools.json'
 TOOLS_FORMAT = 'EFF_SHARED_NATIVE_TOOLS/3'
 TOOLS_INSTALL_FORMAT = 'EFF_SHARED_NATIVE_TOOLS_INSTALL/3'
@@ -186,7 +187,7 @@ def _data_roots() -> list[Path]:
     # directory (<base>/<app>/data), so the generic child scan above cannot see
     # them as data roots.
     for base in (pc.roaming_app_data_dir(), pc.local_app_data_dir()):
-        for app_dir in ('Endfield-Studio', 'Endfield-EFF-Studio'):
+        for app_dir in (PACKAGE_NAME, LEGACY_PACKAGE_NAME):
             roots.append(base / app_dir / 'data')
     deduped: list[Path] = []
     seen: set[str] = set()

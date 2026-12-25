@@ -24,14 +24,20 @@ from pathlib import Path
 from typing import Any
 
 from studio.deps.constants import (
+    ANIMESTUDIO_REPO,
+    BE_RUNTIME_REPO,
+    BEM_TOOLS_REPO,
     EFF_ADDON_INI_SCRIPT_VERSION,
+    EFF_ADDON_REPO,
     EFF_ADDON_VERSION,
     EFF_MIN_NATIVE_TOOLS_VERSION,
+    EFF_REPO,
+    XXMI_REPO,
 )
 from studio.deps.native_tools import release_is_older_than
 from studio.deps.resolver import ANIMESTUDIO_VERSION
 from studio.i18n import tr
-from studio.version import APP_NAME, APP_VERSION, GITHUB_REPO, SWITCHER_VERSION
+from studio.version import APP_NAME, APP_VERSION, GITHUB_REPO, PACKAGE_NAME, SWITCHER_VERSION
 from studio.versioning import is_newer_version, parse_version_tuple  # noqa: F401 - compatibility re-export
 
 CACHE_TTL_SECONDS = 900  # 15 minutes disk cache for automatic checks
@@ -56,7 +62,7 @@ def _fetch_latest_github_release(repo: str, timeout: float = 10.0) -> dict[str, 
     req = urllib.request.Request(
         url,
         headers={
-            'User-Agent': f'Endfield-Studio/{APP_VERSION}',
+            'User-Agent': f'{PACKAGE_NAME}/{APP_VERSION}',
             'Accept': 'application/vnd.github+json',
         },
     )
@@ -151,7 +157,7 @@ def build_simulated_update_report(env_info: dict[str, dict[str, Any]] | None = N
             'action': 'self-update',
             'url': f'https://github.com/{GITHUB_REPO}/releases',
             'installer_url': '',
-            'installer_name': f'Endfield-Studio-Installer-{sim_ver}-win64.exe',
+            'installer_name': f'{PACKAGE_NAME}-Installer-{sim_ver}-win64.exe',
             'installer_size': 48 * 1024 * 1024,
             'installer_sha256': '',
             'simulated': True,
@@ -172,7 +178,7 @@ def build_simulated_update_report(env_info: dict[str, dict[str, Any]] | None = N
             'has_update': True,
             'can_in_app_update': bool((env.get('game_dir') or {}).get('ok')),
             'action': 'install-eff-runtime',
-            'url': 'https://github.com/ssice-a/EFF/releases',
+            'url': f'https://github.com/{EFF_REPO}/releases',
             'notes': 'Simulated runtime update.',
             'published_at': time.strftime('%Y-%m-%d'),
             'status_text': tr('updates.status.update_available', version='v2.9.9-test'),
@@ -186,7 +192,7 @@ def build_simulated_update_report(env_info: dict[str, dict[str, Any]] | None = N
             'has_update': True,
             'can_in_app_update': True,
             'action': 'update-addon',
-            'url': 'https://github.com/ssice-a/EFF-blender/releases',
+            'url': f'https://github.com/{EFF_ADDON_REPO}/releases',
             'notes': 'Simulated continuous add-on build.',
             'published_at': time.strftime('%Y-%m-%d'),
             'status_text': tr('updates.status.upstream_update_available', version='v0.99.0'),
@@ -206,7 +212,7 @@ def _github_json(url: str, timeout: float = 10.0) -> dict[str, Any]:
     req = urllib.request.Request(
         url,
         headers={
-            'User-Agent': f'Endfield-Studio/{APP_VERSION}',
+            'User-Agent': f'{PACKAGE_NAME}/{APP_VERSION}',
             'Accept': 'application/vnd.github+json',
         },
     )
@@ -280,11 +286,11 @@ def check_all_updates(
 
     repos = {
         'studio': GITHUB_REPO,
-        'eff_runtime': 'ssice-a/EFF',
-        'eff_addon': 'ssice-a/EFF-blender',
-        'animestudio': 'ssice-a/AnimeStudio',
-        'bem_tools': 'Dr-hydra/Better-Endfield',
-        'xxmi_launcher': 'SpectrumQT/XXMI-Launcher',
+        'eff_runtime': EFF_REPO,
+        'eff_addon': EFF_ADDON_REPO,
+        'animestudio': ANIMESTUDIO_REPO,
+        'bem_tools': BEM_TOOLS_REPO,
+        'xxmi_launcher': XXMI_REPO,
     }
 
     remote_results: dict[str, dict[str, Any]] = {}
@@ -393,7 +399,7 @@ def check_all_updates(
         'has_update': rt_has,
         'can_in_app_update': bool(env.get('game_dir', {}).get('ok')),
         'action': 'install-eff-runtime',
-        'url': rt_rem.get('url') or 'https://github.com/ssice-a/EFF/releases',
+        'url': rt_rem.get('url') or f'https://github.com/{EFF_REPO}/releases',
         'notes': rt_rem.get('notes') or '',
         'published_at': rt_rem.get('published_at') or '',
         'status_text': rt_status,
@@ -439,7 +445,7 @@ def check_all_updates(
         elif not re.fullmatch(r'[0-9a-f]{40}', ad_revision):
             ad_has = True
         else:
-            relation = _compare_revisions('ssice-a/EFF-blender', ad_revision, ad_remote_revision)
+            relation = _compare_revisions(EFF_ADDON_REPO, ad_revision, ad_remote_revision)
             if relation == 'ahead':
                 ad_has = True
             elif relation == 'behind':
@@ -458,7 +464,7 @@ def check_all_updates(
         'has_update': ad_has,
         'can_in_app_update': True,
         'action': 'update-addon',
-        'url': ad_rem.get('url') or 'https://github.com/ssice-a/EFF-blender/releases',
+        'url': ad_rem.get('url') or f'https://github.com/{EFF_ADDON_REPO}/releases',
         'notes': ad_rem.get('notes') or '',
         'published_at': ad_rem.get('published_at') or '',
         'status_text': tr('updates.status.upstream_update_available', version=ad_tag) if ad_has else (tr('updates.status.latest_short') if ad_rem.get('ok') else tr('updates.status.network_failed')),
@@ -514,7 +520,7 @@ def check_all_updates(
         'has_update': nt_has,
         'can_in_app_update': True,
         'action': 'install-shared-tools',
-        'url': rt_rem.get('url') or 'https://github.com/ssice-a/EFF/releases',
+        'url': rt_rem.get('url') or f'https://github.com/{EFF_REPO}/releases',
         'notes': rt_rem.get('notes') or '',
         'published_at': rt_rem.get('published_at') or '',
         'status_text': nt_status,
@@ -535,7 +541,7 @@ def check_all_updates(
         'has_update': as_has,
         'can_in_app_update': True,
         'action': 'update-animestudio',
-        'url': as_rem.get('url') or 'https://github.com/ssice-a/AnimeStudio/releases',
+        'url': as_rem.get('url') or f'https://github.com/{ANIMESTUDIO_REPO}/releases',
         'notes': as_rem.get('notes') or '',
         'published_at': as_rem.get('published_at') or '',
         'status_text': tr('updates.status.upstream_update_available', version=as_tag) if as_has else (tr('updates.status.latest_short') if as_rem.get('ok') else tr('updates.status.network_failed')),
@@ -557,7 +563,7 @@ def check_all_updates(
         'has_update': bt_has,
         'can_in_app_update': True,
         'action': 'install-bem-tools',
-        'url': bt_rem.get('url') or 'https://github.com/Dr-hydra/Better-Endfield/releases',
+        'url': bt_rem.get('url') or f'https://github.com/{BEM_TOOLS_REPO}/releases',
         'notes': bt_rem.get('notes') or '',
         'published_at': bt_rem.get('published_at') or '',
         'status_text': tr('updates.status.upstream_update_available', version=bt_tag) if bt_has else (tr('updates.status.latest_short') if bt_rem.get('ok') else tr('updates.status.network_failed')),
@@ -586,7 +592,7 @@ def check_all_updates(
         'has_update': be_has,
         'can_in_app_update': True,
         'action': 'install-be-runtime',
-        'url': bt_rem.get('url') or 'https://github.com/Dr-hydra/Better-Endfield/releases',
+        'url': bt_rem.get('url') or f'https://github.com/{BE_RUNTIME_REPO}/releases',
         'notes': bt_rem.get('notes') or '',
         'published_at': bt_rem.get('published_at') or '',
         'status_text': be_status,
@@ -616,7 +622,7 @@ def check_all_updates(
         'has_update': xx_has,
         'can_in_app_update': True,
         'action': 'install-xxmi',
-        'url': xx_rem.get('url') or 'https://github.com/SpectrumQT/XXMI-Launcher/releases',
+        'url': xx_rem.get('url') or f'https://github.com/{XXMI_REPO}/releases',
         'notes': xx_rem.get('notes') or '',
         'published_at': xx_rem.get('published_at') or '',
         'status_text': xx_status,
