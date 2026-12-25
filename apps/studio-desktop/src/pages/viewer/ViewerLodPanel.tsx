@@ -16,6 +16,7 @@ import type {
   EffOptimizeClearBackupResult,
   EffOptimizeInspectResult,
   EffOptimizeRevertResult,
+  EffOptimizeTexturesParams,
   EffOptimizeTexturesResult,
   EffSourceGenerateResult,
 } from '../../rpc/schema';
@@ -118,7 +119,7 @@ export function ViewerLodPanel({
   const [optDetailInspecting, setOptDetailInspecting] = useState(false);
   const [optQuickError, setOptQuickError] = useState<string | null>(null);
   const [optDetailError, setOptDetailError] = useState<string | null>(null);
-  const [texMode, setTexMode] = useState<'lossless' | 'tight4k' | 'downscale'>('lossless');
+  const [texMode, setTexMode] = useState<EffOptimizeTexturesParams['mode']>('lossless');
   const [texMaxDim, setTexMaxDim] = useState<4096 | 2048 | 1024>(4096);
   const [generateMips, setGenerateMips] = useState(true);
   const [backupBeforeApply, setBackupBeforeApply] = useState(true);
@@ -359,6 +360,11 @@ export function ViewerLodPanel({
   }, [refreshLodInspect, refreshOptimizeInspect]);
 
   const optData = optDetailData ?? optQuickData;
+  const atlasMode = texMode === 'lossless' || texMode === 'tight4k';
+  const budget = optData?.packageBudget;
+  const exactCandidates = optData?.exactTextures?.filter(
+    (texture) => texture.mirrorX || texture.mirrorY || texture.eligibleBytes > 0,
+  );
   const optBusy = optQuickInspecting || optDetailInspecting;
 
   useEffect(() => {
@@ -1375,11 +1381,51 @@ export function ViewerLodPanel({
             </div>
           )}
 
+          {budget ? (
+            <details className="wf-opt-group-row">
+              <summary>{t('lod.packageBudget', '包体构成')} · {(budget.totalBytes / 1048576).toFixed(1)} MiB</summary>
+              <div>{t('lod.meshPayloadSplit', {
+                native: (budget.nativeBytes / 1048576).toFixed(2),
+                author: (budget.authorBytes / 1048576).toFixed(2),
+              })}</div>
+              {Object.entries(budget.textureBytesByKind).filter(([, bytes]) => bytes > 0).map(([kind, bytes]) => (
+                <div key={kind}>{t(`lod.textureKind.${kind}`)} · {(bytes / 1048576).toFixed(2)} MiB</div>
+              ))}
+              <div>{Object.entries(budget.lodBytes).filter(([, bytes]) => bytes > 0).map(([key, bytes]) => (
+                `${key.startsWith('lod') ? key.toUpperCase() : t(`lod.lodBucket.${key}`)} ${(bytes / 1048576).toFixed(2)} MiB`
+              )).join(' · ')}</div>
+              {budget.detail ? <div>{t('lod.vertexBudget', {
+                vertices: budget.detail.analyzedVertices.toLocaleString(),
+                duplicates: budget.detail.duplicateBaseVerticesUpperBound.toLocaleString(),
+                orphan: budget.detail.orphanVertices.toLocaleString(),
+                morph: (budget.detail.sparseShapeBytes / 1048576).toFixed(2),
+              })}</div> : null}
+            </details>
+          ) : null}
+          {exactCandidates?.length ? (
+            <details className="wf-opt-group-row">
+              <summary>{t('lod.exactCandidates', { count: exactCandidates.length })}</summary>
+              {exactCandidates.map((texture) => (
+                <div key={texture.path} title={texture.path} style={{ overflowWrap: 'anywhere' }}>
+                  {texture.path.split('/').at(-1)} · {texture.width}×{texture.height} · {' '}
+                  {texture.eligibleBytes > 0
+                    ? `${texture.targetWidth}×${texture.targetHeight} (−${(texture.eligibleBytes / 1048576).toFixed(2)} MiB)`
+                    : t('lod.symmetryOnly', '对称，仅报告')}
+                </div>
+              ))}
+            </details>
+          ) : null}
+
           <div className="wf-divider" />
           <SectionTitle>{t('lod.texModeTitle', '贴图优化模式')}</SectionTitle>
           <div className="wf-lod-mode-list">
             {(
               [
+                [
+                  'exact',
+                  t('lod.texModeExact', '精确贴图缩减'),
+                  t('lod.texModeExactHint', '仅缩减恒色或重复行列；不重采样、不改 UV'),
+                ],
                 [
                   'lossless',
                   t('lod.texModeLossless', '无损 UV 紧排（推荐）'),
@@ -1432,12 +1478,14 @@ export function ViewerLodPanel({
           ) : null}
 
           <div className="wf-lod-switches">
-            <ToggleRow
-              label={t('lod.texGenerateMips', '补全 Mipmap 链（消除远景闪烁）')}
-              checked={generateMips}
-              onChange={setGenerateMips}
-              darkGlass={darkGlass}
-            />
+            {texMode !== 'exact' ? (
+              <ToggleRow
+                label={t('lod.texGenerateMips', '补全 Mipmap 链（消除远景闪烁）')}
+                checked={generateMips}
+                onChange={setGenerateMips}
+                darkGlass={darkGlass}
+              />
+            ) : null}
             <ToggleRow
               label={t('lod.backupBeforeApply', '优化前备份原文件（支持一键还原）')}
               checked={backupBeforeApply}
@@ -1451,12 +1499,12 @@ export function ViewerLodPanel({
               type="button"
               className="wf-lod-primary-btn"
               disabled={
-                (texMode === 'downscale' ? optQuickInspecting : optBusy) ||
+                (atlasMode ? optBusy : optQuickInspecting) ||
                 texApplying ||
                 texReverting ||
                 !optData ||
                 Boolean(optQuickError) ||
-                (texMode !== 'downscale' && Boolean(optDetailError))
+                (atlasMode && Boolean(optDetailError))
               }
               onClick={() => void handleOptimizeTextures()}
             >

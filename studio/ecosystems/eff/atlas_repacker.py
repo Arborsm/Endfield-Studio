@@ -36,6 +36,7 @@ import shutil
 import struct
 import tempfile
 import time
+from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable
 
@@ -56,6 +57,8 @@ from studio.core.texture_optimizer import (
     read_dds_info,
     texconv_png_decode_format,
 )
+from studio.ecosystems.eff.exact_texture_opt import package_exact_textures
+from studio.ecosystems.eff.package_budget import package_budget
 from studio.ecosystems.eff.lod_generator import (
     _encode_effmesh_v7,
     _export_typed_meshes_chunked,
@@ -345,6 +348,15 @@ def _discover_texture_groups(
         if ra != rb:
             parent[rb] = ra
 
+    # Shared DDS storage can bind different samplers or UV groups. Do not
+    # rewrite that file to a different atlas layout for each logical ID.
+    shared_dds = defaultdict(list)
+    for tid, info in tex_by_id.items():
+        shared_dds[info['rel'].casefold()].append(tid)
+    for aliases in shared_dds.values():
+        for tid in aliases[1:]:
+            _union(aliases[0], tid)
+
     for rec in mesh_records.values():
         tids = sorted(rec['textureIds'])
         if len(tids) <= 1:
@@ -408,6 +420,7 @@ def _discover_texture_groups(
         widths = {t['info']['width'] for t in tex_items}
         heights = {t['info']['height'] for t in tex_items}
         uniform_dims = len(widths) == 1 and len(heights) == 1
+        has_shared_dds = any(len(shared_dds[tex_by_id[t]['rel'].casefold()]) > 1 for t in tids)
         w = max(widths)
         h = max(heights)
         total_bytes = sum(t['info']['size'] for t in tex_items)
@@ -433,7 +446,7 @@ def _discover_texture_groups(
                 'totalMb': round(total_bytes / 1048576, 1),
                 'meshRels': sorted(grp['meshRels']),
                 'meshCount': len(grp['meshRels']),
-                'wrapUnsafe': grp['wrapUnsafe'] or not uniform_dims or not grp['meshRels'],
+                'wrapUnsafe': grp['wrapUnsafe'] or has_shared_dds or not uniform_dims or not grp['meshRels'],
             }
         )
 
@@ -542,6 +555,7 @@ def _extract_uv_clusters_from_meshes(
     *,
     grid_size: int = _RASTER_GRID,
     use_backup: bool = True,
+    read_fallback: Callable[[Path], dict] | None = None,
 ) -> dict[str, Any]:
     """Extract topological UV charts across meshes and merge only genuinely overlapping charts."""
     chart_masks: list[tuple[int, int, int, int, np.ndarray]] = []
@@ -554,7 +568,7 @@ def _extract_uv_clusters_from_meshes(
         try:
             uv0, idx_raw = _read_mesh_uv0_indices(mpath)
         except (EffresError, OSError, ValueError, struct.error):
-            m = _read_format3_mesh_snapshot(eiem_format, mpath)
+            m = read_fallback(mpath) if read_fallback else _read_format3_mesh_snapshot(eiem_format, mpath)
             uv0 = np.asarray(m['uvs'][0], dtype=np.float32).reshape(-1, 2)
             idx_raw = np.asarray(m['indices'], dtype=np.int64)
         if len(uv0) == 0:
@@ -1321,8 +1335,12 @@ def inspect_package_optimization(
     cache_path = _uv_analysis_cache_path(root, data_root)
 
     if include_uv_analysis:
-        runtime = _load_eff_authoring_runtime(data_root=data_root)
-        eiem_format = runtime['eiem_format']
+        # Normal UV reads and DDS inspection do not need Blender's authoring
+        # runtime. Resolve it lazily for snapshots the fast reader can't parse.
+        def read_fallback(path):
+            runtime = _load_eff_authoring_runtime(data_root=data_root)
+            return _read_format3_mesh_snapshot(runtime['eiem_format'], path)
+
         cache_doc = _read_uv_analysis_cache(cache_path)
         cache_groups = cache_doc.setdefault('groups', {})
     elif cache_path.is_file():
@@ -1348,7 +1366,7 @@ def inspect_package_optimization(
                 cache_hits += 1
             else:
                 cinfo = _extract_uv_clusters_from_meshes(
-                    root, grp['meshRels'], eiem_format, use_backup=False
+                    root, grp['meshRels'], eiem_format, use_backup=False, read_fallback=read_fallback
                 )
                 lossless_target, tight4k_target = _plan_group_targets(grp, cinfo)
                 wrap_unsafe = bool(cinfo['wrapUnsafe'])
@@ -1443,6 +1461,8 @@ def inspect_package_optimization(
     return {
         'packageDir': str(root),
         'modId': mod_id,
+        'packageBudget': package_budget(root, detailed=include_uv_analysis),
+        **({'exactTextures': package_exact_textures(root, ini_path)['textures']} if include_uv_analysis else {}),
         'health': {
             'totalTextureMb': total_tex_mb,
             'textureCount': len(unique_tex_by_rel),
@@ -1488,7 +1508,7 @@ def optimize_package_textures(
     resource_root: Path | None = None,
     progress_cb: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """Optimize textures in an EFF Format 3 package via UV atlas repacking or direct downscale."""
+    """Optimize Format 3 textures by exact compaction, UV repacking or downscale."""
     t0 = time.perf_counter()
     root = Path(package_dir).resolve()
     res_root = resource_root or default_resource_root()
@@ -1506,6 +1526,22 @@ def optimize_package_textures(
                 progress_cb({'stage': stage, 'message': message, 'percent': percent})
             except Exception:
                 pass
+
+    if mode == 'exact':
+        _emit('textures', 'Checking exact DDS compaction…', 10)
+        selected_paths = None
+        if group_ids is not None:
+            groups, _, _ = _discover_texture_groups(root, sections)
+            selected = set(group_ids)
+            selected_paths = {rel.casefold() for group in groups if group['groupId'] in selected
+                              for rel in group['texturePaths']}
+        res = package_exact_textures(root, ini_path, apply=True,
+                                     backup_root=root / TEX_BACKUP_DIR if backup else None,
+                                     allowed_paths=selected_paths)
+        _emit('done', 'Exact DDS compaction completed', 100)
+        return {'packageDir': str(root), 'mode': mode, **res,
+                'savedMb': round(res['savedBytes'] / 1048576, 2),
+                'elapsedMs': round((time.perf_counter() - t0) * 1000, 1)}
 
     if mode == 'downscale':
         _emit('init', 'Running direct texture optimization...', 10)

@@ -27,6 +27,7 @@ from studio.ecosystems.eff.atlas_repacker import (
     revert_package_textures,
 )
 from studio.server.methods import build_registry
+from tests.test_texture_symmetry import _dds
 
 
 def _write_test_dds(path: Path, width: int = 4096, height: int = 4096, mips: int = 1) -> None:
@@ -268,6 +269,63 @@ class TestAtlasRepacker(unittest.TestCase):
                 self.assertEqual(runtime_mock.call_count, runtime_before)
                 self.assertEqual(quick_cached['textureGroups'][0]['analysisState'], 'ready')
                 self.assertEqual(quick_cached['textureGroups'][0]['uvOccupancyPct'], 42.5)
+
+    def test_exact_mode_reduces_constant_dds_and_reverts_without_touching_mesh_or_ini(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_minimal_format3_package(root)
+            tex = root / 'textures' / 'a.dds'
+            _dds(tex, 32, 16, bytes((45, 90, 123, 231)) * 32 * 16)
+            mesh = root / 'meshes' / 'm.effres'
+            ini = root / 'mod.ini'
+            ini.write_text(ini.read_text().replace('dds=textures/a.dds',
+                'dds=textures/a.dds\nsource.path=assets/body.tga\nsource.asset=Body'))
+            original = {path: path.read_bytes() for path in (tex, mesh, ini)}
+            result = optimize_package_textures(root, mode='exact')
+            self.assertEqual(result['optimized'], 1)
+            self.assertEqual(result['savedBytes'], 32 * 15 * 4)
+            self.assertEqual(struct.unpack_from('<II', tex.read_bytes(), 12), (1, 32))
+            for path in (mesh, ini):
+                self.assertEqual(path.read_bytes(), original[path])
+            self.assertEqual(optimize_package_textures(root, mode='exact')['optimized'], 0)
+            with patch('studio.ecosystems.eff.atlas_repacker.validate_package_manifest', return_value=(True, 'OK')):
+                self.assertEqual(revert_package_textures(root)['restoredFiles'], 1)
+            for path, content in original.items():
+                self.assertEqual(path.read_bytes(), content)
+
+    def test_shared_dds_with_conflicting_linear_semantics_is_not_reencoded(self) -> None:
+        from studio.core.texture_optimizer import analyze_packages
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_minimal_format3_package(root)
+            path = root / 'mod.ini'
+            path.write_text(path.read_text().replace('dds=textures/a.dds', 'dds=textures/a.dds\nlinear=true')
+                            + '\n[TextureOther]\nlinear = false\ndds = textures/a.dds\n')
+            self.assertEqual(analyze_packages([root], max_dim=512)['candidate_dds'], 0)
+
+    def test_explicit_anisotropic_sampling_excludes_repeated_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_minimal_format3_package(root)
+            path = root / 'mod.ini'
+            path.write_text(path.read_text().replace('dds=textures/a.dds', 'dds=textures/a.dds\naniso = 8'))
+            tex = root / 'textures/a.dds'
+            _dds(tex, 16, 16, bytes(range(64)) * 16)
+            self.assertEqual(optimize_package_textures(root, mode='exact')['optimized'], 0)
+
+    def test_exact_mode_does_not_shrink_shared_size_sensitive_texture(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_minimal_format3_package(root)
+            tex = root / 'textures' / 'a.dds'
+            _dds(tex, 16, 16, bytes((45, 90, 123, 231)) * 256)
+            original = tex.read_bytes()
+            with (root / 'mod.ini').open('a', encoding='utf-8') as ini:
+                ini.write('\n[TextureLut]\ndds=textures/a.dds\n[MaterialLut]\ntexture._ShadowLutTex=TextureLut\n')
+            self.assertEqual(optimize_package_textures(root, mode='exact')['optimized'], 0)
+            self.assertEqual(tex.read_bytes(), original)
+            self.assertFalse((root / TEX_BACKUP_DIR).exists())
 
     def test_cell_px_scales_with_target_dimension(self) -> None:
         self.assertEqual(_cell_px_for_dim(8192, 4096), 64)

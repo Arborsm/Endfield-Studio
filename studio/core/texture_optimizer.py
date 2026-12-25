@@ -122,22 +122,29 @@ def texconv_png_decode_format(path: Path) -> str:
 
 def parse_ini_texture_linear_map(mod_dir: Path) -> dict[str, bool]:
     """Read `dds=textures/...` + `linear=true/false` from mod.ini / mod.ini.off."""
-    linear_map: dict[str, bool] = {}
-    inis = list(mod_dir.glob('mod.ini')) + list(mod_dir.glob('mod.ini.off'))
-    if not inis:
-        return linear_map
-    cur_dds = ''
-    for raw in inis[0].read_text(encoding='utf-8', errors='ignore').splitlines():
-        s = raw.strip()
-        if s.startswith('['):
-            cur_dds = ''
+    return _texture_linear_settings(mod_dir)[0]
+
+
+def _texture_linear_settings(mod_dir: Path) -> tuple[dict[str, bool], set[str]]:
+    from studio.pipeline.efmi.vanilla_base import _read_ini
+
+    ini = next((p for name in ('mod.ini', 'mod.ini.off') if (p := mod_dir / name).is_file()), None)
+    if ini is None:
+        return {}, set()
+    _, sections, _ = _read_ini(ini)
+    by_path: dict[str, set[bool | None]] = {}
+    for section in sections:
+        if not section.name.startswith('Texture'):
             continue
-        low = s.lower()
-        if low.startswith('dds='):
-            cur_dds = s.split('=', 1)[1].strip().replace('\\', '/').lower()
-        elif low.startswith('linear=') and cur_dds:
-            linear_map[cur_dds] = low.split('=', 1)[1].strip() == 'true'
-    return linear_map
+        fields = {k.strip(): v.strip() for line in section.lines if '=' in line for k, v in [line.split('=', 1)]}
+        if path := fields.get('dds'):
+            rel = path.replace('\\', '/').lower()
+            raw = fields.get('linear', '').lower()
+            by_path.setdefault(rel, set()).add(None if not raw else raw in ('true', '1'))
+    return (
+        {rel: True in values for rel, values in by_path.items() if len(values) == 1 and None not in values},
+        {rel for rel, values in by_path.items() if len(values) > 1},
+    )
 
 
 def _choose_target_spec(
@@ -271,12 +278,14 @@ def analyze_packages(
     for md in mod_dirs:
         if (md / BACKUP_DIR_NAME).is_dir():
             backup_mods += 1
-        lmap = parse_ini_texture_linear_map(md)
+        lmap, mixed_paths = _texture_linear_settings(md)
         for p in _iter_package_dds(md):
             info = read_dds_info(p)
             if not info:
                 continue
             total_dds += 1
+            if p.relative_to(md).as_posix().lower() in mixed_paths:
+                continue
             spec = _choose_target_spec(
                 p, md, info, lmap, max_dim, compress_rgba, half_step=half_step, generate_mips=generate_mips
             )
@@ -323,10 +332,10 @@ def optimize_eff_packages(
     skipped = 0
     for md in mod_dirs:
         md = Path(md).resolve()
-        lmap = parse_ini_texture_linear_map(md)
+        lmap, mixed_paths = _texture_linear_settings(md)
         for p in _iter_package_dds(md):
             rel_posix = p.relative_to(md).as_posix().lower()
-            if rel_posix in skip_low:
+            if rel_posix in skip_low or rel_posix in mixed_paths:
                 skipped += 1
                 continue
             src_p = p
@@ -653,6 +662,18 @@ def run_texopt_cli(argv: list[str] | None = None) -> int:
                         if total == 1 and not args.generate_lods:
                             mod_ok = False
                         errors.append(f'{md.name}: {exc}')
+
+            # Exact reduction is independent of the Windows UV authoring DLL.
+            if not args.skip_textures and args.sampling_tier:
+                try:
+                    exact = optimize_package_textures(md, mode='exact', backup=args.backup)
+                    saved_mb += exact['savedBytes'] / 1048576
+                    direct_optimized += exact['optimized']
+                    if tier == 'lossless' and exact['optimized']:
+                        mod_ok = True
+                except (OSError, ValueError) as exc:
+                    mod_ok = False
+                    errors.append(f'{md.name}: exact DDS optimization failed ({exc})')
 
             if args.generate_lods:
                 try:
