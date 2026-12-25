@@ -31,22 +31,23 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from studio.pipeline.adapters import Adapter, AdapterContext, register_adapter
-from studio.pipeline.adapters.ini_lines import code, section_line_offsets, section_source
+from studio.pipeline.adapters.ini_lines import code, inactive_lod_sections, section_line_offsets, section_source
+from studio.pipeline.efmi.command_parser import BranchTracker
 from studio.pipeline.efmi.material_decisions import (
     EffectDiagnostic,
     EffectTier,
     EmissionDecision,
     MaterialDecision,
-    MaterialParamRule,
 )
 from studio.pipeline.efmi.postprocess import is_polluted_binding
 from studio.pipeline.efmi.rabbitfx_slots import LIBRARY_SLOTS, handoff_kind, slot_restore_lines
 
 __all__ = [
+    'GLOW_MARKER',
+    'FX_MASK_MARKER',
     'decide_rabbitfx_handoffs',
     'decide_rabbitfx_textures',
     'decide_rabbitfx_draws',
@@ -124,18 +125,13 @@ _SLOT_RE = re.compile(
 )
 _RUN_RE = re.compile(r'^\s*run\s*=\s*CommandList\\RabbitFX\\Run\b', re.IGNORECASE)
 _BRIGHTNESS_RE = re.compile(r'^\s*\$\\RabbitFX\\brightness\s*=\s*(\S.*?)\s*$', re.IGNORECASE)
-_HSV_RE = re.compile(r'^\s*\$\\RabbitFX\\([hsv])\s*=\s*(-?[\d.]+)', re.IGNORECASE)
 _HSV_ANY_RE = re.compile(r'^\s*\$\\RabbitFX\\([hsv])\s*=\s*(\S.*?)\s*$', re.IGNORECASE)
-_DYNAMIC_EXPR_RE = re.compile(
-    r'\b(?:time|frame_number|sin|cos|tan|abs|fmod|frac|lerp|smoothstep)\b',
-    re.IGNORECASE,
-)
-_IF_RE = re.compile(r'^if\s+(.+)$', re.IGNORECASE)
-_ELIF_RE = re.compile(r'^elif\s+(.+)$', re.IGNORECASE)
 _NUM_RE = re.compile(r'^-?\d+(?:\.\d+)?$')
 _VAR_EQ_RE = re.compile(r'^(\$[\w\\]+)\s*==\s*(-?\d+(?:\.\d+)?)$')
-_VAR_GT_RE = re.compile(r'^(\$[\w\\]+)\s*>\s*(-?\d+(?:\.\d+)?)$')
-_DRAW_RE = re.compile(r'^\s*draw(?:indexed(?:instanced)?)?\s*=', re.IGNORECASE)
+_VAR_GT_RE = re.compile(r'^(\$[\w\\]+)\s*>\s*0(?:\.0+)?$')
+_DRAW_RE = re.compile(r'^\s*(?:draw(?:indexed(?:instanced)?)?\s*=|run\s*=\s*CommandList\\EFMITTL\\Draw\b)', re.I)
+GLOW_MARKER = 'rabbitfx_glow='
+FX_MASK_MARKER = 'rabbitfx_cutout='
 
 
 def _section_kind(name: str) -> str:
@@ -154,18 +150,17 @@ def scan_rabbitfx_bindings(context: AdapterContext) -> dict[str, Any]:
     bindings: list[dict[str, Any]] = []
     runs: list[dict[str, Any]] = []
     brightness: list[float] = []
-    emission_rules: dict[str, dict[str, Any]] = {}
-    dynamic_effects: dict[str, dict[str, list[str]]] = {}
-    sections = context.parse().all_sections
+    parsed = context.parse()
+    sections = parsed.all_sections
+    controls = set(getattr(parsed, 'persist_variables', ())) | set(getattr(parsed, 'key_swaps', ()))
+    controls = {key.casefold() for key in controls}
+    runtime = {key.casefold() for key in getattr(parsed, 'dynamic_variables', ())}
+    runtime.update(key.casefold() for key in getattr(parsed, 'time_variables', ()))
     offsets = section_line_offsets(context.mod_root, sections)
     for section in sections:
-        sec_key = section_source(context.mod_root, section) + '::' + section.name
-        section_emission = _scan_section_emission(section, context.mod_root)
-        if section_emission is not None:
-            emission_rules[sec_key] = section_emission
-        dyn = _scan_section_dynamic_effects(section)
-        if dyn is not None:
-            dynamic_effects[sec_key] = dyn
+        file = section_source(context.mod_root, section)
+        branches = BranchTracker()
+        pending: list[tuple[int, tuple[str, ...], str, str]] = []
         draws = [index for index, raw in enumerate(section.lines, start=1)
                  if _DRAW_RE.match(code(raw))]
         offset = offsets.get(id(section), 0)
@@ -173,7 +168,20 @@ def scan_rabbitfx_bindings(context: AdapterContext) -> dict[str, Any]:
         for index, raw in enumerate(section.lines, start=1):
             if index - 1 in restores:
                 continue
-            line = code(raw)
+            line = code(raw).strip()
+            low = line.lower()
+            if low.startswith('if '):
+                branches.push_if(line[3:])
+                continue
+            if low.startswith(('elif ', 'else if ')):
+                branches.next_elif(line[5:] if low.startswith('elif ') else line[8:])
+                continue
+            if low == 'else':
+                branches.next_else()
+                continue
+            if low == 'endif':
+                branches.pop_endif()
+                continue
             slot_match = _SLOT_RE.match(line)
             namespace_match = _NAMESPACE_RE.match(line)
             if slot_match or namespace_match:
@@ -185,8 +193,10 @@ def scan_rabbitfx_bindings(context: AdapterContext) -> dict[str, Any]:
                 else:
                     kind = _KIND_BY_SLOT[slot_match.group(1).casefold()]
                     source = 'slot'
+                if kind in ('GlowMap', 'Emissive'):
+                    pending.append((offset + index, tuple(branches.conditions), 'map', match.group(2).strip()))
                 bindings.append({
-                    'file': section_source(context.mod_root, section),
+                    'file': file,
                     'section': section.name,
                     'section_kind': _section_kind(section.name),
                     'line': offset + index,
@@ -197,197 +207,111 @@ def scan_rabbitfx_bindings(context: AdapterContext) -> dict[str, Any]:
                     'spelling': source,
                 })
             elif _RUN_RE.match(line):
+                details = _run_emission(pending, tuple(branches.conditions))
+                rule = details.get('emission')
+                if rule and rule.get('variable'):
+                    var = rule['variable'].casefold()
+                    if var in runtime or (rule['kind'] == 'slider' and var not in controls):
+                        details['brightness_exprs'] = [rule['variable']]
+                        details['glow_state'] = 'expr'
+                        rule.update(kind='expr', variable='', brightness=None)
                 runs.append({
-                    'file': section_source(context.mod_root, section),
+                    'file': file,
                     'section': section.name,
                     'section_kind': _section_kind(section.name),
                     'line': offset + index,
-                    'draws_after_run': len([draw for draw in draws if draw > index]),
+                    'draws_after_run': sum(draw > index for draw in draws),
+                    **details,
                 })
+                # RabbitFX 2.8 Run consumes ResourceGlowMap and resets w217's
+                # source to 1, and the three HSV offsets to 0, after each call.
+                pending.clear()
             else:
                 bright = _BRIGHTNESS_RE.match(line)
+                hsv = _HSV_ANY_RE.match(line)
                 if bright:
                     token = bright.group(1).strip()
+                    pending.append((offset + index, tuple(branches.conditions), 'brightness', token))
                     if _NUM_RE.match(token):
                         brightness.append(float(token))
+                elif hsv:
+                    pending.append((offset + index, tuple(branches.conditions), hsv[1].lower(), hsv[2]))
     return {
         'bindings': bindings,
         'runs': runs,
         'brightness_values': sorted(set(brightness)),
-        'emission_rules': emission_rules,
-        'dynamic_effects': dynamic_effects,
     }
 
 
-def _scan_section_dynamic_effects(section: Any) -> dict[str, list[str]] | None:
-    """Detect dynamic time-/math-driven RabbitFX brightness or HSV expressions."""
-    brightness_exprs: list[str] = []
-    hsv_exprs: list[str] = []
-    for raw in section.lines:
-        line = code(raw).strip()
-        if not line:
-            continue
-        bright = _BRIGHTNESS_RE.match(line)
-        if bright:
-            expr = bright.group(1).strip()
-            if not _NUM_RE.match(expr) and _DYNAMIC_EXPR_RE.search(expr):
-                brightness_exprs.append(expr)
-            continue
-        hsv_any = _HSV_ANY_RE.match(line)
-        if hsv_any:
-            expr = hsv_any.group(2).strip()
-            if not _NUM_RE.match(expr) and _DYNAMIC_EXPR_RE.search(expr):
-                hsv_exprs.append(f'{hsv_any.group(1).lower()} = {expr}')
-    if not brightness_exprs and not hsv_exprs:
-        return None
-    return {
-        'brightness_exprs': brightness_exprs,
-        'hsv_exprs': hsv_exprs,
-    }
+def _run_emission(
+    pending: list[tuple[int, tuple[str, ...], str, str]], guard: tuple[str, ...],
+) -> dict[str, Any]:
+    """Resolve only the writes feeding this Run, relative to its draw guard.
 
-
-def _scan_section_emission(section: Any, mod_root: Path) -> dict[str, Any] | None:
-    """Return the RabbitFX emission verdict a section's lines express.
-
-    Handles the four corpus shapes: an if/else literally setting brightness
-    (Arcane ``$glowkey``), a conditional GlowMap plus a static brightness
-    (SERA ``$glowToggle``), a ``$var > 0`` guard whose brightness is that same
-    variable (NoM ``$SiMD1_Val_A``), and a bare static brightness (Neurolink).
+    The shader reads brightness/HSV exclusively inside its t60 branch; t61
+    instead tests coverage. Do not manufacture a brightness control for it.
     """
-    stack: list[list[str]] = []  # [if_cond, current_branch_cond]
-    branches: list[tuple[str, ...]] = [()]
-    brightness_arms: list[tuple[tuple[str, ...], str]] = []
-    glow_arms: list[tuple[tuple[str, ...], str]] = []
-    hsv: dict[str, float] = {}
-    for raw in section.lines:
-        line = code(raw).strip()
-        if not line:
-            continue
-        low = line.lower()
-        m_if = _IF_RE.match(low)
-        if m_if:
-            cond = line[3:].strip()
-            stack.append([cond, cond])
-            branches.append(tuple(stack[i][1] for i in range(len(stack))))
-            continue
-        m_elif = _ELIF_RE.match(low)
-        if m_elif and stack:
-            cond = line[5:].strip()
-            base = stack[-1][0]
-            stack[-1][1] = f'!({base}) && ({cond})'
-            branches[-1] = tuple(stack[i][1] for i in range(len(stack)))
-            continue
-        if low == 'else' and stack:
-            base = stack[-1][0]
-            stack[-1][1] = f'!({base})'
-            branches[-1] = tuple(stack[i][1] for i in range(len(stack)))
-            continue
-        if low == 'endif' and stack:
-            stack.pop()
-            branches.pop()
-            continue
-        cond = branches[-1]
-        bright = _BRIGHTNESS_RE.match(line)
-        if bright:
-            brightness_arms.append((cond, bright.group(1).strip()))
-            continue
-        glow = re.match(
-            r'^Resource\\RabbitF[Xx]\\Glowmap\s*=\s*(?:(?:ref|res|reference)\s+)?(\S+)',
-            line, re.IGNORECASE,
-        )
-        if glow:
-            glow_arms.append((cond, glow.group(1).strip()))
-            continue
-        hsv_m = _HSV_RE.match(line)
-        if hsv_m and _NUM_RE.match(hsv_m.group(2)):
-            hsv[hsv_m.group(1).lower()] = float(hsv_m.group(2))
-    if not brightness_arms and not glow_arms and not hsv:
-        return None
-    # Drop cleanup arms: a bare ``brightness = 0`` or Glowmap = null after a
-    # pass is not an authored setting when a positive arm exists.
-    positives = [
-        (cond, val) for cond, val in brightness_arms
-        if _NUM_RE.match(val) and float(val) > 0
-    ]
-    slider = next(
-        ((cond, val) for cond, val in brightness_arms
-         if not _NUM_RE.match(val) and val.startswith('$')),
-        None,
-    )
-    hsv_tuple = tuple(hsv.get(k) for k in ('h', 's', 'v'))
-    has_hsv = any(v is not None for v in hsv_tuple)
-    if not positives and slider is None and not has_hsv:
-        return None
-
-    variable = ''
-    on_value = None
-    brightness_value = None
-    off_brightness = 0.0
-    kind = 'static'
-    if slider is not None:
-        cond, expr = slider
-        cond_text = ' && '.join(cond)
-        m_gt = _VAR_GT_RE.match(cond_text)
-        variable = m_gt.group(1) if m_gt else expr
-        on_value = float(m_gt.group(2)) if m_gt else 0.0
-        brightness_value = None
-        kind = 'slider'
-    else:
-        # A toggle variable comes from the positive arm's condition or from
-        # the conditional GlowMap arm (Serena).
-        toggle = None
-        for cond, _val in positives:
-            for part in reversed(cond):
-                m_eq = _VAR_EQ_RE.match(part)
-                if m_eq:
-                    toggle = (m_eq.group(1), float(m_eq.group(2)))
-                    break
-            if toggle:
+    writes: dict[str, dict[tuple[str, ...], tuple[int, str]]] = {}
+    for line, conditions, name, value in pending:
+        # An enclosing geometry guard that also gates Run is not a selector.
+        common = 0
+        for lhs, rhs in zip(conditions, guard):
+            if lhs != rhs:
                 break
-        if toggle is None:
-            for cond, val in glow_arms:
-                if val.casefold() == 'null':
-                    continue
-                for part in reversed(cond):
-                    m_eq = _VAR_EQ_RE.match(part)
-                    if m_eq:
-                        toggle = (m_eq.group(1), float(m_eq.group(2)))
-                        break
-                if toggle:
-                    break
-        if toggle is not None:
-            variable, on_value = toggle
-            brightness_value = max(float(val) for _c, val in positives) if positives else 0.0
-            kind = 'toggle'
-        elif positives:
-            brightness_value = max(float(val) for _c, val in positives)
-            kind = 'static'
-    glow_resource = ''
-    for cond, val in glow_arms:
-        if val.casefold() == 'null':
-            continue
+            common += 1
+        cond = conditions[common:]
+        arms = writes.setdefault(name, {})
         if not cond:
-            glow_resource = val
-            break
-        if variable and any(variable in part for part in cond):
-            glow_resource = val
-            break
-        if not glow_resource:
-            glow_resource = val
-    return {
-        'kind': kind,
-        'brightness': brightness_value,
-        'variable': variable,
-        'on_value': on_value,
-        'off_brightness': off_brightness,
-        'min_value': 0.0 if kind == 'slider' else None,
-        'max_value': 100.0 if kind == 'slider' else None,
-        'glow_resource': glow_resource,
-        'hue': hsv_tuple[0] if hsv_tuple[0] is not None else 0.0,
-        'saturation': hsv_tuple[1] if hsv_tuple[1] is not None else 1.0,
-        'value': hsv_tuple[2] if hsv_tuple[2] is not None else 1.0,
-        'has_hsv': has_hsv,
-    }
+            arms.clear()
+        arms[cond] = (line, value)
+    maps = writes.get('map', {})
+    real = [(cond, line, val) for cond, (line, val) in maps.items() if val.casefold() != 'null']
+    if not real:
+        return {'glow_state': 'cleared' if maps else 'no_map'}
+    result: dict[str, Any] = {'glow_lines': [line for _, line, _ in real]}
+    bright = writes.get('brightness', {(): (0, '1')})
+    exprs = [value for _, value in bright.values()]
+    rule: dict[str, Any] = {'kind': 'static', 'brightness': None, 'saturation': 0.0, 'value': 0.0}
+    hsv_exprs = []
+    for channel, field in (('h', 'hue'), ('s', 'saturation'), ('v', 'value')):
+        arms = writes.get(channel, {})
+        if not arms:
+            continue
+        if len(arms) == 1 and () in arms and _NUM_RE.fullmatch(arms[()][1]):
+            rule[field] = float(arms[()][1])
+            rule['has_hsv'] = True
+        else:
+            hsv_exprs.extend(f'{channel} = {v}' for _, v in arms.values())
+    if hsv_exprs:
+        result['hsv_exprs'] = hsv_exprs
+    # A real map with an explicit null arm (or an implicit null after
+    # the previous Run) and a single matching selector is a binary gate.
+    cond = real[0][0]
+    selector = cond or next((c for c in bright if c), ())
+    term = selector[0] if len(selector) == 1 else ''
+    eq = _VAR_EQ_RE.fullmatch(term)
+    gt = _VAR_GT_RE.fullmatch(term)
+    complement = (f'!({term})',)
+    on = bright.get(selector, bright.get((), (0, '1')))[1]
+    off = bright.get(complement, bright.get((), (0, '1')))[1] if not cond else '0'
+    if (len(real) != 1 or set(maps) - {cond, complement}
+            or set(bright) - {(), selector, complement}):
+        rule['kind'] = 'expr'
+    elif not selector and _NUM_RE.fullmatch(on) and float(on) >= 0:
+        rule['brightness'] = float(on)
+    elif (eq and float(eq[2]) in (0, 1) and _NUM_RE.fullmatch(on)
+          and _NUM_RE.fullmatch(off) and min(float(on), float(off)) >= 0):
+        rule.update(kind='toggle', variable=eq[1], on_value=float(eq[2]),
+                    brightness=float(on), off_brightness=float(off))
+    elif (gt and gt[1] == on and cond == selector) or (
+        not selector and re.fullmatch(r'\$[\w\\]+', on)
+    ):
+        rule.update(kind='slider', variable=on, min_value=0.0, max_value=100.0)
+    else:
+        rule['kind'] = 'expr'
+    if rule['kind'] == 'expr':
+        result['brightness_exprs'] = exprs
+    return dict(result, glow_state=rule['kind'], emission=rule)
 
 
 def _filename(parsed: Any, resource: str) -> str | None:
@@ -466,9 +390,8 @@ def decide_rabbitfx_handoffs(
         where = f'{file}:{section_name}' if file else section_name
         lines = ','.join(str(binding['line']) for binding in group)
         label = f'{where}:{lines}: {kind}'
-        files = sorted({str(resolve(binding['resource'])) for binding in group})
-        resources = sorted({binding['resource'] for binding in group})
-        bound = resources[0]
+        real = [b for b in group if b['resource'].casefold() != 'null']
+        bound = (real or group)[0]['resource']
         material_kind = MATERIAL_KINDS.get(kind)
 
         def settle(**fields: Any) -> HandoffDecision:
@@ -477,7 +400,6 @@ def decide_rabbitfx_handoffs(
                 source_file=file, section=section_name, **fields,
             )
 
-        real = [b for b in group if b['resource'].casefold() != 'null']
         if len(real) > 1:
             decisions.append(settle(reason=(
                 f'bound {len(group)} times in one section (switch branches); '
@@ -489,11 +411,6 @@ def decide_rabbitfx_handoffs(
             decisions.append(settle(
                 reason=_UNMAPPED_REASONS.get(kind, 'not a texture RabbitFX 2.8 reads'),
             ))
-        elif len(group) > 1:
-            # A conditional real binding plus its ``null`` cleanup arm is one
-            # hand-off: the texture survives, the branch is recorded by the
-            # emission/param decision on the draw.
-            decisions.append(settle(file=files[0]))
         elif is_polluted_binding(bound, {}):
             # The rule the parser's binding path lives by: a slot a mod parks
             # under a staging name, or a dumped vanilla texture, is
@@ -503,7 +420,7 @@ def decide_rabbitfx_handoffs(
             decisions.append(settle(
                 reason='staging name or vanilla dump, not a material texture',
             ))
-        elif files == ['None']:
+        elif not (filename := resolve(bound)):
             decisions.append(settle(
                 reason='texture file unknown',
                 warning=(
@@ -512,7 +429,7 @@ def decide_rabbitfx_handoffs(
                 ),
             ))
         else:
-            decisions.append(settle(file=files[0]))
+            decisions.append(settle(file=filename))
     return decisions
 
 
@@ -568,14 +485,6 @@ def decide_rabbitfx_textures(
         if decision.warning:
             warnings.append(decision.warning)
 
-    runs = evidence['runs']
-    if runs:
-        drawn = sum(1 for run in runs if run['draws_after_run'])
-        downgrade.append(
-            f'CommandList\\RabbitFx\\Run: invoked by {len(runs)} sections, {drawn} of them '
-            f'followed by a draw; this is the RabbitFX glow pass{_brightness_text(evidence)}; '
-            f'EFF has no shader for it, so only the GlowMap texture survives'
-        )
     return applied, downgrade, warnings
 
 
@@ -670,22 +579,20 @@ def _rabbitfx_binding_diagnostic(
             capability='rabbitfx_effect',
             tier=EffectTier.APPROXIMATE.value,
             effect_summary=(
-                'RabbitFX FXMap (ps-t61) effect/cutout mask / '
-                'RabbitFX FXMap（ps-t61）特效/裁切遮罩'
+                'RabbitFX FXMap (ps-t61) alpha cutout / RabbitFX FXMap（ps-t61）透明度裁切'
             ),
             why_not_exact=(
-                'EFF has no RabbitFX FX shader pass; ps-t61 is approximated through '
-                'the cutout pipeline / EFF 无 RabbitFX FX 着色通道，仅能通过裁切管线近似'
+                'RabbitFX discards pixels below full opacity at t61; EFF uses native cutout / '
+                'RabbitFX 对 t61 非全不透明像素执行丢弃，EFF 使用原生裁切'
             ),
             what_is_lost=(
-                'RabbitFX custom FX modulation driven by ps-t61 / '
-                'ps-t61 驱动的 RabbitFX 自定义特效调制'
+                'Exact t61 alpha sampling and discard / 精确的 t61 透明度采样与像素丢弃'
             ),
             applied_fallback=(
                 'Handled by the cutout pipeline when applicable; otherwise skipped / '
                 '适用时交由裁切管线近似处理，否则跳过'
             ),
-            evidence=(evidence_line,),
+            evidence=(evidence_line, FX_MASK_MARKER + resource),
         )
 
     if kind in ('DiscardMap', 'HairBrowMask'):
@@ -782,13 +689,10 @@ def decide_rabbitfx_draws(
             by_section_kind.setdefault(
                 (decision.source_file, decision.section, decision.material_kind), decision
             )
-    runs_by_section: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    dynamic_by_section: dict[str, dict[str, list[str]]] = {}
-    if evidence is not None:
-        for run in evidence.get('runs') or ():
-            runs_by_section.setdefault((run['file'], run['section']), []).append(run)
-        dynamic_by_section = dict(evidence.get('dynamic_effects') or {})
-
+    runs = {
+        (run['file'], run['section'], line): run
+        for run in (evidence or {}).get('runs', ()) for line in run.get('glow_lines', ())
+    }
     decided: list[MaterialDecision] = []
     for component in getattr(parsed, 'components', {}).values():
         for index, draw in enumerate(getattr(component, 'draws', ()) or ()):
@@ -808,35 +712,13 @@ def decide_rabbitfx_draws(
                     seen_diags.add(diag)
                     diagnostics.append(diag)
 
-            # Track which kinds this draw itself bound to a real (non-null)
-            # resource so a post-draw cleanup ``GlowMap = null`` from an earlier
-            # draw in the same section never inherits that earlier draw's
-            # section-level verdict or emission rule.
-            real_kinds_on_draw: set[str] = set()
-            draw_glow_resource = ''
-            draw_sections: list[tuple[str, str]] = []
-            for source_file, section, _l, kind, resource in handoffs:
-                if kind not in _DECIDABLE_KINDS:
-                    continue
-                sec_pair = (source_file, section)
-                if sec_pair not in draw_sections:
-                    draw_sections.append(sec_pair)
-                if resource.casefold() != 'null':
-                    real_kinds_on_draw.add(kind)
-                    if kind in ('Emissive', 'GlowMap'):
-                        draw_glow_resource = resource
             for source_file, section, line, kind, resource in handoffs:
                 if kind not in _DECIDABLE_KINDS:
                     continue
                 layer = f'{source_file}:{section}' if source_file else section
                 verdict = by_section_kind.get((source_file, section, kind))
                 if resource.casefold() == 'null':
-                    if kind in real_kinds_on_draw and verdict is not None and verdict.decided:
-                        # Conditional real binding + null arm on this same draw:
-                        # handled by the non-null handoff and the emission rule.
-                        continue
-                    where = f'{source_file}:{section}:{line}: {kind}'
-                    downgrade.append(f'{where}: cleared (bound to null); nothing to map')
+                    # A clear is state, not a failed material hand-off.
                     continue
                 if verdict is not None and verdict.decided:
                     textures[verdict.material_kind] = verdict.bound
@@ -871,129 +753,45 @@ def decide_rabbitfx_draws(
                     verdict=verdict,
                 ))
             emission = None
-            has_glow = bool(textures.get('Emissive')) or bool(draw_glow_resource)
-            if evidence is not None:
-                rules = evidence.get('emission_rules') or {}
-                for source_file, section, _line, _kind, _resource in handoffs:
-                    rule = rules.get(f'{source_file}::{section}')
-                    if rule is None:
+            for file, section, line, kind, resource in handoffs:
+                if kind not in ('GlowMap', 'Emissive') or resource.casefold() == 'null':
+                    continue
+                run = runs.get((file, section, line))
+                if not run:
+                    continue
+                layer = f'{file}:{section}' if file else section
+                emission = EmissionDecision(**run['emission'], glow_resource=resource)
+                cite = f'{file}:{section}:{run["line"]}: run = CommandList\\RabbitFX\\Run'
+                _add_diag(EffectDiagnostic(
+                    draw_name=draw_name, layer=layer, capability='rabbitfx_effect',
+                    tier=EffectTier.APPROXIMATE.value,
+                    effect_summary='RabbitFX GlowMap and brightness / RabbitFX 发光贴图与亮度',
+                    why_not_exact=(
+                        'RabbitFX replaces pixel output; EFF requires a compatible emission material / '
+                        'RabbitFX 替换像素输出，EFF 需要兼容的自发光材质'
+                    ),
+                    what_is_lost='Pixel replacement and unverified brightness / 像素替换和未经验证的发光亮度',
+                    applied_fallback='Native emission coverage not verified / 尚未验证原生自发光覆盖',
+                    evidence=(cite, f'GlowMap = {resource}', f'{GLOW_MARKER}{component.component_id}:{index}'),
+                ))
+                for key, label in (('brightness_exprs', 'brightness'), ('hsv_exprs', 'HSV')):
+                    if not run.get(key):
                         continue
-                    if not (has_glow or rule.get('has_hsv')):
-                        continue
-                    emission = EmissionDecision(
-                        kind=rule['kind'],
-                        brightness=rule.get('brightness'),
-                        variable=rule.get('variable', ''),
-                        on_value=rule.get('on_value'),
-                        off_brightness=rule.get('off_brightness'),
-                        min_value=rule.get('min_value'),
-                        max_value=rule.get('max_value'),
-                        glow_resource=draw_glow_resource or rule.get('glow_resource', ''),
-                        key_binding=rule.get('key_binding', ''),
-                        hue=rule.get('hue', 0.0),
-                        saturation=rule.get('saturation', 1.0),
-                        value=rule.get('value', 1.0),
-                        has_hsv=bool(rule.get('has_hsv')),
-                    )
-                    break
-                for source_file, section in draw_sections:
-                    layer = f'{source_file}:{section}' if source_file else section
-                    sec_runs = runs_by_section.get((source_file, section)) or ()
-                    if sec_runs:
-                        run_lines = ','.join(str(r['line']) for r in sec_runs)
-                        _add_diag(EffectDiagnostic(
-                            draw_name=draw_name,
-                            layer=layer,
-                            capability='rabbitfx_effect',
-                            tier=(
-                                EffectTier.APPROXIMATE.value
-                                if has_glow
-                                else EffectTier.UNSUPPORTED.value
-                            ),
-                            effect_summary=(
-                                'CommandList\\RabbitFX\\Run custom VFX/glow pass / '
-                                'CommandList\\RabbitFX\\Run 自定义 VFX/发光通道'
-                            ),
-                            why_not_exact=(
-                                'EFF has no RabbitFX shader pass to execute '
-                                'CommandList\\RabbitFX\\Run / '
-                                'EFF 没有可执行 CommandList\\RabbitFX\\Run 的着色通道'
-                            ),
-                            what_is_lost=(
-                                f'RabbitFX custom glow/VFX pass{_brightness_text(evidence)} / '
-                                f'RabbitFX 自定义发光/VFX 通道{_brightness_text(evidence)}'
-                            ),
-                            applied_fallback=(
-                                'Kept static GlowMap texture only / 仅保留静态 GlowMap 贴图'
-                                if has_glow
-                                else 'Skipped custom VFX pass / 已跳过自定义 VFX 通道'
-                            ),
-                            evidence=(
-                                f'{source_file}:{section}:{run_lines}: run = CommandList\\RabbitFX\\Run',
-                            ),
-                        ))
-                    dyn = dynamic_by_section.get(f'{source_file}::{section}')
-                    if dyn:
-                        if dyn['brightness_exprs']:
-                            expr_text = '; '.join(dyn['brightness_exprs'])
-                            _add_diag(EffectDiagnostic(
-                                draw_name=draw_name,
-                                layer=layer,
-                                capability='rabbitfx_effect',
-                                tier=EffectTier.UNSUPPORTED.value,
-                                effect_summary=(
-                                    'Time-/math-driven RabbitFX brightness animation / '
-                                    '基于时间/数学表达式的 RabbitFX 发光亮度动画'
-                                ),
-                                why_not_exact=(
-                                    'EFF material properties are static or toggle-driven; '
-                                    'time/math expressions cannot run in shader / '
-                                    'EFF 材质属性无法执行时间或数学函数表达式'
-                                ),
-                                what_is_lost=(
-                                    f'Animated brightness expression ({expr_text}) / '
-                                    f'动态亮度表达式（{expr_text}）'
-                                ),
-                                applied_fallback=(
-                                    'Kept static GlowMap texture without animation / '
-                                    '仅保留静态 GlowMap 贴图（无动画）'
-                                    if has_glow
-                                    else 'Dropped dynamic brightness animation / 已丢弃动态亮度动画'
-                                ),
-                                evidence=(
-                                    f'{source_file}:{section}: $\\RabbitFX\\brightness = {expr_text}',
-                                ),
-                            ))
-                        if dyn['hsv_exprs']:
-                            hsv_text = '; '.join(dyn['hsv_exprs'])
-                            _add_diag(EffectDiagnostic(
-                                draw_name=draw_name,
-                                layer=layer,
-                                capability='rabbitfx_effect',
-                                tier=EffectTier.UNSUPPORTED.value,
-                                effect_summary=(
-                                    'Time-/math-driven RabbitFX HSV color shift / '
-                                    '基于时间/数学表达式的 RabbitFX HSV 变色动画'
-                                ),
-                                why_not_exact=(
-                                    'EFF has no per-draw RabbitFX HSV shader channel for '
-                                    'animated expressions / EFF 无可执行动态 HSV 表达式的着色通道'
-                                ),
-                                what_is_lost=(
-                                    f'Animated HSV shift ({hsv_text}) / '
-                                    f'动态 HSV 色相/饱和度/明度变化（{hsv_text}）'
-                                ),
-                                applied_fallback='Skipped dynamic HSV shift / 已跳过动态 HSV 变换',
-                                evidence=(
-                                    f'{source_file}:{section}: $\\RabbitFX\\hsv ({hsv_text})',
-                                ),
-                            ))
+                    expr = '; '.join(run[key])
+                    _add_diag(EffectDiagnostic(
+                        draw_name=draw_name, layer=layer, capability='rabbitfx_effect',
+                        tier=EffectTier.UNSUPPORTED.value,
+                        effect_summary=f'Runtime RabbitFX {label} / RabbitFX 运行时 {label}',
+                        why_not_exact='No verified EFF expression or switch mapping / 无已验证的 EFF 表达式或开关映射',
+                        what_is_lost=f'{label}: {expr}',
+                        applied_fallback='No live modulation / 不执行动态调制',
+                        evidence=(cite, f'{label} = {expr}'),
+                    ))
+                break
             if emission is not None and emission.has_hsv:
                 _add_diag(EffectDiagnostic(
                     draw_name=draw_name,
-                    layer=draw_sections[0][0] + ':' + draw_sections[0][1]
-                    if draw_sections and draw_sections[0][0]
-                    else (draw_sections[0][1] if draw_sections else ''),
+                    layer=layer,
                     capability='rabbitfx_effect',
                     tier=EffectTier.APPROXIMATE.value,
                     effect_summary=(
@@ -1010,9 +808,8 @@ def decide_rabbitfx_draws(
                         f'S={emission.saturation:g}, V={emission.value:g}）'
                     ),
                     applied_fallback=(
-                        'Preserved in MaterialDecision.emission for approximate/offline '
-                        'baking; no live shader HSV / 已记录于 MaterialDecision.emission，'
-                        '运行时无实时 HSV 着色'
+                        'Kept the unshifted glow colour; HSV offsets are not RGB multipliers / '
+                        '保留未偏移的发光颜色，HSV 偏移不能直接作为 RGB 乘数'
                     ),
                     evidence=(
                         f'H={emission.hue:g}, S={emission.saturation:g}, V={emission.value:g}',
@@ -1032,13 +829,6 @@ def decide_rabbitfx_draws(
     return decided
 
 
-def _brightness_text(evidence: dict[str, Any]) -> str:
-    values = evidence['brightness_values']
-    if not values:
-        return ''
-    return ' at brightness ' + '/'.join(f'{value:g}' for value in values)
-
-
 def _evidence(context: AdapterContext) -> dict[str, Any]:
     found = scan_rabbitfx_bindings(context)
     bindings = found['bindings']
@@ -1048,8 +838,6 @@ def _evidence(context: AdapterContext) -> dict[str, Any]:
         'section_kinds': sorted({binding['section_kind'] for binding in bindings}),
         'run_count': len(found['runs']),
         'brightness_values': found['brightness_values'],
-        'emission_rules': found.get('emission_rules', {}),
-        'dynamic_effects': found.get('dynamic_effects', {}),
         'bindings': bindings,
         'runs': found['runs'],
     }
@@ -1068,8 +856,88 @@ def _settle(context: AdapterContext) -> tuple[Any, list[HandoffDecision]]:
     return parsed, verdicts
 
 
+def _snapshot_restores(parsed: Any, bindings: list[dict]) -> set[tuple[str, str, str]]:
+    """A fileless resource written exclusively from one PS slot cannot be an authored map."""
+    candidates = {b['resource'].casefold() for b in bindings if b['spelling'] == 'slot'
+                  and b['resource'].casefold().startswith('resource')}
+    if not candidates:
+        return set()
+    declarations = set()
+    sources = {}
+    for section in parsed.all_sections:
+        name = section.name.casefold()
+        if name in candidates:
+            if section.kv or name in declarations:
+                candidates.discard(name)
+            else:
+                declarations.add(name)
+        for raw in section.lines:
+            dst, _, rhs = code(raw).partition('=')
+            dst = dst.strip().casefold()
+            if dst in candidates:
+                tokens = rhs.casefold().split()
+                if len(tokens) == 2 and tokens[0] in ('ref', 'reference') and tokens[1] in _KIND_BY_SLOT:
+                    sources.setdefault(dst, set()).add(tokens[1])
+                else:
+                    candidates.discard(dst)
+    result = set()
+    for b in bindings:
+        src = b['resource'].casefold()
+        if (src in candidates and src in declarations and b['spelling'] == 'slot'
+                and sources.get(src) == {b['slot']}):
+            result.add((b['file'], b['section'], b['kind']))
+    return result
+
+
+def _runtime_texture_pairs(context: AdapterContext) -> set[tuple[str, str, str]]:
+    """A CS input and its fileless output are not two authored texture choices."""
+    scan = context.extras.get('cs_material_scan')
+    if not scan or not scan.bindings:
+        return set()
+    sections = context.parse().all_sections
+    uavs = {s.name.casefold() for s in sections if s.kv.get('mode', '').casefold() == 'uav'
+            and not s.kv.get('filename')}
+    if not uavs:
+        return set()
+    by_name = {}
+    for section in sections:
+        by_name[section.name] = section if section.name not in by_name else None
+    sources = {}
+    for b in context.extras['evidence']['bindings']:
+        sources.setdefault((b['file'], b['section'], b['kind']), []).append(b['resource'].casefold())
+    pairs = set()
+    for binding in scan.bindings:
+        section = by_name.get(binding.section_name)
+        out = binding.output_resource.casefold()
+        src = binding.input_resource.casefold()
+        if section is None or out not in uavs or not src or src == out:
+            continue
+        kind = {'uniform_tint': 'Diffuse', 'uniform_lightmap': 'LightMap'}.get(binding.kind)
+        if not kind:
+            continue
+        key = section_source(context.mod_root, section), section.name, kind
+        slots = sources.get(key, ())
+        if len(slots) == 2 and set(slots) == {src, out}:
+            pairs.add(key)
+    return pairs
+
+
 def _apply(context: AdapterContext) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
     parsed, verdicts = _settle(context)
+    evidence = context.extras['evidence']
+    ignored = inactive_lod_sections(context)
+    pairs = _runtime_texture_pairs(context)
+    restores = _snapshot_restores(parsed, evidence['bindings'])
+    if ignored or pairs or restores:
+        # Keep the raw bindings for audit; neither skip constitutes Part coverage.
+        evidence['filtered_lod_sections'] = sorted({v.section for v in verdicts
+                                                    if (v.source_file, v.section) in ignored})
+        evidence['computed_texture_pairs'] = sorted(pairs)
+        evidence['slot_restores'] = sorted(restores)
+        verdicts = [v for v in verdicts if (v.source_file, v.section) not in ignored
+                    and (v.source_file, v.section, v.kind) not in pairs
+                    and not ((v.source_file, v.section, v.kind) in restores
+                             and not (v.reason or '').startswith(_PLAIN_REASON_PREFIX))]
     resolved = context.extras.get('resolved_texture_branches')
     covered: set[tuple[str, str, str]] = set()
     if resolved:

@@ -886,6 +886,26 @@ def _is_backup_or_null_resource(name: str) -> bool:
     )
 
 
+def _consume_draw_handoffs(pending, previous_glow, textures, colors):
+    """A single Run can feed several draws. Keep its exact binding line only
+    while that map is still in the draw's scoped texture or colour state."""
+    if previous_glow and not any(item[3] in ('GlowMap', 'Emissive') for item in pending):
+        resource = previous_glow[4]
+        if textures.get('Emissive') == resource or any(arm.get('Emissive') == resource for arm in colors.values()):
+            pending.append(previous_glow)
+    result = tuple(pending)
+    pending.clear()
+    glow = next((item for item in result if item[3] == 'Emissive' and item[4].lower() != 'null'), None)
+    return result, glow
+
+
+def _clear_color_kind(colors: dict[str, dict[str, str]], kind: str) -> None:
+    for key in list(colors):
+        colors[key].pop(kind, None)
+        if not colors[key]:
+            del colors[key]
+
+
 def _is_cutout_resource(resource_name: str, slot_tok: str = '') -> bool:
     low = resource_name.lower()
     if any(bad in low for bad in ('backup', 'saved', 'selected', 'outlinemask')):
@@ -1496,6 +1516,7 @@ class _TexBranchFrame:
     outer_conditions: list[str]
     saved_tex: dict[str, str]
     saved_ps_slots: dict[str, tuple[str, str]]
+    saved_colors: dict[str, dict[str, str]] = field(default_factory=dict)
     # Resource aliases in force on block entry, and the net change the current
     # arm made to them (``''`` = cleared); merged exactly like texture arms.
     saved_aliases: dict[str, str] = field(default_factory=dict)
@@ -1707,6 +1728,7 @@ def collect_component_draws(
                     simplified.append(residual)
             return default_condition_visible(simplified, defaults, dynamic_set)
         seen_draws: set[tuple] = set()
+        previous_glow = None
         # Hand-offs to effect libraries seen since the previous draw, newest
         # per ``(kind)`` last: ``(file, section, line, kind, resource)``.
         pending_handoffs: list[tuple[str, str, int, str, str]] = []
@@ -1822,10 +1844,7 @@ def collect_component_draws(
             else:
                 # Top-level unconditional texture assignment supersedes any
                 # earlier conditional colour variant on the same texture kind.
-                for cond_key in list(pending_color_bindings):
-                    pending_color_bindings[cond_key].pop(kind, None)
-                    if not pending_color_bindings[cond_key]:
-                        del pending_color_bindings[cond_key]
+                _clear_color_kind(pending_color_bindings, kind)
 
         def _run_inline_state_helper(
             helper_sec: IniSection, depth: int = 0
@@ -1910,6 +1929,9 @@ def collect_component_draws(
                 if rnull:
                     k = handoff_kind(rnull.group(1))
                     current_texture_refs.pop(k, None)
+                    if not full_conds:
+                        _clear_color_kind(pending_color_bindings, k)
+                        pending_handoffs[:] = [item for item in pending_handoffs if item[3] != k]
                     continue
 
                 tx = texture_bind_re.search(hst)
@@ -2039,6 +2061,7 @@ def collect_component_draws(
                         outer_conditions=outer_conds,
                         saved_tex=dict(current_texture_refs),
                         saved_ps_slots=dict(current_ps_slots),
+                        saved_colors={c: dict(arm) for c, arm in pending_color_bindings.items()},
                         saved_aliases=dict(current_aliases),
                         saved_ttl=(
                             pending_ttl_first,
@@ -2084,6 +2107,8 @@ def collect_component_draws(
                             )
                             tex_stack[-1].default_res = dict(current_resources)
                     current_texture_refs = dict(tex_stack[-1].saved_tex)
+                    if tex_stack[-1].had_draw:
+                        pending_color_bindings = {c: dict(arm) for c, arm in tex_stack[-1].saved_colors.items()}
                     current_ps_slots = dict(tex_stack[-1].saved_ps_slots)
                     current_resources = dict(tex_stack[-1].saved_res)
                     current_aliases = dict(tex_stack[-1].saved_aliases)
@@ -2132,6 +2157,8 @@ def collect_component_draws(
                             )
                             tex_stack[-1].default_res = dict(current_resources)
                     current_texture_refs = dict(tex_stack[-1].saved_tex)
+                    if tex_stack[-1].had_draw:
+                        pending_color_bindings = {c: dict(arm) for c, arm in tex_stack[-1].saved_colors.items()}
                     current_ps_slots = dict(tex_stack[-1].saved_ps_slots)
                     current_resources = dict(tex_stack[-1].saved_res)
                     current_aliases = dict(tex_stack[-1].saved_aliases)
@@ -2222,6 +2249,7 @@ def collect_component_draws(
                         # Draws occurred inside the conditional block: restore
                         # pre-block texture/resource state unless saved_res was empty.
                         current_texture_refs = dict(frame.saved_tex)
+                        pending_color_bindings = frame.saved_colors
                         current_ps_slots = dict(frame.saved_ps_slots)
                         current_aliases = dict(frame.saved_aliases)
                         if frame.saved_res:
@@ -2440,8 +2468,12 @@ def collect_component_draws(
                 code,
                 re.IGNORECASE,
             ):
-                if not any(_is_shadow_only_guard(c) for c in condition_stack):
+                if not any(_is_shadow_only_guard(c) for c in condition_stack) and low_code.endswith('\\clean'):
                     active_cutouts = []
+                    current_texture_refs.pop('Emissive', None)
+                    _clear_color_kind(pending_color_bindings, 'Emissive')
+                    pending_handoffs[:] = [item for item in pending_handoffs if item[3] != 'Emissive']
+                    previous_glow = None
                 continue
 
             if re.fullmatch(
@@ -2465,6 +2497,9 @@ def collect_component_draws(
                 current_texture_refs.pop(kind, None)
                 if tex_stack:
                     tex_stack[-1].current_delta[kind] = ''
+                else:
+                    _clear_color_kind(pending_color_bindings, kind)
+                    pending_handoffs[:] = [item for item in pending_handoffs if item[3] != kind]
                 continue
 
             tex = texture_bind_re.search(code)
@@ -2587,6 +2622,9 @@ def collect_component_draws(
                         if material_sites
                         else None
                     )
+                    handoffs, previous_glow = _consume_draw_handoffs(
+                        pending_handoffs, previous_glow, draw_textures, draw_colors,
+                    )
                     for (
                         arm_conds,
                         arm_first,
@@ -2639,6 +2677,7 @@ def collect_component_draws(
                             cutout_refs=draw_cutouts,
                             resources=draw_resources,
                             texture_refs=draw_textures,
+                            handoffs=handoffs,
                         )
                         comp.draws.extend(
                             selection.draws(arm_draw) if selection else [arm_draw]
@@ -2944,8 +2983,9 @@ def collect_component_draws(
             if key in seen_draws:
                 continue
             seen_draws.add(key)
-            handoffs = tuple(pending_handoffs)
-            pending_handoffs.clear()
+            handoffs, previous_glow = _consume_draw_handoffs(
+                pending_handoffs, previous_glow, draw_textures, draw_colors,
+            )
             draw = DrawRange(
                 component_id=cid,
                 count=count,

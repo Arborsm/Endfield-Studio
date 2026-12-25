@@ -378,6 +378,7 @@ class RawCrossibHandoffTests(unittest.TestCase):
         helmet_draw, coat_draw = components[0].draws
         self.assertEqual(helmet_draw.texture_refs.get('Emissive'), 'Resource_Glow_Clothing1')
         self.assertNotIn('Emissive', coat_draw.texture_refs)
+        self.assertFalse(any('Emissive' in arm for arm in coat_draw.color_bindings.values()))
 
         from types import SimpleNamespace
 
@@ -394,6 +395,7 @@ class RawCrossibHandoffTests(unittest.TestCase):
         self.assertIsNotNone(decisions[0].emission)
         self.assertNotIn('Emissive', decisions[1].textures)
         self.assertIsNone(decisions[1].emission)
+        self.assertFalse(any('RabbitFX\\Run' in d.effect_summary for d in decisions[1].diagnostics))
 
     def test_a_raw_ttl_draw_is_the_library_s(self) -> None:
         # The raw path plans a TTL draw for the library call it saw, so it

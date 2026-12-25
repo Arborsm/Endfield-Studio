@@ -149,8 +149,7 @@ class UnclaimedShapePassTests(unittest.TestCase):
             )
             self.assertEqual(_passes(root), [])
 
-    def test_the_packed_stream_signature_is_left_to_its_own_extractor(self):
-        # Typhoeus / Arcane: t51-t53 and u5 are ``packed_draw_shapes``' section.
+    def test_packed_registers_without_a_matching_kernel_remain_unclaimed(self):
         packed = (
             'cs = ./res/shapekey_anim_0.hlsl\n'
             'cs-t51 = copy Resource_PackedPosDelta\n'
@@ -169,37 +168,13 @@ class UnclaimedShapePassTests(unittest.TestCase):
             'bind_flags = vertex_buffer\nfilename = Meshes/position.buf\n'
         )
         with tempfile.TemporaryDirectory() as td:
-            self.assertEqual(_passes(_write_mod(Path(td) / 'mod', packed, resources)), [])
+            passes = _passes(_write_mod(Path(td) / 'mod', packed, resources))
+            self.assertEqual([row['shader'] for row in passes], ['./res/shapekey_anim_0.hlsl'])
 
-    def test_the_interpolation_pair_signature_is_left_to_its_own_extractor(self):
-        # Zhuang: consecutive t50/t51 pairs under a knot-weight line are
-        # ``interpolated_draw_shapes``' section.
-        interpolated = (
-            'cs = res/breast_morph.hlsl\n'
-            'if $swapvar_toggle_breast < 0.5\n'
-            '    cs-t50 = ref Resource_Key0\n'
-            '    cs-t51 = ref Resource_Key1\n'
-            '    z88 = $swapvar_toggle_breast * 2 - 0\n'
-            'else\n'
-            '    cs-t50 = ref Resource_Key1\n'
-            '    cs-t51 = ref Resource_Key2\n'
-            '    z88 = $swapvar_toggle_breast * 2 - 1\n'
-            'endif\n'
-            'cs-u5 = ref Resource_Work\n'
-            'dispatch = 1157, 1, 1\n'
-        )
-        resources = ''.join(
-            f'[Resource_Key{i}]\ntype = Buffer\nformat = R32G32B32A32_FLOAT\n'
-            f'stride = 16\nfilename = Meshes/slider/Component0_{i}.buf\n'
-            for i in range(3)
-        ) + (
-            '[Resource_Work]\ntype = RWBuffer\nformat = R32_UINT\nstride = 16\n'
-            'bind_flags = vertex_buffer unordered_access\n'
-        )
+    def test_interpolation_pairs_without_a_matching_kernel_remain_unclaimed(self):
         with tempfile.TemporaryDirectory() as td:
-            self.assertEqual(
-                _passes(_write_mod(Path(td) / 'mod', interpolated, resources)), []
-            )
+            root = _write_mod(Path(td) / 'mod', _INTERP_SIGNATURE, _INTERP_RESOURCES)
+            self.assertEqual([row['shader'] for row in _passes(root)], ['res/breast_morph.hlsl'])
 
     def test_a_linear_shape_shader_is_left_to_its_own_extractor(self):
         # ``scan_linear_shape_keys`` claims a section by its shader's name.

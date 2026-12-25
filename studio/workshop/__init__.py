@@ -11,8 +11,6 @@ from studio.workshop.effanim import (
     build_gradient_rgb_curves,
     build_pulse_curve,
     build_ramp_curve,
-    decode_animation_samples_v1,
-    encode_animation_samples_v1,
 )
 from studio.workshop.glow_flow import estimate_glow_vram
 from studio.workshop.mask_extractor import extract_mask_preview
@@ -28,9 +26,7 @@ __all__ = [
     'build_gradient_rgb_curves',
     'build_pulse_curve',
     'build_ramp_curve',
-    'decode_animation_samples_v1',
     'detect_character_bones',
-    'encode_animation_samples_v1',
     'estimate_glow_vram',
     'extract_mask_preview',
     'inspect_workshop_package',

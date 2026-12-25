@@ -104,6 +104,20 @@ class VertexOutputFact:
 
 
 @dataclass(frozen=True)
+class BufferTransfer:
+    """A typed copy candidate; only the INI graph can establish a rig role."""
+
+    role: str
+    source: str = ''
+    capture: str = ''
+    output: str = ''
+    varyings: tuple[str, ...] = ()
+    row: int = 0
+    stride: int = 0
+    offset: str = ''
+
+
+@dataclass(frozen=True)
 class ShaderAnalysis:
     filename: str | None
     stage: ShaderStage
@@ -125,6 +139,7 @@ class ShaderAnalysis:
     uav_buffer_writes: bool = False
     confidence: str = 'high'
     notes: tuple[str, ...] = ()
+    transfer: BufferTransfer | None = None
 
 
 @dataclass(frozen=True)
@@ -252,6 +267,7 @@ class IRProgram:
     uav_buffer_writes: bool = False
     confidence: str = 'high'
     notes: list[str] = field(default_factory=list)
+    transfer: BufferTransfer | None = None
     # Optional semantic map for HLSL virtual registers or DXBC signature override.
     reg_input_semantics: dict[str, str] = field(default_factory=dict)
     reg_output_semantics: dict[str, str] = field(default_factory=dict)

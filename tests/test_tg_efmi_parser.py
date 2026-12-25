@@ -800,9 +800,14 @@ class TgEfmiParserTests(unittest.TestCase):
 
             # 2-knot interpolated morph in ModB referencing $\SharedMenu\swapvar_toggle_morph
             (mod_b / 'morph.hlsl').write_text(
+                'struct V { float3 position; uint tbn; };\n'
                 'StructuredBuffer<V> key_from:register(t50);\n'
                 'StructuredBuffer<V> key_to:register(t51);\n'
-                '// lerp(a.position,b.position,f) IniParams[88].z\n',
+                'Texture1D<float4> IniParams:register(t120); RWBuffer<uint4> output:register(u5);\n'
+                '[numthreads(2,1,1)] void main(uint3 id: SV_DispatchThreadID) {\n'
+                'uint i=id.x; V a=key_from[i]; V b=key_to[i];\n'
+                'float f=saturate(IniParams[88].z); V o; o.position=lerp(a.position,b.position,f);\n'
+                'o.tbn=a.tbn; output[i]=uint4(asuint(o.position),o.tbn); }\n',
                 encoding='utf-8',
             )
             base_v = np.zeros((2, 4), dtype='<f4')
@@ -846,12 +851,16 @@ class TgEfmiParserTests(unittest.TestCase):
                 'Dispatch = 1, 1, 1\n'
                 '[CustomShaderInterp]\n'
                 'cs = morph.hlsl\n'
+                'if $\\SharedMenu\\swapvar_toggle_morph < 0.5\n'
                 'cs-t50 = ref Resource_B0\n'
                 'cs-t51 = ref Resource_B1\n'
                 'z88 = $\\SharedMenu\\swapvar_toggle_morph * 2 - 0\n'
+                'else\n'
                 'cs-t50 = ref Resource_B1\n'
                 'cs-t51 = ref Resource_B2\n'
                 'z88 = $\\SharedMenu\\swapvar_toggle_morph * 2 - 1\n'
+                'endif\n'
+                'cs-u5 = ref Resource_Work\n'
                 'dispatch = 1, 1, 1\n'
                 '[TextureOverride_EntryPoint_Component0]\n'
                 'hash = cafebabe\n'
@@ -869,6 +878,10 @@ class TgEfmiParserTests(unittest.TestCase):
                 '    $\\EFMITTL\\alpha = $opacity / 0.35\n'
                 '    run = CommandList\\EFMITTL\\Draw\n'
                 'endif\n'
+                '[Resource_Work]\n'
+                'type = RWBuffer\n'
+                'format = R32G32B32A32_UINT\n'
+                'array = 2\n'
                 '[Resource_B0]\n'
                 'stride = 16\n'
                 'filename = b0.buf\n'

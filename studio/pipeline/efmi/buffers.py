@@ -418,6 +418,50 @@ def load_draw_mesh_buffers(
     return cache[key]
 
 
+def endpoint_mesh_matches(
+    rest: dict, full: dict, first: int, count: int, *,
+    final_positions: np.ndarray | None = None, final_words: np.ndarray | None = None,
+) -> bool:
+    """Compare the draw, not total vertex counts or whole backing files.
+
+    Require equivalent vertex sharing as well as identical per-vertex data;
+    equal corners alone can hide different normals on shared/cut seams.
+    """
+    a, b = (buffers['ib'][first:first + count] for buffers in (rest, full))
+    if len(a) != count or len(b) != count:
+        raise ValueError(f'endpoint draw range {first}+{count} exceeds its index buffer')
+    if rest['blend_mode'] != full['blend_mode']:
+        return False
+    if np.array_equal(a, b):
+        ia = ib = np.unique(a)
+    else:
+        ia, inv_a = np.unique(a, return_inverse=True)
+        # Match corresponding vertices rather than their global IDs.
+        ib = np.empty_like(ia, dtype=b.dtype)
+        ib[inv_a] = b
+        if len(np.unique(ib)) != len(ia) or not np.array_equal(ib[inv_a], b):
+            return False
+
+    def equals(left, right):
+        if left is right and ia is ib:
+            return True
+        return (left is not None and right is not None
+                and int(ia.max()) < len(left) and int(ib.max()) < len(right)
+                and np.array_equal(left[ia], right[ib]))
+
+    if not equals(final_positions if final_positions is not None else rest['positions'], full['positions']):
+        return False
+    if final_words is not None or ('frame_words' in rest and 'frame_words' in full):
+        if not equals(final_words if final_words is not None else rest['frame_words'], full.get('frame_words')):
+            return False
+    elif any(not equals(rest.get(key), full.get(key)) for key in ('normals', 'tangents')):
+        return False
+    if any(not equals(rest[key], full[key]) for key in ('uv', 'weights', 'blend_indices')):
+        return False
+    left_uv, right_uv = rest.get('extra_uvs', {}), full.get('extra_uvs', {})
+    return left_uv.keys() == right_uv.keys() and all(equals(left_uv[k], right_uv[k]) for k in left_uv)
+
+
 def load_mesh_buffers(
     root: Path, parsed: ParsedMod, resource_names: dict[str, str]
 ) -> dict[str, np.ndarray | str]:

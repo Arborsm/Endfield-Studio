@@ -455,7 +455,7 @@ class RabbitFxDiagnosticsTests(unittest.TestCase):
         self.assertEqual(len(decisions), 1)
         self.assertEqual(decisions[0].diagnostics, ())
 
-    def test_rainmap_dynamic_time_and_run_emit_structured_diagnostics(self):
+    def test_rainmap_without_glowmap_does_not_invent_brightness_loss(self):
         from types import SimpleNamespace
         from studio.pipeline.adapters.rabbitfx_textures import HandoffDecision
 
@@ -481,22 +481,13 @@ class RabbitFxDiagnosticsTests(unittest.TestCase):
         )]
         evidence = {
             'runs': [{'file': 'mod.ini', 'section': 'CommandListRain', 'line': 12, 'draws_after_run': 1}],
-            'brightness_values': [5.0],
-            'dynamic_effects': {
-                'mod.ini::CommandListRain': {
-                    'brightness_exprs': ['sin(time) * 10'],
-                    'hsv_exprs': [],
-                },
-            },
         }
         decisions = decide_rabbitfx_draws(parsed, verdicts, evidence=evidence)
         self.assertEqual(len(decisions), 1)
         diags = decisions[0].diagnostics
-        self.assertGreaterEqual(len(diags), 3)
-        summaries = ' '.join(d.effect_summary for d in diags)
-        self.assertIn('RainMap', summaries)
-        self.assertIn('Run', summaries)
-        self.assertIn('brightness', summaries.lower())
+        self.assertEqual(len(diags), 1)
+        self.assertIn('RainMap', diags[0].effect_summary)
+        self.assertIsNone(decisions[0].emission)
 
 
 class EffectDiagnosticsAdapterEndToEndTests(unittest.TestCase):

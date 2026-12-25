@@ -11,6 +11,7 @@ from typing import Any
 from studio.pipeline.adapters.ini_lines import section_source
 from studio.pipeline.efmi.command_parser import BranchTracker
 from studio.pipeline.efmi.command_parser import PS_SLOT_TO_KIND
+from studio.pipeline.efmi.command_parser import _clear_color_kind, _consume_draw_handoffs
 from studio.pipeline.efmi.command_parser import _extract_ttl_alpha_expr
 from studio.pipeline.efmi.command_parser import _filter_user_conditions
 from studio.pipeline.efmi.command_parser import _is_cutout_resource
@@ -484,7 +485,7 @@ def parse_raw_crossib_components(
             local_branches = BranchTracker()
             # Frame: [outer_conds, saved_tex, saved_res, arms, cur_delta, had_draw,
             #         lod0_res, is_lod1, saved_choices, saw_else, cur_res_delta,
-            #         saved_ttl, default_ttl]
+            #         saved_ttl, default_ttl, saved_colors]
             frame_stack: list[list[Any]] = []
             ps_slots: dict[str, tuple[str, str]] = {}
             ps_backups: dict[str, tuple[str, str] | None] = {}
@@ -514,6 +515,12 @@ def parse_raw_crossib_components(
             def _full_conditions() -> list[str]:
                 return prefix_conditions + local_branches.conditions
 
+            def _restore_colors(saved: dict[str, dict[str, str]]) -> None:
+                pending_colors.clear()
+                pending_colors.update((cond, dict(arm)) for cond, arm in saved.items())
+
+            previous_glow = None
+
             def _record_texture(
                 kind: str | None, resource_name: str, slot_tok: str = ''
             ) -> None:
@@ -535,10 +542,7 @@ def parse_raw_crossib_components(
                 if frame_stack:
                     frame_stack[-1][4][kind] = resource_name
                 else:
-                    for ck in list(pending_colors):
-                        pending_colors[ck].pop(kind, None)
-                        if not pending_colors[ck]:
-                            del pending_colors[ck]
+                    _clear_color_kind(pending_colors, kind)
 
             pending_mesh_name = sec.name
             pending_vertex_count: int | None = None
@@ -613,6 +617,7 @@ def parse_raw_crossib_components(
                                 pending_ttl_mask_channel,
                             ),
                             None,
+                            {c: dict(arm) for c, arm in pending_colors.items()},
                         ])
                         continue
                     if low.startswith('elif ') or low.startswith('else if '):
@@ -640,6 +645,8 @@ def parse_raw_crossib_components(
                             current_resources.clear()
                             current_resources.update(f[2])
                             choices = dict(f[8])
+                            if f[5]:
+                                _restore_colors(f[13])
                             f[4] = {}
                             f[7] = False
                             f[10] = {}
@@ -672,6 +679,8 @@ def parse_raw_crossib_components(
                             current_resources.clear()
                             current_resources.update(f[2])
                             choices = dict(f[8])
+                            if f[5]:
+                                _restore_colors(f[13])
                             f[4] = {}
                             f[7] = False
                             f[9] = True
@@ -703,6 +712,7 @@ def parse_raw_crossib_components(
                                 cur_res_delta,
                                 _saved_ttl,
                                 default_ttl,
+                                saved_colors,
                             ) = frame
                             if closing:
                                 arms.append((closing, dict(cur_delta)))
@@ -730,6 +740,9 @@ def parse_raw_crossib_components(
                             if had_draw:
                                 current_raw_tex.clear()
                                 current_raw_tex.update(saved_tex)
+                                # A nested switch inside a geometry guard belongs to
+                                # that draw, not to the next sibling geometry.
+                                _restore_colors(saved_colors)
                             else:
                                 merged = dict(saved_tex)
                                 applied = False
@@ -961,6 +974,13 @@ def parse_raw_crossib_components(
                         )
                         if run_raw:
                             target_name = run_raw.group(1)
+                            if target_name.casefold() == 'commandlist\\rabbitfx\\clean':
+                                active_cutouts.clear()
+                                current_raw_tex.pop('Emissive', None)
+                                _clear_color_kind(pending_colors, 'Emissive')
+                                pending_handoffs[:] = [item for item in pending_handoffs if item[3] != 'Emissive']
+                                previous_glow = None
+                                continue
                             if 'restoreinitialtextures' in target_name.lower():
                                 current_raw_tex.clear()
                                 ps_slots.clear()
@@ -1020,6 +1040,8 @@ def parse_raw_crossib_components(
                                 current_raw_tex.pop(kind, None)
                                 if frame_stack:
                                     frame_stack[-1][4][kind] = ''
+                                else:
+                                    _clear_color_kind(pending_colors, kind)
                             elif kind == 'FXMap' and _is_cutout_resource(rhs_res):
                                 user_c = _filter_user_conditions(
                                     _full_conditions(), dynamic_cf
@@ -1158,9 +1180,9 @@ def parse_raw_crossib_components(
                     ):
                         continue
                     draw_tex = dict(current_raw_tex)
-                    # This draw takes the hand-offs seen since the previous one.
-                    draw_handoffs = tuple(pending_handoffs)
-                    pending_handoffs.clear()
+                    draw_handoffs, previous_glow = _consume_draw_handoffs(
+                        pending_handoffs, previous_glow, draw_tex, pending_colors,
+                    )
                     draw_colors = {
                         ConditionExpr(k): dict(v)
                         for k, v in pending_colors.items()

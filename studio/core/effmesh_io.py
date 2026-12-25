@@ -298,7 +298,7 @@ def write_effmesh(
         out.extend(struct.pack('<i', 0))  # boneSourcesCount
         out.extend(struct.pack('<i', 0))  # candidateSlots
 
-    # Blend shapes: reader.records(blendVertexCount, 9, 1) -> <9fI per delta record
+    # Unlike skin weights, EFF blend vertices store the index first (<I9f).
     if blend_frames:
         bv_bytes = bytearray()
         frame_entries: list[tuple[str, int, int]] = []
@@ -307,7 +307,7 @@ def write_effmesh(
             cnt = 0
             for vidx, dx, dy, dz in deltas:
                 if 0 <= int(vidx) < vcount:
-                    bv_bytes.extend(struct.pack('<9fI', float(dx), float(dy), float(dz), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, int(vidx)))
+                    bv_bytes.extend(struct.pack('<I9f', int(vidx), float(dx), float(dy), float(dz), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
                     cnt += 1
             frame_entries.append((fname, cursor, cnt))
             cursor += cnt

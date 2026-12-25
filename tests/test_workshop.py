@@ -12,14 +12,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from studio.core.effanim import decode_animation_samples_v1, encode_animation_samples_v1
 from studio.core.effres import HEADER_STRUCT, KIND_MATERIAL, MAGIC_ENVELOPE, read_material_resource
 from studio.server.methods import build_registry
 from studio.workshop import (
     apply_workshop_spec,
     build_gradient_rgb_curves,
-    decode_animation_samples_v1,
     detect_character_bones,
-    encode_animation_samples_v1,
     estimate_glow_vram,
     extract_mask_preview,
     inspect_workshop_package,

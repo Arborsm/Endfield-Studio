@@ -96,6 +96,20 @@ export class BinaryReader {
     return new Uint32Array(slice);
   }
 
+  blendVertices(count: number) {
+    if (count < 0 || count * 40 > this.length - this.pos) throw new Error('truncated EFF blend vertices');
+    const index = new Uint32Array(count);
+    const deltas = new Float32Array(count * 9);
+    for (let i = 0; i < count; i++) {
+      index[i] = this.view.getUint32(this.pos, true);
+      for (let j = 0; j < 9; j++) {
+        deltas[i * 9 + j] = this.view.getFloat32(this.pos + 4 + j * 4, true);
+      }
+      this.pos += 40;
+    }
+    return { index, deltas };
+  }
+
   /** Read `count` records of `floats` f32 + `ints` u32, row-major. */
   records(count: number, floats: number, ints: number): { f: Float32Array; i: Uint32Array; stride: number } {
     const stride = floats + ints;
@@ -160,7 +174,8 @@ export interface EffMesh {
   blendVertexCount: number;
   /** vertex index + position/normal/tangent deltas, row-major records. */
   blendVertices: { index: Uint32Array; deltas: Float32Array };
-  blendFrames: Array<{ name: string; firstVertex: number; vertexCount: number }>;
+  blendFrames: Array<{ name: string; firstVertex: number; vertexCount: number; normals: boolean; tangents: boolean }>;
+  blendChannels: Array<{ name: string; first: number; count: number }>;
   blendWeights: Float32Array;
 }
 
@@ -362,26 +377,30 @@ export function decodeEffMesh(buffer: ArrayBuffer): EffMesh {
 
   const blendVertexCount = reader.i32();
   // <I9f records: u32 vertex index + 9 f32 (position/normal/tangent deltas)
-  const bv = reader.records(Math.max(0, blendVertexCount), 9, 1);
+  const blendVertices = reader.blendVertices(blendVertexCount);
 
   const blendFrameCount = reader.i32();
-  const blendFrames: Array<{ name: string; firstVertex: number; vertexCount: number }> = [];
+  const blendFrames: EffMesh['blendFrames'] = [];
   for (let i = 0; i < Math.max(0, blendFrameCount); i++) {
     const frameName = reader.string();
     const firstVertex = reader.u32();
     const vertexCountF = reader.u32();
-    reader.u8();
-    reader.u8();
-    reader.u8();
-    blendFrames.push({ name: frameName, firstVertex, vertexCount: vertexCountF });
+    const normals = !!reader.u8();
+    const tangents = !!reader.u8();
+    reader.u8(); // additional data
+    if (firstVertex + vertexCountF > blendVertexCount) throw new Error('invalid EFF blend frame');
+    blendFrames.push({ name: frameName, firstVertex, vertexCount: vertexCountF, normals, tangents });
   }
 
   const blendChannelCount = reader.i32();
-  for (let i = 0; i < Math.max(0, blendChannelCount); i++) {
-    reader.string();
-    reader.u32();
-    reader.u32();
-    reader.u32();
+  const blendChannels: EffMesh['blendChannels'] = [];
+  for (let i = 0; i < blendChannelCount; i++) {
+    const name = reader.string();
+    reader.u32(); // name hash
+    const first = reader.u32();
+    const count = reader.u32();
+    if (first + count > blendFrames.length) throw new Error('invalid EFF blend channel');
+    blendChannels.push({ name, first, count });
   }
 
   const blendWeights = reader.floatArray();
@@ -416,7 +435,8 @@ export function decodeEffMesh(buffer: ArrayBuffer): EffMesh {
     bonePaths,
     boneIndexPaths,
     blendVertexCount,
-    blendVertices: { index: bv.i, deltas: bv.f },
+    blendVertices,
+    blendChannels,
     blendFrames,
     blendWeights,
   };

@@ -355,12 +355,13 @@ class QueueIngestDuplicateTests(unittest.TestCase):
             ctx = ServerContext(ROOT, td_path / 'data', io.BytesIO())
             registry: dict = {}
             queue_methods.register(registry)
-            params = {'paths': [str(mod_dir)]}
+            params = {'paths': [str(mod_dir)], 'generateStudioPanel': False}
 
             first = registry['queue.ingest'](ctx, params)
             second = registry['queue.ingest'](ctx, params)
 
             self.assertEqual(len(first['added']), 1)
+            self.assertIs(first['added'][0]['generateStudioPanel'], False)
             self.assertEqual(first['unknown'], [])
             self.assertEqual(len(second['added']), 0)
             self.assertEqual(second['unknown'], [])

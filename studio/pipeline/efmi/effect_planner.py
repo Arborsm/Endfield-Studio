@@ -569,10 +569,14 @@ def plan_shader_effects(
             and (paired_with_ui_vs or (is_named_ui_panel and not samples))
         )
     )
+    point_capture = bool(
+        analysis.transfer and analysis.transfer.role == 'cbuffer_points' and pass_nodes
+        and all(n.draw_bindings.get('topology') == 'point_list' for n in pass_nodes)
+    )
     is_fullscreen_post = (
         vertex is not None
         and vertex.position_source == 'full_screen'
-        and not is_ui_panel
+        and not is_ui_panel and not point_capture
     )
 
     active_blends = [n.blend for n in (scene_nodes or ps_nodes) if n.blend is not None and n.blend.enabled]
@@ -692,6 +696,16 @@ def plan_shader_effects(
             why_not_exact='Full-screen SV_VertexID panel reading IniParams[87] window rect is a UI overlay, not character geometry.',
             what_is_lost='In-game mod menu / 2D UI panel is omitted from the EFF package.',
             applied_fallback='omit',
+        )
+
+    if point_capture:
+        _add_cap(
+            'auxiliary_pass', EffectTier.UNSUPPORTED.value, None,
+            ('topology=point_list', 'payload=cbuffer[SV_VertexID]'),
+            user_reason='常量缓冲区点阵采集：无法验证后续用途',
+            why_not_exact='The point draw exports constant buffer rows but its consumers are not proven.',
+            what_is_lost='The custom capture pass is not reproduced.',
+            applied_fallback='manual_review', layer='pass',
         )
 
     if is_fullscreen_post:
@@ -1306,18 +1320,29 @@ def plan_shader_effects(
                 cs_ev.append('uav_texture_writes=True')
             if uav_buf_writes:
                 cs_ev.append('uav_buffer_writes=True')
-            _add_cap(
-                'vertex_displacement',
-                EffectTier.UNSUPPORTED.value,
-                None,
-                cs_ev,
-                params={'uav_registers': list(analysis.uav_registers)},
-                user_reason='计算着色器 / UAV 写入：EFF 材质管线不支持运行时 compute pass',
-                why_not_exact='Compute shader UAV buffer writes or time-driven compute passes cannot be executed by EFF prefab materials.',
-                what_is_lost='Compute-driven deformation or procedural buffer generation is lost.',
-                applied_fallback='omit',
-                layer='pass',
-            )
+            # A pixel UAV or a raw copy with an unproven destination is not
+            # evidence of vertex displacement. Keep its unsupported pass visible.
+            if has_ps_stage or analysis.transfer:
+                _add_cap(
+                    'auxiliary_pass', EffectTier.UNSUPPORTED.value, None, cs_ev,
+                    user_reason='辅助缓冲区写入：未能证明此 pass 只用于数据传递',
+                    why_not_exact='The shader writes a buffer outside a verified transfer chain.',
+                    what_is_lost='The custom buffer pass is not reproduced.',
+                    applied_fallback='manual_review', layer='pass',
+                )
+            else:
+                _add_cap(
+                    'vertex_displacement',
+                    EffectTier.UNSUPPORTED.value,
+                    None,
+                    cs_ev,
+                    params={'uav_registers': list(analysis.uav_registers)},
+                    user_reason='计算着色器 / UAV 写入：EFF 材质管线不支持运行时 compute pass',
+                    why_not_exact='Compute shader UAV buffer writes or time-driven compute passes cannot be executed by EFF prefab materials.',
+                    what_is_lost='Compute-driven deformation or procedural buffer generation is lost.',
+                    applied_fallback='omit',
+                    layer='pass',
+                )
 
     # A timing row can also contain viewport dimensions used by pick/handle
     # passes. Their timing is not evidence of animated material colour.
@@ -1745,6 +1770,97 @@ def _lookup_mask_histogram(
     return None
 
 
+def _rig_helper_evidence(graph: PassGraph, analyses: Mapping[str, ShaderAnalysis]) -> dict[str, tuple[str, ...]]:
+    """Prove a point capture -> palette transfer -> VS pair, not merely a UAV write.
+
+    A mod may declare unused copies for other index buffers. They must follow
+    the same protocol, and NO use of a candidate may feed a different effect.
+    """
+    facts = {}
+    for key, analysis in analyses.items():
+        if analysis.transfer:
+            facts[key.casefold()] = analysis.transfer
+    if not facts:
+        return {}
+    # On case-sensitive filesystems two different shaders can have the same
+    # INI spelling. Never settle their diagnostics using the other file's IR.
+    for key, count in Counter(key.casefold() for key in analyses).items():
+        if count > 1:
+            facts.pop(key, None)
+    consumers: dict[str, list[tuple[str, str]]] = {}
+    for edge in graph.edges:
+        consumers.setdefault(edge.producer_id, []).append((edge.consumer_id, edge.consumer_slot))
+    captures: dict[str, list[PassNode]] = {}
+    transfer_groups: dict[tuple[str, int, int, str], list[PassNode]] = {}
+    for node in graph.nodes:
+        files, bindings = node.shader_files, node.draw_bindings
+        if not bindings or node.guards or node.rt_writes or node.depth_write or len(node.uav_writes) != 1:
+            continue
+        if files.keys() == {'vs', 'ps'}:
+            vs = facts.get(files['vs'].casefold())
+            ps = facts.get(files['ps'].casefold())
+            if not (vs and vs.role == 'cbuffer_points' and ps and ps.role == 'cbuffer_capture'
+                    and vs.varyings == ps.varyings and bindings.get('topology') == 'point_list'
+                    and bindings.get('depth_enable') in ('false', 'off')
+                    and node.blend and (node.blend.is_straight_alpha or node.blend.is_premultiplied_alpha)):
+                continue
+            slot = ps.output
+            output = bindings.get('ps-' + slot) or bindings.get(slot)
+        elif files.keys() == {'cs'}:
+            cs = facts.get(files['cs'].casefold())
+            if not cs or cs.role not in ('palette_copy', 'palette_redirect'):
+                continue
+            if cs.source and not re.fullmatch(r'vs-t\d+', bindings.get('cs-' + cs.source, '')):
+                continue
+            slot = cs.output
+            output = bindings.get('cs-' + slot) or bindings.get(slot)
+        else:
+            continue
+        if not output or not node.uav_writes.get(int(slot[1:])):
+            continue
+        published = [dst.casefold() for dst, src in node.copies if src.casefold() == output]
+        if len(published) != 1:
+            continue
+        if 'ps' in files:
+            captures.setdefault(published[0], []).append(node)
+        else:
+            source = bindings.get('cs-' + cs.capture)
+            if source:
+                transfer_groups.setdefault((source, cs.row, cs.stride, cs.offset), []).append(node)
+
+    evidence: dict[str, tuple[str, ...]] = {}
+    for (source, row, stride, offset), nodes in transfer_groups.items():
+        points = captures.get(source)
+        if not points:
+            continue
+        slots = {'vs-c' + facts[n.shader_files['vs'].casefold()].source for n in points}
+        reads: dict[str, str] = {}
+        writes: dict[str, set[str]] = {}
+        accepted = []
+        for node in nodes:
+            fact = facts[node.shader_files['cs'].casefold()]
+            users = consumers.get(node.id, ())
+            expected = {node.draw_bindings['cs-' + fact.source]} if fact.source else slots
+            if any(binding not in expected for _, binding in users):
+                continue
+            reads[node.id] = 'cs-' + fact.capture
+            writes.setdefault(fact.role, set()).update(uid for uid, _ in users)
+            accepted.append(node)
+        # The same draw must actually consume the copied palette AND its
+        # redirected constant buffer. Other consumers invalidate the capture.
+        if not writes.get('palette_copy', set()).intersection(writes.get('palette_redirect', ())):
+            continue
+        if any(slot != reads.get(uid) for n in points for uid, slot in consumers.get(n.id, ())):
+            continue
+        for node in (*points, *accepted):
+            evidence[node.id] = (
+                f'capture={source}', 'topology=point_list', 'SV_Target=0 (alpha blend)',
+                f'palette_offsets=row[{row}].xy', f'previous_stride={stride}', f'offset={offset}',
+                'consumers=vs-t + vs-cb',
+            )
+    return evidence
+
+
 def analyze_mod_effects(
     root: Path,
     *,
@@ -1773,6 +1889,7 @@ def analyze_mod_effects(
                 'multi_layer_count': 0,
                 'regex_count': 0,
                 'diagnostic_count': 0,
+                'rig_helpers': [],
             },
         )
 
@@ -1788,6 +1905,7 @@ def analyze_mod_effects(
     shader_plans: list[ShaderEffectPlan] = []
     all_diagnostics: list[EffectDiagnostic] = []
 
+    analyses: dict[str, ShaderAnalysis] = {}
     for shader_path in _discover_shader_files(root_resolved, pass_graph):
         rel = shader_path.relative_to(root_resolved).as_posix()
         try:
@@ -1806,8 +1924,25 @@ def analyze_mod_effects(
             all_diagnostics.append(diag)
             continue
 
+        analyses[rel] = analysis
+
+    helper_evidence = _rig_helper_evidence(pass_graph, analyses)
+    rig_helpers = []
+    for rel, analysis in analyses.items():
         user_ids = shader_users_cf.get(rel.casefold(), ())
         user_nodes = [node_by_id[uid] for uid in user_ids if uid in node_by_id]
+        if analysis.transfer and user_ids and all(uid in helper_evidence for uid in user_ids):
+            role = analysis.transfer.role
+            evidence = (f'role={role}', *helper_evidence[user_ids[0]])
+            # This describes transport, not a fidelity claim about the skeleton.
+            cap = EffectCapability('crossib_rig', EffectTier.EXACT.value, None, evidence, {'role': role})
+            shader_plans.append(ShaderEffectPlan(
+                filename=rel, stage=analysis.stage.value, analysis=analysis, referenced=True,
+                ini_sections=user_ids, capabilities=(cap,), overall_tier=cap.tier,
+                transparency=None, material_props={}, bake_recipes=(), geometry_ops=(), diagnostics=(),
+            ))
+            rig_helpers.append({'shader': rel, 'role': role, 'evidence': list(evidence)})
+            continue
         hist = _lookup_mask_histogram(rel, mask_histograms)
 
         plan = plan_shader_effects(
@@ -1915,6 +2050,7 @@ def analyze_mod_effects(
         'multi_layer_count': len(multi_layer_plans),
         'regex_count': len(regex_plans),
         'diagnostic_count': len(all_diagnostics),
+        'rig_helpers': rig_helpers,
     }
 
     return ModEffectPlan(

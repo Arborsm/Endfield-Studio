@@ -4,6 +4,8 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import json
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest import mock
@@ -11,6 +13,9 @@ from pathlib import Path
 
 from studio.cli.analyze import check_ini_rules
 from studio.pipeline.adapters import AdapterContext, decide_materials
+from studio.pipeline.blender.export.emission import EmissionCoverage
+from studio.pipeline.blender.export.entry import apply_material_slot_overrides, snapshot_material_donor_state
+from studio.pipeline.blender.export.textures import bake_alpha_masked_emissive, _decode_rgba, rgba8_unorm_dds
 from studio.pipeline.efmi.ini_rules import apply_ini_rules
 from studio.pipeline.efmi.material_decisions import (
     EmissionDecision,
@@ -112,6 +117,54 @@ class RabbitFxEmissionTests(unittest.TestCase):
         self.assertEqual(emission.off_brightness, 0.0)
         self.assertEqual(decision.textures.get('Emissive'), 'Resource_Glow')
 
+    def test_each_run_consumes_only_its_own_parameters(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = _write_emission_mod(
+                Path(td) / 'mod', STATIC + 'drawindexed = 6, 12, 0\n' +
+                ARCANE_TOGGLE + 'drawindexed = 6, 6, 0\n' +
+                'Resource\\RabbitFX\\Glowmap = ref null\n'
+                '$\\RabbitFX\\brightness = 0\n'
+                'run = CommandList\\RabbitFX\\Run\n'
+                'Resource\\RabbitFX\\Diffuse = ref Resource_Base\n',
+                defaults='global persist $glowkey = 0\n',
+            )
+            decisions = _decisions(root)
+        self.assertEqual(decisions[0, 0].emission.kind, 'static')
+        self.assertEqual(decisions[0, 0].emission.brightness, 50.0)
+        self.assertEqual(decisions[0, 1].emission.variable, '$glowkey')
+        self.assertEqual(decisions[0, 1].emission.brightness, 10.0)
+        self.assertIsNone(decisions[0, 2].emission)
+        self.assertFalse(any('brightness' in d.effect_summary for d in decisions[0, 2].diagnostics))
+
+    def test_one_run_can_feed_two_draws_but_not_past_clean(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = _write_emission_mod(
+                Path(td) / 'mod', STATIC + 'drawindexed = 6, 12, 0\ndrawindexed = 6, 6, 0\n'
+                'run = CommandList\\RabbitFX\\Clean\nResource\\RabbitFX\\Diffuse = ref Resource_Base\n',
+            )
+            decisions = _decisions(root)
+        self.assertEqual(decisions[0, 1].emission.brightness, 50)
+        self.assertIsNone(decisions[0, 2].emission)
+        self.assertNotIn('Emissive', decisions[0, 2].textures)
+
+    def test_time_expression_is_not_a_slider_and_has_its_own_loss(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = _write_emission_mod(Path(td) / 'mod', STATIC.replace('50', '$scale * sin(time)'))
+            decision = _decisions(root)[0, 0]
+        self.assertEqual(decision.emission.kind, 'expr')
+        self.assertFalse(decision.emission.variable)
+        self.assertTrue(any('sin(time)' in d.what_is_lost and d.tier == 'unsupported'
+                            for d in decision.diagnostics))
+
+    def test_fxmap_without_glowmap_is_only_a_cutout(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = _write_emission_mod(Path(td) / 'mod', STATIC.replace('GlowMap', 'FXMap'))
+            decision = _decisions(root)[0, 0]
+        self.assertIsNone(decision.emission)
+        self.assertNotIn('Emissive', decision.textures)
+        self.assertEqual(len(decision.diagnostics), 1)
+        self.assertIn('cutout', decision.diagnostics[0].effect_summary)
+
     def test_serena_single_branch_with_static_50(self):
         with tempfile.TemporaryDirectory() as td:
             root = _write_emission_mod(
@@ -150,7 +203,7 @@ class RabbitFxEmissionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = _write_emission_mod(
                 Path(td) / 'mod',
-                STATIC + '$\\RabbitFX\\h = 120\n$\\RabbitFX\\s = 100\n$\\RabbitFX\\v = 100\n',
+                '$\\RabbitFX\\h = 120\n$\\RabbitFX\\s = 100\n$\\RabbitFX\\v = 100\n' + STATIC,
             )
             decision = _decisions(root)[(0, 0)]
         self.assertTrue(decision.emission.has_hsv)
@@ -193,6 +246,91 @@ def _report(decision: MaterialDecision, exported: str = 'DM1') -> dict:
 
 
 class InlineRuleWriterTests(unittest.TestCase):
+    def test_only_mapped_active_parts_receive_brightness_and_all_arms_must_survive(self):
+        import numpy as np
+
+        class Material(dict):
+            name = 'DM1'
+
+        class Part(dict):
+            def __init__(self, name, mat, raw):
+                super().__init__(efmi_material_decision_json=raw)
+                self.name = name
+                self.data = SimpleNamespace(polygons=[SimpleNamespace(material_index=0)])
+                self.material_slots = [SimpleNamespace(material=mat)]
+
+        with tempfile.TemporaryDirectory() as td:
+            digest = hashlib.sha256(b'src\0$glowkey').hexdigest()[:16]
+            pkg, _ = _package(td, '\n[PartP2]\nmesh=Mesh1\nmaterial=MaterialM2\n'
+                              f'\n[Parameter_switch_{digest}]\nvariable=$switch_{digest}\n'
+                              'type=int\ndefault=0\nmin=0\nmax=1\npersist=true\n')
+            root = _write_emission_mod(Path(td) / 'src', ARCANE_TOGGLE, defaults='global persist $glowkey = 0\n')
+            source = root / 'Textures/glow.dds'
+            pixels = np.full((2, 2, 4), 255, dtype=np.uint8)
+            pixels[..., 3] = 128
+            source.write_bytes(rgba8_unorm_dds(pixels, srgb=True))
+            path, _ = bake_alpha_masked_emissive(source, root / 'cache', compress_bc7=False)
+            self.assertEqual(tuple(_decode_rgba(Path(path))[0, 0]), (188, 188, 188, 255))
+            (pkg / 'textures').mkdir()
+            exported = pkg / 'textures/g.dds'
+            decision = _decisions(root)[0, 0]
+            raw = serialize_material_decision(decision)
+            (pkg / 'materials/m2.effres').write_text('format=EFFMAT\nfloat._UseEmission=0\n')
+            for loss in ('wrong_file', 'missing_reset', 'wrong_reset', 'wrong_slot', 'no_brightness',
+                         'dropped_enable', 'none'):
+                with self.subTest(loss=loss):
+                    (pkg / 'materials/m1.effres').write_text(
+                        f'format=EFFMAT\nfloat._UseEmission={int(loss != "dropped_enable")}\n'
+                        'float._EmissionBrightness=10\nvalue4._EmissionColor=1,1,1,1\n'
+                    )
+                    exported.write_bytes(Path(path).read_bytes() if loss != 'wrong_file' else source.read_bytes())
+                    mat = Material({'eiem_texture._EmissionMap': 'donor', 'eiem_float._UseEmission': '0',
+                                    'eiem_value4._EmissionColor': '0,1,1,1', 'eiem_keyword._EMISSION': '0'})
+                    if loss != 'no_brightness':
+                        mat['eiem_float._EmissionBrightness'] = '2'
+                    snapshot_material_donor_state(mat)
+                    overrides = {'_EmissionMap': path}
+                    apply_material_slot_overrides(mat, overrides)
+                    glow = EmissionCoverage()
+                    off = Material(mat)
+                    off.name = 'DM2'
+                    apply_material_slot_overrides(off, {'_EmissionMap': ''})
+                    if loss == 'wrong_reset':
+                        off['eiem_texture._EmissionMap'] = path
+                    if loss == 'wrong_slot':
+                        mat['eiem_texture._EmissionMap'] = str(source.parent / 'another.dds')
+                    parts = [Part('on', mat, raw)]
+                    if loss != 'missing_reset':
+                        parts.append(Part('off', off, raw))
+                    switches = [{'variable': '$glowkey', 'states': {0: ['on'], 1: ['off']}, 'values': [0, 1]}]
+                    glow.collect(parts, [{'kind': 'cvar', 'source': 'on', 'object': 'off'}], switches,
+                                 {path: str(source)}, [], lambda resource: (source, ''), True)
+                    assignments = [dict(_report(decision), object='on')]
+                    final = [dict(_report(decision, p.material_slots[0].material.name),
+                                  glow_target=glow.target(p, p.material_slots[0].material)) for p in parts]
+                    ini = pkg / 'mod.ini'
+                    before = ini.read_text()
+                    rules = apply_ini_rules(pkg, mod_root=root, material_reports=assignments + final,
+                                            material_ids={'DM1': 'MaterialM1', 'DM2': 'MaterialM2'})
+                    self.assertNotIn('target=MaterialM2', ini.read_text())
+                    diags = decision.to_json()['diagnostics']
+                    adapters = [{'name': 'rabbitfx_textures', 'evidence': {}, 'applied': []}]
+                    glow.reconcile(assignments, adapters, diags, final, rules)
+                    ini.write_text(before)
+                    if loss in ('wrong_file', 'wrong_slot', 'no_brightness', 'dropped_enable'):
+                        self.assertFalse(rules['rules'])
+                    if loss != 'none':
+                        self.assertNotIn('verified_emission', adapters[0]['evidence'])
+                        self.assertTrue(any('unverified brightness' in d['what_is_lost'] for d in diags))
+                        continue
+                    self.assertEqual(mat['eiem_float._EmissionBrightness'], '10')
+                    self.assertEqual(mat['eiem_value4._EmissionColor'], '1,1,1,1')
+                    self.assertEqual(off['eiem_float._UseEmission'], '0')
+                    self.assertEqual(off['eiem_float._EmissionBrightness'], '2')
+                    self.assertEqual(adapters[0]['evidence']['verified_emission'][0]['materials'], ['MaterialM1'])
+                    self.assertIn('Exact pixel replacement', diags[0]['what_is_lost'])
+                    self.assertFalse(json.loads(assignments[0]['material_decision'])['diagnostics'])
+
     def test_toggle_rule_parameter_ui_and_script_version_2(self):
         with tempfile.TemporaryDirectory() as td:
             pkg, root = _package(td)
@@ -226,6 +364,19 @@ class InlineRuleWriterTests(unittest.TestCase):
         self.assertIn('[UIEfmiMaterialControls]', text)
         self.assertIn('parent=UIEfmiMaterialControls', text)
         self.assertEqual(checked['status'], 'ok', checked)
+
+    def test_missing_map_never_targets_the_donor(self):
+        with tempfile.TemporaryDirectory() as td:
+            pkg, root = _package(td)
+            decision = MaterialDecision(0, 0, 'rabbitfx_textures', emission=EmissionDecision(
+                kind='toggle', brightness=41, variable='$glow', on_value=1, off_brightness=0,
+            ))
+            report = apply_ini_rules(
+                pkg, mod_root=root, material_reports=[_report(decision, 'DM2')],
+                material_ids={'DM2': 'MaterialM2'},
+            )
+            self.assertFalse(report['rules'])
+            self.assertNotIn('_EmissionBrightness', (pkg / 'mod.ini').read_text())
 
     def test_slider_rule_uses_max(self):
         with tempfile.TemporaryDirectory() as td:
@@ -424,7 +575,8 @@ class InlineRuleWriterTests(unittest.TestCase):
             (pkg / 'materials' / 'm.effres').write_bytes(b'effmat')
             (pkg / 'mod.ini').write_text(
                 '[Mod]\nformat=3\nid=Pkg\ncontrols=ini\nscript_version=2\n\n'
-                '[MaterialM]\npath=materials/m.effres\n\n'
+                '[TextureG]\ndds=textures/g.dds\n\n'
+                '[MaterialM]\npath=materials/m.effres\ntexture._EmissionMap=TextureG\n\n'
                 f'[KeySwitch1]\nkey=9\ntype=cycle\n{switch_var}=0,1\nlabel=glowToggle\n\n'
                 f'[Parameter_switch_{digest}]\nvariable={switch_var}\n'
                 'type=int\ndefault=0\nmin=0\nmax=1\npersist=true\n',

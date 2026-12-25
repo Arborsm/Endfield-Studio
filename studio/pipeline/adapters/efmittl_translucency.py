@@ -35,7 +35,7 @@ import re
 from typing import Any
 
 from studio.pipeline.adapters import Adapter, AdapterContext, register_adapter
-from studio.pipeline.adapters.ini_lines import code, section_line_offsets, section_source
+from studio.pipeline.adapters.ini_lines import code, inactive_lod_sections, section_line_offsets, section_source
 from studio.pipeline.efmi.expressions import eval_default_expression
 from studio.pipeline.efmi.material_decisions import (
     MaterialDecision,
@@ -531,8 +531,14 @@ def _preconditions(context: AdapterContext) -> dict[str, bool]:
 def _apply(context: AdapterContext) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
     # ``stepped_allowed`` is handed over by the exporter (``entry.py``); the
     # report is written for the export it describes.
+    evidence = context.extras['evidence']
+    ignored = inactive_lod_sections(context)
+    if ignored:
+        evidence = dict(evidence)
+        for key in ('settings', 'calls'):
+            evidence[key] = [row for row in evidence[key] if (row['file'], row['section']) not in ignored]
     applied, downgrade, warnings = decide_efmittl_translucency(
-        context.extras['evidence'],
+        evidence,
         stepped_allowed=bool(context.extras.get('stepped_allowed', True)),
     )
     return applied, [], [], downgrade, warnings

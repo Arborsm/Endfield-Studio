@@ -21,12 +21,12 @@ import numpy as np
 from PIL import Image
 
 from studio import platform_compat as pc
+from studio.core.effanim import encode_animation_samples_v1
 from studio.core.texture_optimizer import find_texconv
 from studio.paths import data_root as default_data_root
 from studio.workshop.effanim import (
     build_gradient_rgb_curves,
     build_ramp_curve,
-    encode_animation_samples_v1,
     sample_gradient_stops,
 )
 from studio.workshop.mask_extractor import compute_mask_array, load_texture_rgba

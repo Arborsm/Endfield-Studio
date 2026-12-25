@@ -414,6 +414,7 @@ _SLIDER_DIV_RE = re.compile(
     re.IGNORECASE,
 )
 _CONST_FLOAT_ASSIGN_RE = re.compile(rf'^(\$[\\\w]+)\s*=\s*({_FLOAT_LIT})$')
+_CLAMP_GUARD_RE = re.compile(rf'^(?:if|elif)\s+(\$[\\\w]+)\s*([<>])=?\s*({_FLOAT_LIT})$', re.I)
 _INTERP_Z88_RE = re.compile(
     r'^z88\s*=\s*(\$[\\\w]+)\s*\*\s*(\d+)\s*-\s*(\d+)$', re.IGNORECASE
 )
@@ -577,10 +578,24 @@ def scan_shape_controls(
         sec_name = getattr(section, 'name', '') or ''
         if not sec_name.lower().startswith('commandlist'):
             continue
+        clamp = None
         for raw in section.lines:
             code = raw.partition(';')[0].strip()
             if not code:
                 continue
+            # Pointer-driven sliders may never name a selected-value variable.
+            # The upper/lower limit must also be written back to that same input.
+            if clamp and (assignment := _CONST_FLOAT_ASSIGN_RE.fullmatch(code)):
+                key = assignment[1].casefold()
+                limit = float(clamp[3])
+                if key == clamp[1].casefold() and key in by_cf and float(assignment[2]) == limit:
+                    control = by_cf[key]
+                    if clamp[2] == '>':
+                        control.max_value = max(control.max_value, limit)
+                    else:
+                        control.min_value = min(control.min_value, limit)
+                    slider_driven_cf.add(key)
+            clamp = _CLAMP_GUARD_RE.fullmatch(code)
             mm = _SLIDER_MUL_RE.match(code)
             if mm and mm.group(1).casefold() in by_cf:
                 scale = float(mm.group(2))
@@ -672,6 +687,9 @@ def scan_shape_controls(
             if not valid or len(used_switches) != 1:
                 continue
             drv_cf = next(iter(used_switches))
+            # A button that toggles its own value is not a derived weight.
+            if drv_cf == shape_cf:
+                continue
             drv_canon, domain_vals = switch_domains[drv_cf]
             table: dict[int, float] = {}
             complete = True

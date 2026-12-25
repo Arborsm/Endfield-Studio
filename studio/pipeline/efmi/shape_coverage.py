@@ -5,16 +5,14 @@ The shape extractors (``deformers.scan_linear_shape_keys``,
 ``efmi_v1_shapes.efmi_v1_draw_shapes``) each recognise one binding signature
 and stay silent on every other one.  A mod whose morph compute shader uses a
 signature of its own therefore loses its shape channels without a word in any
-report. This module identifies unconverted INI passes. Dense morphs additionally
+report. This module identifies unconverted INI passes. Dense, packed and interpolated morphs
 require a verified HLSL layout; a matching slot signature alone is insufficient.
 
 A pass is *unclaimed* when it dispatches a ``.hlsl`` compute shader that
 writes a vertex buffer (a ``cs-uN`` slot bound to a ``bind_flags`` carrying
 ``vertex_buffer``), reads at least one buffer that is not a vertex buffer of
 its own (so a pass that only rewrites indices, blend weights or bone data is
-not taken for a morph), and no extractor claims its section.  The claim is
-decided by the same conditions the extractors gate on before they read a
-shader or buffer file, so a section one of them converts is never reported.
+not taken for a morph), and no extractor claims its section.
 """
 from __future__ import annotations
 
@@ -23,6 +21,9 @@ from typing import Any
 
 from studio.pipeline.efmi.deformers import LINEAR_SHADER_TOKENS
 from studio.pipeline.efmi.dense_morphs import DenseMorphPass, dispatch_bindings, scan_dense_morphs
+from studio.pipeline.efmi.indexed_shapes import IndexedShape
+from studio.pipeline.efmi.interpolated_morphs import interpolated_pass
+from studio.pipeline.efmi.packed_shapes import packed_pass
 
 __all__ = ['unclaimed_shape_passes']
 
@@ -30,8 +31,6 @@ __all__ = ['unclaimed_shape_passes']
 _CS_KEY_RE = re.compile(r'cs-[tu](\d+)$', re.I)
 _REF_PREFIX_RE = re.compile(r'^(?:copy|ref|res|reference)\s+', re.I)
 _CS_ASSIGN_RE = re.compile(r'^cs\s*=', re.I)
-_Z88_RE = re.compile(r'z88\s*=\s*\$[\\\w]+\s*\*\s*(\d+)\s*-\s*(\d+)', re.I)
-_PAIR_BIND_RE = re.compile(r'cs-t(50|51)\s*=\s*(?:copy|ref|res|reference)\s+(Resource[\\\w.-]+)', re.I)
 
 
 def _resource_name(value: str) -> str:
@@ -66,47 +65,6 @@ def _linear_shader(section: Any) -> str:
 def _claimed_by_linear(section: Any) -> bool:
     folded = _linear_shader(section)
     return any(token in folded for token in LINEAR_SHADER_TOKENS)
-
-
-def _claimed_by_packed(binds: dict[str, str]) -> bool:
-    """The declared part of the packed extractor's gate (its signature).
-
-    ``packed_draw_shapes`` then reads the shader text; a section that declares
-    the signature but fails that read is still *its* section, not an unknown
-    one, so it is left to that extractor and never reported here.
-    """
-    return all(key in binds for key in ('cs-t51', 'cs-t52', 'cs-t53', 'cs-u5'))
-
-
-def _claimed_by_interpolated(section: Any, resources: dict[str, Any]) -> bool:
-    """The declared part of the interpolated extractor's gate: a knot-weight
-    line shaped ``z88 = $var * N - i`` met while ``cs-t50`` / ``cs-t51`` are
-    bound to file-backed resources.
-
-    That is the walk ``interpolated_draw_shapes`` does up to ``dispatch``
-    before it reads the shader text (which this check never does).  Its later
-    gates (stride, the pair sequence, the shader tokens) are not repeated: a
-    section that gets that far is that extractor's section.
-    """
-    left = right = None
-    for raw in section.lines:
-        line = raw.partition(';')[0].strip()
-        if re.match(r'dispatch\s*=', line, re.I):
-            break
-        bind = _PAIR_BIND_RE.fullmatch(line)
-        if bind:
-            resource = resources.get(bind[2])
-            if bind[1] == '50':
-                left = resource
-            else:
-                right = resource
-        elif (
-            _Z88_RE.fullmatch(line)
-            and left is not None and right is not None
-            and left.normalized_filename and right.normalized_filename
-        ):
-            return True
-    return False
 
 
 def _writes_vertex_buffer(binds: dict[str, str], flags: dict[str, str]) -> bool:
@@ -148,6 +106,7 @@ def _reads_shape_data(binds: dict[str, str], resources: dict[str, Any]) -> bool:
 
 def unclaimed_shape_passes(
     sections: list[Any], resources: dict[str, Any], *, dense_morphs: list[DenseMorphPass] | None = None,
+    indexed_shapes: tuple[IndexedShape, ...] | list[IndexedShape] = (),
 ) -> list[dict[str, str]]:
     """Return one record per compute pass that morphs a vertex buffer and is converted by nothing.
 
@@ -158,6 +117,7 @@ def unclaimed_shape_passes(
     if dense_morphs is None:
         dense_morphs = scan_dense_morphs(sections, resources)
     claimed = {id(item.section) for item in dense_morphs}
+    claimed.update(id(item.section) for item in indexed_shapes)
     flags = _resource_flags(sections)
     found: list[dict[str, str]] = []
     for section in sections:
@@ -170,8 +130,8 @@ def unclaimed_shape_passes(
         if not shader.lower().endswith('.hlsl'):
             continue
         if (_claimed_by_linear(section)
-                or _claimed_by_packed(binds)
-                or _claimed_by_interpolated(section, resources)):
+                or (section.source_ini and packed_pass(section.source_ini.parent, section, resources))
+                or (section.source_ini and interpolated_pass(section.source_ini.parent, section, resources))):
             continue
         if not _writes_vertex_buffer(binds, flags):
             continue

@@ -71,7 +71,14 @@ def analyze_hlsl(
         if comp.dxbc is not None:
             analysis = analyze_dxbc_bytes(comp.dxbc, filename=filename)
             note = f'compiled via {comp.backend} ({comp.target}:{comp.entry})'
-            return replace(analysis, notes=analysis.notes + (note,))
+            # DXBC erases the source struct and assignment names used to prove
+            # lossless buffer copies. Keep that source fact on the same shader.
+            transfer = None
+            if not is_multistage and ('RWStructuredBuffer' in text or 'SV_VertexID' in text):
+                source = parse_hlsl(text, filename=filename)
+                if source.stage == analysis.stage:
+                    transfer = source.transfer
+            return replace(analysis, notes=analysis.notes + (note,), transfer=transfer)
         err_short = comp.error.splitlines()[0][:160] if comp.error else comp.backend
         fallback_note = f'd3dcompiler {comp.backend}, fell back to hlsl_frontend: {err_short}'
 

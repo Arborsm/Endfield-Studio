@@ -335,8 +335,8 @@ class BemContainerAndLibraryTests(unittest.TestCase):
             self.assertEqual(meta['index_count'], 3)
             self.assertEqual(meta['bone_paths'], bpaths)
             self.assertEqual(meta['bindposes'].shape, (2, 16))
-            # Verify raw bytes include the <9fI morph record and end cleanly at additionalCount=0
             raw = mesh_path.read_bytes()
+            self.assertIn(struct.pack('<I9f', 2, -0.5, 0, 0.25, *([0.0] * 6)), raw)
             self.assertTrue(raw.endswith(struct.pack('<fi', 100.0, 0)))
 
     def test_bem_v13_sparse_deltas_roundtrip(self):

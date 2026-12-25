@@ -1,4 +1,5 @@
 """Unit tests for CRC32C texture hashing and official Texture2D matching."""
+import hashlib
 import json
 from pathlib import Path
 import struct
@@ -6,7 +7,9 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
+from studio.pipeline.blender.bone_slots import _resolve_conditional_texture_sections
 from studio.pipeline.efmi.model import IniSection, ResourceDef
+from studio.pipeline.efmi.parser import parse_mod
 from studio.pipeline.efmi.postprocess import collect_native_ib_overrides
 from studio.pipeline.efmi.texture_hash import (
     _is_pure_runtime_guard,
@@ -278,6 +281,93 @@ class TextureHashTests(unittest.TestCase):
             self.assertEqual([(v['section'], v['choices'], v['fallback']) for v in variants], [
                 ('TextureT_actor_hair_01_D', {1: 'red.dds'}, 'blue.dds'),
             ])
+
+
+class GlobalTextureTests(unittest.TestCase):
+    def test_global_override_tracks_changed_mip_not_filename_or_character(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'source').mkdir()
+            (root / 'source' / 'manifest.json').write_text('{"resources": []}', encoding='utf-8')
+            mip = bytes(range(16))
+            rel = 'unrelated.dds'
+            (root / rel).write_bytes(_make_dx10_dds(4, 4, 98, mip))
+            section = IniSection('TextureOverrideWet', {'hash': '7D330DBD'}, [
+                'hash = 7D330DBD', 'if $object_detected', 'this = ResourceWet', 'endif',
+            ])
+            parsed = SimpleNamespace(root=root, sections=[section], resources={
+                'ResourceWet': ResourceDef('ResourceWet', filename=rel),
+            })
+            skipped = []
+            static, warnings = resolve_texture_sections(parsed, root, skipped_globals=skipped)
+            self.assertEqual(static, {})
+            self.assertEqual(resolve_texture_variants(parsed, root), ({}, [], warnings))
+            self.assertEqual(len(skipped), 1)
+            row = skipped[0]
+            self.assertEqual(row['path'], rel)
+            self.assertEqual(row['property'], '_CharacterRainEffectTex')
+            self.assertEqual(row['name'], 'T_actor_common_rain_01_M')
+            self.assertEqual(row['mip0_sha256'], hashlib.sha256(mip).hexdigest())
+            self.assertEqual(warnings, [row['warning']])
+            self.assertIn('mip 0 differs from native', warnings[0])
+            self.assertIn('7d330dbd', warnings[0])
+
+    def test_conditional_global_branches_report_each_file_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'source').mkdir()
+            (root / 'source' / 'manifest.json').write_text('{"resources": []}', encoding='utf-8')
+            section = IniSection('TextureOverrideSnow', {'hash': '908140d5'}, [
+                'hash = 908140d5', 'if $tint == 1', 'this = ResourceSnowA', 'else',
+                'this = ResourceSnowB', 'endif',
+            ])
+            resources = {
+                'ResourceSnowA': ResourceDef('ResourceSnowA', filename='a.dds'),
+                'ResourceSnowB': ResourceDef('ResourceSnowB', filename='b.dds'),
+            }
+            parsed = SimpleNamespace(
+                root=root, sections=[section], resources=resources,
+                conditional_texture_overrides=extract_conditional_texture_overrides([section], resources),
+            )
+            skipped = []
+            static, warnings = resolve_texture_sections(parsed, root, skipped_globals=skipped)
+            self.assertEqual(static, {})
+            self.assertEqual(resolve_texture_variants(parsed, root), ({}, [], warnings))
+            self.assertEqual(_resolve_conditional_texture_sections(parsed, root, warnings, skipped), [])
+            self.assertEqual([row['path'] for row in skipped], ['a.dds', 'b.dds'])
+            self.assertEqual(warnings, [row['warning'] for row in skipped])
+            for warning in warnings:
+                self.assertIn('_CharacterSnowEffectTex', warning)
+                self.assertIn('native dump not verified', warning)
+
+    def test_global_target_is_not_a_material_hint_but_explicit_draw_remains(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'Components-0 t=7d330dbd.dds').write_bytes(
+                _make_dx10_dds(4, 4, 98, bytes(range(16)))
+            )
+            (root / 'mod.ini').write_text(r'''
+[TextureOverride_EntryPoint_Component0]
+hash = 11111111
+match_index_count = 12
+$\EFMIv1\component_id = 0
+CommandList\EFMIv1\Callback_Component_DrawCustom = ref CommandList_Draw_Component0
+[CommandList_Draw_Component0]
+Resource\RabbitFX\NormalMap = ref ResourceDiffuse
+drawindexed = 12, 0, 0
+[ResourceDiffuse]
+filename = Components-0 t=7d330dbd.dds
+[TextureOverride_TextureShared]
+hash = 7d330dbd
+if $\EFMIv1\component_id == 0
+    this = ResourceDiffuse
+endif
+''', encoding='utf-8')
+            parsed = parse_mod(root)
+            component = parsed.components[0]
+            self.assertNotIn('Diffuse', component.texture_refs)
+            self.assertNotIn('Diffuse', component.draws[0].texture_refs)
+            self.assertEqual(component.draws[0].texture_refs['NormalMap'], 'ResourceDiffuse')
 
 
 class RuntimeWrappedVariantTests(unittest.TestCase):

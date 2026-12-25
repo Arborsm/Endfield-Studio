@@ -712,7 +712,14 @@ def merge_material_decisions(
             if key not in known_rule:
                 param_rules.append(rule)
                 known_rule.add(key)
-                kind_sources[f'param:{rule.target_prop}'] = decision.source
+                # Preserve a single property owner unless different adapters
+                # control different lanes (e.g. tint RGB and opacity alpha).
+                prop = f'param:{rule.target_prop}'
+                writer = decision.kind_sources.get(f'{prop}.{rule.component}',
+                                                   decision.kind_sources.get(prop, decision.source))
+                previous = kind_sources.setdefault(prop, writer)
+                if rule.component and previous != writer:
+                    kind_sources[f'{prop}.{rule.component}'] = writer
         if decision.opacity is not None and current.opacity is not None:
             downgrade.append(
                 f'{decision.source}: opacity ignored; {current.source} already decided it'

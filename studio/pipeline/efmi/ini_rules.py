@@ -13,13 +13,18 @@ import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from studio.core.effkeys import (
     allocate_switch_key,
+    switch_control_id,
     validate_eff_key,
 )
 from studio.pipeline.efmi.material_decisions import MaterialParamRule, decode_material_decision
+from studio.pipeline.efmi.material_values import MaterialValues
+
+if TYPE_CHECKING:
+    from studio.pipeline.adapters.cs_rules import CsControl, EmittedCsRule
 
 __all__ = [
     'SurfaceRuleSpec',
@@ -155,9 +160,7 @@ def _source_to_eff_variable(
     # The Blender exporter publishes ``$switch_<sha256(namespace\\0variable)[:16]>``.
     # A float cycle is exported as an integer switch index (0..N-1), so it is
     # only reused when its default still equals the source variable's default.
-    digest = hashlib.sha256(
-        f'{mod_root.name}\0{source_variable}'.encode('utf-8')
-    ).hexdigest()[:16]
+    digest = switch_control_id(mod_root.name, source_variable)
     candidate = f'$switch_{digest}'
     existing = _existing_variables(sections)
     if candidate.casefold() in existing:
@@ -542,6 +545,10 @@ def emit_dissolve_spring_rules(
             continue
         kv = _section_kv(sections[part_id])
         old_visible = kv.get('visible', '1') or '1'
+        # A slider endpoint swaps independently skinned meshes. A delayed
+        # dissolve would leave both Parts active across that exact boundary.
+        if '$efmi_shape_' in old_visible:
+            continue
         token = _safe_token(part_id)
         spring_var = f'$efmi_dissolve_{token.lower()}'
         spring_name = _unique_name(sections, f'SpringEfmiDissolve_{token}')
@@ -869,7 +876,10 @@ def apply_ini_rules(
     dissolve_transitions: bool = False,
     interaction_report: dict[str, Any] | None = None,
     official_bone_paths: list[str] | tuple[str, ...] | None = None,
-    emitted_cs_sliders: dict[tuple[tuple[int, int], MaterialParamRule], str] | None = None,
+    emitted_cs_sliders: dict[tuple[tuple[int, int], MaterialParamRule], EmittedCsRule] | None = None,
+    cs_slider_candidates: dict[tuple[tuple[int, int], MaterialParamRule], CsControl] | None = None,
+    official_package: Path | None = None,
+    source_controls: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Write all generated INI rules into an exported package.
 
@@ -896,19 +906,44 @@ def apply_ini_rules(
     initial_vars = set(used_vars)
     used_keys = _existing_keys(sections)
     source_root = Path(mod_root) if mod_root is not None else Path(package_dir)
-    var_map: dict[str, str] = {}
-    param_variables: set[str] = set()
-    slider_variables: set[str] = set()
+    var_map: dict[str, str] = dict(source_controls or {})
+    param_variables: set[str] = set(var_map.values())
+    slider_variables: set[str] = set(var_map.values())
     emitted_rules: list[str] = []
     emitted_params: list[str] = []
     modified = False
     ui_group: str | None = None
     ui_order = 0
     claimed_props = _existing_material_properties(sections)
+    material_values = MaterialValues(Path(package_dir), official_package)
+    if emitted_cs_sliders is not None:
+        from studio.pipeline.adapters.cs_rules import EmittedCsRule
+
+    # EFF queues ExternalValue before testing Parameter.exposed. Publish only
+    # generated, surviving Key cycles, not author-private or derived parameters.
+    if switch_info:
+        generated = {'$switch_' + switch_control_id(source_root.name, sw['variable']) for sw in switch_info}
+        live = set()
+        for name, lines in sections.items():
+            if name.startswith('Key'):
+                binding = _section_kv(lines)
+                if binding.get('type', 'cycle') == 'cycle':
+                    live.update(generated.intersection(binding))
+        for name, lines in sections.items():
+            if name.startswith('Parameter_switch_'):
+                param = _section_kv(lines)
+                if param.get('variable') in live and 'public' not in param and 'value' not in param:
+                    lines.append('public=true')
+                    modified = True
 
     def map_variable(source_var: str) -> str:
         folded = source_var.casefold()
         if folded in var_map:
+            return var_map[folded]
+        # A local native shape control can also be named by the mod's namespace.
+        tail = '$' + folded.rsplit('\\', 1)[-1] if '\\' in folded else folded
+        if source_controls and tail in source_controls:
+            var_map[folded] = source_controls[tail]
             return var_map[folded]
         eff = _source_to_eff_variable(source_var, source_root, sections, parsed)
         used_vars.add(eff.casefold())
@@ -927,6 +962,7 @@ def apply_ini_rules(
         is_int: bool = False,
         key_raw: str = '',
         ui_type: str = 'slider',
+        cycle_values: tuple[int, ...] = (),
     ) -> str:
         nonlocal modified, ui_group, ui_order
         eff = map_variable(source_var)
@@ -995,7 +1031,9 @@ def apply_ini_rules(
             chord = _key_chord(key, used_keys)
             if chord:
                 key_name = _unique_name(sections, f'KeyEfmi_{_safe_token(source_var)}')
-                if is_bool:
+                if cycle_values:
+                    vals = ','.join(map(str, cycle_values))
+                elif is_bool:
                     # EFF ``[Key*]`` cycle parser (``eiem_author_controls_ini.h:145``)
                     # parses every cycle value with ``Number()``, never ``true/false``.
                     vals = '0,1'
@@ -1027,7 +1065,63 @@ def apply_ini_rules(
         return True
 
     # Material decisions travel from the exporter with each material report.
-    emission_seen: set[tuple[str, str, str]] = set()
+    # The assignment table predates colour splits. When final links are
+    # present, only a verified polygon material may receive a glow writer.
+    # A remap can merge equivalent clones; differing controllers are not
+    # interchangeable, even when their baked default brightness matches.
+    glow_rules: dict[str, str] = {}
+    glow_links: dict[str, Any] = {}
+    final_links = any('glow_target' in row or 'object' in row for row in material_reports or ())
+    if final_links and any(row.get('glow_target') for row in material_reports):
+        used = {_section_kv(body).get('material') for name, body in sections.items() if name.startswith('Part')}
+        texture_hashes: dict[Path, bytes] = {}
+
+        def texture_digest(filename: Path) -> bytes | None:
+            if filename not in texture_hashes:
+                if not filename.is_file():
+                    return None
+                with filename.open('rb') as stream:
+                    texture_hashes[filename] = hashlib.file_digest(stream, 'sha256').digest()
+            return texture_hashes[filename]
+
+        for row in material_reports:
+            link = row.get('glow_target')
+            if not link:
+                continue
+            mid = _resolve_material_id(row['exported_material'], material_ids, remap, sections)
+            if not mid or mid not in used or link['state'] == 'missing':
+                continue
+            active = link['state'] == 'active'
+            if material_values.scalar(mid, sections[mid], '_UseEmission') != int(active):
+                continue
+            if active:
+                tex = _section_kv(sections[mid]).get('texture._EmissionMap')
+                rel = _section_kv(sections.get(tex, [])).get('dds')
+                if not rel:
+                    continue
+                dds = (path.parent / rel.replace('\\', '/')).resolve()
+                if not dds.is_relative_to(path.parent.resolve()) or not (digest := texture_digest(dds)):
+                    continue
+                if texture_digest(Path(link['path'])) != digest:
+                    continue
+                if any(material_values.scalar(mid, sections[mid], '_EmissionColor', component) != 1
+                       for component in 'rgb'):
+                    continue
+                controller = decode_material_decision(row['material_decision']).emission
+                brightness = material_values.scalar(mid, sections[mid], '_EmissionBrightness')
+                if brightness is None or (controller.brightness is not None and not math.isclose(
+                    brightness, controller.brightness, rel_tol=1e-5, abs_tol=1e-7,
+                )):
+                    continue
+                if controller.variable in link['box']:
+                    # A brightness rule and its colour Parts must listen to
+                    # the same switch, never two unrelated copies of it.
+                    switch = '$switch_' + switch_control_id(source_root.name, controller.variable)
+                    if _source_to_eff_variable(controller.variable, source_root, sections, parsed) != switch:
+                        continue
+                if glow_links.setdefault(mid, controller) != controller:
+                    glow_links[mid] = None
+            link['target'] = mid
     param_seen: set[tuple[str, str, str]] = set()
     for report in material_reports or ():
         raw_decision = report.get('material_decision')
@@ -1041,57 +1135,66 @@ def apply_ini_rules(
         if not target_id:
             continue
         emission = decision.emission
-        if emission is not None and emission.kind in ('toggle', 'slider'):
+        link = report.get('glow_target')
+        if emission and not final_links and not _section_kv(sections[target_id]).get('texture._EmissionMap'):
+            emission = None
+        if emission and final_links and not (
+            link and link.get('target') == target_id and link['state'] == 'active'
+            and glow_links.get(target_id) == emission
+        ):
+            emission = None
+        if emission and emission.variable and emission.kind in ('toggle', 'slider'):
             prop = 'float._EmissionBrightness'
-            if emission.variable:
-                if emission.kind == 'toggle':
-                    eff = ensure_parameter(
-                        emission.variable,
-                        default=float(emission.on_value or 0),
-                        min_val=0,
-                        max_val=1,
-                        label='Glow',
-                        is_int=True,
-                    )
-                    key = (target_id, eff, prop)
-                    if key not in emission_seen and claim(target_id, prop):
-                        emission_seen.add(key)
-                        modified = True
-                        on_b = float(emission.brightness or 0)
-                        off_b = float(emission.off_brightness if emission.off_brightness is not None else 0)
-                        rule_name = _unique_name(sections, f'RuleEfmiEmission_{target_id}')
-                        _append_section(order, sections, rule_name, [
-                            f'target={target_id}',
-                            'do=',
-                            f'    if {eff} == {float(emission.on_value or 0):g}',
-                            f'        target.float._EmissionBrightness = {on_b:g}',
-                            '    else',
-                            f'        target.float._EmissionBrightness = {off_b:g}',
-                            '    endif',
-                        ])
-                        emitted_rules.append(rule_name)
+            if target_id not in glow_rules and claim(target_id, prop):
+                toggle = emission.kind == 'toggle'
+                defaults = getattr(parsed, 'defaults', {}) or {}
+                default = float(defaults.get(emission.variable, emission.on_value or 0))
+                eff = ensure_parameter(
+                    emission.variable, default=default,
+                    min_val=0 if toggle else float(emission.min_value or 0),
+                    max_val=1 if toggle else float(emission.max_value if emission.max_value is not None else 100),
+                    label='Glow' if toggle else 'Emission Brightness', is_int=toggle,
+                )
+                if toggle:
+                    body = [
+                        'do=',
+                        f'    if {eff} == {float(emission.on_value or 0):g}',
+                        f'        target.float._EmissionBrightness = {float(emission.brightness or 0):g}',
+                        '    else',
+                        f'        target.float._EmissionBrightness = {float(emission.off_brightness or 0):g}',
+                        '    endif',
+                    ]
                 else:
-                    eff = ensure_parameter(
-                        emission.variable,
-                        default=0.0,
-                        min_val=float(emission.min_value or 0),
-                        max_val=float(emission.max_value if emission.max_value is not None else 100),
-                        label='Emission Brightness',
-                    )
-                    key = (target_id, eff, prop)
-                    if key not in emission_seen and claim(target_id, prop):
-                        emission_seen.add(key)
-                        modified = True
-                        rule_name = _unique_name(sections, f'RuleEfmiEmission_{target_id}')
-                        _append_section(order, sections, rule_name, [
-                            f'target={target_id}',
-                            f'do=target.float._EmissionBrightness = max(0, {eff})',
-                        ])
-                        emitted_rules.append(rule_name)
+                    body = [f'do=target.float._EmissionBrightness = max(0, {eff})']
+                rule_name = _unique_name(sections, f'RuleEfmiEmission_{target_id}')
+                _append_section(order, sections, rule_name, [f'target={target_id}', *body])
+                emitted_rules.append(rule_name)
+                glow_rules[target_id] = rule_name
+                modified = True
+            if link and target_id in glow_rules:
+                link['rule'] = glow_rules[target_id]
         for rule in decision.param_rules:
             prop_key = f'{rule.prop_kind}.{rule.target_prop}' + (
                 f'.{rule.component}' if rule.component else ''
             )
+            owner = f'param:{rule.target_prop}'
+            writer = decision.kind_sources.get(f'{owner}.{rule.component}', decision.kind_sources.get(owner))
+            is_cs = writer == 'cs_material_controls'
+            cs = None
+            if is_cs and cs_slider_candidates is not None:
+                cs = cs_slider_candidates.get((decision.key, rule))
+                if cs is None:
+                    continue  # disabled or changed since reconstruction
+            native = cs if cs and cs.binding.profile else None
+            if not native and not rule.expr:
+                continue  # a preset needs its complete verified branch table
+            if cs and prop_key in claimed_props.get(target_id, ()):
+                continue
+            if native:
+                base_value = material_values.scalar(target_id, sections[target_id], rule.target_prop, rule.component)
+                if base_value is None:
+                    continue  # no evidence for this specific donor property
+            preset = bool(native and native.binding.presets)
             eff = map_variable(rule.variable) if rule.variable else ''
             if rule.variable:
                 eff = ensure_parameter(
@@ -1102,9 +1205,11 @@ def apply_ini_rules(
                     label=rule.ui_label or rule.target_prop.lstrip('_'),
                     is_bool=rule.is_bool,
                     key_raw=rule.key_raw,
+                    is_int=preset,
+                    cycle_values=tuple(range(int(rule.min_val), int(rule.max_val) + 1)) if preset else (),
                 )
             expr = rule.expr
-            if rule.variable and eff:
+            if rule.variable and eff and not native:
                 # Replace the source variable token (word boundary) with the
                 # exported variable name.
                 expr = re.sub(
@@ -1121,19 +1226,17 @@ def apply_ini_rules(
             if rule.component:
                 target_path += f'.{rule.component}'
             rule_name = _unique_name(sections, f'RuleEfmiParam_{target_id}')
-            _append_section(order, sections, rule_name, [
-                f'target={target_id}',
-                f'do={target_path} = {expr}',
-            ])
+            if native:
+                body, description = native.render(target_path, base_value, eff, ensure_parameter)
+            else:
+                body, description = [f'do={target_path} = {expr}'], ''
+            _append_section(order, sections, rule_name, [f'target={target_id}', *body])
             emitted_rules.append(rule_name)
             # A parameter alone is not proof: an earlier writer may own this
             # target after material deduplication. Record only the winning rule.
-            if (
-                emitted_cs_sliders is not None and eff in slider_variables
-                and decision.kind_sources.get(f'param:{rule.target_prop}') == 'cs_material_controls'
-                and eff in _VAR_RE.findall(expr)
-            ):
-                emitted_cs_sliders[decision.key, rule] = eff
+            if (emitted_cs_sliders is not None and is_cs and (eff in slider_variables or preset)
+                    and any(eff in _VAR_RE.findall(line) for line in body)):
+                emitted_cs_sliders[decision.key, rule] = EmittedCsRule(eff, description)
 
     if modified:
         _write_ini_sections(path, order, sections)

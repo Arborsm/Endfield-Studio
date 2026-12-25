@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildGeometry, buildMorphTargets } from './EffLoader';
 import {
   EFFMESH_MAX_UNCOMPRESSED,
   decodeEffMesh,
@@ -23,7 +24,7 @@ function encodeVarint(n: number): number[] {
   return out;
 }
 
-function buildEffMeshBuffer(version = 6): ArrayBuffer {
+function buildEffMeshBuffer(version = 6, withShapes = false): ArrayBuffer {
   const parts: Uint8Array[] = [];
   const pushBytes = (bytes: number[]) => parts.push(new Uint8Array(bytes));
   const pushI32 = (v: number) => {
@@ -115,12 +116,24 @@ function buildEffMeshBuffer(version = 6): ArrayBuffer {
   pushI32(1);
   pushI32(0);
 
-  // blend vertices (0), frames (0), channels (0), weights (0), additional (0)
-  pushI32(0);
-  pushI32(0);
-  pushI32(0);
-  pushI32(0);
-  pushI32(0);
+  if (withShapes) {
+    pushI32(3);
+    for (const x of [2, 3, 7]) {
+      pushU32(2);
+      parts.push(new Uint8Array(new Float32Array([x, 4, 5, 1, 2, 3, 4, 5, 6]).buffer));
+    }
+    pushI32(4);
+    for (let i = 0; i < 4; i++) {
+      pushStr('Frame'); pushU32(i); pushU32(i === 3 ? 0 : 1); pushBytes([1, 1, 0]);
+    }
+    pushI32(2);
+    pushStr('Fit'); pushU32(0); pushU32(1); pushU32(3);
+    pushStr('Other'); pushU32(0); pushU32(0); pushU32(1);
+    pushF32s([100, 25, 75, 100]);
+  } else {
+    for (let i = 0; i < 4; i++) pushI32(0);
+  }
+  pushI32(0); // additional
 
   const total = parts.reduce((acc, p) => acc + p.byteLength, 0);
   const out = new Uint8Array(total);
@@ -170,6 +183,36 @@ async function wrapV7(inner: ArrayBuffer, rawLenOverride?: number): Promise<Arra
 }
 
 describe('EFFMESH v7 decompression and decoding', () => {
+  it('addresses sparse vertices by index, blends channel knots and resets without drift', async () => {
+    const mesh = await decodeEffMeshAsync(await wrapV7(buildEffMeshBuffer(6, true)));
+    mesh.tangents = new Float32Array(12).fill(1);
+    const geometry = buildGeometry(mesh);
+    const shapes = buildMorphTargets(mesh, geometry, 'legacy-z-up')!;
+    const pos = geometry.getAttribute('position');
+    const base = pos.array.slice();
+    shapes.set('Fit', 0.125);
+    expect(pos.getX(2)).toBe(-1.5);
+    shapes.set('Fit', 0.5);
+    expect([...pos.array.slice(6)]).toEqual([-5, 6.5, -5]);
+    expect([...geometry.getAttribute('normal').array.slice(6)]).toEqual([-1, 4, -2]);
+    expect([...geometry.getAttribute('tangent').array.slice(8)]).toEqual([-5, 7, -6, -1]);
+    shapes.set('Other', 2);
+    expect(pos.getX(2)).toBe(-9);
+    shapes.set('Fit', 1);
+    expect(pos.getX(2)).toBe(-4);
+    shapes.reset();
+    expect(pos.array).toEqual(base);
+  });
+
+  it('preserves the coordinate basis for channel-less bridge frames', () => {
+    const mesh = decodeEffMesh(buildEffMeshBuffer(6, true));
+    mesh.blendChannels = [];
+    mesh.blendFrames.length = 1;
+    const geo = buildGeometry(mesh, 'mirror-x');
+    buildMorphTargets(mesh, geo, 'mirror-x')!.set('Frame', 1);
+    expect([...geo.getAttribute('position').array.slice(6)]).toEqual([-2, 5, 6.5]);
+  });
+
   it('detects v7 headers and passes v6 through unchanged', async () => {
     const v6 = buildEffMeshBuffer(6);
     const v1 = buildEffMeshBuffer(1);

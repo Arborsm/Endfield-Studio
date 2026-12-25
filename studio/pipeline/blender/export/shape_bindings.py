@@ -241,6 +241,9 @@ def extract_shape_control_specs(parsed: Any) -> dict[str, dict[str, Any]]:
                         valid_block
                         and depth == 0
                         and target_var is not None
+                        # A self-toggle is a write to a manual shape, not an
+                        # inverted switch binding that can replace its slider.
+                        and target_var.casefold() != svar.casefold()
                         and len(arms) >= 2
                         and any(k.casefold() == svar.casefold() for k in key_swaps)
                     ):
@@ -269,7 +272,7 @@ def extract_shape_control_specs(parsed: Any) -> dict[str, dict[str, Any]]:
                                     if st not in covered:
                                         dmap[st] = rhs_f
                                         covered.add(st)
-                        if len(set(dmap.values())) >= 2:
+                        if covered == set(dom) and len(set(dmap.values())) >= 2:
                             merge_spec(
                                 target_var,
                                 min_value=min(dmap.values()),
@@ -495,6 +498,7 @@ def bind_switch_driven_shapes_in_ini(
             'channel': ch_name,
             'driver_var': driver_var,
             'eff_switch_var': eff_switch_var,
+            'state_map': {str(k): v for k, v in state_map.items()},
             'parameter': param_var,
             'expression': expr,
             'parts': [],

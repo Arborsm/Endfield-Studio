@@ -38,6 +38,7 @@ from studio.pipeline.efmi.switch_states import pass_through_visible  # noqa: E40
 from studio.pipeline.efmi.texture_hash import (  # noqa: E402
     _load_or_compute_official_texture_hashes,
 )
+from studio.pipeline.efmi.texture_hash import report_global_texture  # noqa: E402
 from studio.pipeline.efmi.texture_hash import resolve_texture_sections  # noqa: E402
 from studio.pipeline.efmi.texture_hash import resolve_texture_variants  # noqa: E402
 from studio.pipeline.shared.bone_slots import parse_merged_skeleton_ranges  # noqa: E402
@@ -373,31 +374,33 @@ def _resolve_conditional_texture_sections(
     parsed: Any,
     pkg_dir: Path,
     warnings: list[str],
+    skipped_globals: list[dict[str, str]],
 ) -> list[dict[str, Any]]:
     """Map ``parsed.conditional_texture_overrides`` hashes onto ``Texture*`` sections."""
     raw_items = list(getattr(parsed, 'conditional_texture_overrides', ()) or ())
     if not raw_items:
         return []
     official_hashes = _load_or_compute_official_texture_hashes(pkg_dir)
-    if not official_hashes:
-        return []
     resolved: list[dict[str, Any]] = []
     for item in raw_items:
         if not isinstance(item, dict):
             continue
         digest = str(item.get('hash', '')).strip().lower()
         section = official_hashes.get(digest)
-        if not section:
-            warnings.append(
-                f'Conditional TextureOverride {digest}: no verified official texture'
-            )
-            continue
         rel = str(item.get('path') or '').replace('\\', '/').strip()
         res_name = str(item.get('resource') or '').strip()
         if not rel and res_name:
             res_def = (getattr(parsed, 'resources', {}) or {}).get(res_name)
             if res_def and res_def.normalized_filename:
                 rel = res_def.normalized_filename
+        if not section:
+            if not report_global_texture(
+                digest, rel, getattr(parsed, 'root', None), warnings, skipped_globals,
+            ) and official_hashes:
+                warnings.append(
+                    f'Conditional TextureOverride {digest}: no verified official texture'
+                )
+            continue
         if not rel:
             warnings.append(
                 f'Conditional TextureOverride {digest}: resource {res_name} has no file'
@@ -696,8 +699,9 @@ def build_bone_slot_map(
         'total_slots': 0,
         'warnings': [],
     }
+    result['skipped_global_textures'] = []
     result['texture_sections'], texture_warnings = resolve_texture_sections(
-        parsed, pkg_dir
+        parsed, pkg_dir, skipped_globals=result['skipped_global_textures'],
     )
     hash_static_sections, result['texture_variants'], variant_warnings = resolve_texture_variants(
         parsed, pkg_dir
@@ -714,7 +718,7 @@ def build_bone_slot_map(
     for section_key, section_path in (hash_static_sections or {}).items():
         result['texture_sections'].setdefault(section_key, section_path)
     result['conditional_texture_sections'] = _resolve_conditional_texture_sections(
-        parsed, pkg_dir, result['warnings']
+        parsed, pkg_dir, result['warnings'], result['skipped_global_textures'],
     )
 
     if ranges:
@@ -1064,12 +1068,11 @@ def build_bone_slot_map(
         int(cid_str): (_FAMILY_RE.sub('', Path(entry['mesh']).stem), entry['matched_lod'])
         for cid_str, entry in result['components'].items()
     }
+    filtered = result['filtered_lod_components'] = []
     for cid, best in sorted(lod_tier_duplicates(tiers).items()):
         fam, lod = tiers[cid]
-        result['warnings'].append(
-            f'component {cid}: dropped duplicate LOD{lod} '
-            f'replacement for mesh family {fam} (lod{best} tier kept)'
-        )
+        filtered.append({'component': cid, 'family': fam, 'lod': lod, 'kept_lod': best})
+        print(f'INFO component {cid}: duplicate {fam} LOD{lod}, kept LOD{best}')
         del result['components'][str(cid)]
 
     local_bone_reports = _apply_part_local_bone_palettes(

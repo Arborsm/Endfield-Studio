@@ -8,6 +8,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 import json
 import math
+from dataclasses import replace
+from itertools import product
 from pathlib import Path
 import re
 import sys
@@ -34,12 +36,14 @@ from studio.pipeline.efmi.buffers import decode_normals_10_10_10_2  # noqa: E402
 from studio.pipeline.efmi.buffers import decode_packed_tangents  # noqa: E402
 from studio.pipeline.efmi.buffers import frames_missing  # noqa: E402
 from studio.pipeline.efmi.buffers import decode_positions  # noqa: E402
+from studio.pipeline.efmi.buffers import draw_buffer_cache_key, endpoint_mesh_matches  # noqa: E402
 from studio.pipeline.efmi.buffers import decode_texcoords  # noqa: E402
 from studio.pipeline.efmi.buffers import read_structured  # noqa: E402
 from studio.pipeline.efmi.buffers import resource_path  # noqa: E402
 from studio.pipeline.efmi.deformers import extract_linear_delta  # noqa: E402
 from studio.pipeline.efmi.deformers import scan_linear_shape_keys  # noqa: E402
 from studio.pipeline.efmi.dense_morphs import MorphFrame, dense_draw_shapes  # noqa: E402
+from studio.pipeline.efmi.morph_endpoints import discover_morph_endpoints, driver_key  # noqa: E402
 from studio.pipeline.efmi.parser import compact_range  # noqa: E402
 from studio.pipeline.efmi.parser import default_condition_visible  # noqa: E402
 from studio.pipeline.efmi.parser import load_mesh_buffers  # noqa: E402
@@ -851,7 +855,18 @@ def add_linear_shape_keys(
     interpolated: set[str] = set()
     specs = shape_specs or {}
     need = int(src_ids.max())
+    # Keep every knot, including a return to rest, for any locally active
+    # channel. Omitting a zero frame would change the interpolation curve.
+    active_curves = set()
+    for _, variable, frame, *weights in shape_keys:
+        if weights and variable not in active_curves and any(
+            _has_native_delta(values[src_ids])
+            for values in (frame.positions, frame.normals, frame.tangents)
+        ):
+            active_curves.add(variable)
     for part, variable, dense_delta, *weights in shape_keys:
+        if weights and variable not in active_curves:
+            continue
         frame = dense_delta if isinstance(dense_delta, MorphFrame) else None
         if frame is not None:
             dense_delta = frame.positions
@@ -879,7 +894,7 @@ def add_linear_shape_keys(
                 )
                 attr.data.foreach_set('vector', vectors.ravel())
                 attributes[kind.lower() + '_attribute'] = attr.name
-        if not attributes:
+        if not weights and not attributes:
             if frame is not None:
                 if not _has_native_delta(local):
                     continue
@@ -905,7 +920,7 @@ def add_linear_shape_keys(
                 'key': key.name, 'weight': weights[0] if weights else 100.0, **attributes,
             })
         added.append(key.name)
-        if frame is not None:
+        if frame is not None and not weights:
             obj['efmi_dense_morph'] = True
     if frames:
         obj.data['eiem_blend_shapes_json'] = json.dumps([
@@ -914,7 +929,190 @@ def add_linear_shape_keys(
         ])
     if interpolated:
         obj['efmi_interpolated_channels'] = json.dumps(sorted(interpolated))
+        # Follow source vertices through triangle culling. Coincident seam
+        # vertices can have different deltas even at the same rest position.
+        ids = obj.data.attributes.new(name='efmi_morph_vertex', type='INT', domain='POINT')
+        ids.data.foreach_set('value', np.asarray(src_ids, dtype=np.int32))
     return added
+
+
+def _bind_endpoint_materials(draw, component, decision, aliases):
+    """Follow original draw/adapter resources, including masks used by later bakes."""
+    def alias(name):
+        return aliases.get(name.casefold(), name)
+
+    def textures(mapping):
+        return {kind: alias(name) for kind, name in mapping.items()}
+
+    bound = replace(
+        draw, texture_refs=textures(draw.texture_refs),
+        color_bindings={cond: textures(kinds) for cond, kinds in draw.color_bindings.items()},
+        cutout_refs=[(conds, alias(name)) for conds, name in draw.cutout_refs],
+        handoffs=tuple((*event[:4], alias(event[4])) for event in draw.handoffs),
+        runtime_texture_slots=textures(draw.runtime_texture_slots),
+    )
+    owner = replace(component, texture_refs=textures(component.texture_refs))
+    if decision is not None:
+        opacity, emission, transparency = decision.opacity, decision.emission, decision.transparency
+        decision = replace(
+            decision, textures=textures(decision.textures),
+            opacity=replace(opacity, mask=alias(opacity.mask)) if opacity else None,
+            emission=replace(emission, glow_resource=alias(emission.glow_resource)) if emission else None,
+            transparency=replace(transparency, mask_resource=alias(transparency.mask_resource)) if transparency else None,
+            bake_recipes=tuple(replace(recipe, inputs=tuple(map(alias, recipe.inputs)))
+                               for recipe in decision.bake_recipes),
+        )
+    return bound, owner, decision
+
+
+class EndpointDraws:
+    """Specialize bound resources before skeletal attach and all material bakes."""
+
+    def __init__(self, parsed: Any, *, enabled: bool = True):
+        self.endpoints = discover_morph_endpoints(parsed) if enabled else []
+        self.final_keys: dict[Path, tuple[np.ndarray, np.ndarray]] = {}
+        self.controls = {endpoint.driver: endpoint.channel for endpoint in self.endpoints}
+        self.groups = {driver: [e for e in self.endpoints if e.driver == driver] for driver in self.controls}
+        self.parsed = parsed
+        self.defaults = dict(parsed.defaults) if self.controls else parsed.defaults
+        self.variants: list[dict[str, Any]] = []
+        for driver in self.controls:
+            for name in list(self.defaults):
+                if driver_key(name) == driver:
+                    self.defaults[name] = int(self.defaults[name] >= 1)
+            self.defaults.setdefault(driver, 0)
+
+    def variants_for(self, draw, comp, names, decision, buffer_loader, *, fallbacks=None, overlay=None):
+        """Yield mutually exclusive variants only where a draw actually changes.
+
+        Original draw bindings override component defaults before specialization.
+        The cartesian product is restricted to axes used by this draw, including
+        texture handoffs and masks; untouched draws do not acquire extra Parts.
+        """
+        if self.groups:
+            # Filter inherited bindings before switching their file names;
+            # otherwise scoped draw texture names can leak to other draws.
+            if fallbacks is not None and fallbacks != comp.texture_refs:
+                comp = replace(comp, texture_refs=fallbacks)
+            if overlay:
+                draw = replace(draw, texture_refs={**overlay, **draw.texture_refs})
+        states = [(draw, comp, names, decision, set(), (), {})]
+        for group in self.groups.values():
+            variants = []
+            relevant = {name.casefold() for name in names.values()}
+            relevant.update(name.casefold() for name in (*draw.texture_refs.values(), *comp.texture_refs.values(),
+                                                         *draw.runtime_texture_slots.values()))
+            relevant.update(name.casefold() for _, name in draw.cutout_refs)
+            relevant.update(name.casefold() for kinds in draw.color_bindings.values() for name in kinds.values())
+            relevant.update(item[4].casefold() for item in draw.handoffs)
+            if decision:
+                relevant.update(name.casefold() for name in decision.textures.values())
+                if decision.opacity:
+                    relevant.add(decision.opacity.mask.casefold())
+                if decision.emission:
+                    relevant.add(decision.emission.glow_resource.casefold())
+                if decision.transparency:
+                    relevant.add(decision.transparency.mask_resource.casefold())
+                relevant.update(name.casefold() for recipe in decision.bake_recipes for name in recipe.inputs)
+            if not any(relevant.intersection(endpoint.full) for endpoint in group):
+                continue
+            if len(group) > 1:
+                merged = {}
+                for endpoint in group:
+                    key = tuple(sorted((name, endpoint.rest[name], endpoint.full[name])
+                                       for name in relevant.intersection(endpoint.full)))
+                    if key in merged:
+                        previous = merged[key]
+                        merged[key] = replace(previous, conditions=(
+                            f'({previous.conditions[0]}) || ({endpoint.conditions[0]})',))
+                    else:
+                        merged[key] = endpoint
+                group = list(merged.values())
+                if len(group) == 1:
+                    group = [replace(group[0], conditions=())]
+            for state, endpoint in product(states, group):
+                source, owner, bindings, material, excluded, guards, changed = state
+                if endpoint.conditions:
+                    source = replace(source, conditions=[*source.conditions, *endpoint.conditions])
+
+                base_names = {slot: endpoint.rest.get(name.casefold(), name) for slot, name in bindings.items()}
+                full_names = {slot: endpoint.full.get(name.casefold(), name) for slot, name in bindings.items()}
+                base_source, base_owner, base_material = _bind_endpoint_materials(source, owner, material, endpoint.rest)
+                geometry = False
+                if full_names != bindings and draw_buffer_cache_key(base_names) != draw_buffer_cache_key(full_names):
+                    # A branch can bind an alternative IB/VB2 that is not valid
+                    # at the endpoint. Leave that branch's own guard to select
+                    # the endpoint draw, not a heuristic range fallback.
+                    expressions = ' && '.join(f'({c})' for c in source.conditions)
+                    from studio.pipeline.efmi.command_parser import _eval_sc
+
+                    values = {endpoint.driver: 1}
+                    endpoint_possible = _eval_sc(expressions, values) is not False
+                    if endpoint_possible:
+                        base = buffer_loader(base_names)
+                        full = buffer_loader(full_names)
+                        final = endpoint.final_keys.get(Path(base['position_path']))
+                        positions = words = None
+                        if final is not None:
+                            if final not in self.final_keys:
+                                self.final_keys[final] = decode_positions(final, 16)
+                            positions, words = self.final_keys[final]
+                        geometry = not endpoint_mesh_matches(
+                            base, full, source.first, source.count,
+                            final_positions=positions, final_words=words,
+                        )
+                        if geometry:
+                            right = full['ib'][source.first:source.first + source.count]
+                            streams = [full[k] for k in ('positions', 'uv', 'weights', 'blend_indices')]
+                            streams.extend(full.get('extra_uvs', {}).values())
+                            if len(right) != source.count or int(right.max()) >= min(map(len, streams)):
+                                raise ValueError(f'{endpoint.driver}=1 has incompatible draw streams')
+                    else:
+                        # This arm is unsatisfiable at 1 under the original guard.
+                        variants.append((base_source, base_owner, base_names, base_material, excluded, guards, changed))
+                        continue
+                full_source, full_owner, full_material = _bind_endpoint_materials(source, owner, material, endpoint.full)
+                if not geometry and full_source == base_source and full_owner == base_owner and full_material == base_material:
+                    variants.append((base_source, base_owner, base_names, base_material, excluded, guards, changed))
+                    continue
+                variants.extend((
+                    (base_source, base_owner, base_names, base_material, excluded, (*guards, (endpoint.driver, 0)), changed),
+                    (full_source, full_owner, full_names if geometry else base_names, full_material,
+                     excluded | ({endpoint.channel} if geometry else set()), (*guards, (endpoint.driver, 1)),
+                     {**changed, endpoint.driver: 'mesh' if geometry else 'material'}),
+                ))
+            states = variants
+        for source, owner, bindings, material, excluded, guards, changed in states:
+            if guards:
+                source = replace(source, conditions=[*source.conditions, *(f'{var} == {val}' for var, val in guards)])
+            yield source, owner, bindings, material, excluded, dict(guards), changed
+
+    def record(self, obj: Any, guards: dict, changed: dict, draw_index: int, buffers: dict, bindings: dict) -> None:
+        if not guards:
+            return
+        obj['efmi_morph_endpoint_json'] = json.dumps(guards)
+        row = {'object': obj.name, 'component': int(obj['efmi_component']),
+               'draw_index': draw_index, 'states': guards, 'changes': changed}
+        self.variants.append(row)
+        if changed:
+            obj['efmi_morph_endpoint_changes_json'] = json.dumps(changed)
+            row['position_source'] = buffers['position_path']
+            if 'mesh' in changed.values():
+                row['streams'] = {slot: self.parsed.resources[name].normalized_filename
+                                  for slot, name in bindings.items() if name in self.parsed.resources}
+                obj['efmi_morph_endpoint_streams_json'] = json.dumps(row['streams'])
+
+    def finish(self, scene: Any, manifest: dict) -> None:
+        if self.controls:
+            scene['efmi_morph_endpoints_json'] = json.dumps(self.controls)
+            manifest['morph_endpoints'] = self.variants
+
+
+def endpoint_shape_keys(keys, excluded):
+    if not keys or not excluded:
+        return keys
+    drivers = {driver_key(channel) for channel in excluded}
+    return [key for key in keys if driver_key(key[1]) not in drivers]
 
 
 def read_diffuse_variants(path: Path | str | None) -> dict[str, Any]:
@@ -933,6 +1131,7 @@ def build_mesh_object(
     shape_keys: list[Any] | None = None,
     diffuse_variants: dict[str, Any] | None = None,
     shape_specs: dict[str, dict[str, Any]] | None = None,
+    endpoint_mesh: bool = False,
 ) -> tuple[Any, int, int]:
     """Reconstruct one EFMI draw range into a Blender mesh object."""
     compact = compact_range(
@@ -1183,6 +1382,10 @@ def build_mesh_object(
         )
         if added:
             obj['efmi_shape_keys'] = ','.join(added)
+            obj['efmi_shape_source'] = buffers['position_path']
+    if endpoint_mesh and mesh.attributes.get('efmi_morph_vertex') is None:
+        attr = mesh.attributes.new(name='efmi_morph_vertex', type='INT', domain='POINT')
+        attr.data.foreach_set('value', np.asarray(src_ids, dtype=np.int32))
     set_custom_props(obj, draw, comp, blend_mode, len(src_ids))
     if diffuse_variants:
         outputs = {
@@ -1244,6 +1447,9 @@ def clone_mesh_object(
         'efmi_baked_diffuse_variants_json',
         'efmi_texture_overrides_json',
         'efmi_material_decision_json',
+        'efmi_morph_endpoint_json',
+        'efmi_morph_endpoint_changes_json',
+        'efmi_morph_endpoint_streams_json',
         'hidden_by_default_key_state',
     ):
         if stale_key in obj:
@@ -1295,12 +1501,15 @@ def load_draw_shape_keys(mod_root: Path, parsed: Any) -> dict[Path, list[Any]]:
         base = (mod_root / lk.base_filename).resolve()
         by_buffer.setdefault(base, []).append((lk.part, lk.variable, delta))
 
+    from studio.pipeline.efmi.indexed_shapes import indexed_draw_shapes
     from studio.pipeline.efmi.packed_shapes import interpolated_draw_shapes
     from studio.pipeline.efmi.packed_shapes import packed_draw_shapes
 
     for base, shape in dense_draw_shapes(mod_root, parsed.dense_morphs, parsed.resources):
         by_buffer.setdefault(base, []).append(shape)
     for base, shape in packed_draw_shapes(mod_root, sections, parsed.resources):
+        by_buffer.setdefault(base, []).append(shape)
+    for base, shape in indexed_draw_shapes(parsed.indexed_shapes):
         by_buffer.setdefault(base, []).append(shape)
     for base, shape in interpolated_draw_shapes(
         mod_root, sections, parsed.resources
@@ -1327,7 +1536,9 @@ def unclaimed_shape_warnings(parsed: Any) -> list[str]:
         f'{pass_["where"]}: cs={pass_["shader"]} morphs vertex buffer '
         f'{pass_["writes"]} from {pass_["reads"]}; no shape extractor '
         f'converts this binding, its shape channels are not exported as shape keys'
-        for pass_ in unclaimed_shape_passes(sections, parsed.resources, dense_morphs=parsed.dense_morphs)
+        for pass_ in unclaimed_shape_passes(
+            sections, parsed.resources, dense_morphs=parsed.dense_morphs, indexed_shapes=parsed.indexed_shapes,
+        )
     ]
 
 
@@ -1438,6 +1649,7 @@ def main(argv: list[str] | None = None) -> int:
     shapes_by_buffer = load_draw_shape_keys(mod_root, parsed)
     diffuse_variants = read_diffuse_variants(diffuse_manifest)
     decisions = material_decisions_for(mod_root, parsed, adapter_switches)
+    endpoint_draws = EndpointDraws(parsed)
 
     root_col = new_collection('EFMI Reconstructed')
     manifest: dict[str, Any] = {
@@ -1469,23 +1681,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         buffer_cache: dict[Any, Any] = {}
 
-        def buffers_for_draw(
-            draw: Any,
-            _comp: Any = comp,
-            _cache: dict[Any, Any] = buffer_cache,
-        ) -> dict[str, Any]:
-            resource_names = effective_draw_resources(
-                mod_root, parsed, _comp, draw
-            )
-            cache_key = tuple(
-                (key, resource_names.get(key, ''))
-                for key in ('ib', 'vb0', 'vb1', 'vb2')
-            )
-            if cache_key not in _cache:
-                _cache[cache_key] = load_draw_buffers_safe(
-                    mod_root, parsed, resource_names
-                )
-            return _cache[cache_key]
+        def buffers_for_names(resource_names: dict[str, str]) -> dict[str, Any]:
+            key = draw_buffer_cache_key(resource_names)
+            if key not in buffer_cache:
+                buffer_cache[key] = load_draw_buffers_safe(mod_root, parsed, resource_names)
+            return buffer_cache[key]
 
         comp_fallbacks = genuine_component_texture_refs(comp, parsed)
         diffuse_res = comp_fallbacks.get('Diffuse')
@@ -1505,71 +1705,51 @@ def main(argv: list[str] | None = None) -> int:
         )
         for draw_index, draw in kept_draws:
             try:
-                buffers = buffers_for_draw(draw)
-                obj, unique_vertices, triangle_count = build_mesh_object(
-                    draw,
-                    comp,
-                    buffers,
-                    comp_col,
-                    material,
-                    parsed.defaults,
-                    parsed=parsed,
-                    shape_keys=shapes_by_buffer.get(
-                        Path(buffers['position_path'])
-                    ),
-                    diffuse_variants=diffuse_variants,
-                    shape_specs=shape_specs,
-                )
-                texture_meta = resolve_draw_texture_overrides(
-                    draw,
-                    comp_fallbacks,
-                    parsed,
-                    extra_draw_refs=extra_emissive_by_idx.get(draw_index),
-                )
-                if texture_meta or any_draw_has_tex:
-                    obj['efmi_texture_overrides_json'] = json.dumps(
-                        texture_meta,
-                        ensure_ascii=False,
-                        separators=(',', ':'),
-                    )
-                decision = decisions.get((cid, draw_index))
-                if decision is not None:
-                    write_material_decision(obj, decision)
-                entry: dict[str, Any] = {
-                    'object': obj.name,
-                    'component': cid,
-                    'hash': comp.hash,
-                    'mesh_name': draw.mesh_name,
-                    'first': draw.first,
-                    'count': draw.count,
-                    'conditions': draw.conditions,
-                    'triangles': triangle_count,
-                    'unique_vertices': unique_vertices,
-                    'commented_vertex_count': draw.commented_vertex_count,
-                    'shape_keys': obj.get('efmi_shape_keys', '').split(',') if obj.get('efmi_shape_keys') else [],
-                    'hidden_by_default_key_state': bool(
-                        obj.get('hidden_by_default_key_state', False)
-                    ),
-                }
-                if (
-                    draw.commented_vertex_count
-                    and draw.commented_vertex_count != unique_vertices
+                names = effective_draw_resources(mod_root, parsed, comp, draw)
+                for variant in endpoint_draws.variants_for(
+                    draw, comp, names, decisions.get((cid, draw_index)), buffers_for_names,
+                    fallbacks=comp_fallbacks, overlay=extra_emissive_by_idx.get(draw_index),
                 ):
-                    entry['vertex_count_mismatch'] = True
-                    manifest['warnings'].append(
-                        f'{obj.name}: INI comment says {draw.commented_vertex_count} '
-                        f'vertices, actual unique range vertices {unique_vertices}'
+                    branch, owner, bindings, decision, exclude, guards, changes = variant
+                    buffers = buffers_for_names(bindings)
+                    keys = shapes_by_buffer.get(Path(buffers['position_path']))
+                    obj, unique_vertices, triangle_count = build_mesh_object(
+                        branch, owner, buffers, comp_col, material, endpoint_draws.defaults,
+                        parsed=parsed, shape_keys=endpoint_shape_keys(keys, exclude), endpoint_mesh=bool(exclude),
+                        diffuse_variants=diffuse_variants, shape_specs=shape_specs,
                     )
-                manifest['objects'].append(entry)
-                print(
-                    f'OBJECT {obj.name}: {triangle_count} tris, {unique_vertices} verts'
-                )
+                    endpoint_draws.record(obj, guards, changes, draw_index, buffers, bindings)
+                    texture_meta = resolve_draw_texture_overrides(
+                        branch, owner.texture_refs if owner is not comp else comp_fallbacks,
+                        parsed, extra_draw_refs=extra_emissive_by_idx.get(draw_index),
+                    )
+                    if texture_meta or any_draw_has_tex:
+                        obj['efmi_texture_overrides_json'] = json.dumps(texture_meta, ensure_ascii=False, separators=(',', ':'))
+                    if decision is not None:
+                        write_material_decision(obj, decision)
+                    entry: dict[str, Any] = {
+                        'object': obj.name, 'component': cid, 'hash': comp.hash, 'mesh_name': draw.mesh_name,
+                        'first': draw.first, 'count': draw.count, 'conditions': branch.conditions,
+                        'triangles': triangle_count, 'unique_vertices': unique_vertices,
+                        'commented_vertex_count': draw.commented_vertex_count,
+                        'shape_keys': obj.get('efmi_shape_keys', '').split(',') if obj.get('efmi_shape_keys') else [],
+                        'hidden_by_default_key_state': bool(obj.get('hidden_by_default_key_state', False)),
+                    }
+                    if draw.commented_vertex_count and draw.commented_vertex_count != unique_vertices and not changes:
+                        entry['vertex_count_mismatch'] = True
+                        manifest['warnings'].append(
+                            f'{obj.name}: INI comment says {draw.commented_vertex_count} '
+                            f'vertices, actual unique range vertices {unique_vertices}'
+                        )
+                    manifest['objects'].append(entry)
+                    print(f'OBJECT {obj.name}: {triangle_count} tris, {unique_vertices} verts')
             except Exception as exc:
                 failed_cids.add(cid)
                 warning = f'Component{cid} draw {draw_index} {draw.mesh_name}: {exc}'
                 print('WARNING', warning)
                 manifest['warnings'].append(warning)
 
+    endpoint_draws.finish(scene, manifest)
     write_scene_efmi_metadata(
         scene,
         mod_root,

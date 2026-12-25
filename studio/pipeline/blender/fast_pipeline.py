@@ -35,7 +35,7 @@ from studio.paths import data_root as _data_root  # noqa: E402
 import studio.pipeline.blender.reconstruct as br  # noqa: E402
 from studio.pipeline.blender.runtime import ensure_eff_addon  # noqa: E402
 from studio.pipeline.efmi.bone_offsets import resolve_draw_bone_offset  # noqa: E402
-from studio.pipeline.efmi.parser import load_mesh_buffers  # noqa: E402
+from studio.pipeline.efmi.buffers import draw_buffer_cache_key  # noqa: E402
 from studio.pipeline.efmi.parser import parse_mod  # noqa: E402
 from studio.pipeline.blender.export.entry import ttl_export_args  # noqa: E402
 
@@ -117,6 +117,7 @@ def _reconstruct_into_scene(
     manifest_path: Path,
     diffuse_manifest: Any = None,
     adapter_switches: dict[str, bool] | None = None,
+    *, endpoints_enabled: bool = True,
 ) -> list[Any]:
     start = time.time()
     scene = bpy.context.scene
@@ -127,6 +128,7 @@ def _reconstruct_into_scene(
     shapes_by_buffer = br.load_draw_shape_keys(mod_root, parsed)
     diffuse_variants = br.read_diffuse_variants(diffuse_manifest)
     decisions = br.material_decisions_for(mod_root, parsed, adapter_switches)
+    endpoint_draws = br.EndpointDraws(parsed, enabled=endpoints_enabled)
 
     root_col = br.new_collection('EFMI Reconstructed')
     manifest: dict[str, Any] = {
@@ -154,23 +156,11 @@ def _reconstruct_into_scene(
         )
         buffer_cache: dict[Any, Any] = {}
 
-        def buffers_for_draw(
-            draw: Any,
-            _comp: Any = comp,
-            _cache: dict[Any, Any] = buffer_cache,
-        ) -> tuple[dict[str, Any], dict[str, str]]:
-            resource_names = br.effective_draw_resources(
-                mod_root, parsed, _comp, draw
-            )
-            cache_key = tuple(
-                (key, resource_names.get(key, ''))
-                for key in ('ib', 'vb0', 'vb1', 'vb2')
-            )
-            if cache_key not in _cache:
-                _cache[cache_key] = br.load_draw_buffers_safe(
-                    mod_root, parsed, resource_names
-                )
-            return _cache[cache_key], resource_names
+        def buffers_for_names(resource_names: dict[str, str]) -> dict[str, Any]:
+            key = draw_buffer_cache_key(resource_names)
+            if key not in buffer_cache:
+                buffer_cache[key] = br.load_draw_buffers_safe(mod_root, parsed, resource_names)
+            return buffer_cache[key]
 
         comp_fallbacks = br.genuine_component_texture_refs(comp, parsed)
         diffuse_res = comp_fallbacks.get('Diffuse')
@@ -200,104 +190,60 @@ def _reconstruct_into_scene(
                 )
                 continue
             try:
-                buffers, resource_names = buffers_for_draw(draw)
-                buf_key = tuple(
-                    (k, resource_names.get(k, ''))
-                    for k in ('ib', 'vb0', 'vb1', 'vb2')
-                )
-                eff_bone_off = int(comp.bone_index_offset or 0)
-                if (
-                    str(buffers.get('blend_mode', '')) != 'static'
-                    and not getattr(parsed, 'has_merged_skeleton', True)
+                names = br.effective_draw_resources(mod_root, parsed, comp, draw)
+                for variant in endpoint_draws.variants_for(
+                    draw, comp, names, decisions.get((cid, draw_index)), buffers_for_names,
+                    fallbacks=comp_fallbacks, overlay=extra_emissive_by_idx.get(draw_index),
                 ):
-                    eff_bone_off = resolve_draw_bone_offset(
-                        comp, draw, parsed.components
+                    branch, owner, bindings, decision, exclude, guards, changes = variant
+                    buffers = buffers_for_names(bindings)
+                    eff_bone_off = int(comp.bone_index_offset or 0)
+                    if buffers.get('blend_mode') != 'static' and not parsed.has_merged_skeleton:
+                        eff_bone_off = resolve_draw_bone_offset(comp, branch, parsed.components)
+                    geom_key = (draw_buffer_cache_key(bindings), draw.first, draw.count,
+                                eff_bone_off, draw.inverse_atlas_uv, frozenset(exclude))
+                    if geom_key in draw_geom_cache:
+                        tpl_obj, unique_vertices, triangle_count = draw_geom_cache[geom_key]
+                        obj, unique_vertices, triangle_count = br.clone_mesh_object(
+                            tpl_obj, branch, owner, buffers, comp_col, endpoint_draws.defaults,
+                            parsed=parsed, unique_vertices=unique_vertices,
+                            triangle_count=triangle_count, diffuse_variants=diffuse_variants,
+                        )
+                    else:
+                        keys = shapes_by_buffer.get(Path(buffers['position_path']))
+                        obj, unique_vertices, triangle_count = br.build_mesh_object(
+                            branch, owner, buffers, comp_col, material, endpoint_draws.defaults,
+                            parsed=parsed, shape_keys=br.endpoint_shape_keys(keys, exclude), endpoint_mesh=bool(exclude),
+                            diffuse_variants=diffuse_variants, shape_specs=shape_specs,
+                        )
+                        draw_geom_cache[geom_key] = obj, unique_vertices, triangle_count
+                    endpoint_draws.record(obj, guards, changes, draw_index, buffers, bindings)
+                    texture_meta = br.resolve_draw_texture_overrides(
+                        branch, owner.texture_refs if owner is not comp else comp_fallbacks,
+                        parsed, extra_draw_refs=extra_emissive_by_idx.get(draw_index),
                     )
-                geom_key = (
-                    buf_key,
-                    int(draw.first),
-                    int(draw.count),
-                    eff_bone_off,
-                    draw.inverse_atlas_uv,
-                )
-                cached_geom = draw_geom_cache.get(geom_key)
-                if cached_geom is not None:
-                    tpl_obj, unique_vertices, triangle_count = cached_geom
-                    obj, unique_vertices, triangle_count = br.clone_mesh_object(
-                        tpl_obj,
-                        draw,
-                        comp,
-                        buffers,
-                        comp_col,
-                        parsed.defaults,
-                        parsed=parsed,
-                        unique_vertices=unique_vertices,
-                        triangle_count=triangle_count,
-                        diffuse_variants=diffuse_variants,
-                    )
-                else:
-                    obj, unique_vertices, triangle_count = br.build_mesh_object(
-                        draw,
-                        comp,
-                        buffers,
-                        comp_col,
-                        material,
-                        parsed.defaults,
-                        parsed=parsed,
-                        shape_keys=shapes_by_buffer.get(
-                            Path(buffers['position_path'])
-                        ),
-                        diffuse_variants=diffuse_variants,
-                        shape_specs=shape_specs,
-                    )
-                    draw_geom_cache[geom_key] = (
-                        obj,
-                        unique_vertices,
-                        triangle_count,
-                    )
-                texture_meta = br.resolve_draw_texture_overrides(
-                    draw,
-                    comp_fallbacks,
-                    parsed,
-                    extra_draw_refs=extra_emissive_by_idx.get(draw_index),
-                )
-                if texture_meta or any_draw_has_tex:
-                    obj['efmi_texture_overrides_json'] = json.dumps(
-                        texture_meta,
-                        ensure_ascii=False,
-                        separators=(',', ':'),
-                    )
-                decision = decisions.get((cid, draw_index))
-                if decision is not None:
-                    br.write_material_decision(obj, decision)
-                created_objects.append(obj)
-                entry = {
-                    'object': obj.name,
-                    'component': cid,
-                    'hash': comp.hash,
-                    'mesh_name': draw.mesh_name,
-                    'first': draw.first,
-                    'count': draw.count,
-                    'conditions': draw.conditions,
-                    'triangles': triangle_count,
-                    'unique_vertices': unique_vertices,
-                    'commented_vertex_count': draw.commented_vertex_count,
-                    'shape_keys': obj.get('efmi_shape_keys', '').split(',') if obj.get('efmi_shape_keys') else [],
-                    **({'inverse_atlas_uv': draw.inverse_atlas_uv} if draw.inverse_atlas_uv else {}),
-                    'hidden_by_default_key_state': bool(
-                        obj.get('hidden_by_default_key_state', False)
-                    ),
-                }
-                manifest['objects'].append(entry)
-                print(
-                    f'OBJECT {obj.name}: {triangle_count} tris, {unique_vertices} verts'
-                )
+                    if texture_meta or any_draw_has_tex:
+                        obj['efmi_texture_overrides_json'] = json.dumps(texture_meta, ensure_ascii=False, separators=(',', ':'))
+                    if decision is not None:
+                        br.write_material_decision(obj, decision)
+                    created_objects.append(obj)
+                    manifest['objects'].append({
+                        'object': obj.name, 'component': cid, 'hash': comp.hash, 'mesh_name': draw.mesh_name,
+                        'first': draw.first, 'count': draw.count, 'conditions': branch.conditions,
+                        'triangles': triangle_count, 'unique_vertices': unique_vertices,
+                        'commented_vertex_count': draw.commented_vertex_count,
+                        'shape_keys': obj.get('efmi_shape_keys', '').split(',') if obj.get('efmi_shape_keys') else [],
+                        **({'inverse_atlas_uv': draw.inverse_atlas_uv} if draw.inverse_atlas_uv else {}),
+                        'hidden_by_default_key_state': bool(obj.get('hidden_by_default_key_state', False)),
+                    })
+                    print(f'OBJECT {obj.name}: {triangle_count} tris, {unique_vertices} verts')
             except Exception as exc:
                 failed_cids.add(cid)
                 warning = f'Component{cid} draw {draw_index} {draw.mesh_name}: {exc}'
                 print('WARNING', warning)
                 manifest['warnings'].append(warning)
 
+    endpoint_draws.finish(scene, manifest)
     br.write_scene_efmi_metadata(
         scene,
         mod_root,
@@ -741,6 +687,7 @@ def main() -> int:
         reports_dir / f'{stem}-reconstruct.json',
         cfg.get('diffuse_manifest'),
         cfg.get('adapters'),
+        endpoints_enabled=cfg.get('efmi_switches', True),
     )
     print(f'[FAST-RECONSTRUCT] reconstructed_objects={len(created_objs)}', flush=True)
     t = _stage_timer('reconstruct', t)
@@ -786,6 +733,8 @@ def main() -> int:
     ))
     if cfg.get('efmi_switches', True):
         export_args.append('--efmi-switches')
+    if not cfg.get('generate_studio_panel', True):
+        export_args.append('--no-studio-panel')
     if not cfg.get('color_switches', True):
         export_args.append('--no-color-switches')
     if cfg.get('switch_overrides_path'):

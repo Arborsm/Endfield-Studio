@@ -767,8 +767,7 @@ def _has_tex_slot(source_mat: Any, slot: str) -> bool:
     return any(str(key).startswith('eiem_texture.') for key in source_mat.keys())
 
 
-_EMISSIVE_NONBLACK_CACHE: dict[str, bool] = {}
-_GLOW_ALPHA_MASK_CACHE: dict[str, str] = {}
+_GLOW_ALPHA_MASK_CACHE: dict[tuple[str, str, bool], str] = {}
 
 
 def bake_alpha_masked_emissive(
@@ -787,32 +786,33 @@ def bake_alpha_masked_emissive(
     cached DDS and return its path.
     """
     src = Path(path).resolve()
-    key = f'{src}|{cache_dir}'
+    key = (str(src), str(cache_dir), compress_bc7)
     cached = _GLOW_ALPHA_MASK_CACHE.get(key)
     if cached is not None:
         return cached, None
     rgba = _decode_rgba(src)
     if rgba is None or rgba.size == 0 or rgba.shape[2] < 4:
-        _GLOW_ALPHA_MASK_CACHE[key] = str(src)
-        return str(src), None
+        return '', f'GlowMap: cannot verify alpha coverage; skipped {src.name}'
     alpha = rgba[..., 3]
-    zero_alpha = alpha == 0
-    if not (alpha.min() < 250 and alpha.max() > 0 and zero_alpha.any()):
+    if alpha.min() == 255:
         _GLOW_ALPHA_MASK_CACHE[key] = str(src)
+        _EMISSIVE_NONBLACK_CACHE[str(src)] = int(rgba[..., :3].max()) > 2
         return str(src), None
-    # Only bake when transparent pixels actually carry visible RGB that would
-    # bleed into Unity's alpha-ignoring ``_EmissionMap``.
-    if int(rgba[zero_alpha, :3].max()) <= 2:
-        _GLOW_ALPHA_MASK_CACHE[key] = str(src)
-        return str(src), None
-    baked = rgba.copy()
-    scale = alpha.astype(np.float32)[..., None] / 255.0
-    baked[..., :3] = np.clip(
-        np.rint(rgba[..., :3].astype(np.float32) * scale), 0, 255
-    ).astype(np.uint8)
-    baked[..., 3] = 255
+    # The shader samples sRGB as linear before multiplication. Index a small
+    # lookup table instead of allocating multiple full-size float images.
     is_srgb = _dds_is_srgb(src) or src.suffix.lower() != '.dds'
-    payload = rgba8_unorm_dds(baked, srgb=is_srgb)
+    values = np.arange(256, dtype=np.float32) / 255
+    linear = values
+    if is_srgb:
+        linear = np.where(values <= 0.04045, values / 12.92, ((values + 0.055) / 1.055) ** 2.4)
+    masked = values[:, None] * linear
+    if is_srgb:
+        masked = np.where(masked <= 0.0031308, 12.92 * masked, 1.055 * masked ** (1 / 2.4) - 0.055)
+    lut = np.rint(masked * 255).astype(np.uint8)
+    for channel in range(3):
+        rgba[..., channel] = lut[alpha, rgba[..., channel]]
+    rgba[..., 3] = 255
+    payload = rgba8_unorm_dds(rgba, srgb=is_srgb)
     texconv = _find_texconv() if compress_bc7 else None
     if texconv is not None:
         target_fmt = 'BC7_UNORM_SRGB' if is_srgb else 'BC7_UNORM'
@@ -852,6 +852,7 @@ def bake_alpha_masked_emissive(
             tmp.unlink(missing_ok=True)
     result = str(target)
     _GLOW_ALPHA_MASK_CACHE[key] = result
+    _EMISSIVE_NONBLACK_CACHE[result] = int(rgba[..., :3].max()) > 2
     return result, (
         f'premultiplied alpha mask into emissive RGB for {src.name} -> {target.name}'
     )
@@ -1260,7 +1261,7 @@ def prepare_material_texture(
         masked, note = bake_alpha_masked_emissive(prepared, out_dir.parent / '.eff_glow_cache')
         if note:
             warnings.append(note)
-        if inputs is not None and masked != prepared:
+        if inputs is not None and masked and masked != prepared:
             inputs[masked] = prepared
         return masked
     return prepared
@@ -1322,5 +1323,8 @@ def material_texture_overrides(
                 and not emissive_texture_is_nonblack(path)
             ):
                 continue
+        if (kind == 'Emissive' and entry.get('glow_resource')
+                and entry['glow_resource'] == info.get('resource')):
+            kind = 'GlowMap'
         spec[prop] = prepare_material_texture(path, kind, prop, out_dir, warnings, inputs)
     return spec, warnings

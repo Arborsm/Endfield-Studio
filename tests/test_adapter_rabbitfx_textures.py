@@ -280,15 +280,9 @@ class RabbitFxTexturesTests(unittest.TestCase):
             'mod.ini:CommandList_Draw_Component1:30: FXMap: cleared (bound to null); nothing to map',
             downgrade,
         )
-        # The glow pass is the library's own shader; only its texture survives.
-        self.assertIn(
-            'CommandList\\RabbitFx\\Run: invoked by 1 sections, 1 of them followed by a draw; '
-            'this is the RabbitFX glow pass at brightness 50; EFF has no shader for it, '
-            'so only the GlowMap texture survives',
-            downgrade,
-        )
-        # Every downgrade line is the glow pass or a binding with its reason.
-        for line in downgrade[:-1]:
+        self.assertFalse(any('RabbitFx\\Run' in line for line in downgrade))
+        self.assertEqual(report['evidence']['runs'][0]['emission']['brightness'], 50.0)
+        for line in downgrade:
             self.assertRegex(line, r'not mapped \(.+\)$|cleared \(bound to null\); nothing to map$')
 
     def test_a_staging_name_is_never_decided_as_a_material_texture(self):
@@ -396,7 +390,7 @@ class RabbitFxTexturesTests(unittest.TestCase):
         self.assertFalse(any('Component0' in d and 'Diffuse:' in d for d in report['downgrade']))
         cleaned = decode_material_decision(rows[0]['material_decision'])
         self.assertFalse(any('Diffuse:' in line for line in cleaned.downgrade))
-        self.assertTrue(any('custom VFX' in d.effect_summary for d in cleaned.diagnostics))
+        self.assertTrue(any('GlowMap = Resource_Glow' in d.evidence for d in cleaned.diagnostics))
         self.assertTrue(any('Per-branch Diffuse' in d.what_is_lost for d in
                             decode_material_decision(rows[1]['material_decision']).diagnostics))
 

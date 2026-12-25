@@ -484,6 +484,20 @@ def partition_cutout_states(
     ]
 
 
+def assign_pixel_cutout_material(obj: Any, slot: int, original: Any, baked: Any) -> None:
+    """Install this cell's material, not the first cell's inherited mask.
+
+    The first variant reuses the source object. A later copy can therefore
+    start with its sibling's alpha-test material even when its own mask does
+    not touch this mesh. Restore the original material and its alpha state.
+    """
+    obj.data.materials[slot] = original if baked is None else baked
+    if baked is not None:
+        obj['efmi_cutout_applied'] = True
+    elif 'efmi_cutout_applied' in obj:
+        del obj['efmi_cutout_applied']
+
+
 def partition_pixel_cutout_states(
     draw_boxes: list[Box],
     cutout_refs: Sequence[tuple[Any, str]],
@@ -640,7 +654,7 @@ def build_culled_blender_object(
         attr.name for attr in src_me.attributes
         if re.fullmatch(r'UV\d_ZW|EFF_Morph(?:Normal|Tangent)_\d+', attr.name)
     )
-    for attr_name in ('Tangent', 'TangentSign', 'SourceNormal', *extra_names):
+    for attr_name in ('Tangent', 'TangentSign', 'SourceNormal', 'efmi_morph_vertex', *extra_names):
         src_attr = src_me.attributes.get(attr_name)
         if src_attr is None or src_attr.domain != 'POINT':
             continue
@@ -662,8 +676,8 @@ def build_culled_blender_object(
                 'vector',
                 np.ascontiguousarray(buf.reshape(n_verts, 2)[used_v]).ravel(),
             )
-        elif dtype == 'FLOAT':
-            buf = np.empty(n_verts, dtype=np.float32)
+        elif dtype in ('FLOAT', 'INT'):
+            buf = np.empty(n_verts, dtype=np.float32 if dtype == 'FLOAT' else np.int32)
             src_attr.data.foreach_get('value', buf)
             dst_attr.data.foreach_set(
                 'value', np.ascontiguousarray(buf[used_v]).ravel()

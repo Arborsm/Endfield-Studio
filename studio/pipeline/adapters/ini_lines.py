@@ -29,6 +29,24 @@ def section_source(mod_root: Any, section: Any) -> str:
         return Path(source_ini).name
 
 
+def inactive_lod_sections(context: Any) -> set[tuple[str, str]]:
+    """Only raw CrossIB excludes reduced TextureOverrides before draw planning."""
+    parsed = context.parsed
+    if getattr(parsed, 'parse_path', '') != 'raw_crossib' or not parsed.components:
+        return set()
+    from studio.pipeline.efmi.raw_crossib import _LOD_NONZERO_RE
+
+    ignored = {
+        (section_source(context.mod_root, section), section.name)
+        for section in parsed.sections
+        if section.name.startswith('TextureOverride') and _LOD_NONZERO_RE.search(section.name)
+    }
+    if ignored:
+        ignored.difference_update((file, section) for comp in parsed.components.values()
+                                  for draw in comp.draws for file, section, *_ in draw.handoffs)
+    return ignored
+
+
 def section_line_offsets(mod_root: Any, sections: list[Any]) -> dict[int, int]:
     """Return ``{id(section): line of its header}`` for sections with a source.
 

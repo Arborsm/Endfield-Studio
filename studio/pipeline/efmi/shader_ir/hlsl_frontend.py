@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import re
 from typing import Any
 
+from studio.pipeline.efmi.shader_ir.buffer_transfer import buffer_transfer
 from studio.pipeline.efmi.shader_ir.ir import (
     INI_PARAMS_SLOT,
     IRInstr,
@@ -1254,6 +1255,8 @@ def parse_hlsl(text: str, *, filename: str | None = None) -> IRProgram:
     else:
         prog.stage = ShaderStage.UNKNOWN
 
+    if len(all_funcs) == len(entry_funcs) == 1 and not (prog.uav_texture_writes or prog.ini_params_reads):
+        prog.transfer = buffer_transfer(cleaned, entry_funcs[0][1], structs, prog.stage.value)
     return prog
 
 

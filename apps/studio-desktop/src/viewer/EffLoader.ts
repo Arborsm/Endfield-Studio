@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { studioFileUrl } from '../files/studioFileUrl';
 import { decodeEffMeshAsync, type EffMesh } from './effmesh';
-import { convertVec3Attribute, reverseWinding, type MeshConversionMode } from './coords';
+import { convertTriple, convertVec3Attribute, reverseWinding, type MeshConversionMode } from './coords';
 
 export interface MeshRef {
   rootId: string;
@@ -181,32 +181,86 @@ export function buildSkinAttributes(mesh: EffMesh): {
   };
 }
 
-export function buildMorphTargets(mesh: EffMesh): {
-  positions: THREE.BufferAttribute[];
+export interface MeshMorphs {
   names: string[];
-} | null {
-  if (!mesh.blendFrames.length || !mesh.blendVertices.deltas.length) {
-    return null;
-  }
-  const positions: THREE.BufferAttribute[] = [];
-  const names: string[] = [];
-  for (const frame of mesh.blendFrames) {
-    const deltas = new Float32Array(mesh.vertexCount * 3);
-    for (let v = 0; v < frame.vertexCount; v++) {
-      const rec = frame.firstVertex + v;
-      const vertexIndex = mesh.blendVertices.index[rec];
-      if (vertexIndex >= mesh.vertexCount) {
-        continue;
-      }
-      const x = mesh.blendVertices.deltas[rec * 9 + 0];
-      const y = mesh.blendVertices.deltas[rec * 9 + 1];
-      const z = mesh.blendVertices.deltas[rec * 9 + 2];
-      deltas[vertexIndex * 3 + 0] = -x;
-      deltas[vertexIndex * 3 + 1] = z;
-      deltas[vertexIndex * 3 + 2] = -y;
+  set(name: string, value: number): void;
+  reset(): void;
+}
+
+// All passes share the same geometry. Evaluate sparse deltas before skinning:
+// Three's built-in morph textures have no tangent channel, and allocating a
+// dense target per knot is expensive for multi-frame clothing variants.
+export function buildMorphTargets(mesh: EffMesh, geometry: THREE.BufferGeometry, mode: MeshConversionMode): MeshMorphs | undefined {
+  const { blendFrames: frames, blendWeights, blendVertices: { index, deltas } } = mesh;
+  if (!frames.length || !index.length) return undefined;
+  const channels = new Map<string, { frame: number; weight: number }[]>();
+  const ranges = mesh.blendChannels.length ? mesh.blendChannels
+    : frames.map(({ name }, first) => ({ name, first, count: 1 })); // channel-less BEM bridge
+  for (const { name, first, count } of ranges) {
+    const knots: { frame: number; weight: number }[] = [];
+    for (let frame = first; frame < first + count; frame++) {
+      knots.push({ frame, weight: blendWeights[frame] ?? 100 });
     }
-    positions.push(new THREE.BufferAttribute(deltas, 3));
-    names.push(frame.name);
+    if (!knots.length) continue;
+    if (!knots.some(k => k.weight === 0)) knots.push({ frame: -1, weight: 0 });
+    knots.sort((a, b) => a.weight - b.weight);
+    channels.set(name, knots);
   }
-  return { positions, names };
+  const streams = [
+    ['position', 0], ['normal', 3], ['tangent', 6], ['aOutlineNormal', 3],
+  ] as const;
+  const attributes = streams.flatMap(([key, offset]) => {
+    const attr = geometry.getAttribute(key) as THREE.BufferAttribute;
+    if (!attr || (offset === 3 && !frames.some(f => f.normals)) ||
+        (offset === 6 && !frames.some(f => f.tangents))) return [];
+    return [{ attr, offset, base: attr.array.slice() }];
+  });
+  const values = new Map<string, number>();
+  const delta = new Float32Array(3);
+  function add(frame: number, scale: number) {
+    if (frame < 0 || !scale) return;
+    const f = frames[frame];
+    for (const { attr, offset } of attributes) {
+      if ((offset === 3 && !f.normals) || (offset === 6 && !f.tangents)) continue;
+      for (let r = f.firstVertex; r < f.firstVertex + f.vertexCount; r++) {
+        const src = r * 9 + offset;
+        const dst = index[r] * attr.itemSize;
+        delta[0] = deltas[src]; delta[1] = deltas[src + 1]; delta[2] = deltas[src + 2];
+        convertTriple(delta, 0, mode);
+        for (let j = 0; j < 3; j++) attr.array[dst + j] += delta[j] * scale;
+      }
+    }
+  }
+  function apply() {
+    for (const { attr, base } of attributes) {
+      attr.array.set(base);
+      attr.needsUpdate = true;
+    }
+    for (const [name, weight] of values) {
+      const knots = channels.get(name)!;
+      // EFF uses Unity percentages. Extrapolate, don't clamp a 0..2 control.
+      let hi = 1;
+      while (hi < knots.length - 1 && weight > knots[hi].weight) hi++;
+      const a = knots[hi - 1], b = knots[hi];
+      if (!b || b.weight === a.weight) continue;
+      const t = (weight - a.weight) / (b.weight - a.weight);
+      add(a.frame, 1 - t);
+      add(b.frame, t);
+    }
+  }
+  return {
+    names: [...channels.keys()],
+    set(name: string, value: number) {
+      const weight = value * 100;
+      if (!channels.has(name) || !Number.isFinite(weight) || (values.get(name) ?? 0) === weight) return;
+      if (weight) values.set(name, weight);
+      else values.delete(name);
+      apply();
+    },
+    reset() {
+      if (!values.size) return;
+      values.clear();
+      apply();
+    },
+  };
 }

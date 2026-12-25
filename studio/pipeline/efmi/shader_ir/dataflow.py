@@ -1307,6 +1307,7 @@ class _DataflowState:
             uav_buffer_writes=self.uav_buffer_writes,
             confidence=self.prog.confidence,
             notes=tuple(self.prog.notes),
+            transfer=self.prog.transfer,
         )
 
 

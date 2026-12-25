@@ -153,6 +153,32 @@ class InteractionDetectionTests(unittest.TestCase):
         self.assertEqual(ov[0].conditions, ('$\\Menu\\tail_visible == 0',))
         self.assertEqual(ov[0].ib_filename, 'TailToggle/959671a1-KeepNativeParts.buf')
 
+    def test_panel_slider_and_unrelated_vertex_compute_are_not_bone_drag(self):
+        menu = (
+            '[KeyHold]\nkey=VK_LBUTTON\ntype=hold\n$hold=1\n'
+            '[CustomShaderMenu]\nvs=draw_2d.hlsl\nps=draw_2d.hlsl\n'
+            '[Present]\n$cx = cursor_window_x / $width\n$cy = cursor_window_y / $height\n'
+            'if $hold && $cy > 0\n$slider = ($cx - $left) / $width\nendif\n'
+            'run = CustomShaderBreastMorph\n'
+            '[CustomShaderBreastMorph]\ncs = res/shape.hlsl\n'
+            'x88=$slider\ncs-u0=ResourcePosition\ndispatch=10,1,1\n'
+            '[ResourcePosition]\ntype=RWStructuredBuffer\n'
+            '[TextureOverrideBody]\nvb0=ResourcePosition\n'
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._write(root, 'combined.ini', menu)
+            report = scan_interactions(root)
+            self.assertEqual(report['two_d_gui'], ['combined.ini'])
+            self.assertFalse(report['interactions'])
+            self.assertFalse(report['downgrade'])
+            # A real cursor-driven pass in the very same menu file must survive.
+            self._write(root, 'combined.ini', menu.replace(
+                'run = CustomShaderBreastMorph', 'x15=$cx\ny15=$cy\nrun = CommandListPick',
+            ) + '[CommandListPick]\nrun=CustomShaderBreastMorph\n')
+            [interaction] = scan_interactions(root)['interactions']
+            self.assertEqual(interaction['region'], 'chest')
+
     def test_2d_cursor_menu_is_not_a_3d_interaction(self):
         menu = (
             '[KeyMenu]\nkey = VK_LBUTTON\ntype = press\n$down = 1\n\n'

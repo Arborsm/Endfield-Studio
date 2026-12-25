@@ -23,11 +23,12 @@ from studio.pipeline.efmi.command_parser import harvest_variable_dispatch_textur
 from studio.pipeline.efmi.command_parser import replay_external_draws
 from studio.pipeline.efmi.component_scan import build_section_map
 from studio.pipeline.efmi.component_scan import discover_component_entrypoints
-from studio.pipeline.efmi.deformers import ShapeControlSpec  # noqa: F401
+from studio.pipeline.efmi.deformers import ShapeControlSpec
 from studio.pipeline.efmi.deformers import scan_shape_controls
 from studio.pipeline.efmi.dense_morphs import scan_dense_morphs
 from studio.pipeline.efmi.expressions import apply_command_defaults  # noqa: F401
 from studio.pipeline.efmi.expressions import eval_default_expression
+from studio.pipeline.efmi.indexed_shapes import scan_indexed_shapes
 from studio.pipeline.efmi.ini_parser import _choose_primary_ini
 from studio.pipeline.efmi.ini_parser import parse_ini
 from studio.pipeline.efmi.key_swaps import collect_commented_key_swaps
@@ -65,6 +66,7 @@ from studio.pipeline.efmi.resources import resource_path  # noqa: F401
 from studio.pipeline.efmi.summary import parsed_mod_summary  # noqa: F401
 from studio.pipeline.efmi.summary import write_summary  # noqa: F401
 from studio.pipeline.efmi.texture_hash import extract_conditional_texture_overrides
+from studio.pipeline.efmi.texture_hash import material_inference_sections
 from studio.pipeline.efmi.texture_heuristics import TextureKindInference
 from studio.pipeline.efmi.toggles import collect_defaults_and_toggle_aliases
 from studio.pipeline.efmi.toggles import collect_persist_variables
@@ -709,8 +711,9 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
 
     section_map = build_section_map(all_sections)
 
+    material_sections = material_inference_sections(all_sections)
     var_dispatch_textures, var_dispatch_all = harvest_variable_dispatch_textures(
-        all_sections, resources, defaults, infer_texture_kind
+        material_sections, resources, defaults, infer_texture_kind
     )
 
     ttl_value_re = re.compile(
@@ -732,7 +735,7 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
     )
     _trace_texture_helper = texture_helper_tracer._trace_texture_helper
     material_sites = material_draw_sites(
-        all_sections, section_map, resources, defaults, key_swaps
+        material_sections, section_map, resources, defaults, key_swaps
     )
 
     external_invocations = collect_component_draws(
@@ -808,7 +811,7 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
     )
 
     harvest_component_id_texture_overrides(
-        all_sections,
+        material_sections,
         section_map,
         resources,
         components,
@@ -820,7 +823,7 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
     )
 
     harvest_fallback_component_textures(
-        all_sections,
+        material_sections,
         resources,
         components,
         root,
@@ -970,6 +973,14 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         all_sections, defaults=defaults, key_swaps=key_swaps,
         dense_drivers={driver for item in dense_morphs for driver in item.drivers},
     )
+    indexed_shapes = scan_indexed_shapes(root, all_sections, resources, key_swaps)
+    for item in indexed_shapes:
+        shape_controls['$' + item.channel] = ShapeControlSpec(
+            variable='$' + item.channel, label=item.channel,
+            default_value=float(defaults.get(item.driver) == item.state),
+            driver_var=item.driver,
+            driver_values={int(v): float(v == item.state) for v in key_swaps[item.driver]['values']},
+        )
     # A draw can bind the compute output directly instead of its rest buffer.
     # Resolve only these vertex slots, never change the UAV resource itself.
     if dense_morphs:
@@ -1009,6 +1020,7 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
         native_ib_overrides=native_ib_overrides,
         shape_controls=shape_controls,
         dense_morphs=dense_morphs,
+        indexed_shapes=indexed_shapes,
         shader_variants={
             'collapsed': collapsed_variants,
             'dropped': dropped_variants,

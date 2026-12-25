@@ -12,6 +12,7 @@ import { MotionPlayer, type MotionPlayback } from './motionProgram';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { ViewAxes } from './ViewAxes';
+import type { MeshMorphs } from './EffLoader';
 import { ParticleDepth, depthByRenderer } from './particleDepth';
 import { captureBackdrop } from './stageBackdrop';
 import { loadStudioStage } from './studioStage';
@@ -61,7 +62,7 @@ export interface ScenePart {
   skeletonRoot?: THREE.Bone;
   /** 0 is the character package; positive indices are companion packages. */
   packageIndex?: number;
-  morphNames?: string[];
+  morphs?: MeshMorphs;
   shapeBindings?: Record<string, string>;
   defaultVisible?: boolean;
 }
@@ -368,6 +369,7 @@ export function EffScene({
     hairOutlineMats: Set<THREE.Material>;
     partVisibility: Map<string, boolean>;
     morphValues: Map<string, Map<string, number>>;
+    morphs: Map<string, MeshMorphs>;
     skeletonRootRef?: THREE.Bone;
     skeletonRoots?: Set<THREE.Bone>;
     companionSkeletonRootRef?: THREE.Bone;
@@ -843,6 +845,7 @@ export function EffScene({
       hairOutlineMats,
       partVisibility,
       morphValues: new Map(),
+      morphs: new Map(),
       faceAxes: null,
       faceRigData: null,
       faceRig: null,
@@ -1464,11 +1467,11 @@ export function EffScene({
           const perPart = st.morphValues.get(partName) ?? new Map<string, number>();
           perPart.set(name, value);
           st.morphValues.set(partName, perPart);
+          st.morphs.get(partName)?.set(name, value);
+          return;
         }
-        for (const [part, mesh] of st.meshes) {
-          if (partName !== undefined && part !== partName) {
-            continue;
-          }
+        for (const morphs of st.morphs.values()) morphs.set(name, value);
+        for (const mesh of st.meshes.values()) {
           const idx = mesh.morphTargetDictionary?.[name];
           if (idx !== undefined && mesh.morphTargetInfluences) {
             mesh.morphTargetInfluences[idx] = value;
@@ -1481,6 +1484,7 @@ export function EffScene({
           return;
         }
         st.morphValues.clear();
+        for (const morphs of st.morphs.values()) morphs.reset();
         for (const mesh of st.meshes.values()) {
           if (mesh.morphTargetInfluences) {
             mesh.morphTargetInfluences.fill(0);
@@ -2017,6 +2021,7 @@ export function EffScene({
       }
     }
     st.meshes.clear();
+    st.morphs.clear();
     st.outlines.clear();
     st.wireframes.clear();
     st.extraPasses.clear();
@@ -2130,20 +2135,10 @@ export function EffScene({
       } else {
         mesh = new THREE.Mesh(part.geometry, partMats);
       }
-      if (part.morphNames?.length) {
-        mesh.morphTargetDictionary = Object.fromEntries(part.morphNames.map((n, idx) => [n, idx]));
-        mesh.morphTargetInfluences = new Array(part.morphNames.length).fill(0);
-        // A shape-binding change can land before this mesh exists; replay the
-        // requested influences so the slider is never silently dropped.
-        const requested = st.morphValues.get(part.name);
-        if (requested) {
-          for (const [channel, value] of requested) {
-            const index = mesh.morphTargetDictionary[channel];
-            if (index !== undefined) {
-              mesh.morphTargetInfluences[index] = value;
-            }
-          }
-        }
+      if (part.morphs) {
+        st.morphs.set(part.name, part.morphs);
+        // Bindings may arrive before the mesh, including during LOD swaps.
+        st.morphValues.get(part.name)?.forEach((value, name) => part.morphs!.set(name, value));
       }
       for (const mat of partMats) {
         applyShadingConfig(mat, st.shading);
@@ -2197,10 +2192,6 @@ export function EffScene({
         primaryMat.polygonOffsetUnits -= 4;
         const preDepthMesh = new THREE.SkinnedMesh(part.geometry, preDepthMat);
         preDepthMesh.bind(part.skeleton, new THREE.Matrix4());
-        if (mesh.morphTargetInfluences) {
-          preDepthMesh.morphTargetDictionary = mesh.morphTargetDictionary;
-          preDepthMesh.morphTargetInfluences = mesh.morphTargetInfluences;
-        }
         preDepthMesh.renderOrder = mesh.renderOrder - 0.001;
         preDepthMesh.frustumCulled = mesh.frustumCulled;
         preDepthMesh.name = `${part.name}__predepth`;
@@ -2244,10 +2235,6 @@ export function EffScene({
         } else {
           outlineMesh = new THREE.Mesh(part.geometry, outlineMats);
         }
-        if (mesh.morphTargetInfluences) {
-          outlineMesh.morphTargetDictionary = mesh.morphTargetDictionary;
-          outlineMesh.morphTargetInfluences = mesh.morphTargetInfluences;
-        }
         outlineMesh.frustumCulled = mesh.frustumCulled;
         outlineMesh.renderOrder = mesh.renderOrder;
         outlineMesh.name = `${part.name}__outline`;
@@ -2265,10 +2252,6 @@ export function EffScene({
           wfMesh = skinnedWf;
         } else {
           wfMesh = new THREE.Mesh(part.geometry, st.wireframeMat);
-        }
-        if (mesh.morphTargetInfluences) {
-          wfMesh.morphTargetDictionary = mesh.morphTargetDictionary;
-          wfMesh.morphTargetInfluences = mesh.morphTargetInfluences;
         }
         wfMesh.frustumCulled = mesh.frustumCulled;
         wfMesh.renderOrder = 3200;
@@ -2291,10 +2274,6 @@ export function EffScene({
             extraMesh = skinnedExtra;
           } else {
             extraMesh = new THREE.Mesh(part.geometry, extraMat);
-          }
-          if (mesh.morphTargetInfluences) {
-            extraMesh.morphTargetDictionary = mesh.morphTargetDictionary;
-            extraMesh.morphTargetInfluences = mesh.morphTargetInfluences;
           }
           extraMesh.castShadow = false;
           extraMesh.receiveShadow = !part.packageIndex;

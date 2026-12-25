@@ -107,20 +107,64 @@ def _is_2d_gui(text: str, sections: dict[str, str]) -> bool:
     return has_2d_cursor and not has_window and not has_cs
 
 
+_CURSOR_AXIS = re.compile(r'\bcursor_(?:(?:window|screen)_)?([xy])\b', re.I)
+
+
+def _cursor_drives_compute(sections: dict[str, str]) -> bool:
+    """Require both coordinates in shader parameters, not merely a mouse-driven slider.
+
+    Drag systems write the coordinates either inside the CS section or in a
+    caller before `run`. A UI storing a scalar choice is not a picking pass.
+    """
+    scripts = {name.casefold(): body for name, body in sections.items()}
+    compute = {
+        name for name, body in scripts.items()
+        if any(m[1].strip().casefold() != 'null' for m in _CS_RE.finditer(body))
+    }
+    aliases = {}
+    for body in scripts.values():
+        for name, axis in re.findall(
+            r'^\s*(?:local\s+)?(\$[\w\\]+)\s*=\s*cursor_(?:(?:window|screen)_)?([xy])\b', body, re.M | re.I,
+        ):
+            aliases[name.casefold()] = axis.lower()
+    calls = {}
+    starts = []
+    for name, body in scripts.items():
+        slots = {}
+        for raw in body.splitlines():
+            lhs, sep, rhs = raw.partition(';')[0].lower().partition('=')
+            if not sep:
+                continue
+            lhs, rhs = lhs.strip(), rhs.strip()
+            if re.fullmatch(r'[xyzw]\d+', lhs):
+                axis = _CURSOR_AXIS.search(rhs)
+                slots[lhs] = axis[1] if axis else aliases.get(rhs)
+            elif lhs in ('run', 'post run', 'pre run'):
+                calls.setdefault(name, []).append(rhs)
+                if 'x' in slots.values() and 'y' in slots.values():
+                    starts.append(rhs)
+            elif lhs == 'dispatch' and name in compute and 'x' in slots.values() and 'y' in slots.values():
+                return True
+    seen = set()
+    while starts:
+        name = starts.pop()
+        if name in compute:
+            return True
+        if name not in seen:
+            seen.add(name)
+            starts.extend(calls.get(name, ()))
+    return False
+
+
 def _detect_3d_file(rel: str, text: str, sections: dict[str, str]) -> dict[str, Any] | None:
     low = text.casefold()
-    has_cursor = (
-        'cursor_window_x' in low
-        or 'cursor_window_y' in low
-        or bool(re.search(r'\bcursor_[xy]\b', low))
-    )
-    if not has_cursor:
+    if not _CURSOR_AXIS.search(low):
         return None
     cs_lines = []
     for body in sections.values():
         for match in _CS_RE.finditer(body):
             script = match.group(1).strip()
-            if script and 'draw_2d' not in script.casefold():
+            if script and script.casefold() != 'null' and 'draw_2d' not in script.casefold():
                 cs_lines.append(script)
     if not cs_lines:
         return None
@@ -148,7 +192,7 @@ def _detect_3d_file(rel: str, text: str, sections: dict[str, str]) -> dict[str, 
             or any('vert' in s.casefold() for s in cs_lines)
         )
     )
-    if not writes_vertices:
+    if not writes_vertices or not _cursor_drives_compute(sections):
         return None
     buffers = sorted({
         match.group(1).replace('\\', '/')

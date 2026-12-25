@@ -11,7 +11,7 @@ such as EFMITTL's ``mask[0] = 7`` + ``mask[0] = 8`` pairs).
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import re
 
@@ -76,7 +76,9 @@ _MASK_RE = re.compile(r'^\s*mask(?:\[(\d+)\])?\s*=\s*(.+?)\s*$', re.IGNORECASE)
 _STAGE_RE = re.compile(r'^\s*(ps|vs|cs|gs|hs|ds)\s*=\s*(.+?)\s*$', re.IGNORECASE)
 _RT_WRITE_RE = re.compile(r'^\s*o([0-7])\s*=\s*(.+?)\s*$', re.IGNORECASE)
 _DEPTH_WRITE_RE = re.compile(r'^\s*oD\s*=\s*(.+?)\s*$', re.IGNORECASE)
-_UAV_WRITE_RE = re.compile(r'^\s*(?:cs-)?u([0-7])\s*=\s*(.+?)\s*$', re.IGNORECASE)
+_UAV_WRITE_RE = re.compile(r'^\s*(?:(?:cs|ps)-)?u([0-7])\s*=\s*(.+?)\s*$', re.IGNORECASE)
+_TRANSFER_BINDING_RE = re.compile(r'^(?:topology|depth_enable|(?:ps-|cs-)?u\d+|cs-t\d+)$', re.I)
+_BUFFER_READ_RE = re.compile(r'^(vs-cb\d+|vb\d+|ib)\s*=\s*(.+?)\s*$', re.I)
 _TEX_READ_RE = re.compile(r'^\s*(ps|vs|cs)-t(\d+)\s*=\s*(.+?)\s*$', re.IGNORECASE)
 _INI_PARAM_RE = re.compile(r'^\s*([xyzw])(\d+)\s*=\s*(.+?)\s*$', re.IGNORECASE)
 _RUN_RE = re.compile(r'^\s*(?:(?:pre|post)\s+)?run\s*=\s*(.+?)\s*$', re.IGNORECASE)
@@ -88,7 +90,7 @@ _IF_RE = re.compile(r'^\s*(?:if|elif)\s+(.+?)\s*$', re.IGNORECASE)
 _TIME_TOKEN_RE = re.compile(r'\b(?:time|FRAME_NUMBER)\b', re.IGNORECASE)
 _INT_RE = re.compile(r'^-?(?:0x[0-9a-fA-F]+|\d+)$')
 _SLOT_TOKEN_RE = re.compile(
-    r'^(?:o[0-7]|oD|(?:ps|vs|cs)-t\d+|(?:cs-)?u[0-7]|null)$',
+    r'^(?:o[0-7]|oD|(?:ps|vs|cs)-t\d+|vs-cb\d+|(?:(?:cs|ps)-)?u[0-7]|null)$',
     re.IGNORECASE,
 )
 _TARGET_MODIFIERS = frozenset({
@@ -199,6 +201,8 @@ class PassNode:
     draw_ranges: tuple[tuple[int, int], ...]
     guards: tuple[str, ...]
     main_color_reachable: bool = True
+    # Single draw/dispatch state, before post-draw unbinds; retain stage and slot aliases.
+    draw_bindings: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -728,6 +732,7 @@ def build_pass_graph(root: Path) -> PassGraph:
             pass_eval: PassPartialEvaluator | None = None
             main_color_reachable = False
             calls: list[tuple[str, str, str]] = []
+            draw_bindings: dict[str, str] = {}
 
             for raw in sec.lines:
                 stripped = _strip_comment(raw)
@@ -754,6 +759,18 @@ def build_pass_graph(root: Path) -> PassGraph:
                     if stripped.lower() == 'endif':
                         pass_eval.pop_endif()
                         continue
+
+                if not draw_calls and kind == 'CustomShader':
+                    key, sep, value = stripped.partition('=')
+                    key = key.strip().lower()
+                    if sep and _TRANSFER_BINDING_RE.fullmatch(key):
+                        target = _extract_target_token(value)
+                        if target:
+                            draw_bindings[key] = _canonicalize_resource_name(
+                                target, sec.namespace, known_namespaced_resources,
+                            ).casefold()
+                        else:
+                            draw_bindings.pop(key, None)
 
                 run_match = _RUN_RE.match(stripped)
                 if run_match:
@@ -833,6 +850,14 @@ def build_pass_graph(root: Path) -> PassGraph:
                             read_bindings.setdefault(node_id, {})[res, binding] = None
                     continue
 
+                buffer_read = _BUFFER_READ_RE.match(stripped)
+                if buffer_read:
+                    target = _extract_target_token(buffer_read[2])
+                    if target and not _SLOT_TOKEN_RE.match(target):
+                        for res in _expand_resource(target, sec.namespace):
+                            read_bindings.setdefault(node_id, {})[res, buffer_read[1].lower()] = None
+                    continue
+
                 copy_match = _COPY_RE.match(stripped)
                 if copy_match:
                     dst_raw, op_kind, src_raw = copy_match.group(1), copy_match.group(2).lower(), copy_match.group(3)
@@ -888,6 +913,7 @@ def build_pass_graph(root: Path) -> PassGraph:
                 'draw_ranges': tuple(draw_ranges),
                 'guards': tuple(guards),
                 'main_color_reachable': main_color_reachable or not draw_calls,
+                'draw_bindings': draw_bindings if draw_calls == 1 else {},
             })
 
     # Propagate Present phase (2) through `run =` calls.
@@ -941,6 +967,7 @@ def build_pass_graph(root: Path) -> PassGraph:
                 draw_ranges=tuple(rec['draw_ranges']),  # type: ignore[arg-type]
                 guards=tuple(rec['guards']),  # type: ignore[arg-type]
                 main_color_reachable=bool(rec['main_color_reachable']),
+                draw_bindings=rec['draw_bindings'],  # type: ignore[arg-type]
             )
         )
 
@@ -960,6 +987,11 @@ def build_pass_graph(root: Path) -> PassGraph:
         for slot, resources in node.uav_writes.items():
             for res in resources:
                 producers.setdefault(res.casefold(), []).append((node, f'u{slot}', None))
+                # A local UAV -> SRV/CB copy publishes the dispatch result under
+                # another name. A copy *into* a UAV is not a producer alias.
+                for dst, src in node.copies:
+                    if src.casefold() == res.casefold():
+                        producers.setdefault(dst.casefold(), []).append((node, f'u{slot}', None))
         for res, binding in read_bindings.get(node.id, ()):
             consumers.setdefault(res.casefold(), []).append((node, binding))
 

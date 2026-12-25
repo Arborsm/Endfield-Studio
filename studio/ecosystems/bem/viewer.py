@@ -646,7 +646,7 @@ def describe_bem_for_viewer(ctx: Any, bem_path: Path) -> dict[str, Any]:
     skel_catalog_src = str((skel_catalog or {}).get('_source_path') or '')
     stat = src.stat()
     digest = hashlib.md5(
-        f'bem-v4|{src}|{stat.st_size}|{int(stat.st_mtime)}|{official_dir or ""}|{skel_catalog_src}'.encode('utf-8'),
+        f'bem-v5|{src}|{stat.st_size}|{int(stat.st_mtime)}|{official_dir or ""}|{skel_catalog_src}'.encode('utf-8'),
         usedforsecurity=False,
     ).hexdigest()[:16]
     cache_root = (ctx.data_root / 'work' / 'viewer-cache' / 'bem').resolve()

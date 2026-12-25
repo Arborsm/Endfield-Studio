@@ -1,11 +1,13 @@
 """3DMigoto resource hashes for streamed, block-compressed Texture2D assets."""
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import re
 import struct
 from typing import Any
+from typing import NamedTuple
 
 from studio.pipeline.efmi.command_parser import BranchTracker
 from studio.pipeline.efmi.visibility import is_runtime_scope_variable
@@ -116,7 +118,34 @@ def crc32c_append(previous: int, data: bytes) -> int:
     return crc
 
 
-_UNMODIFIED_DUMP_CACHE: dict[tuple[str, int, int, str], tuple[int, int] | None] = {}
+class _GlobalTexture(NamedTuple):
+    name: str
+    property: str
+    mip0_sha256: str
+
+
+# Windows CustomModel catalog/*: preserved_globals (not character textures).
+# Keep these native identities independent of the optional BEM tools install.
+# The override hash identifies the target, never the replacement's contents.
+_GLOBAL_TEXTURES = {
+    '7d330dbd': _GlobalTexture(
+        'T_actor_common_rain_01_M', '_CharacterRainEffectTex',
+        '6943a7c667cb53f778edf0179764cc72f23973a7dce8b04780adb6d107069865',
+    ),
+    '908140d5': _GlobalTexture(
+        'T_actor_common_snow_01_M', '_CharacterSnowEffectTex',
+        'a0e3242e512cce6f4ee5fff3fd326cf0d870c6124f3cae3d596d48e71d12996d',
+    ),
+}
+
+
+class _DumpEvidence(NamedTuple):
+    verified_size: tuple[int, int] | None = None
+    mip0_sha256: str = ''
+
+
+_NO_DUMP = _DumpEvidence()
+_UNMODIFIED_DUMP_CACHE: dict[tuple[str, int, int, str], _DumpEvidence] = {}
 
 _OFFICIAL_STREAM_FORMATS: dict[tuple[str, int], tuple[int, int]] = {
     ('BC7', 1): (99, 16),
@@ -137,7 +166,7 @@ _DXGI_RGBA8_FORMATS = frozenset({28, 29, 87, 91})
 
 
 def is_unmodified_texture_dump(path: Path, digest: str) -> bool:
-    """Return True when ``path`` still hashes to its own 3DMigoto ``digest``.
+    """Verify ``digest`` and, for shader globals, the catalogued mip-0 payload.
 
     EFMI-Tools dumps every texture bound during Frame Analysis and emits
     ``[TextureOverride_Texture*]`` sections even for untouched vanilla textures
@@ -147,25 +176,47 @@ def is_unmodified_texture_dump(path: Path, digest: str) -> bool:
     bit-for-bit unmodified vanilla dump and applying it is a no-op (or a
     resolution downgrade in EFF).
     """
-    return _verified_dump_size(path, digest) is not None
+    return _dump_evidence(path, digest).verified_size is not None
 
 
-def _verified_dump_size(path: Path, digest: str) -> tuple[int, int] | None:
-    """Return the dimensions only when the DDS payload and descriptor match."""
+def _check_mip0(
+    digest: str, mip0: bytes, width: int, height: int, dds_mips: int, fmts: tuple[int, ...],
+) -> _DumpEvidence:
+    native = _GLOBAL_TEXTURES.get(digest)
+    payload_sha256 = ''
+    if native:
+        payload_sha256 = hashlib.sha256(mip0).hexdigest()
+        if payload_sha256 != native.mip0_sha256:
+            return _DumpEvidence(None, payload_sha256)
+    mip_crc = crc32c_append(0, mip0)
+    full_mc = max(width, height).bit_length()
+    cand_mips = {1, full_mc}
+    if 1 <= dds_mips <= full_mc:
+        cand_mips.add(dds_mips)
+    for fmt in fmts:
+        for mc in cand_mips:
+            desc = struct.pack('<11I', width, height, mc, 1, fmt, 1, 0, 0, 8, 0, 0)
+            if f'{crc32c_append(mip_crc, desc):08x}' == digest:
+                return _DumpEvidence((width, height), payload_sha256)
+    return _DumpEvidence(None, payload_sha256) if native else _NO_DUMP
+
+
+def _dump_evidence(path: Path, digest: str) -> _DumpEvidence:
+    """Check the DDS once, retaining payload evidence for catalogued globals."""
     digest_low = str(digest or '').strip().lower()
     if not re.fullmatch(r'[0-9a-f]{8}', digest_low):
-        return None
+        return _NO_DUMP
     if path.suffix.lower() != '.dds' or not path.is_file():
-        return None
+        return _NO_DUMP
     try:
         st = path.stat()
     except OSError:
-        return None
+        return _NO_DUMP
     cache_key = (str(path), st.st_mtime_ns, st.st_size, digest_low)
     if cache_key in _UNMODIFIED_DUMP_CACHE:
         return _UNMODIFIED_DUMP_CACHE[cache_key]
 
-    matched = None
+    evidence = _NO_DUMP
     try:
         with path.open('rb') as handle:
             hdr = handle.read(148)
@@ -210,39 +261,14 @@ def _verified_dump_size(path: Path, digest: str) -> tuple[int, int] | None:
                     handle.seek(hdr_len)
                     mip0 = handle.read(size)
                     if len(mip0) == size:
-                        mip_crc = crc32c_append(0, mip0)
-                        full_mc = max(width, height).bit_length()
-                        cand_mips = {1, full_mc}
-                        if 1 <= dds_mips <= full_mc:
-                            cand_mips.add(dds_mips)
-                        for fmt in fmts:
-                            for mc in cand_mips:
-                                desc = struct.pack(
-                                    '<11I',
-                                    width,
-                                    height,
-                                    mc,
-                                    1,
-                                    fmt,
-                                    1,
-                                    0,
-                                    0,
-                                    8,
-                                    0,
-                                    0,
-                                )
-                                if f'{crc32c_append(mip_crc, desc):08x}' == digest_low:
-                                    matched = (width, height)
-                                    break
-                            if matched:
-                                break
+                        evidence = _check_mip0(digest_low, mip0, width, height, dds_mips, fmts)
     except OSError:
-        matched = None
+        return _NO_DUMP
 
     if len(_UNMODIFIED_DUMP_CACHE) > 2048:
         _UNMODIFIED_DUMP_CACHE.clear()
-    _UNMODIFIED_DUMP_CACHE[cache_key] = matched
-    return matched
+    _UNMODIFIED_DUMP_CACHE[cache_key] = evidence
+    return evidence
 
 
 def _load_or_compute_official_texture_hashes(package: Path) -> dict[str, str]:
@@ -527,8 +553,70 @@ def extract_conditional_texture_overrides(
     return out
 
 
+def material_inference_sections(sections: list[Any]) -> list[Any]:
+    """Never infer local material slots from a shader-global ``this`` target.
+
+    Leave original sections available for explicit bindings, official stream
+    matches, and diagnostics. Most mods have no such targets; reuse their list.
+    """
+    filtered = None
+    for i, section in enumerate(sections):
+        if (
+            section.kv.get('hash', '').strip().lower() in _GLOBAL_TEXTURES
+            and section.name.casefold().startswith('textureoverride')
+            and any(_THIS_BIND_RE.match(line.partition(';')[0].strip()) for line in section.lines)
+        ):
+            if filtered is None:
+                filtered = sections[:i]
+        elif filtered is not None:
+            filtered.append(section)
+    return sections if filtered is None else filtered
+
+
+def report_global_texture(
+    digest: str, rel: str, mod_root: Path | None, warnings: list[str],
+    skipped: list[dict[str, str]] | None,
+) -> bool:
+    """Handle a target with no package binding, never a verified material slot."""
+    native = _GLOBAL_TEXTURES.get(digest)
+    if not native or not rel:
+        return False
+    evidence = _dump_evidence(Path(mod_root) / rel, digest) if mod_root is not None else _NO_DUMP
+    if evidence.verified_size:
+        return True
+    state = (
+        'mip 0 differs from native'
+        if evidence.mip0_sha256 and evidence.mip0_sha256 != native.mip0_sha256
+        else 'native dump not verified'
+    )
+    warning = (
+        f'TextureOverride {digest}: global {native.property} ({native.name}) not applied; '
+        f'{state}, no EFF material slot. Game texture retained ({rel})'
+    )
+    if warning not in warnings:
+        warnings.append(warning)
+    if skipped is not None and not any(row['warning'] == warning for row in skipped):
+        skipped.append({
+            'hash': digest, 'name': native.name, 'property': native.property, 'path': rel,
+            'reason': 'global_shader_texture', 'warning': warning,
+            'mip0_sha256': evidence.mip0_sha256, 'native_mip0_sha256': native.mip0_sha256,
+        })
+    return True
+
+
+def _report_global_bindings(
+    digest: str, bindings: list[tuple[tuple[str, ...], str, Any]], mod_root: Path | None,
+    warnings: list[str], skipped: list[dict[str, str]] | None = None,
+) -> bool:
+    if not bindings or not all(res and res.normalized_filename for _, _, res in bindings):
+        return False
+    for _, _, res in bindings:
+        report_global_texture(digest, res.normalized_filename, mod_root, warnings, skipped)
+    return True
+
+
 def resolve_texture_sections(
-    parsed: Any, package: Path
+    parsed: Any, package: Path, *, skipped_globals: list[dict[str, str]] | None = None,
 ) -> tuple[dict[str, str], list[str]]:
     """Resolve static primary-INI replacements against streamed official textures."""
     resources_cf = {
@@ -540,6 +628,7 @@ def resolve_texture_sections(
     warnings: list[str] = []
     mod_root_raw = getattr(parsed, 'root', None)
     mod_root = Path(mod_root_raw) if mod_root_raw is not None else None
+    official_hashes = None
     scan_sections = getattr(parsed, 'all_sections', None) or parsed.sections
     for section in scan_sections:
         digest, bindings, malformed = _parse_texture_override_bindings(
@@ -547,6 +636,13 @@ def resolve_texture_sections(
         )
         if not digest:
             continue
+        if digest in _GLOBAL_TEXTURES and bindings and not malformed:
+            if official_hashes is None:
+                official_hashes = _load_or_compute_official_texture_hashes(package)
+            if digest not in official_hashes and _report_global_bindings(
+                digest, bindings, mod_root, warnings, skipped_globals,
+            ):
+                continue
         if len(bindings) != 1 or malformed:
             targets.setdefault(digest, set()).add(None)
             continue
@@ -569,8 +665,9 @@ def resolve_texture_sections(
     root = package / 'source'
     manifest = root / 'manifest.json'
     if not manifest.is_file():
-        return {}, ['TextureOverride hashes require source/manifest.json']
-    official_hashes = _load_or_compute_official_texture_hashes(package)
+        return {}, [*warnings, 'TextureOverride hashes require source/manifest.json']
+    if official_hashes is None:
+        official_hashes = _load_or_compute_official_texture_hashes(package)
     matched: set[str] = set()
     for digest, author_section in official_hashes.items():
         if digest not in targets:
@@ -705,6 +802,8 @@ def resolve_texture_variants(parsed, package: Path):
     resources = {name.casefold(): resource for name, resource in parsed.resources.items()}
     targets = {}
     warnings = []
+    official = None
+    mod_root = getattr(parsed, 'root', None)
     for section in parsed.sections:
         if not section.name.casefold().startswith('textureoverride'):
             continue
@@ -713,6 +812,13 @@ def resolve_texture_variants(parsed, package: Path):
             continue
         if _is_index_buffer_override(section, resources):
             continue
+        if digest in _GLOBAL_TEXTURES:
+            if official is None:
+                official = _load_or_compute_official_texture_hashes(package)
+            if digest not in official:
+                _, bindings, malformed = _parse_texture_override_bindings(section, resources, set())
+                if not malformed and _report_global_bindings(digest, bindings, mod_root, warnings):
+                    continue
         plan = _classify_override(section, resources)
         if plan is None and not any(_BINDING_RE.fullmatch(line) for line in _override_lines(section)):
             continue
@@ -726,11 +832,11 @@ def resolve_texture_variants(parsed, package: Path):
     root = package / 'source'
     manifest = root / 'manifest.json'
     if not manifest.is_file():
-        return {}, [], ['TextureOverride hashes require source/manifest.json']
+        return {}, [], [*warnings, 'TextureOverride hashes require source/manifest.json']
     key_swaps = getattr(parsed, 'key_swaps', {}) or {}
     defaults = getattr(parsed, 'defaults', {}) or {}
-    official = _load_or_compute_official_texture_hashes(package)
-    mod_root = getattr(parsed, 'root', None)
+    if official is None:
+        official = _load_or_compute_official_texture_hashes(package)
     full_sizes = None
     for digest, candidates in sorted(targets.items()):
         if len(candidates) != 1 or candidates[0] is None:
@@ -739,7 +845,7 @@ def resolve_texture_variants(parsed, package: Path):
         plan = candidates[0]
         section_name = official.get(digest)
         if plan[0] == 'static' and mod_root is not None:
-            size = _verified_dump_size(Path(mod_root) / plan[1], digest)
+            size = _dump_evidence(Path(mod_root) / plan[1], digest).verified_size
             if size is not None:
                 # A shared dump has no character binding. Reduced dumps must not
                 # replace a higher-resolution source. Keep explicit full-size

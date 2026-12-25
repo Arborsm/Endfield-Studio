@@ -308,9 +308,9 @@ def transfer_author_channels(ef: Any, off: Any) -> dict[str, Any] | None:
         np.concatenate(off_frame_columns, axis=1) if off_frame_columns else None,
     )
     coverage = match_counts['exact'] / n_ef
-    # Dense frame deltas are relative to the mod's decoded VB0, not the
+    # Authored frame deltas are relative to the mod's decoded VB0, not the
     # donor's normals/tangents. Replacing that basis changes the endpoints.
-    if coverage < 0.8 or ef.get('efmi_dense_morph'):
+    if coverage < 0.8 or ef.get('efmi_dense_morph') or ef.get('efmi_interpolated_channels'):
         return {'coverage': coverage, 'applied': False}
 
     def write_points_np(mesh: Any, name: str, data_type: str, arr: Any) -> None:
