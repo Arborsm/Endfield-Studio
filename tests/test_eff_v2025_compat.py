@@ -75,8 +75,7 @@ class EffV2025CompatTests(unittest.TestCase):
             (tools / 'nativepack' / 'eff_author_assets.dll').write_bytes(b'MZ\x00\x00EFF_ControlProgram_ScriptVersion\x00')
 
             def resolve(env):
-                with mock.patch.object(uc, '_fetch_latest_github_release', return_value={'ok': False, 'tag': '', 'url': '', 'error': 'offline'}), \
-                     mock.patch.object(uc, '_fetch_eff_addon_continuous', side_effect=RuntimeError('offline')):
+                with mock.patch.object(uc, '_fetch_latest_github_release', return_value={'ok': False, 'tag': '', 'url': '', 'error': 'offline'}):
                     report = uc.check_all_updates(Path(td), env_info=env, force=True)
                 return next(m for m in report['modules'] if m['key'] == 'shared_tools')
 

@@ -1,4 +1,4 @@
-"""Unit tests for dependency version and EFF add-on continuous revision checks."""
+"""Unit tests for dependency version and pinned EFF add-on update checks."""
 from pathlib import Path
 import tempfile
 import unittest
@@ -17,8 +17,7 @@ class SharedToolsScriptVersionTests(unittest.TestCase):
             env = {'shared_tools': {'ok': True, 'version': '', 'script_version': tools_script_version}}
             if env_addon is not None:
                 env['eff_addon'] = env_addon
-            with mock.patch.object(uc, '_fetch_latest_github_release', return_value={'ok': False, 'tag': '', 'url': '', 'error': 'offline'}), \
-                 mock.patch.object(uc, '_fetch_eff_addon_continuous', side_effect=RuntimeError('offline')):
+            with mock.patch.object(uc, '_fetch_latest_github_release', return_value={'ok': False, 'tag': '', 'url': '', 'error': 'offline'}):
                 report = uc.check_all_updates(Path(td), env_info=env, force=True)
         module = next(m for m in report['modules'] if m['key'] == 'shared_tools')
         return 1 if module['local_version'] == uc.tr('updates.status.old_version') else None
@@ -50,8 +49,7 @@ class SharedToolsScriptVersionTests(unittest.TestCase):
                 'shared_tools': shared_tools_env,
             }
             with tempfile.TemporaryDirectory() as td:
-                with mock.patch.object(uc, '_fetch_latest_github_release', side_effect=release), \
-                     mock.patch.object(uc, '_fetch_eff_addon_continuous', side_effect=RuntimeError('offline')):
+                with mock.patch.object(uc, '_fetch_latest_github_release', side_effect=release):
                     report = uc.check_all_updates(Path(td), env_info=env, force=True)
             return next(m for m in report['modules'] if m['key'] == 'shared_tools')
 
@@ -115,10 +113,7 @@ class UpdateCheckerTests(unittest.TestCase):
             return {'ok': False, 'repo': repo, 'tag': '', 'url': '', 'error': 'offline'}
 
         with tempfile.TemporaryDirectory() as td:
-            with (
-                mock.patch.object(uc, '_fetch_latest_github_release', side_effect=release),
-                mock.patch.object(uc, '_fetch_eff_addon_continuous', side_effect=RuntimeError('offline')),
-            ):
+            with mock.patch.object(uc, '_fetch_latest_github_release', side_effect=release):
                 report = uc.check_all_updates(Path(td), env_info={}, force=True)
         return next(item for item in report['modules'] if item['key'] == 'studio')
 
@@ -183,44 +178,77 @@ class UpdateCheckerTests(unittest.TestCase):
         self.assertTrue(studio['has_update'])
         self.assertTrue(studio['installer_url'])
 
-    def _continuous_check(self, local_revision: str, relation: str):
-        remote_revision = '91eddf29906d8cfa9708240b2ed23402a83c06ef'
-        continuous = {
-            'ok': True,
-            'repo': 'ssice-a/EFF-blender',
-            'tag': 'v0.50.39',
-            'revision': remote_revision,
-            'url': f'https://github.com/ssice-a/EFF-blender/commit/{remote_revision}',
-            'published_at': '2026-11-29',
-            'notes': '',
-            'error': '',
-        }
+    def _pinned_addon_check(self, addon_env: dict | None):
+        fetched_repos: list[str] = []
 
         def release(repo, timeout=10.0):
+            fetched_repos.append(repo)
             return {'ok': True, 'repo': repo, 'tag': 'v1.0.0', 'url': '', 'published_at': '', 'notes': '', 'error': ''}
 
-        env = {'eff_addon': {'ok': True, 'version': '0.50.39', 'revision': local_revision}}
+        env = {} if addon_env is None else {'eff_addon': addon_env}
         with tempfile.TemporaryDirectory() as td:
-            with (
-                mock.patch.object(
-                    uc, '_fetch_latest_github_release', side_effect=release
-                ),
-                mock.patch.object(
-                    uc, '_fetch_eff_addon_continuous', return_value=continuous
-                ),
-                mock.patch.object(
-                    uc, '_compare_revisions', return_value=relation
-                ),
-            ):
+            with mock.patch.object(uc, '_fetch_latest_github_release', side_effect=release):
                 report = uc.check_all_updates(Path(td), env_info=env, force=True)
+        self.assertNotIn(uc.EFF_ADDON_REPO, fetched_repos)
         return next(item for item in report['modules'] if item['key'] == 'eff_addon')
 
-    def test_eff_addon_continuous_revision_comparison(self):
-        old_revision = '9e22ddf500000000000000000000000000000000'
-        self.assertTrue(self._continuous_check(old_revision, 'ahead')['has_update'])
-        self.assertFalse(self._continuous_check(old_revision, 'behind')['has_update'])
-        self.assertFalse(self._continuous_check('91eddf29906d8cfa9708240b2ed23402a83c06ef', '')['has_update'])
-        self.assertTrue(self._continuous_check('', '')['has_update'])
+    def test_eff_addon_tracks_pinned_release_without_continuous_loop(self):
+        pinned = self._pinned_addon_check({
+            'ok': True,
+            'version': uc.EFF_ADDON_VERSION,
+            'revision': uc.EFF_ADDON_REVISION,
+            'path': '/addons/EFF_Blender',
+        })
+        self.assertFalse(pinned['has_update'])
+        self.assertEqual(pinned['status_text'], uc.tr('updates.status.latest_short'))
+        self.assertEqual(
+            pinned['remote_version'],
+            f'v{uc.EFF_ADDON_VERSION} ({uc.EFF_ADDON_REVISION[:8]})',
+        )
+
+        # Manual install at the pinned version without .version.json revision
+        # or at a newer manual version must not trigger a false update.
+        manual_same = self._pinned_addon_check({
+            'ok': True,
+            'version': uc.EFF_ADDON_VERSION,
+            'revision': '',
+            'path': '/addons/EFF_Blender',
+        })
+        self.assertFalse(manual_same['has_update'])
+
+        manual_newer = self._pinned_addon_check({
+            'ok': True,
+            'version': '0.99.0',
+            'revision': '',
+            'path': '/addons/EFF_Blender',
+        })
+        self.assertFalse(manual_newer['has_update'])
+
+        # Older installed version flags an in-app update to the pinned release.
+        outdated = self._pinned_addon_check({
+            'ok': False,
+            'version': '0.50.43',
+            'revision': '1497558c10edd9129f2acdf5c7b0efd75c88aea7',
+            'path': '/addons/EFF_Blender',
+        })
+        self.assertTrue(outdated['has_update'])
+        self.assertTrue(outdated['can_in_app_update'])
+        self.assertEqual(outdated['action'], 'update-addon')
+
+        # Incomplete/unreadable installed copy also offers repair via update-addon.
+        incomplete = self._pinned_addon_check({
+            'ok': False,
+            'version': '',
+            'revision': '',
+            'path': '/addons/EFF_Blender',
+        })
+        self.assertTrue(incomplete['has_update'])
+        self.assertEqual(incomplete['local_version'], uc.tr('updates.status.unknown_version'))
+
+        # Not installed does not claim "update available".
+        missing = self._pinned_addon_check({'ok': False, 'version': '', 'path': ''})
+        self.assertFalse(missing['has_update'])
+        self.assertEqual(missing['local_version'], uc.tr('updates.status.not_installed'))
 
     def _switcher_check(self, installed_version: str):
         def release(repo, timeout=10.0):
@@ -235,10 +263,7 @@ class UpdateCheckerTests(unittest.TestCase):
             }
         }
         with tempfile.TemporaryDirectory() as td:
-            with (
-                mock.patch.object(uc, '_fetch_latest_github_release', side_effect=release),
-                mock.patch.object(uc, '_fetch_eff_addon_continuous', side_effect=RuntimeError('offline')),
-            ):
+            with mock.patch.object(uc, '_fetch_latest_github_release', side_effect=release):
                 report = uc.check_all_updates(Path(td), env_info=env, force=True)
         return next(item for item in report['modules'] if item['key'] == 'eff_switcher')
 
@@ -333,8 +358,7 @@ class UpdateCheckerTests(unittest.TestCase):
                 'eff_runtime': {'installed': True, 'version': 'v2.0.25'},
                 'game_dir': {'ok': True},
             }
-            with mock.patch.object(uc, '_fetch_latest_github_release', side_effect=OSError('rate limited')), \
-                 mock.patch.object(uc, '_fetch_eff_addon_continuous', side_effect=OSError('rate limited')):
+            with mock.patch.object(uc, '_fetch_latest_github_release', side_effect=OSError('rate limited')):
                 report = uc.check_all_updates(root, env, force=True)
             rt = next(m for m in report['modules'] if m['key'] == 'eff_runtime')
             self.assertFalse(rt['has_update'])

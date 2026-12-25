@@ -3,7 +3,7 @@
 Checks GitHub Releases for:
   1. Endfield Studio itself (Arborsm/Endfield-Studio)
   2. EFF Runtime framework (ssice-a/EFF)
-  3. EFF_Blender addon (ssice-a/EFF-blender)
+  3. EFF_Blender addon (pinned release comparison against installed add-on)
   4. AnimeStudio (ssice-a/AnimeStudio)
   5. Bundled EFF Mod Switcher DLL (embedded version comparison against installed plugin)
   6. BEM-Tools & Better Endfield Next runtime (Dr-hydra/Better-Endfield)
@@ -29,6 +29,7 @@ from studio.deps.constants import (
     BEM_TOOLS_REPO,
     EFF_ADDON_INI_SCRIPT_VERSION,
     EFF_ADDON_REPO,
+    EFF_ADDON_REVISION,
     EFF_ADDON_VERSION,
     EFF_MIN_NATIVE_TOOLS_VERSION,
     EFF_REPO,
@@ -193,9 +194,9 @@ def build_simulated_update_report(env_info: dict[str, dict[str, Any]] | None = N
             'can_in_app_update': True,
             'action': 'update-addon',
             'url': f'https://github.com/{EFF_ADDON_REPO}/releases',
-            'notes': 'Simulated continuous add-on build.',
+            'notes': 'Simulated pinned add-on release.',
             'published_at': time.strftime('%Y-%m-%d'),
-            'status_text': tr('updates.status.upstream_update_available', version='v0.99.0'),
+            'status_text': tr('updates.status.update_available', version='v0.99.0'),
             'error': '',
         },
     ]
@@ -206,54 +207,6 @@ def build_simulated_update_report(env_info: dict[str, dict[str, Any]] | None = N
         'update_count': len(modules),
         'simulated': True,
     }
-
-
-def _github_json(url: str, timeout: float = 10.0) -> dict[str, Any]:
-    req = urllib.request.Request(
-        url,
-        headers={
-            'User-Agent': f'{PACKAGE_NAME}/{APP_VERSION}',
-            'Accept': 'application/vnd.github+json',
-        },
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode('utf-8', errors='replace'))
-
-
-def _fetch_eff_addon_continuous(repo: str, timeout: float = 10.0) -> dict[str, Any]:
-    """Check the upstream continuous-main feed (the addon's default channel)."""
-    release = _github_json(f'https://api.github.com/repos/{repo}/releases/tags/continuous', timeout)
-    assets = [a for a in release.get('assets') or [] if a.get('name') == 'eff-blender-update.json']
-    if release.get('draft') or len(assets) != 1:
-        raise RuntimeError('continuous update feed is not ready')
-    asset = assets[0]
-    feed = _github_json(str(asset.get('browser_download_url') or ''), timeout)
-    revision = str(feed.get('revision') or '')
-    version = feed.get('version') or []
-    if (feed.get('format') != 'EFF_BLENDER_UPDATE/1' or not re.fullmatch(r'[0-9a-f]{40}', revision)
-            or len(version) != 3):
-        raise RuntimeError('continuous update feed is invalid')
-    tag = 'v' + '.'.join(str(int(x)) for x in version)
-    return {
-        'ok': True,
-        'repo': repo,
-        'tag': tag,
-        'revision': revision,
-        'sha256': str(feed.get('sha256') or ''),
-        'download_url': str(feed.get('url') or ''),
-        'url': f'https://github.com/{repo}/commit/{revision}',
-        'published_at': str(asset.get('updated_at') or '')[:10],
-        'notes': 'Continuous main-channel build used by the upstream Blender add-on updater.',
-        'error': '',
-    }
-
-
-def _compare_revisions(repo: str, base: str, head: str, timeout: float = 8.0) -> str:
-    try:
-        data = _github_json(f'https://api.github.com/repos/{repo}/compare/{base}...{head}', timeout)
-        return str(data.get('status') or '')
-    except (OSError, ValueError, KeyError, TypeError):
-        return ''
 
 
 def _load_cache(cache_path: Path) -> dict[str, Any]:
@@ -287,7 +240,6 @@ def check_all_updates(
     repos = {
         'studio': GITHUB_REPO,
         'eff_runtime': EFF_REPO,
-        'eff_addon': EFF_ADDON_REPO,
         'animestudio': ANIMESTUDIO_REPO,
         'bem_tools': BEM_TOOLS_REPO,
         'xxmi_launcher': XXMI_REPO,
@@ -302,7 +254,6 @@ def check_all_updates(
             and c_entry.get('ok')
             and not c_entry.get('stale')
             and not c_entry.get('error')
-            and (key != 'eff_addon' or c_entry.get('revision'))
         )
         if not force and cache_usable and (now - float(cached.get('checked_at') or 0)) < CACHE_TTL_SECONDS:
             remote_results[key] = c_entry
@@ -312,7 +263,7 @@ def check_all_updates(
     if to_fetch:
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
             futs = {
-                ex.submit(_fetch_eff_addon_continuous if key == 'eff_addon' else _fetch_latest_github_release, repo): key
+                ex.submit(_fetch_latest_github_release, repo): key
                 for key, repo in to_fetch.items()
             }
             for fut, key in futs.items():
@@ -431,31 +382,39 @@ def check_all_updates(
         'error': '',
     })
 
-    # 4. EFF_Blender addon
+    # 4. EFF_Blender addon (pinned immutable release; update-addon always
+    # installs EFF_ADDON_VERSION / EFF_ADDON_REVISION verified by SHA256, so
+    # comparing against the mutable upstream continuous feed would create an
+    # unresolvable update loop whenever upstream commits ahead of the pin).
     ad_info = env.get('eff_addon') or {}
-    ad_local = str(ad_info.get('version') or (EFF_ADDON_VERSION if ad_info.get('ok') else ''))
-    ad_rem = remote_results.get('eff_addon') or {}
-    ad_tag = ad_rem.get('tag') or ''
+    ad_ok = bool(ad_info.get('ok'))
+    ad_local = str(ad_info.get('version') or (EFF_ADDON_VERSION if ad_ok else ''))
     ad_revision = str(ad_info.get('revision') or '')
-    ad_remote_revision = str(ad_rem.get('revision') or '')
-    ad_has = bool(ad_local and ad_rem.get('ok') and is_newer_version(ad_local, ad_tag))
-    if ad_local and ad_rem.get('ok') and ad_remote_revision:
-        if ad_revision == ad_remote_revision:
-            ad_has = False
-        elif not re.fullmatch(r'[0-9a-f]{40}', ad_revision):
-            ad_has = True
-        else:
-            relation = _compare_revisions(EFF_ADDON_REPO, ad_revision, ad_remote_revision)
-            if relation == 'ahead':
-                ad_has = True
-            elif relation == 'behind':
-                ad_has = False
-    ad_local_label = f'v{ad_local}' if ad_local else tr('updates.status.not_installed')
-    if ad_local and re.fullmatch(r'[0-9a-f]{40}', ad_revision):
-        ad_local_label += f' ({ad_revision[:8]})'
-    ad_remote_label = ad_tag or '-'
-    if ad_remote_revision:
-        ad_remote_label += f' ({ad_remote_revision[:8]})'
+    ad_installed = bool(ad_ok or ad_info.get('path') or ad_local)
+    ad_pinned_tag = f'v{EFF_ADDON_VERSION}'
+    ad_has = bool(
+        ad_installed
+        and (
+            not ad_ok
+            or not ad_local
+            or is_newer_version(ad_local, EFF_ADDON_VERSION)
+        )
+    )
+    if ad_local:
+        ad_local_label = f'v{ad_local.lstrip("v")}'
+        if re.fullmatch(r'[0-9a-f]{40}', ad_revision):
+            ad_local_label += f' ({ad_revision[:8]})'
+    elif ad_installed:
+        ad_local_label = tr('updates.status.unknown_version')
+    else:
+        ad_local_label = tr('updates.status.not_installed')
+    ad_remote_label = f'{ad_pinned_tag} ({EFF_ADDON_REVISION[:8]})'
+    if not ad_installed:
+        ad_status = tr('updates.status.not_installed_latest', version=ad_pinned_tag)
+    elif ad_has:
+        ad_status = tr('updates.status.update_available', version=ad_pinned_tag)
+    else:
+        ad_status = tr('updates.status.latest_short')
     modules.append({
         'key': 'eff_addon',
         'name': tr('updates.name.eff_addon'),
@@ -464,11 +423,11 @@ def check_all_updates(
         'has_update': ad_has,
         'can_in_app_update': True,
         'action': 'update-addon',
-        'url': ad_rem.get('url') or f'https://github.com/{EFF_ADDON_REPO}/releases',
-        'notes': ad_rem.get('notes') or '',
-        'published_at': ad_rem.get('published_at') or '',
-        'status_text': tr('updates.status.upstream_update_available', version=ad_tag) if ad_has else (tr('updates.status.latest_short') if ad_rem.get('ok') else tr('updates.status.network_failed')),
-        'error': ad_rem.get('error') or '',
+        'url': f'https://github.com/{EFF_ADDON_REPO}/releases/tag/{ad_pinned_tag}',
+        'notes': '',
+        'published_at': '',
+        'status_text': ad_status,
+        'error': '',
     })
 
     # 4b. EFF Shared Native Tools (tracks ssice-a/EFF release + the INI script
