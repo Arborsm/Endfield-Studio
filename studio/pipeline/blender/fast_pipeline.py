@@ -735,6 +735,10 @@ def main() -> int:
         export_args.append('--efmi-switches')
     if not cfg.get('generate_studio_panel', True):
         export_args.append('--no-studio-panel')
+    if str(cfg.get('cutout_mode') or 'auto') in ('pixel', 'geometry'):
+        export_args.extend(['--cutout-mode', str(cfg['cutout_mode'])])
+    if int(cfg.get('cutout_max_dim') or 0) != 0:
+        export_args.extend(['--cutout-max-dim', str(int(cfg['cutout_max_dim']))])
     if not cfg.get('color_switches', True):
         export_args.append('--no-color-switches')
     if cfg.get('switch_overrides_path'):

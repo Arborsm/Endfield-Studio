@@ -345,6 +345,104 @@ def cutout_mask_touches_mesh(
     return False
 
 
+AUTO_CUTOUT_VARIANT_THRESHOLD = 4
+AUTO_CUTOUT_MULTI_VARIANT_MAX_DIM = 2048
+
+
+def resolve_cutout_bake_max_dim(
+    requested_max_dim: int,
+    variant_count: int,
+    *,
+    auto_threshold: int = AUTO_CUTOUT_VARIANT_THRESHOLD,
+    auto_cap: int = AUTO_CUTOUT_MULTI_VARIANT_MAX_DIM,
+) -> int:
+    """Resolve the effective pixel cap for baked ``Cutout_*.dds`` textures.
+
+    - ``requested_max_dim < 0``: disable capping (always keep source size).
+    - ``requested_max_dim > 0``: cap every baked cutout texture at this edge.
+    - ``requested_max_dim == 0`` (auto): keep full resolution for small fan-out
+      and automatically cap at ``auto_cap`` (2048px) once a base texture spawns
+      ``>= auto_threshold`` (4) distinct cutout variants.
+    """
+    req = int(requested_max_dim)
+    if req < 0:
+        return 0
+    if req > 0:
+        return req
+    if int(variant_count) >= int(auto_threshold):
+        return int(auto_cap)
+    return 0
+
+
+def cutout_masks_equivalent_on_mesh(
+    tri_uv: np.ndarray,
+    plane_a: np.ndarray,
+    plane_b: np.ndarray,
+    *,
+    cutoff: int = 128,
+    flip_v: bool = False,
+    exact: bool = False,
+) -> bool:
+    """Return True if ``plane_a`` and ``plane_b`` agree on every pixel inside ``tri_uv``."""
+    if plane_a is plane_b:
+        return True
+    if plane_a.shape != plane_b.shape:
+        return False
+    if exact:
+        diff = plane_a != plane_b
+    else:
+        diff = (plane_a < cutoff) != (plane_b < cutoff)
+    if not bool(diff.any()):
+        return True
+    diff_mask = np.where(diff, np.uint8(0), np.uint8(255))
+    return not cutout_mask_touches_mesh(
+        tri_uv, diff_mask, cutoff=128, flip_v=flip_v
+    )
+
+
+def cutout_mask_is_triangle_clean(
+    tri_uv: np.ndarray,
+    mask_plane: np.ndarray,
+    *,
+    cutoff: int = 128,
+    flip_v: bool = False,
+    sat_cache: dict[tuple[int, int], np.ndarray] | None = None,
+) -> bool:
+    """Return True iff every triangle in ``tri_uv`` is 100% kept or 100% masked.
+
+    When True, geometry-level triangle culling is pixel-identical to baking a
+    per-variant alpha-test texture and produces zero extra ``Cutout_*.dds``.
+    """
+    ntris = len(tri_uv)
+    if ntris == 0:
+        return True
+    keep = compute_kept_triangle_mask(
+        tri_uv, mask_plane, cutoff=cutoff, flip_v=flip_v
+    )
+    if bool(keep.any()) and cutout_mask_touches_mesh(
+        tri_uv[keep],
+        mask_plane,
+        cutoff=cutoff,
+        flip_v=flip_v,
+        sat_cache=sat_cache,
+    ):
+        return False
+    culled = ~keep
+    if bool(culled.any()):
+        inv_mask = (255 - np.asarray(mask_plane, dtype=np.uint8)).astype(
+            np.uint8
+        )
+        inv_cutoff = max(1, min(255, 256 - int(cutoff)))
+        if cutout_mask_touches_mesh(
+            tri_uv[culled],
+            inv_mask,
+            cutoff=inv_cutoff,
+            flip_v=flip_v,
+        ):
+            return False
+    return True
+
+
 def _assign_cutout_resources(
     draw_boxes: list[Box],
     cutout_refs: Sequence[tuple[Any, str]],
@@ -514,6 +612,7 @@ def partition_pixel_cutout_states(
     cutoff: int = 128,
     flip_v: bool = False,
     sat_cache: dict[tuple[int, int], np.ndarray] | None = None,
+    exact_alpha: bool = False,
 ) -> list[tuple[list[Box], str]]:
     """Partition ``draw_boxes`` for pixel-level alpha-test cutout baking.
 
@@ -523,7 +622,9 @@ def partition_pixel_cutout_states(
     - States where 100% of triangles are fully masked (all 10 barycentric probe
       points per triangle ``< cutoff``) are dropped completely.
     - Partially masked states retain intact geometry and carry the active
-      ``mask_resource_name`` for pixel-level ``_EnableAlphaTest`` baking.
+      ``mask_resource_name`` for pixel-level ``_EnableAlphaTest`` baking; masks
+      that are pixel-identical on every triangle of ``tri_uv`` coalesce onto the
+      same canonical ``mask_resource_name`` to avoid baking duplicate textures.
     """
     ntris = len(tri_uv)
     if ntris == 0 or not draw_boxes or not cutout_refs:
@@ -537,7 +638,7 @@ def partition_pixel_cutout_states(
         dynamic=dynamic,
         toggle_aliases=toggle_aliases,
         persist_variables=persist_variables,
-            time_variables=time_variables,
+        time_variables=time_variables,
         float_switch_domains=float_switch_domains,
     )
 
@@ -545,6 +646,8 @@ def partition_pixel_cutout_states(
     # 'none' (untouched), 'drop' (100% masked), or 'pixel' (partial mask).
     plane_cache: dict[str, np.ndarray | None] = {}
     status_by_res: dict[str, str] = {'': 'none'}
+    canonical_by_res: dict[str, str] = {'': ''}
+    canonical_planes: list[tuple[str, np.ndarray]] = []
     for _boxes, res_name in assigned:
         if not res_name or res_name in status_by_res:
             continue
@@ -555,19 +658,37 @@ def partition_pixel_cutout_states(
             tri_uv, plane, cutoff=cutoff, flip_v=flip_v, sat_cache=sat_cache
         ):
             status_by_res[res_name] = 'none'
+            canonical_by_res[res_name] = ''
             continue
         samples = _sample_triangle_10pt(tri_uv, plane, flip_v=flip_v)
         if not bool((samples >= cutoff).any()):
             status_by_res[res_name] = 'drop'
         else:
             status_by_res[res_name] = 'pixel'
+            matched = ''
+            for canon_name, canon_plane in canonical_planes:
+                if cutout_masks_equivalent_on_mesh(
+                    tri_uv,
+                    canon_plane,
+                    plane,
+                    cutoff=cutoff,
+                    flip_v=flip_v,
+                    exact=exact_alpha,
+                ):
+                    matched = canon_name
+                    break
+            if matched:
+                canonical_by_res[res_name] = matched
+            else:
+                canonical_by_res[res_name] = res_name
+                canonical_planes.append((res_name, plane))
 
     grouped_boxes: dict[str, list[Box]] = {}
     for boxes, res_name in reversed(assigned):
         st = status_by_res.get(res_name, 'none')
         if st == 'drop':
             continue
-        key = res_name if st == 'pixel' else ''
+        key = canonical_by_res.get(res_name, res_name) if st == 'pixel' else ''
         if key in grouped_boxes:
             grouped_boxes[key] = or_condition_boxes(
                 grouped_boxes[key], boxes, switch_domains

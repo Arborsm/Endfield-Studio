@@ -504,6 +504,14 @@ def run_conversion(
             ),
             'efmi_switches': bool(opts.get('switches', True) and not args.no_switches),
             'generate_studio_panel': not args.no_studio_panel,
+            'cutout_mode': str(
+                getattr(args, 'cutout_mode', None) or opts.get('cutout_mode') or 'auto'
+            ),
+            'cutout_max_dim': int(
+                getattr(args, 'cutout_max_dim', 0)
+                if getattr(args, 'cutout_max_dim', 0) != 0
+                else opts.get('cutout_max_dim', 0)
+            ),
             'color_switches': bool(
                 not args.no_colors and opts.get('color_switches', True) is not False
             ),
@@ -671,6 +679,18 @@ def run_conversion(
             export_args.append('--efmi-switches')
         if args.no_studio_panel:
             export_args.append('--no-studio-panel')
+        eff_cutout_mode = str(
+            getattr(args, 'cutout_mode', None) or opts.get('cutout_mode') or 'auto'
+        )
+        if eff_cutout_mode in ('pixel', 'geometry'):
+            export_args.extend(['--cutout-mode', eff_cutout_mode])
+        eff_cutout_max_dim = int(
+            getattr(args, 'cutout_max_dim', 0)
+            if getattr(args, 'cutout_max_dim', 0) != 0
+            else opts.get('cutout_max_dim', 0)
+        )
+        if eff_cutout_max_dim != 0:
+            export_args.extend(['--cutout-max-dim', str(eff_cutout_max_dim)])
         if args.no_colors or opts.get('color_switches', True) is False:
             export_args.append('--no-color-switches')
         if switch_overrides_path is not None:

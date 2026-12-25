@@ -65,6 +65,12 @@ def build_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
         cmd.append('--no-switches')
     if opts.get('generateStudioPanel') is False:
         cmd.append('--no-studio-panel')
+    cutout_mode = str(opts.get('cutoutMode') or '').strip().lower()
+    if cutout_mode in ('pixel', 'geometry'):
+        cmd += ['--cutout-mode', cutout_mode]
+    cutout_max_dim = opts.get('cutoutMaxDim')
+    if isinstance(cutout_max_dim, int) and not isinstance(cutout_max_dim, bool) and cutout_max_dim != 0:
+        cmd += ['--cutout-max-dim', str(cutout_max_dim)]
     if opts.get('bakeShapes'):
         cmd.append('--bake-shapes')
     if opts.get('shapeProbe'):

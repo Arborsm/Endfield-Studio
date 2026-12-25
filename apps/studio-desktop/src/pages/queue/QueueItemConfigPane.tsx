@@ -112,6 +112,8 @@ export function countItemOverrides(item: QueueItemRecord, targetEco = item.targe
   if (item.physics === 'inherit') n++;
   if (item.switches === false) n++;
   if (targetEco === 'eff' && item.generateStudioPanel === false) n++;
+  if (targetEco === 'eff' && item.cutoutMode && item.cutoutMode !== 'auto') n++;
+  if (targetEco === 'eff' && item.cutoutMaxDim && item.cutoutMaxDim !== 0) n++;
   if (item.colors === false) n++;
   if (item.ttl === false) n++;
   if (item.ttlMaterialToken?.trim()) n++;
@@ -186,6 +188,12 @@ export function buildCliPreview(item: QueueItemRecord, targetEco: 'eff' | 'bem')
   if (item.physics === 'inherit') a.push('--physics inherit');
   if (item.switches === false) a.push('--no-switches');
   if (item.generateStudioPanel === false) a.push('--no-studio-panel');
+  if (item.cutoutMode === 'pixel' || item.cutoutMode === 'geometry') {
+    a.push(`--cutout-mode ${item.cutoutMode}`);
+  }
+  if (typeof item.cutoutMaxDim === 'number' && item.cutoutMaxDim !== 0) {
+    a.push(`--cutout-max-dim ${item.cutoutMaxDim}`);
+  }
   if (item.colors === false) a.push('--no-colors');
   if (item.ttl === false) a.push('--no-ttl');
   if (item.ttlMaterialToken?.trim()) a.push(`--ttl-material-token ${item.ttlMaterialToken.trim()}`);
@@ -836,6 +844,73 @@ export function QueueItemConfigPane({
                         onChange={(_e, d) => onPatch({ generateStudioPanel: d.checked })}
                       />
                     </div>
+                  </div>
+
+                  <div className="studio-cfg-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                      <div>
+                        <strong style={{ fontSize: 12.5 }}>{t('queue.cutoutMode', '裁切遮罩模式')}</strong>
+                        <div style={{ fontSize: 11, color: 'var(--studio-text-muted)' }}>
+                          {t('queue.cutoutModeHint', '自动：无跨边遮罩零损剔除三角形，其余像素烘焙；几何模式 0 额外贴图最省显存。')}
+                        </div>
+                      </div>
+                      <div className="studio-seg-group" role="group">
+                        {(
+                          [
+                            ['auto', t('queue.cutoutModeAuto', '自动')],
+                            ['pixel', t('queue.cutoutModePixel', '像素精准')],
+                            ['geometry', t('queue.cutoutModeGeometry', '几何省显存')],
+                          ] as const
+                        ).map(([id, label]) => {
+                          const active = (item.cutoutMode || 'auto') === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              disabled={isLocked}
+                              className={`studio-seg-btn ${active ? 'studio-seg-btn-active' : ''}`}
+                              onClick={() => onPatch({ cutoutMode: id })}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {(item.cutoutMode || 'auto') !== 'geometry' ? (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                        <div>
+                          <strong style={{ fontSize: 12.5 }}>{t('queue.cutoutMaxDim', '裁切烘焙贴图上限')}</strong>
+                          <div style={{ fontSize: 11, color: 'var(--studio-text-muted)' }}>
+                            {t('queue.cutoutMaxDimHint', '自动：单底图衍生 ≥4 个变体时压至 2K BC7，减少多组合身体遮罩体积。')}
+                          </div>
+                        </div>
+                        <div className="studio-seg-group" role="group">
+                          {(
+                            [
+                              [0, t('queue.cutoutMaxDimAuto', '自动 2K')],
+                              [2048, '2K'],
+                              [4096, '4K'],
+                              [-1, t('queue.cutoutMaxDimOrig', '原图')],
+                            ] as const
+                          ).map(([val, label]) => {
+                            const active = Number(item.cutoutMaxDim ?? 0) === val;
+                            return (
+                              <button
+                                key={val}
+                                type="button"
+                                disabled={isLocked}
+                                className={`studio-seg-btn ${active ? 'studio-seg-btn-active' : ''}`}
+                                onClick={() => onPatch({ cutoutMaxDim: val })}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
 
                   <div>

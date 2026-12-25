@@ -347,7 +347,9 @@ export function QueuePage({
       shapeProbe: false,
       physics: 'off',
       switches: true,
-      ...(effectiveTargetFor(item) === 'eff' ? { generateStudioPanel: true } : {}),
+      ...(effectiveTargetFor(item) === 'eff'
+        ? { generateStudioPanel: true, cutoutMode: 'auto', cutoutMaxDim: 0 }
+        : {}),
       colors: true,
       ttl: true,
       ttlMaterialToken: '',
@@ -391,7 +393,13 @@ export function QueuePage({
       shapeProbe: Boolean(source.shapeProbe),
       physics: source.physics || 'off',
       switches: source.switches !== false,
-      ...(targetEcosystem === 'eff' ? { generateStudioPanel: source.generateStudioPanel !== false } : {}),
+      ...(targetEcosystem === 'eff'
+        ? {
+          generateStudioPanel: source.generateStudioPanel !== false,
+          cutoutMode: source.cutoutMode || 'auto',
+          cutoutMaxDim: Number(source.cutoutMaxDim ?? 0),
+        }
+        : {}),
       colors: source.colors !== false,
       ttl: source.ttl !== false,
       regenerateSource: Boolean(source.regenerateSource),

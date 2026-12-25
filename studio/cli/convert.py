@@ -328,6 +328,24 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help='skip the plugin appearance panel and its artwork without disabling native controls',
     )
     ap.add_argument(
+        '--cutout-mode',
+        choices=('auto', 'pixel', 'geometry'),
+        default='auto',
+        help=(
+            'cutout mask handling: auto (zero-loss geometry culling for triangle-clean '
+            'masks, pixel alpha-test otherwise), pixel, or geometry (0 extra textures)'
+        ),
+    )
+    ap.add_argument(
+        '--cutout-max-dim',
+        type=int,
+        default=0,
+        help=(
+            'max edge in pixels for baked Cutout_*.dds textures: 0=auto (2048px when '
+            'a base texture spawns >=4 cutout variants), >0=explicit cap, -1=original'
+        ),
+    )
+    ap.add_argument(
         '--force-out',
         action='store_true',
         help=(

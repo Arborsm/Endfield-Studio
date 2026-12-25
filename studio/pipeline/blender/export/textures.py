@@ -525,6 +525,36 @@ def resolve_material_base_texture_path(
     return None
 
 
+def _scaled_bc7_dims(src_h: int, src_w: int, max_dim: int) -> tuple[int, int]:
+    """Compute aspect-preserving BC7-aligned ``(h, w)`` capped at ``max_dim``."""
+    cap = int(max_dim)
+    if cap <= 0 or max(src_h, src_w) <= cap:
+        return src_h, src_w
+    scale = cap / float(max(src_h, src_w))
+    cap_aligned = max(4, (cap // 4) * 4)
+
+    def _align(val: float) -> int:
+        rounded = int(round(val / 4.0)) * 4
+        return max(4, min(cap_aligned, rounded))
+
+    return _align(src_h * scale), _align(src_w * scale)
+
+
+def _resize_rgba_bilinear(
+    pixels: np.ndarray, target_h: int, target_w: int
+) -> np.ndarray:
+    """Pure-numpy bilinear resize of an ``HxWx4`` uint8 RGBA image."""
+    if pixels.shape[0] == target_h and pixels.shape[1] == target_w:
+        return pixels
+    out = np.empty((target_h, target_w, pixels.shape[2]), dtype=np.uint8)
+    for ch in range(pixels.shape[2]):
+        resized = _resize_plane_bilinear(
+            pixels[..., ch].astype(np.float32), target_h, target_w
+        )
+        out[..., ch] = np.rint(np.clip(resized, 0.0, 255.0)).astype(np.uint8)
+    return out
+
+
 def bake_cutout_diffuse(
     base: str | Path,
     mask_plane: np.ndarray,
@@ -532,14 +562,17 @@ def bake_cutout_diffuse(
     *,
     preserve_base_alpha: bool = False,
     compress_bc7: bool = True,
+    max_dim: int = 0,
 ) -> Path:
     """Bake a cutout mask into ``base``'s alpha channel for pixel-level alpha-test.
 
     Preserves ``base`` RGB verbatim in its source sRGB/linear color space and
     writes a content-addressed DDS (BC7 when ``texconv.exe`` is available and
-    ``compress_bc7=True``, else uncompressed RGBA8).  Non-DDS inputs (e.g.
-    official Unity PNGs) are flipped vertically into native D3D11 row order
-    before compositing with ``mask_plane``.
+    ``compress_bc7=True``, else uncompressed RGBA8).  When ``max_dim > 0`` and
+    the source exceeds ``max_dim``, both base RGB and mask are downscaled to a
+    BC7-aligned resolution before compositing.  Non-DDS inputs (e.g. official
+    Unity PNGs) are flipped vertically into native D3D11 row order before
+    compositing with ``mask_plane``.
     """
     base_path = Path(base).resolve()
     st = base_path.stat()
@@ -551,6 +584,7 @@ def bake_cutout_diffuse(
     ).hexdigest()[:16]
     texconv = _find_texconv() if compress_bc7 else None
     use_bc7 = texconv is not None
+    cap_dim = max(0, int(max_dim))
     cache_key = (
         str(base_path),
         int(st.st_mtime_ns),
@@ -559,6 +593,7 @@ def bake_cutout_diffuse(
         bool(preserve_base_alpha),
         bool(is_srgb),
         bool(use_bc7),
+        cap_dim,
         str(Path(cache_dir).resolve()),
     )
     cached = _CUTOUT_BAKE_CACHE.get(cache_key)
@@ -567,9 +602,10 @@ def bake_cutout_diffuse(
 
     # Named after what goes into the bake, not where the base lives or when
     # it was written: the file name is the exported Texture's name.
-    sig = baked_texture_digest('|'.join((
-        file_sha256(base_path), mask_digest, *map(str, cache_key[4:7]),
-    )).encode('utf-8'))
+    sig_parts = [file_sha256(base_path), mask_digest, *map(str, cache_key[4:7])]
+    if cap_dim > 0:
+        sig_parts.append(f'max={cap_dim}')
+    sig = baked_texture_digest('|'.join(sig_parts).encode('utf-8'))
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     target = cache_dir / f'Cutout_{sig}.dds'
@@ -585,6 +621,11 @@ def bake_cutout_diffuse(
         # Official/authored PNGs store top-down rows, whereas D3D11 DDS and
         # RabbitFX cutout masks store row 0 at v = 0.
         pixels = pixels[::-1].copy()
+
+    if cap_dim > 0:
+        dst_h, dst_w = _scaled_bc7_dims(pixels.shape[0], pixels.shape[1], cap_dim)
+        if (dst_h, dst_w) != pixels.shape[:2]:
+            pixels = _resize_rgba_bilinear(pixels, dst_h, dst_w)
 
     if mask_u8.shape != pixels.shape[:2]:
         resized = _resize_plane_bilinear(

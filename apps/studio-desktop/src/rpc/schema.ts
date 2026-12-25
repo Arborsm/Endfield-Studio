@@ -355,6 +355,8 @@ export interface QueueItemRecord {
   lods?: string;
   switches?: boolean;
   generateStudioPanel?: boolean;
+  cutoutMode?: 'auto' | 'pixel' | 'geometry';
+  cutoutMaxDim?: number;
   colors?: boolean;
   ttl?: boolean;
   ttlMaterialToken?: string;
@@ -420,6 +422,8 @@ export interface QueueAddItemInput {
   lods?: string;
   switches?: boolean;
   generateStudioPanel?: boolean;
+  cutoutMode?: 'auto' | 'pixel' | 'geometry';
+  cutoutMaxDim?: number;
   colors?: boolean;
   ttl?: boolean;
   physics?: string;
@@ -446,6 +450,8 @@ export interface QueueIngestParams {
   lods?: string;
   switches?: boolean;
   generateStudioPanel?: boolean;
+  cutoutMode?: 'auto' | 'pixel' | 'geometry';
+  cutoutMaxDim?: number;
   colors?: boolean;
   ttl?: boolean;
   physics?: string;

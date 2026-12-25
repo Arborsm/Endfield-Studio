@@ -55,7 +55,9 @@ from studio.pipeline.blender.export.cutouts import extract_object_triangle_uvs  
 from studio.pipeline.blender.export.cutouts import load_cutout_plane_from_resource  # noqa: E402
 from studio.pipeline.blender.export.cutouts import parse_object_cutout_refs  # noqa: E402
 from studio.pipeline.blender.export.cutouts import partition_cutout_states  # noqa: E402
+from studio.pipeline.blender.export.cutouts import cutout_mask_is_triangle_clean  # noqa: E402
 from studio.pipeline.blender.export.cutouts import partition_pixel_cutout_states  # noqa: E402
+from studio.pipeline.blender.export.cutouts import resolve_cutout_bake_max_dim  # noqa: E402
 from studio.pipeline.blender.export.cutouts import gradient_cutout_diagnostic  # noqa: E402
 from studio.pipeline.blender.export.cutouts import should_block_cutout_for_gradient  # noqa: E402
 from studio.pipeline.blender.export.cutouts import threshold_to_uint8_cutoff  # noqa: E402
@@ -934,6 +936,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     switch_overrides: dict[str, Any] = {}
     ttl_material_token = ttl_material_token_arg(args, use_ttl_transparent)
+    cutout_mode = 'auto'
+    cutout_max_dim = 0
     for i, arg in enumerate(args):
         if arg == '--report' and i + 1 < len(args):
             report_path = Path(args[i + 1]).resolve()
@@ -941,6 +945,15 @@ def main(argv: list[str] | None = None) -> int:
             lod_levels = [
                 int(x) for x in args[i + 1].split(',') if x.strip()
             ]
+        if arg == '--cutout-mode' and i + 1 < len(args):
+            raw_mode = str(args[i + 1]).strip().lower()
+            if raw_mode in ('auto', 'pixel', 'geometry'):
+                cutout_mode = raw_mode
+        if arg == '--cutout-max-dim' and i + 1 < len(args):
+            try:
+                cutout_max_dim = int(args[i + 1])
+            except ValueError:
+                pass
         if arg == '--switch-overrides' and i + 1 < len(args):
             try:
                 switch_overrides = json.loads(
@@ -2622,6 +2635,34 @@ def main(argv: list[str] | None = None) -> int:
     if bound:
         cutout_domains = switch_domains if use_efmi_switches else {}
         cutout_float_domains = float_switch_domains if use_efmi_switches else {}
+        # Pre-count how many distinct cutout resources reference each base
+        # texture across bound objects so auto multi-variant capping triggers
+        # consistently across components sharing the same base diffuse.
+        cutout_fanout_by_base: dict[Path, set[str]] = {}
+        if cutout_mode != 'geometry' and cutout_max_dim == 0:
+            for probe_obj in bound:
+                probe_refs = parse_object_cutout_refs(probe_obj)
+                if not probe_refs:
+                    continue
+                probe_cid = int(probe_obj['efmi_component'])
+                probe_slot = material_slot_for_object(probe_obj, components[probe_cid])
+                probe_mat = (
+                    probe_obj.data.materials[probe_slot]
+                    if probe_slot < len(probe_obj.data.materials)
+                    else None
+                )
+                probe_base = (
+                    resolve_material_base_texture_path(probe_mat, official_eff_root)
+                    if material_supports_pixel_cutout(probe_mat)
+                    else None
+                )
+                if probe_base is None:
+                    continue
+                bucket = cutout_fanout_by_base.setdefault(probe_base.resolve(), set())
+                for _rc, rn in probe_refs:
+                    clean_rn = str(rn or '').strip()
+                    if clean_rn and clean_rn.lower() != 'null':
+                        bucket.add(clean_rn.casefold())
         next_bound: list[Any] = []
         for obj in list(bound):
             cutout_refs = parse_object_cutout_refs(obj)
@@ -2694,8 +2735,11 @@ def main(argv: list[str] | None = None) -> int:
                 else None
             )
             use_pixel_cutout = (
-                active_mat is not None and base_tex_path is not None
+                cutout_mode != 'geometry'
+                and active_mat is not None
+                and base_tex_path is not None
             )
+            auto_triangle_clean = False
             pixel_cutoff = (
                 threshold_to_uint8_cutoff(obj_transparency.threshold)
                 if obj_transparency is not None
@@ -2734,6 +2778,19 @@ def main(argv: list[str] | None = None) -> int:
                 next_bound.append(obj)
                 continue
 
+            preserve_alpha = (
+                active_mat is not None
+                and (
+                    str(
+                        active_mat.get('eiem_float._EnableAlphaTest', '0')
+                    ).strip()
+                    not in ('', '0', '0.0', 'false', 'False')
+                    or str(
+                        active_mat.get('eiem_float._SurfaceType', '0')
+                    ).strip()
+                    not in ('', '0', '0.0', 'false', 'False')
+                )
+            )
             if use_pixel_cutout:
                 assert active_mat is not None and base_tex_path is not None
                 pixel_groups = partition_pixel_cutout_states(
@@ -2752,6 +2809,7 @@ def main(argv: list[str] | None = None) -> int:
                     float_switch_domains=cutout_float_domains,
                     cutoff=pixel_cutoff,
                     sat_cache=cutout_sat_cache,
+                    exact_alpha=preserve_alpha,
                 )
                 if not pixel_groups:
                     switchable.pop(obj.name, None)
@@ -2776,15 +2834,40 @@ def main(argv: list[str] | None = None) -> int:
                     next_bound.append(obj)
                     continue
 
-                preserve_alpha = (
-                    str(
-                        active_mat.get('eiem_float._EnableAlphaTest', '0')
-                    ).strip()
-                    not in ('', '0', '0.0', 'false', 'False')
-                    or str(
-                        active_mat.get('eiem_float._SurfaceType', '0')
-                    ).strip()
-                    not in ('', '0', '0.0', 'false', 'False')
+                # Zero-loss auto promotion: when every active mask on this mesh
+                # cleanly separates whole triangles (no straddling triangles),
+                # geometry culling is pixel-identical and emits zero extra DDS.
+                active_pixel_res = [r for _b, r in pixel_groups if r]
+                if (
+                    cutout_mode == 'auto'
+                    and not preserve_alpha
+                    and active_pixel_res
+                ):
+                    all_clean = True
+                    for rname in active_pixel_res:
+                        plane = load_cutout_plane_from_resource(
+                            rname, efmi_resources, mod_root, cutout_plane_cache
+                        )
+                        if plane is None or not cutout_mask_is_triangle_clean(
+                            tri_uv,
+                            plane,
+                            cutoff=pixel_cutoff,
+                            sat_cache=cutout_sat_cache,
+                        ):
+                            all_clean = False
+                            break
+                    if all_clean:
+                        use_pixel_cutout = False
+                        auto_triangle_clean = True
+
+            if use_pixel_cutout:
+                assert active_mat is not None and base_tex_path is not None
+                base_fanout = len(
+                    cutout_fanout_by_base.get(base_tex_path.resolve(), ())
+                )
+                bake_max_dim = resolve_cutout_bake_max_dim(
+                    cutout_max_dim,
+                    max(base_fanout, len({r for _b, r in pixel_groups if r})),
                 )
                 src_binding = next(
                     (row for row in bindings if row['efmi_object'] == obj.name),
@@ -2844,6 +2927,7 @@ def main(argv: list[str] | None = None) -> int:
                                 plane,
                                 cutout_cache_dir,
                                 preserve_base_alpha=preserve_alpha,
+                                max_dim=bake_max_dim,
                             )
                             baked_path_str = str(baked_dds)
                             if branch_handoffs or endpoint_controls:
@@ -2908,6 +2992,7 @@ def main(argv: list[str] | None = None) -> int:
                 cutout_reports.append({
                     'source_object': old_obj_name,
                     'mode': 'pixel_alpha_test',
+                    'bake_max_dim': bake_max_dim,
                     'all_culled': False,
                     'variants': created_variants,
                 })

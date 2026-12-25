@@ -36,7 +36,7 @@ _EDITABLE_KEYS = {
     'audit', 'maxTextureSize', 'allowDownload', 'targetEcosystem',
     'optimizeTextures', 'textureTier', 'textureGenerateMips', 'textureCompressRgba',
     'autoLod', 'autoLodPreset', 'autoLodProtectFace', 'autoLodProtectHair', 'autoLodLockBorder',
-    'generateStudioPanel',
+    'generateStudioPanel', 'cutoutMode', 'cutoutMaxDim',
     'deploy', 'autoEnable', 'staticOnly', 'bemName', 'bemAuthor', 'bemDir',
 }
 
@@ -438,7 +438,7 @@ def register(registry: dict) -> None:
             'audit', 'maxTextureSize', 'allowDownload', 'targetEcosystem',
             'optimizeTextures', 'textureTier', 'textureGenerateMips', 'textureCompressRgba',
             'autoLod', 'autoLodPreset', 'autoLodProtectFace', 'autoLodProtectHair', 'autoLodLockBorder',
-            'generateStudioPanel',
+            'generateStudioPanel', 'cutoutMode', 'cutoutMaxDim',
             'deploy', 'autoEnable', 'bemDir',
         ):
             if key in params and params[key] not in (None, ''):

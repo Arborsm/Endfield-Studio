@@ -27,4 +27,18 @@ describe('Queue export options', () => {
     expect(buildCliPreview({ ...BASE, generateStudioPanel: false }, 'bem')).toBe(buildCliPreview(BASE, 'bem'));
     expect(countItemOverrides({ ...BASE, generateStudioPanel: false }, 'bem')).toBe(countItemOverrides(BASE, 'bem'));
   });
+
+  it('maps cutout mode and cutout max dim options to the CLI preview', () => {
+    expect(buildCliPreview({ ...BASE, cutoutMode: 'geometry' }, 'eff')).toContain('--cutout-mode geometry');
+    expect(buildCliPreview({ ...BASE, cutoutMode: 'auto' }, 'eff')).not.toContain('--cutout-mode');
+    expect(buildCliPreview({ ...BASE, cutoutMaxDim: 2048 }, 'eff')).toContain('--cutout-max-dim 2048');
+    expect(buildCliPreview({ ...BASE, cutoutMaxDim: -1 }, 'eff')).toContain('--cutout-max-dim -1');
+    expect(buildCliPreview({ ...BASE, cutoutMaxDim: 0 }, 'eff')).not.toContain('--cutout-max-dim');
+    expect(countItemOverrides({ ...BASE, cutoutMode: 'geometry', cutoutMaxDim: 2048 }, 'eff')).toBe(
+      countItemOverrides(BASE, 'eff') + 2,
+    );
+    expect(countItemOverrides({ ...BASE, cutoutMode: 'geometry', cutoutMaxDim: 2048 }, 'bem')).toBe(
+      countItemOverrides(BASE, 'bem'),
+    );
+  });
 });
