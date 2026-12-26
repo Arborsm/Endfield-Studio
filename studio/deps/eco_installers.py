@@ -248,7 +248,8 @@ class EcoInstallersMixin:
 
         emit_progress(stage='be_runtime', name=f'Launching {asset_name} (complete installation in installer window)', percent=85)
         self.log(f'launching official installer: {installer}')
-        cp = subprocess.run([str(installer)], check=False)
+        from studio.core.procstream import clean_subprocess_env
+        cp = subprocess.run([str(installer)], env=clean_subprocess_env(), check=False)
         if cp.returncode != 0:
             raise RuntimeError(f'Better Endfield installer exited with code {cp.returncode}')
 

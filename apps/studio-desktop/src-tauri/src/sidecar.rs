@@ -7,6 +7,7 @@
 //! re-emitting, and forwards everything to the webview as `studio-rpc`
 //! events.
 
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -116,6 +117,50 @@ struct BackendLaunch {
     program: PathBuf,
     args: Vec<String>,
     cwd: Option<PathBuf>,
+    is_frozen: bool,
+}
+
+fn is_pyinstaller_env_key(key: &OsStr) -> bool {
+    let Some(name) = key.to_str() else {
+        return false;
+    };
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("_PYI_") || upper == "_MEIPASS2" || upper == "PYINSTALLER_RESET_ENVIRONMENT"
+}
+
+/// Scrub inherited PyInstaller bootloader variables so a frozen backend
+/// spawned after an in-app self-update never tries to load DLLs from a
+/// deleted predecessor `_MEI*` directory.
+fn apply_clean_backend_env<I>(command: &mut Command, inherited: I, reset_pyinstaller_env: bool)
+where
+    I: IntoIterator<Item = (OsString, OsString)>,
+{
+    let mut orig_lib_paths: Vec<(&'static str, OsString, OsString)> = Vec::new();
+    for (key, value) in inherited {
+        if is_pyinstaller_env_key(&key) {
+            command.env_remove(&key);
+            continue;
+        }
+        if let Some(name) = key.to_str() {
+            for var in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LIBPATH"] {
+                if name == format!("{var}_ORIG") {
+                    orig_lib_paths.push((var, key.clone(), value));
+                    break;
+                }
+            }
+        }
+    }
+    for (var, orig_key, orig_val) in orig_lib_paths {
+        command.env_remove(&orig_key);
+        if orig_val.is_empty() {
+            command.env_remove(var);
+        } else {
+            command.env(var, orig_val);
+        }
+    }
+    if reset_pyinstaller_env {
+        command.env("PYINSTALLER_RESET_ENVIRONMENT", "1");
+    }
 }
 
 fn resolve_backend_launch() -> Result<BackendLaunch, String> {
@@ -136,6 +181,7 @@ fn resolve_backend_launch() -> Result<BackendLaunch, String> {
             program: PathBuf::from(exe),
             args,
             cwd: None,
+            is_frozen: true,
         });
     }
 
@@ -153,6 +199,7 @@ fn resolve_backend_launch() -> Result<BackendLaunch, String> {
                 root,
             ],
             cwd: Some(repo),
+            is_frozen: false,
         });
     }
 
@@ -184,6 +231,7 @@ fn resolve_backend_launch() -> Result<BackendLaunch, String> {
                         program: candidate,
                         args: Vec::new(),
                         cwd: None,
+                        is_frozen: true,
                     });
                 }
             }
@@ -208,6 +256,7 @@ pub fn spawn_backend(app: &AppHandle) {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    apply_clean_backend_env(&mut command, std::env::vars_os(), launch.is_frozen);
     if let Some(cwd) = &launch.cwd {
         command.current_dir(cwd);
     }
@@ -309,4 +358,85 @@ pub fn studio_invoke(state: State<SidecarState>, message: serde_json::Value) -> 
         .and_then(|_| stdin.write_all(b"\n"))
         .and_then(|_| stdin.flush())
         .map_err(|e| format!("failed to write to backend stdin: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn env_map(cmd: &Command) -> HashMap<String, Option<String>> {
+        cmd.get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|val| val.to_string_lossy().into_owned()),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn frozen_backend_scrubs_pyi_vars_and_sets_reset_flag() {
+        let mut cmd = Command::new("studio_backend.exe");
+        let inherited = vec![
+            (
+                OsString::from("_PYI_PARENT_PROCESS_LEVEL"),
+                OsString::from("1"),
+            ),
+            (
+                OsString::from("_PYI_ARCHIVE_FILE"),
+                OsString::from(r"C:\Endfield-Studio\studio_backend.exe"),
+            ),
+            (
+                OsString::from("_PYI_APPLICATION_HOME_DIR"),
+                OsString::from(r"C:\Users\u\AppData\Local\Temp\_MEI12345"),
+            ),
+            (OsString::from("_MEIPASS2"), OsString::from(r"C:\old")),
+            (OsString::from("PATH"), OsString::from(r"C:\Windows")),
+        ];
+
+        apply_clean_backend_env(&mut cmd, inherited, true);
+        let envs = env_map(&cmd);
+
+        assert_eq!(envs.get("_PYI_PARENT_PROCESS_LEVEL"), Some(&None));
+        assert_eq!(envs.get("_PYI_ARCHIVE_FILE"), Some(&None));
+        assert_eq!(envs.get("_PYI_APPLICATION_HOME_DIR"), Some(&None));
+        assert_eq!(envs.get("_MEIPASS2"), Some(&None));
+        assert_eq!(
+            envs.get("PYINSTALLER_RESET_ENVIRONMENT"),
+            Some(&Some("1".to_string()))
+        );
+        assert!(!envs.contains_key("PATH"));
+    }
+
+    #[test]
+    fn dev_backend_scrubs_pyi_vars_without_setting_reset_flag() {
+        let mut cmd = Command::new("python");
+        let inherited = vec![
+            (
+                OsString::from("_PYI_APPLICATION_HOME_DIR"),
+                OsString::from("/tmp/_MEI999"),
+            ),
+            (
+                OsString::from("PYINSTALLER_RESET_ENVIRONMENT"),
+                OsString::from("1"),
+            ),
+            (
+                OsString::from("LD_LIBRARY_PATH_ORIG"),
+                OsString::from("/usr/lib"),
+            ),
+        ];
+
+        apply_clean_backend_env(&mut cmd, inherited, false);
+        let envs = env_map(&cmd);
+
+        assert_eq!(envs.get("_PYI_APPLICATION_HOME_DIR"), Some(&None));
+        assert_eq!(envs.get("PYINSTALLER_RESET_ENVIRONMENT"), Some(&None));
+        assert_eq!(envs.get("LD_LIBRARY_PATH_ORIG"), Some(&None));
+        assert_eq!(
+            envs.get("LD_LIBRARY_PATH"),
+            Some(&Some("/usr/lib".to_string()))
+        );
+    }
 }

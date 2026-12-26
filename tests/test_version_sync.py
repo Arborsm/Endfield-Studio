@@ -42,9 +42,9 @@ class VersionSyncTests(unittest.TestCase):
 
             self.assertEqual(mod.check_all(fake_root), [])
 
-            # Introduce drift in Cargo.toml & Cargo.lock (preserves CRLF)
+            # Introduce drift in Cargo.lock with explicit CRLF to verify EOL preservation
             cargo_lock = fake_root / 'apps/studio-desktop/src-tauri/Cargo.lock'
-            raw = cargo_lock.read_bytes()
+            raw = cargo_lock.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
             self.assertIn(b'\r\n', raw)
             tampered = raw.replace(
                 f'name = "studio-desktop"\r\nversion = "{constants["APP_VERSION"]}"'.encode('utf-8'),

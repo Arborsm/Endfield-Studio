@@ -17,6 +17,7 @@ use super::ui_state;
 use super::upgrade::UpgradeTransaction;
 use crate::{InstallerContext, ProductConfig};
 use serde::Serialize;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use tauri::{Emitter, Manager, State, Window};
 
@@ -85,6 +86,45 @@ fn not_detected_installation() -> ExistingInstallationResponse {
         uninstall_string: None,
         main_binary_present: false,
         source: None,
+    }
+}
+
+fn is_pyinstaller_env_key(key: &OsStr) -> bool {
+    let Some(name) = key.to_str() else {
+        return false;
+    };
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("_PYI_") || upper == "_MEIPASS2" || upper == "PYINSTALLER_RESET_ENVIRONMENT"
+}
+
+/// 清除父进程（如旧版 PyInstaller 打包后台触发应用内更新时）遗留的 PyInstaller
+/// 内部环境变量，防止安装完成后拉起的主程序及其后台误复用已删除的旧解包目录。
+fn scrub_pyinstaller_env<I>(command: &mut std::process::Command, inherited: I)
+where
+    I: IntoIterator<Item = (OsString, OsString)>,
+{
+    let mut orig_lib_paths: Vec<(&'static str, OsString, OsString)> = Vec::new();
+    for (key, value) in inherited {
+        if is_pyinstaller_env_key(&key) {
+            command.env_remove(&key);
+            continue;
+        }
+        if let Some(name) = key.to_str() {
+            for var in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LIBPATH"] {
+                if name == format!("{var}_ORIG") {
+                    orig_lib_paths.push((var, key.clone(), value));
+                    break;
+                }
+            }
+        }
+    }
+    for (var, orig_key, orig_val) in orig_lib_paths {
+        command.env_remove(&orig_key);
+        if orig_val.is_empty() {
+            command.env_remove(var);
+        } else {
+            command.env(var, orig_val);
+        }
     }
 }
 
@@ -226,18 +266,18 @@ fn launch_windows_registered_uninstaller(
     if let Some(install_path) = install_path {
         let uninstaller_path = install_path.join(config.uninstall_exe_name);
         if uninstaller_path.is_file() {
-            std::process::Command::new(&uninstaller_path)
-                .arg("--uninstall")
+            let mut cmd = std::process::Command::new(&uninstaller_path);
+            cmd.arg("--uninstall")
                 .arg(install_path)
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-                .map_err(|e| {
-                    format!(
-                        "Failed to start uninstaller '{}': {}",
-                        uninstaller_path.display(),
-                        e
-                    )
-                })?;
+                .creation_flags(CREATE_NO_WINDOW);
+            scrub_pyinstaller_env(&mut cmd, std::env::vars_os());
+            cmd.spawn().map_err(|e| {
+                format!(
+                    "Failed to start uninstaller '{}': {}",
+                    uninstaller_path.display(),
+                    e
+                )
+            })?;
             return Ok(());
         }
     }
@@ -254,17 +294,16 @@ fn launch_windows_registered_uninstaller(
         ));
     }
 
-    std::process::Command::new(&program_path)
-        .args(args)
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|e| {
-            format!(
-                "Failed to start registered uninstaller '{}': {}",
-                program_path.display(),
-                e
-            )
-        })?;
+    let mut cmd = std::process::Command::new(&program_path);
+    cmd.args(args).creation_flags(CREATE_NO_WINDOW);
+    scrub_pyinstaller_env(&mut cmd, std::env::vars_os());
+    cmd.spawn().map_err(|e| {
+        format!(
+            "Failed to start registered uninstaller '{}': {}",
+            program_path.display(),
+            e
+        )
+    })?;
 
     Ok(())
 }
@@ -1154,13 +1193,13 @@ pub(crate) fn launch_application(
     let exe = install_path.join(config.launch_binary_names.current());
 
     #[cfg(target_os = "windows")]
-    create_windows_silent_command(&exe)
-        .current_dir(&install_path)
-        .spawn()
-        .map_err(|e| format!("Failed to launch {}: {}", config.app_display_name, e))?;
+    let mut command = create_windows_silent_command(&exe);
 
     #[cfg(not(target_os = "windows"))]
-    std::process::Command::new(&exe)
+    let mut command = std::process::Command::new(&exe);
+
+    scrub_pyinstaller_env(&mut command, std::env::vars_os());
+    command
         .current_dir(&install_path)
         .spawn()
         .map_err(|e| format!("Failed to launch {}: {}", config.app_display_name, e))?;
@@ -1405,5 +1444,57 @@ fn rollback_installation(
     );
     if install_dir_was_absent && install_path.exists() {
         let _ = std::fs::remove_dir_all(install_path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn scrub_pyinstaller_env_removes_pyi_vars_and_restores_lib_path() {
+        let mut cmd = std::process::Command::new("Endfield-Studio.exe");
+        let inherited = vec![
+            (
+                OsString::from("_PYI_PARENT_PROCESS_LEVEL"),
+                OsString::from("1"),
+            ),
+            (
+                OsString::from("_PYI_ARCHIVE_FILE"),
+                OsString::from(r"C:\Endfield-Studio\studio_backend.exe"),
+            ),
+            (
+                OsString::from("_PYI_APPLICATION_HOME_DIR"),
+                OsString::from(r"C:\Users\u\AppData\Local\Temp\_MEI99999"),
+            ),
+            (OsString::from("_MEIPASS2"), OsString::from(r"C:\old")),
+            (
+                OsString::from("PYINSTALLER_RESET_ENVIRONMENT"),
+                OsString::from("1"),
+            ),
+            (OsString::from("LD_LIBRARY_PATH_ORIG"), OsString::from("")),
+            (OsString::from("PATH"), OsString::from(r"C:\Windows")),
+        ];
+
+        scrub_pyinstaller_env(&mut cmd, inherited);
+        let envs: HashMap<String, Option<String>> = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|val| val.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+
+        assert_eq!(envs.get("_PYI_PARENT_PROCESS_LEVEL"), Some(&None));
+        assert_eq!(envs.get("_PYI_ARCHIVE_FILE"), Some(&None));
+        assert_eq!(envs.get("_PYI_APPLICATION_HOME_DIR"), Some(&None));
+        assert_eq!(envs.get("_MEIPASS2"), Some(&None));
+        assert_eq!(envs.get("PYINSTALLER_RESET_ENVIRONMENT"), Some(&None));
+        assert_eq!(envs.get("LD_LIBRARY_PATH_ORIG"), Some(&None));
+        assert_eq!(envs.get("LD_LIBRARY_PATH"), Some(&None));
+        assert!(!envs.contains_key("PATH"));
     }
 }

@@ -187,8 +187,10 @@ def reveal_linux(target: Path, runner: Runner | None = None) -> None:
 
 
 def _spawn_detached(argv: Sequence[str]) -> None:
+    from studio.core.procstream import clean_subprocess_env
     subprocess.Popen(
         list(argv),
+        env=clean_subprocess_env(),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

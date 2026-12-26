@@ -220,11 +220,17 @@ def register(registry: dict) -> None:
                 emit_log(f'[self-update] saved to {dest} (sha256={actual_sha[:16]})')
                 launched = False
                 if launch and sys.platform == 'win32' and dest.suffix.lower() == '.exe':
+                    from studio.core.procstream import clean_subprocess_env
                     creation_flags = (
                         getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
                         | getattr(subprocess, 'DETACHED_PROCESS', 0)
                     )
-                    subprocess.Popen([str(dest)], creationflags=creation_flags, close_fds=True)
+                    subprocess.Popen(
+                        [str(dest)],
+                        env=clean_subprocess_env(),
+                        creationflags=creation_flags,
+                        close_fds=True,
+                    )
                     launched = True
                     emit_log(f'[self-update] launched installer {dest.name}')
                 emit_progress({'stage': 'ready', 'name': safe_name, 'percent': 100})
@@ -435,7 +441,11 @@ def register(registry: dict) -> None:
         resolved = target.resolve()
         if sys.platform == 'win32':
             if resolved.is_file():
-                subprocess.Popen(['explorer.exe', f'/select,{resolved}'])
+                from studio.core.procstream import clean_subprocess_env
+                subprocess.Popen(
+                    ['explorer.exe', f'/select,{resolved}'],
+                    env=clean_subprocess_env(),
+                )
             else:
                 os.startfile(str(resolved))  # noqa: S606
         else:

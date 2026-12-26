@@ -185,8 +185,9 @@ def build_launch_command(ctx: Any, mode: str = 'efmi') -> tuple[list[str], Path]
 
 
 def _spawn_detached(cmd: list[str], cwd: Path) -> int | None:
+    from studio.core.procstream import clean_subprocess_env
     try:
-        proc = subprocess.Popen(cmd, cwd=str(cwd))
+        proc = subprocess.Popen(cmd, cwd=str(cwd), env=clean_subprocess_env())
         return proc.pid
     except OSError as exc:
         # Windows official launcher (Hypergryph Launcher / GRYPHLINK) often has an

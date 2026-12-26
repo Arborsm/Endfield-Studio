@@ -73,7 +73,8 @@ def register(registry: dict) -> None:
                 raise invalid_params('Better Endfield launcher not found; configure be_launcher_path in settings')
             if dry_run:
                 return {'ok': True, 'mode': 'bem', 'command': [str(exe)], 'cwd': str(exe.parent), 'dryRun': True}
-            proc = subprocess.Popen([str(exe)], cwd=str(exe.parent))
+            from studio.core.procstream import clean_subprocess_env
+            proc = subprocess.Popen([str(exe)], cwd=str(exe.parent), env=clean_subprocess_env())
             return {'ok': True, 'mode': 'bem', 'pid': proc.pid, 'command': [str(exe)], 'cwd': str(exe.parent)}
         raise invalid_params(f'unsupported launch mode: {mode}')
 
