@@ -29,6 +29,64 @@ void ConsiderIniCandidate(fs::path& best, const fs::path& cand) {
   }
 }
 
+namespace {
+
+std::vector<std::wstring>& ScanExclusions() {
+  static NoDestructor<std::vector<std::wstring>> list;
+  return *list;
+}
+
+wchar_t LowerWide(wchar_t c) {
+  return (c >= L'A' && c <= L'Z') ? static_cast<wchar_t>(c - L'A' + L'a') : c;
+}
+
+// Case-insensitive glob: '*' matches any run, '?' matches one character.
+bool GlobMatch(const std::wstring& pattern, const std::wstring& text) {
+  size_t p = 0;
+  size_t t = 0;
+  size_t star = std::wstring::npos;
+  size_t mark = 0;
+  while (t < text.size()) {
+    if (p < pattern.size() &&
+        (pattern[p] == L'?' || LowerWide(pattern[p]) == LowerWide(text[t]))) {
+      ++p;
+      ++t;
+    } else if (p < pattern.size() && pattern[p] == L'*') {
+      star = p++;
+      mark = t;
+    } else if (star != std::wstring::npos) {
+      p = star + 1;
+      t = ++mark;
+    } else {
+      return false;
+    }
+  }
+  while (p < pattern.size() && pattern[p] == L'*') ++p;
+  return p == pattern.size();
+}
+
+}  // namespace
+
+void SetScanExclusions(std::vector<std::wstring> names) {
+  auto& list = ScanExclusions();
+  list.clear();
+  for (auto& name : names) {
+    size_t begin = 0;
+    while (begin < name.size() && (name[begin] == L' ' || name[begin] == L'\t')) ++begin;
+    size_t end = name.size();
+    while (end > begin && (name[end - 1] == L' ' || name[end - 1] == L'\t')) --end;
+    if (end > begin) list.emplace_back(name, begin, end - begin);
+  }
+}
+
+bool IsExcludedFolderName(const std::wstring& name) {
+  if (name.empty()) return false;
+  for (const auto& pattern : ScanExclusions()) {
+    if (GlobMatch(pattern, name)) return true;
+  }
+  return false;
+}
+
 FolderInfo ScanFolderInfo(const fs::path& folder) {
   FolderInfo info;
   uint64_t total = 0;
@@ -84,6 +142,7 @@ void Manager::ScanLocked() {
       if (!ent.is_directory(ec)) continue;
       std::wstring fn = ent.path().filename().wstring();
       if (!fn.empty() && fn[0] == L'.') continue;
+      if (IsExcludedFolderName(fn)) continue;
       FolderInfo info = ScanFolderInfo(ent.path());
       if (!info.hasLive && !info.hasOff) continue;
       ModEntry m;
@@ -198,6 +257,7 @@ void Manager::ReconcileLibraryPlacementLocked() {
     if (!ent.is_directory(ec)) continue;
     std::wstring fn = ent.path().filename().wstring();
     if (!fn.empty() && fn[0] == L'.') continue;
+    if (IsExcludedFolderName(fn)) continue;
     FolderInfo info = ScanFolderInfo(ent.path());
     if (!info.hasLive && info.hasOff) strays.push_back(fn);
   }

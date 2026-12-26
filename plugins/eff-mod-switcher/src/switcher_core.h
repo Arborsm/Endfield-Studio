@@ -128,6 +128,13 @@ int PreviewNamePriority(const std::wstring& lowerName);
 void ConsiderIniCandidate(fs::path& best, const fs::path& cand);
 FolderInfo ScanFolderInfo(const fs::path& folder);
 
+// Folder-name exclusion list (case-insensitive globs: '*' and '?'). Populated
+// from the `exclude=` lines in eff_mod_switcher.ini; no third-party folder
+// names are hard-coded. Excluded folders are never scanned, renamed, moved or
+// marked as managed by the switcher.
+bool IsExcludedFolderName(const std::wstring& name);
+void SetScanExclusions(std::vector<std::wstring> names);
+
 class Manager {
  public:
   fs::path pluginDir;

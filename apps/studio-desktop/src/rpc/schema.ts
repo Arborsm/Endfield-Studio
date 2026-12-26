@@ -195,6 +195,34 @@ export interface EffLibraryScanResult {
   conflict_chars: string[];
   conflicts?: LibraryConflicts;
   pluginRootId: string | null;
+  ignored_folders?: string[];
+}
+
+export interface LibraryGroup {
+  id: string;
+  name: string;
+  order?: number;
+  color?: string;
+  members: string[];
+}
+
+export interface LibraryCharAssignments {
+  overrides: Record<string, string>;
+  ungrouped: string[];
+}
+
+export interface LibraryTrashItem {
+  id: string;
+  ecosystem: string;
+  folder_name: string;
+  in_mods: boolean;
+  original_path?: string;
+  deleted_at?: number;
+  deleted_at_iso?: string;
+  size_mb?: number;
+  char_id?: string;
+  char_display?: string;
+  available?: boolean;
 }
 
 export interface EffSwitchRow {
@@ -1117,8 +1145,44 @@ export interface RpcMethodMap {
     { scan?: EffLibraryScanResult }
   >;
   'library.delete': RpcEndpoint<
-    { folder: string; inMods?: boolean; confirm?: boolean },
-    { scan?: EffLibraryScanResult }
+    { folder: string; inMods?: boolean; confirm?: boolean; permanent?: boolean },
+    { scan?: EffLibraryScanResult; trashed?: LibraryTrashItem | null }
+  >;
+  'library.rename': RpcEndpoint<
+    { folder: string; inMods?: boolean; newName: string },
+    {
+      old: string;
+      new: string;
+      path: string;
+      in_mods: boolean;
+      state_synced?: boolean;
+      scan?: EffLibraryScanResult;
+    }
+  >;
+  'library.trash.list': RpcEndpoint<void | Record<string, never>, { items: LibraryTrashItem[] }>;
+  'library.restore': RpcEndpoint<
+    { id: string },
+    { restored?: LibraryTrashItem; scan?: EffLibraryScanResult }
+  >;
+  'library.purge': RpcEndpoint<
+    { id?: string } | void,
+    { purged: string[]; scan?: EffLibraryScanResult }
+  >;
+  'library.ignore': RpcEndpoint<
+    { folder?: string; pattern?: string },
+    { ignored_folders: string[]; scan?: EffLibraryScanResult }
+  >;
+  'library.unignore': RpcEndpoint<
+    { folder?: string; pattern?: string },
+    { ignored_folders: string[]; scan?: EffLibraryScanResult }
+  >;
+  'library.groups.list': RpcEndpoint<
+    void | Record<string, never>,
+    { groups: LibraryGroup[]; char_assignments?: LibraryCharAssignments }
+  >;
+  'library.groups.save': RpcEndpoint<
+    { groups: LibraryGroup[]; char_assignments?: LibraryCharAssignments },
+    { groups: LibraryGroup[]; char_assignments?: LibraryCharAssignments }
   >;
   'library.import': RpcEndpoint<
     { sourcePath: string; overwrite?: boolean },

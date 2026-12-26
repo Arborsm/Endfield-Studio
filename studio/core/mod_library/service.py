@@ -77,7 +77,8 @@ def scan_eff_library(ctx: Any, params: dict[str, Any] | None = None) -> dict[str
     """Scan the EFF mod library and populate ``studiofs`` thumbnail/root references."""
     plugin = resolve_plugin_dir(ctx, params)
     force = bool((params or {}).get('force')) if isinstance(params, dict) else False
-    result = scan_raw_eff_library(ctx.resource_root, plugin, force=force)
+    data_root = getattr(ctx, 'data_root', None)
+    result = scan_raw_eff_library(ctx.resource_root, plugin, force=force, data_root=data_root)
     plugin_root = ctx.register_dynamic_root('game-plugin', plugin)
     cache_dir = ctx.data_root / 'cache' / 'thumbnails'
     cache_root = ctx.register_dynamic_root('thumbnails', cache_dir)

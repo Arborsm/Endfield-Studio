@@ -167,3 +167,249 @@ class UltimateCharacterGroupingTests(unittest.TestCase):
             self.assertEqual(activated['disabled'], [])
             self.assertTrue((pdir / 'mods' / 'Fangyi_Ult' / 'mod.ini').is_file())
             self.assertTrue((pdir / 'mods' / 'Fangyi_Base' / 'mod.ini').is_file())
+
+
+class LibraryIgnoreListTests(unittest.TestCase):
+    def test_ignore_patterns_filter_scan_and_block_mutations(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            data_root = td_path / 'data'
+            pdir = td_path / 'plugin'
+            for name, rel in (
+                ('GoodMod', 'mods'),
+                ('ExternalTool-Live', 'mods'),
+                ('.ExternalTool-Live.previous', 'mods'),
+                ('ToolPack', 'mod_library'),
+            ):
+                folder = pdir / rel / name
+                folder.mkdir(parents=True)
+                (folder / 'mod.ini').write_text(
+                    '[Mod]\nid=x\n[TextureOverride_0]\ntarget.path=assets/actor_ardelia_body\n',
+                    encoding='utf-8',
+                )
+
+            mlm.add_ignored_folder(data_root, pdir, 'ExternalTool-Live')
+            mlm.add_ignored_folder(data_root, pdir, '.ExternalTool-Live*')
+            mlm.add_ignored_folder(data_root, pdir, 'tool*')
+
+            scan = mlm.scan_eff_library(root, pdir, data_root=data_root)
+            names = {e['folder_name'] for e in scan['entries']}
+            self.assertEqual(names, {'GoodMod'})
+            self.assertEqual(
+                scan['ignored_folders'],
+                ['ExternalTool-Live', '.ExternalTool-Live*', 'tool*'],
+            )
+            self.assertTrue((data_root / 'library-prefs.json').is_file())
+
+            with self.assertRaises(ValueError):
+                mlm.activate_mod_in_library(root, pdir, 'ToolPack', data_root=data_root)
+            with self.assertRaises(ValueError):
+                mlm.delete_eff_mod(pdir, 'ToolPack', False, data_root=data_root)
+            with self.assertRaises(ValueError):
+                mlm.deactivate_mod_to_library(pdir, 'ExternalTool-Live', data_root=data_root)
+            archived = mlm.archive_mods_to_library(
+                root, pdir, ['ExternalTool-Live', 'GoodMod'], data_root=data_root
+            )
+            self.assertEqual(archived['moved'], ['GoodMod'])
+            self.assertTrue((pdir / 'mods' / 'ExternalTool-Live' / 'mod.ini').is_file())
+
+            # Ignored folders must not be deactivated when another mod of the
+            # same character is activated.
+            (pdir / 'mods' / 'ExternalToolSameChar').mkdir(parents=True)
+            (pdir / 'mods' / 'ExternalToolSameChar' / 'mod.ini').write_text(
+                '[Mod]\nid=k\n[TextureOverride_0]\ntarget.path=assets/actor_ardelia_body\n',
+                encoding='utf-8',
+            )
+            mlm.add_ignored_folder(data_root, pdir, 'ExternalToolSameChar')
+            activated = mlm.activate_mod_in_library(root, pdir, 'GoodMod', data_root=data_root)
+            self.assertEqual(activated['disabled'], [])
+            self.assertTrue((pdir / 'mods' / 'ExternalToolSameChar' / 'mod.ini').is_file())
+
+            mlm.remove_ignored_folder(data_root, pdir, 'tool*')
+            scan2 = mlm.scan_eff_library(root, pdir, data_root=data_root)
+            self.assertIn('ToolPack', {e['folder_name'] for e in scan2['entries']})
+            self.assertEqual(
+                scan2['ignored_folders'],
+                ['ExternalTool-Live', '.ExternalTool-Live*', 'ExternalToolSameChar'],
+            )
+
+    def test_ignore_pattern_rejects_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            data_root = Path(td) / 'data'
+            pdir = Path(td) / 'plugin'
+            with self.assertRaises(ValueError):
+                mlm.add_ignored_folder(data_root, pdir, 'sub/dir')
+            self.assertEqual(mlm.list_ignored_folders(data_root, pdir), [])
+
+
+class LibraryTrashTests(unittest.TestCase):
+    def test_trash_restore_and_purge_roundtrip(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            data_root = td_path / 'data'
+            pdir = td_path / 'plugin'
+            mod = pdir / 'mods' / 'TrashMe'
+            mod.mkdir(parents=True)
+            (mod / 'mod.ini').write_text('[Mod]\nid=t\n', encoding='utf-8')
+            (mod / '.eff_managed').write_text('managed=1\n', encoding='utf-8')
+
+            meta = mlm.trash_eff_mod(
+                data_root, pdir, 'TrashMe', True, char_id='ardelia', char_display='艾尔黛拉', size_mb=1.5
+            )
+            self.assertFalse(mod.exists())
+            entry_dir = data_root / 'trash' / 'library' / 'eff' / meta['id']
+            self.assertTrue((entry_dir / 'TrashMe' / 'mod.ini').is_file())
+            self.assertTrue((entry_dir / 'meta.json').is_file())
+            self.assertEqual(meta['char_display'], '艾尔黛拉')
+
+            items = mlm.list_eff_trash(data_root)
+            self.assertEqual([i['id'] for i in items], [meta['id']])
+            self.assertTrue(items[0]['available'])
+
+            scan = mlm.scan_eff_library(root, pdir, data_root=data_root)
+            self.assertEqual(scan['entries'], [])
+
+            restored = mlm.restore_eff_mod(data_root, pdir, meta['id'])
+            self.assertEqual(restored['restored_path'], str(mod.resolve()))
+            self.assertTrue((mod / 'mod.ini').is_file())
+            self.assertEqual(mlm.list_eff_trash(data_root), [])
+
+            # Conflict: a folder reappeared at the original location.
+            meta2 = mlm.trash_eff_mod(data_root, pdir, 'TrashMe', True)
+            mod.mkdir(parents=True)
+            (mod / 'mod.ini').write_text('[Mod]\nid=t2\n', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                mlm.restore_eff_mod(data_root, pdir, meta2['id'])
+            self.assertTrue((data_root / 'trash' / 'library' / 'eff' / meta2['id']).is_dir())
+
+            purged = mlm.purge_eff_trash(data_root, meta2['id'])
+            self.assertEqual(purged, [meta2['id']])
+            self.assertEqual(mlm.list_eff_trash(data_root), [])
+
+
+class LibraryRenameAndGroupsTests(unittest.TestCase):
+    def test_rename_syncs_state_profiles_and_groups(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            data_root = td_path / 'data'
+            pdir = td_path / 'plugin'
+            mod = pdir / 'mods' / 'OldName'
+            mod.mkdir(parents=True)
+            (mod / 'mod.ini').write_text('[Mod]\nid=r\n', encoding='utf-8')
+            (mod / '.eff_managed').write_text('managed=1\n', encoding='utf-8')
+            (pdir / 'eff_mod_switcher_state.ini').write_text(
+                'suspended=0\r\nmod=OldName\r\nsel_ardelia=OldName\r\nsel_other=Keep\r\n',
+                encoding='utf-8',
+            )
+            from studio.core import mod_profiles
+
+            profile = mod_profiles.save_mod_profile(
+                data_root,
+                name='Loadout',
+                ecosystem='eff',
+                active_mods=['OldName', 'Keep'],
+                state_snapshots={'OldName': 'a=1\n'},
+            )
+            old_key = f'eff:{(pdir / "mods" / "OldName").resolve().as_posix().lower()}'
+            mlm.save_library_groups(
+                data_root,
+                pdir,
+                [
+                    {
+                        'id': 'g1',
+                        'name': 'Favs',
+                        'members': [old_key, 'eff:keep'],
+                    }
+                ],
+            )
+
+            result = mlm.rename_eff_mod(
+                root, pdir, 'OldName', 'NewName', True, data_root=data_root
+            )
+            self.assertEqual(result['new'], 'NewName')
+            self.assertTrue(result['state_synced'])
+            self.assertTrue((pdir / 'mods' / 'NewName' / 'mod.ini').is_file())
+            self.assertFalse((pdir / 'mods' / 'OldName').exists())
+            self.assertTrue((pdir / 'mods' / 'NewName' / '.eff_managed').is_file())
+
+            state = (pdir / 'eff_mod_switcher_state.ini').read_text(encoding='utf-8')
+            self.assertIn('mod=NewName', state)
+            self.assertIn('sel_ardelia=NewName', state)
+            self.assertIn('sel_other=Keep', state)
+
+            saved_profile = mod_profiles.get_mod_profile(data_root, profile['id'])
+            self.assertEqual(saved_profile['activeMods'], ['NewName', 'Keep'])
+            self.assertIn('NewName', saved_profile['stateIni'])
+            self.assertNotIn('OldName', saved_profile['stateIni'])
+
+            groups = mlm.list_library_groups(data_root, pdir)
+            self.assertEqual(groups[0]['members'][0].rsplit('/', 1)[-1].lower(), 'newname')
+            self.assertEqual(groups[0]['members'][1], 'eff:keep')
+
+            with self.assertRaises(ValueError):
+                mlm.rename_eff_mod(root, pdir, 'NewName', 'bad/name', True, data_root=data_root)
+            with self.assertRaises(ValueError):
+                mlm.rename_eff_mod(root, pdir, 'NewName', 'CON', True, data_root=data_root)
+            (pdir / 'mods' / 'Existing').mkdir(parents=True)
+            with self.assertRaises(ValueError):
+                mlm.rename_eff_mod(root, pdir, 'NewName', 'Existing', True, data_root=data_root)
+
+    def test_groups_sanitize_and_persist(self):
+        with tempfile.TemporaryDirectory() as td:
+            data_root = Path(td) / 'data'
+            pdir = Path(td) / 'plugin'
+            saved = mlm.save_library_groups(
+                data_root,
+                pdir,
+                [
+                    {'id': 'g1', 'name': '  Favs ', 'members': ['eff:a', 'eff:a', 'eff:b']},
+                    {'id': 'g1', 'name': 'Dup', 'members': ['eff:c']},
+                    {'id': 'g3', 'name': '   ', 'members': []},
+                    {'name': 'NoId', 'members': ['eff:d'], 'order': 2},
+                ],
+            )
+            names = [g['name'] for g in saved]
+            self.assertEqual(names, ['Favs', 'Dup', 'NoId'])
+            self.assertEqual(len({g['id'] for g in saved}), 3)
+            self.assertEqual(saved[0]['members'], ['eff:a', 'eff:b'])
+            self.assertTrue(saved[2]['id'])
+            loaded = mlm.list_library_groups(data_root, pdir)
+            self.assertEqual(loaded, saved)
+
+    def test_char_assignments_persist_sanitize_and_follow_rename(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            data_root = td_path / 'data'
+            pdir = td_path / 'plugin'
+            mod = pdir / 'mods' / 'OldName'
+            mod.mkdir(parents=True)
+            (mod / 'mod.ini').write_text('[Mod]\nid=c\n', encoding='utf-8')
+
+            saved = mlm.save_char_assignments(
+                data_root,
+                pdir,
+                {
+                    'overrides': {
+                        'eff:f:/x/oldname': 'zhuangfangyi',
+                        'eff:/bad': 'other',
+                    },
+                    'ungrouped': ['eff:/y/OldName', 'eff:/y/OldName', 'eff:f:/x/oldname'],
+                },
+            )
+            self.assertEqual(saved['overrides'], {'eff:f:/x/oldname': 'zhuangfangyi'})
+            self.assertEqual(saved['ungrouped'], ['eff:/y/OldName'])
+            self.assertEqual(
+                mlm.list_char_assignments(data_root, pdir),
+                {'overrides': {'eff:f:/x/oldname': 'zhuangfangyi'}, 'ungrouped': ['eff:/y/OldName']},
+            )
+
+            mlm.rename_eff_mod(root, pdir, 'OldName', 'NewName', True, data_root=data_root)
+            updated = mlm.list_char_assignments(data_root, pdir)
+            # Windows-style keys are lower-cased by modLogicalKey and stay lower-cased;
+            # POSIX-style keys preserve the new folder name's case.
+            self.assertEqual(updated['overrides'], {'eff:f:/x/newname': 'zhuangfangyi'})
+            self.assertEqual(updated['ungrouped'], ['eff:/y/NewName'])

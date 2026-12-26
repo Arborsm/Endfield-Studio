@@ -22,7 +22,24 @@ from studio.core.mod_library.activation import (
     delete_eff_mod,
 )
 from studio.core.mod_library.importer import import_eff_source
+from studio.core.mod_library.prefs import (
+    add_ignored_folder,
+    is_folder_ignored,
+    list_char_assignments,
+    list_ignored_folders,
+    list_library_groups,
+    remove_ignored_folder,
+    save_char_assignments,
+    save_library_groups,
+)
+from studio.core.mod_library.rename import rename_eff_mod
 from studio.core.mod_library.scanner import scan_eff_library as scan_raw_eff_library
+from studio.core.mod_library.trash import (
+    list_eff_trash,
+    purge_eff_trash,
+    restore_eff_mod,
+    trash_eff_mod,
+)
 from studio.core.mod_library.service import (
     LIBRARY_MUTATION_LOCK,
     resolve_plugin_dir,
@@ -38,7 +55,7 @@ from studio.core.mod_profiles import (
     list_mod_profiles,
     save_mod_profile,
 )
-from studio.i18n import current_language
+from studio.i18n import current_language, tr
 from studio.server.context import ServerContext
 from studio.server.rpc import invalid_params
 
@@ -84,12 +101,15 @@ def _folder_path(
     params: dict,
     *,
     must_exist: bool = True,
+    check_ignored: bool = True,
 ) -> tuple[Path, Path]:
     plugin = _plugin_dir(ctx, params)
     folder = str(params.get('folder') or '')
     in_mods = bool(params.get('inMods', True))
     if not folder or '/' in folder or '\\' in folder or folder in ('.', '..'):
         raise invalid_params('library operation requires a simple "folder" name')
+    if check_ignored and is_folder_ignored(ctx.data_root, plugin, folder):
+        raise invalid_params(tr('library.errors.ignored_mod', folder=folder))
     base = plugin / ('mods' if in_mods else 'mod_library')
     path = (base / folder).resolve()
     try:
@@ -130,7 +150,9 @@ def register(registry: dict) -> None:
         with LIBRARY_MUTATION_LOCK:
             plugin, path = _folder_path(ctx, params)
             if exclusive:
-                current_scan = scan_raw_eff_library(ctx.resource_root, plugin, force=False)
+                current_scan = scan_raw_eff_library(
+                    ctx.resource_root, plugin, force=False, data_root=ctx.data_root
+                )
                 entries = current_scan.get('entries') or []
                 target_entry = next(
                     (e for e in entries if e.get('folder_name') == path.name),
@@ -146,14 +168,18 @@ def register(registry: dict) -> None:
                             peer_char = str(e.get('char_display') or '').strip().casefold()
                             if peer_char == target_char:
                                 try:
-                                    deactivate_mod_to_library(plugin, fname)
+                                    deactivate_mod_to_library(
+                                        plugin, fname, data_root=ctx.data_root
+                                    )
                                     deactivated_others.append(fname)
                                 except (OSError, RuntimeError, ValueError) as exc:
                                     ctx.log_warning(
                                         'library.activate',
                                         f'exclusive deactivate failed for {fname}: {exc}',
                                     )
-            result = activate_mod_in_library(ctx.resource_root, plugin, path.name)
+            result = activate_mod_in_library(
+                ctx.resource_root, plugin, path.name, data_root=ctx.data_root
+            )
         snap = _changed(ctx)
         return {'result': result, 'deactivated': deactivated_others, 'scan': snap}
 
@@ -162,7 +188,7 @@ def register(registry: dict) -> None:
             raise invalid_params('library.deactivate expects an object')
         with LIBRARY_MUTATION_LOCK:
             plugin, path = _folder_path(ctx, params)
-            outcome = deactivate_mod_to_library(plugin, path.name)
+            outcome = deactivate_mod_to_library(plugin, path.name, data_root=ctx.data_root)
         snap = _changed(ctx)
         return {'result': outcome, 'scan': snap}
 
@@ -171,7 +197,9 @@ def register(registry: dict) -> None:
             raise invalid_params('library.archive expects an object')
         with LIBRARY_MUTATION_LOCK:
             plugin, path = _folder_path(ctx, params)
-            moved = archive_mods_to_library(ctx.resource_root, plugin, [path.name])
+            moved = archive_mods_to_library(
+                ctx.resource_root, plugin, [path.name], data_root=ctx.data_root
+            )
         snap = _changed(ctx)
         return {'moved': moved, 'scan': snap}
 
@@ -183,9 +211,131 @@ def register(registry: dict) -> None:
         with LIBRARY_MUTATION_LOCK:
             plugin, path = _folder_path(ctx, params)
             in_mods = bool(params.get('inMods', True))
-            delete_eff_mod(plugin, path.name, in_mods)
+            if params.get('permanent') is True:
+                delete_eff_mod(plugin, path.name, in_mods, data_root=ctx.data_root)
+                trashed = None
+            else:
+                entry = None
+                try:
+                    current = scan_raw_eff_library(
+                        ctx.resource_root, plugin, force=False, data_root=ctx.data_root
+                    )
+                    entry = next(
+                        (
+                            e
+                            for e in current.get('entries') or []
+                            if e.get('folder_name') == path.name
+                            and bool(e.get('in_mods')) == in_mods
+                        ),
+                        None,
+                    )
+                except Exception:  # noqa: BLE001 - metadata is best effort
+                    entry = None
+                trashed = trash_eff_mod(
+                    ctx.data_root,
+                    plugin,
+                    path.name,
+                    in_mods,
+                    char_id=str((entry or {}).get('char_id') or ''),
+                    char_display=str((entry or {}).get('char_display') or ''),
+                    size_mb=float((entry or {}).get('size_mb') or 0.0),
+                )
         snap = _changed(ctx)
-        return {'deleted': path.name, 'scan': snap}
+        return {'deleted': path.name, 'trashed': trashed, 'scan': snap}
+
+    def library_rename(ctx: ServerContext, params):
+        if not isinstance(params, dict):
+            raise invalid_params('library.rename expects an object')
+        if not str(params.get('folder') or '').strip() or not str(params.get('newName') or '').strip():
+            raise invalid_params('library.rename requires "folder" and "newName"')
+        with LIBRARY_MUTATION_LOCK:
+            plugin, path = _folder_path(ctx, params)
+            in_mods = bool(params.get('inMods', True))
+            try:
+                result = rename_eff_mod(
+                    ctx.resource_root,
+                    plugin,
+                    path.name,
+                    str(params['newName']),
+                    in_mods,
+                    data_root=ctx.data_root,
+                )
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise invalid_params(str(exc)) from exc
+        snap = _changed(ctx)
+        return {**result, 'scan': snap}
+
+    def library_trash_list(ctx: ServerContext, params):
+        return {'items': list_eff_trash(ctx.data_root)}
+
+    def library_restore(ctx: ServerContext, params):
+        if not isinstance(params, dict) or not str(params.get('id') or '').strip():
+            raise invalid_params('library.restore requires "id"')
+        with LIBRARY_MUTATION_LOCK:
+            plugin = _plugin_dir(ctx, params)
+            try:
+                restored = restore_eff_mod(ctx.data_root, plugin, str(params['id']))
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise invalid_params(str(exc)) from exc
+        snap = _changed(ctx)
+        return {'restored': restored, 'scan': snap}
+
+    def library_purge(ctx: ServerContext, params):
+        tid = str(params.get('id') or '').strip() if isinstance(params, dict) else ''
+        with LIBRARY_MUTATION_LOCK:
+            try:
+                purged = purge_eff_trash(ctx.data_root, tid or None)
+            except (OSError, ValueError) as exc:
+                raise invalid_params(str(exc)) from exc
+        snap = _changed(ctx)
+        return {'purged': purged, 'scan': snap}
+
+    def library_ignore(ctx: ServerContext, params):
+        if not isinstance(params, dict):
+            raise invalid_params('library.ignore expects an object')
+        pattern = str(params.get('pattern') or params.get('folder') or '').strip()
+        if not pattern:
+            raise invalid_params('library.ignore requires "pattern" or "folder"')
+        plugin = _plugin_dir(ctx, params)
+        folder = str(params.get('folder') or '').strip()
+        if folder and not any(ch in folder for ch in '*?'):
+            _folder_path(ctx, {**params, 'folder': folder}, check_ignored=False)
+        try:
+            ignored = add_ignored_folder(ctx.data_root, plugin, pattern)
+        except ValueError as exc:
+            raise invalid_params(str(exc)) from exc
+        snap = _changed(ctx)
+        return {'ignored_folders': ignored, 'scan': snap}
+
+    def library_unignore(ctx: ServerContext, params):
+        if not isinstance(params, dict):
+            raise invalid_params('library.unignore expects an object')
+        pattern = str(params.get('pattern') or params.get('folder') or '').strip()
+        if not pattern:
+            raise invalid_params('library.unignore requires "pattern" or "folder"')
+        plugin = _plugin_dir(ctx, params)
+        ignored = remove_ignored_folder(ctx.data_root, plugin, pattern)
+        snap = _changed(ctx)
+        return {'ignored_folders': ignored, 'scan': snap}
+
+    def library_groups_list(ctx: ServerContext, params):
+        plugin = _plugin_dir(ctx, params if isinstance(params, dict) else None)
+        return {
+            'groups': list_library_groups(ctx.data_root, plugin),
+            'char_assignments': list_char_assignments(ctx.data_root, plugin),
+        }
+
+    def library_groups_save(ctx: ServerContext, params):
+        if not isinstance(params, dict) or not isinstance(params.get('groups'), list):
+            raise invalid_params('library.groups.save requires a "groups" array')
+        plugin = _plugin_dir(ctx, params)
+        groups = save_library_groups(ctx.data_root, plugin, params['groups'])
+        assignments = list_char_assignments(ctx.data_root, plugin)
+        if isinstance(params.get('char_assignments'), dict):
+            assignments = save_char_assignments(
+                ctx.data_root, plugin, params['char_assignments']
+            )
+        return {'groups': groups, 'char_assignments': assignments}
 
     def library_import(ctx: ServerContext, params):
         if not isinstance(params, dict) or not params.get('sourcePath'):
@@ -245,7 +395,9 @@ def register(registry: dict) -> None:
                 hit = _TEXDIAG_CACHE.get(cache_key)
                 if hit is not None and (now - hit[0]) < _TEXDIAG_CACHE_TTL_SECONDS:
                     return hit[1]
-        scan = scan_raw_eff_library(ctx.resource_root, plugin, force=force)
+        scan = scan_raw_eff_library(
+            ctx.resource_root, plugin, force=force, data_root=ctx.data_root
+        )
         entries = scan.get('entries') or []
 
         def _backup_size(root: Path, name: str) -> float:
@@ -660,7 +812,9 @@ def register(registry: dict) -> None:
         state_snapshots: dict[str, str] = {}
         if eco == 'eff':
             plugin = _plugin_dir(ctx, params)
-            scan = scan_raw_eff_library(ctx.resource_root, plugin, force=False)
+            scan = scan_raw_eff_library(
+                ctx.resource_root, plugin, force=False, data_root=ctx.data_root
+            )
             for e in scan.get('entries') or []:
                 if not e.get('active'):
                     continue
@@ -709,7 +863,9 @@ def register(registry: dict) -> None:
         if eco == 'eff':
             with LIBRARY_MUTATION_LOCK:
                 plugin = _plugin_dir(ctx, params)
-                scan = scan_raw_eff_library(ctx.resource_root, plugin, force=True)
+                scan = scan_raw_eff_library(
+                    ctx.resource_root, plugin, force=True, data_root=ctx.data_root
+                )
                 entries = scan.get('entries') or []
                 for e in entries:
                     fname = str(e.get('folder_name') or '')
@@ -718,7 +874,7 @@ def register(registry: dict) -> None:
                     is_active = bool(e.get('active'))
                     if is_active and fname not in wanted:
                         try:
-                            deactivate_mod_to_library(plugin, fname)
+                            deactivate_mod_to_library(plugin, fname, data_root=ctx.data_root)
                             deactivated.append(fname)
                         except (OSError, RuntimeError, ValueError) as exc:
                             ctx.log_warning(
@@ -731,7 +887,9 @@ def register(registry: dict) -> None:
                         continue
                     if not e.get('active'):
                         try:
-                            activate_mod_in_library(ctx.resource_root, plugin, fname)
+                            activate_mod_in_library(
+                                ctx.resource_root, plugin, fname, data_root=ctx.data_root
+                            )
                             activated.append(fname)
                         except (OSError, RuntimeError, ValueError) as exc:
                             ctx.log_warning(
@@ -809,3 +967,11 @@ def register(registry: dict) -> None:
     registry['library.profiles.save'] = library_profiles_save
     registry['library.profiles.apply'] = library_profiles_apply
     registry['library.profiles.delete'] = library_profiles_delete
+    registry['library.rename'] = library_rename
+    registry['library.trash.list'] = library_trash_list
+    registry['library.restore'] = library_restore
+    registry['library.purge'] = library_purge
+    registry['library.ignore'] = library_ignore
+    registry['library.unignore'] = library_unignore
+    registry['library.groups.list'] = library_groups_list
+    registry['library.groups.save'] = library_groups_save

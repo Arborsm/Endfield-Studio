@@ -7,6 +7,7 @@ import shutil
 from typing import Any
 
 from studio.core.mod_library.importer import unique_dest
+from studio.core.mod_library.prefs import is_folder_ignored
 from studio.core.mod_library.scanner import (
     MANAGED_MARKER,
     build_char_token_map,
@@ -21,6 +22,8 @@ def archive_mods_to_library(
     plugin_dir: Path,
     folder_names: list[str] | None = None,
     keep_one_per_char: bool = False,
+    *,
+    data_root: Path | None = None,
 ) -> dict[str, Any]:
     """Move EFF mod folders from `plugin/mods/` into `plugin/mod_library/` (renaming mod.ini -> mod.ini.off)."""
     plugin_dir = Path(plugin_dir).resolve()
@@ -29,9 +32,14 @@ def archive_mods_to_library(
     lib_dir.mkdir(parents=True, exist_ok=True)
 
     if folder_names is not None:
-        target_names = [name for name in folder_names if (mods_dir / name).is_dir()]
+        target_names = [
+            name
+            for name in folder_names
+            if (mods_dir / name).is_dir()
+            and not is_folder_ignored(data_root, plugin_dir, name)
+        ]
     else:
-        info = scan_eff_library(root, plugin_dir)
+        info = scan_eff_library(root, plugin_dir, data_root=data_root)
         in_mods = [e for e in info['entries'] if e['in_mods']]
         if keep_one_per_char:
             seen_chars: set[str] = set()
@@ -65,13 +73,21 @@ def archive_mods_to_library(
     return {'moved': moved, 'failed': failed}
 
 
-def activate_mod_in_library(root: Path, plugin_dir: Path, folder_name: str) -> dict[str, Any]:
+def activate_mod_in_library(
+    root: Path,
+    plugin_dir: Path,
+    folder_name: str,
+    *,
+    data_root: Path | None = None,
+) -> dict[str, Any]:
     """Activate one mod (move from mod_library -> mods, rename mod.ini live, enforce per-char mutex)."""
     plugin_dir = Path(plugin_dir).resolve()
     mods_dir = plugin_dir / 'mods'
     lib_dir = plugin_dir / 'mod_library'
     mods_dir.mkdir(parents=True, exist_ok=True)
     lib_dir.mkdir(parents=True, exist_ok=True)
+    if is_folder_ignored(data_root, plugin_dir, folder_name):
+        raise ValueError(tr('library.errors.ignored_mod', folder=folder_name))
 
     in_mods = False
     target_dir = mods_dir / folder_name
@@ -94,6 +110,8 @@ def activate_mod_in_library(root: Path, plugin_dir: Path, folder_name: str) -> d
             candidates = []
         for dent in candidates:
             if dent.name == folder_name or dent.name.startswith('.') or not dent.is_dir():
+                continue
+            if is_folder_ignored(data_root, plugin_dir, dent.name):
                 continue
             other_src = Path(dent.path)
             if detect_mod_folder_char(root, other_src, token_map) != target_char:
@@ -129,8 +147,15 @@ def activate_mod_in_library(root: Path, plugin_dir: Path, folder_name: str) -> d
     return {'activated': final_dir.name, 'disabled': disabled}
 
 
-def deactivate_mod_to_library(plugin_dir: Path, folder_name: str) -> str:
+def deactivate_mod_to_library(
+    plugin_dir: Path,
+    folder_name: str,
+    *,
+    data_root: Path | None = None,
+) -> str:
     plugin_dir = Path(plugin_dir).resolve()
+    if is_folder_ignored(data_root, plugin_dir, folder_name):
+        raise ValueError(tr('library.errors.ignored_mod', folder=folder_name))
     src = plugin_dir / 'mods' / folder_name
     lib_dir = plugin_dir / 'mod_library'
     lib_dir.mkdir(parents=True, exist_ok=True)
@@ -143,8 +168,17 @@ def deactivate_mod_to_library(plugin_dir: Path, folder_name: str) -> str:
     return dst.name
 
 
-def delete_eff_mod(plugin_dir: Path, folder_name: str, in_mods: bool) -> None:
+def delete_eff_mod(
+    plugin_dir: Path,
+    folder_name: str,
+    in_mods: bool,
+    *,
+    data_root: Path | None = None,
+) -> None:
+    plugin_dir = Path(plugin_dir).resolve()
+    if is_folder_ignored(data_root, plugin_dir, folder_name):
+        raise ValueError(tr('library.errors.ignored_mod', folder=folder_name))
     sub = 'mods' if in_mods else 'mod_library'
-    target = (Path(plugin_dir).resolve() / sub / folder_name)
+    target = plugin_dir / sub / folder_name
     if target.is_dir():
         shutil.rmtree(target)
