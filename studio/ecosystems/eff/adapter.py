@@ -96,9 +96,11 @@ class EffAdapter:
         with LIBRARY_MUTATION_LOCK:
             plugin = resolve_plugin_dir(ctx, None)
             if enabled:
-                res = activate_mod_in_library(ctx.resource_root, plugin, mod_id)
+                res = activate_mod_in_library(
+                    ctx.resource_root, plugin, mod_id, data_root=ctx.data_root
+                )
             else:
-                res = deactivate_mod_to_library(plugin, mod_id)
+                res = deactivate_mod_to_library(plugin, mod_id, data_root=ctx.data_root)
         scan = self.scan_mods(ctx, force=False)
         ctx.notify('mods.changed', scan.get('raw') or {})
         ctx.notify('ecosystem.mods.changed', {'ecosystem': 'eff', 'scan': scan})
@@ -113,7 +115,7 @@ class EffAdapter:
     ) -> dict[str, Any]:
         with LIBRARY_MUTATION_LOCK:
             plugin = resolve_plugin_dir(ctx, None)
-            delete_eff_mod(plugin, mod_id, in_active_dir)
+            delete_eff_mod(plugin, mod_id, in_active_dir, data_root=ctx.data_root)
         scan = self.scan_mods(ctx, force=False)
         ctx.notify('mods.changed', scan.get('raw') or {})
         ctx.notify('ecosystem.mods.changed', {'ecosystem': 'eff', 'scan': scan})

@@ -40,6 +40,7 @@ export interface NormalizedLibraryScan {
   libraryCount: number;
   conflictChars: string[];
   conflicts?: LibraryConflicts;
+  ignoredFolders: string[];
 }
 
 export interface AppearanceOption {
@@ -112,6 +113,7 @@ export function normalizeEffScan(raw: EffLibraryScanResult): NormalizedLibrarySc
     libraryCount: raw.library_count ?? 0,
     conflictChars: raw.conflict_chars ?? [],
     conflicts: raw.conflicts,
+    ignoredFolders: raw.ignored_folders ?? [],
   };
 }
 
@@ -144,6 +146,7 @@ export function normalizeEcoScan(raw: EcosystemLibraryScanResult): NormalizedLib
     libraryCount: raw.library_count ?? 0,
     conflictChars: raw.conflict_chars ?? [],
     conflicts: raw.conflicts,
+    ignoredFolders: [],
   };
 }
 

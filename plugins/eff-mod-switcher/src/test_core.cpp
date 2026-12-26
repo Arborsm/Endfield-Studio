@@ -227,6 +227,56 @@ void RunControlTests(const fs::path& plugin) {
   CHECK(updated, "slider-only package reads full fractional precision");
 }
 
+void RunExclusionTests(const fs::path& plugin) {
+  std::printf("== Scan exclusion list (config-driven, no hard-coded folders) ==\n");
+  SwitcherCore::SetScanExclusions({});
+  CHECK(!SwitcherCore::IsExcludedFolderName(L"ExternalTool-Live"),
+        "no hard-coded third-party exclusions by default");
+  SwitcherCore::SetScanExclusions({L" ExternalTool-Live ", L".ExternalTool-Live*", L"Tool ?"});
+  CHECK(SwitcherCore::IsExcludedFolderName(L"externaltool-live"),
+        "exclusion matches case-insensitively");
+  CHECK(SwitcherCore::IsExcludedFolderName(L".ExternalTool-Live.previous"),
+        "exclusion glob '*' matches suffix");
+  CHECK(SwitcherCore::IsExcludedFolderName(L"tool 1"),
+        "exclusion glob '?' matches one character");
+  CHECK(!SwitcherCore::IsExcludedFolderName(L"tool 12"),
+        "exclusion glob '?' does not match two characters");
+  CHECK(!SwitcherCore::IsExcludedFolderName(L"OtherMod"),
+        "non-matching folder stays scanned");
+  SwitcherCore::SetScanExclusions({L" ExternalTool-Live ", L".ExternalTool-Live*", L"Tool*"});
+
+  MakeMod(plugin, L"mods", L"GoodMod", "actor_chen_body", true);
+  MakeMod(plugin, L"mods", L"ExternalTool-Live", "actor_chen_body", true);
+  MakeMod(plugin, L"mods", L"ToolPack", "actor_chen_body", true);
+  MakeMod(plugin, L"mod_library", L"ToolLib", "actor_chen_body", false);
+  SwitcherCore::Manager mgr;
+  mgr.Init(plugin);
+  int modsFound = 0;
+  for (const auto& g : mgr.groups) modsFound += static_cast<int>(g.mods.size());
+  CHECK(modsFound == 1, "excluded folders are skipped by the scanner");
+  CHECK(Exists(plugin / L"mods" / L"ExternalTool-Live" / L"mod.ini"),
+        "excluded folder keeps its live mod.ini");
+  CHECK(!Exists(plugin / L"mods" / L"ExternalTool-Live" / L".eff_managed"),
+        "excluded folder never receives .eff_managed");
+
+  bool suspOn = mgr.ToggleGlobalSuspend();
+  CHECK(suspOn, "global suspend ignores excluded folders and suspends managed ones");
+  CHECK(Exists(plugin / L"mods" / L"ExternalTool-Live" / L"mod.ini"),
+        "global suspend does not rename excluded mod.ini");
+  CHECK(Exists(plugin / L"mods" / L"ExternalTool-Live"),
+        "excluded folder stays in mods/");
+  CHECK(Exists(plugin / L"mods" / L"GoodMod" / L"mod.ini.off") ||
+            Exists(plugin / L"mod_library" / L"GoodMod" / L"mod.ini.off"),
+        "managed mod is suspended");
+  CHECK(!mgr.SelectMod("other", L"ExternalTool-Live"),
+        "excluded folder cannot be selected");
+  bool suspOff = mgr.ToggleGlobalSuspend();
+  CHECK(suspOff, "global suspend restores managed mods");
+  SwitcherCore::SetScanExclusions({});
+  CHECK(!SwitcherCore::IsExcludedFolderName(L"ExternalTool-Live"),
+        "clearing the exclusion list restores scanning");
+}
+
 }  // namespace
 
 int wmain() {
@@ -595,6 +645,7 @@ int wmain() {
           "variant avatar fallback resolves ult/boss to base character icon");
   }
 
+  RunExclusionTests(sandbox / L"exclusion_plugin");
   RunControlTests(sandbox / L"control_plugin");
   RunPanelTests();
   std::printf("\n==== %d passed, %d failed ====\n", g_pass, g_fail);

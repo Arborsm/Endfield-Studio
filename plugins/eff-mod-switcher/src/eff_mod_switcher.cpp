@@ -79,15 +79,40 @@ void LoadConfig(const fs::path& pluginDir) {
           << "toggle_key=END\r\n"
           << "; 界面语言（auto / zh-CN / en-US；auto 依次跟随宿主 AP_SetLanguage 与系统 UI "
              "语言）\r\n"
-          << "language=auto\r\n";
+          << "language=auto\r\n"
+          << "; 扫描排除名单（每行一条，逗号/分号/竖线分隔，支持 * 和 ? 通配符）。\r\n"
+          << "; 命中的文件夹不会被面板扫描、激活、重命名、移动或写入 .eff_managed。\r\n"
+          << "; exclude=SomeTool*,AnotherMod\r\n";
     }
     g_toggleVK.store(VK_END);
     SwitcherI18n::SetConfiguredLanguage("auto");
+    SwitcherCore::SetScanExclusions({});
     return;
   }
   std::ifstream ifs(ini, std::ios::binary);
   std::string line;
   std::string language = "auto";
+  std::vector<std::wstring> exclusions;
+  auto addExclusionList = [&](std::string raw) {
+    std::string item;
+    auto flush = [&]() {
+      size_t b = item.find_first_not_of(" \t");
+      size_t e = item.find_last_not_of(" \t");
+      if (b != std::string::npos && e != std::string::npos && e >= b) {
+        std::wstring w = SwitcherCore::Utf8ToWide(item.substr(b, e - b + 1));
+        if (!w.empty()) exclusions.push_back(std::move(w));
+      }
+      item.clear();
+    };
+    for (char c : raw) {
+      if (c == ',' || c == ';' || c == '|') {
+        flush();
+      } else {
+        item.push_back(c);
+      }
+    }
+    flush();
+  };
   while (std::getline(ifs, line)) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
     if (line.rfind("toggle_key=", 0) == 0) {
@@ -102,8 +127,11 @@ void LoadConfig(const fs::path& pluginDir) {
       SwitcherCore::ToggleKeyName() = std::wstring(keyName.begin(), keyName.end());
     } else if (line.rfind("language=", 0) == 0) {
       language = line.substr(9);
+    } else if (line.rfind("exclude=", 0) == 0) {
+      addExclusionList(line.substr(8));
     }
   }
+  SwitcherCore::SetScanExclusions(std::move(exclusions));
   SwitcherI18n::SetConfiguredLanguage(language.c_str());
 }
 

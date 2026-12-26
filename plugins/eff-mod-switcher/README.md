@@ -135,3 +135,13 @@ wine plugins/eff-mod-switcher/bin/preview.exe "$(winepath -w /tmp/plugin)" --lan
 | `src/character_table.h` | 终末地角色 token 与中英显示名映射；表数据由 `config/characters.json` 生成 |
 | `src/preview_main.cpp` | 离线桌面预览、`--screenshot` 与 `--self-test` 回归入口 |
 | `src/test_core.cpp` | 沙箱化核心逻辑单元测试 |
+
+## 扫描排除名单（`exclude=`）
+
+`eff_mod_switcher.ini` 支持多行 `exclude=` 配置（逗号 / 分号 / 竖线分隔，大小写不敏感，支持 `*` 与 `?` 通配符）。命中的顶层文件夹不会出现在面板扫描结果里，也不会被激活、互斥停用、重命名 `mod.ini`、移动或写入 `.eff_managed`。
+
+没有硬编码的第三方目录名；若使用外部工具，请在 ini 中自行配置，例如：
+
+```ini
+exclude=SomeExternalTool-Live,.SomeExternalTool-Live*
+```
