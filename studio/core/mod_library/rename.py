@@ -114,10 +114,26 @@ def rename_eff_mod(
             'state_synced': False,
         }
     dst = base / clean_new
-    if dst.exists():
+    case_only = old.casefold() == clean_new.casefold()
+    if dst.exists() and not (case_only and dst.resolve() == src.resolve()):
         raise ValueError(tr('library.errors.rename_exists', name=clean_new))
     try:
-        src.rename(dst)
+        if case_only:
+            # Two-step hop ensures case-only renames succeed on case-insensitive NTFS/APFS.
+            hop = base / f'.rename-tmp-{os.getpid()}-{id(src)}'
+            while hop.exists():
+                hop = base / f'{hop.name}_x'
+            src.rename(hop)
+            try:
+                hop.rename(dst)
+            except OSError:
+                try:
+                    hop.rename(src)
+                except OSError:
+                    pass
+                raise
+        else:
+            src.rename(dst)
     except OSError as exc:
         raise RuntimeError(tr('library.errors.rename_failed', error=str(exc))) from exc
 

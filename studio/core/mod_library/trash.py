@@ -78,6 +78,7 @@ def trash_eff_mod(
         'ecosystem': 'eff',
         'folder_name': folder_name,
         'in_mods': bool(in_mods),
+        'plugin_dir': str(plugin_dir),
         'original_path': str(src.resolve()),
         'deleted_at': time.time(),
         'deleted_at_iso': time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime()),
@@ -105,7 +106,26 @@ def trash_eff_mod(
     return meta
 
 
-def list_eff_trash(data_root: Path) -> list[dict[str, Any]]:
+def _meta_matches_plugin(meta: dict[str, Any], plugin_dir: Path) -> bool:
+    want = os.path.normcase(str(Path(plugin_dir).resolve())).replace('\\', '/')
+    recorded = str(meta.get('plugin_dir') or '').strip()
+    if recorded:
+        return os.path.normcase(str(Path(recorded).resolve())).replace('\\', '/') == want
+    orig = str(meta.get('original_path') or '').strip()
+    if orig:
+        try:
+            parent_plugin = Path(orig).resolve().parent.parent
+            return os.path.normcase(str(parent_plugin)).replace('\\', '/') == want
+        except OSError:
+            return True
+    return True
+
+
+def list_eff_trash(
+    data_root: Path,
+    *,
+    plugin_dir: Path | None = None,
+) -> list[dict[str, Any]]:
     root = trash_root(data_root)
     if not root.is_dir():
         return []
@@ -120,6 +140,8 @@ def list_eff_trash(data_root: Path) -> list[dict[str, Any]]:
         meta = _read_meta(Path(dent.path))
         if not meta:
             continue
+        if plugin_dir is not None and not _meta_matches_plugin(meta, plugin_dir):
+            continue
         payload = Path(dent.path) / str(meta.get('folder_name') or '')
         meta['available'] = payload.is_dir()
         meta['trash_path'] = str(Path(dent.path).resolve())
@@ -128,7 +150,42 @@ def list_eff_trash(data_root: Path) -> list[dict[str, Any]]:
     return items
 
 
-def restore_eff_mod(data_root: Path, plugin_dir: Path, trash_id: str) -> dict[str, Any]:
+def _has_active_char_conflict(
+    root: Path,
+    plugin_dir: Path,
+    char_id: str,
+    data_root: Path,
+) -> bool:
+    want = str(char_id or '').strip().casefold()
+    if not want or want == 'other':
+        return False
+    mods_dir = plugin_dir / 'mods'
+    if not mods_dir.is_dir():
+        return False
+    from studio.core.mod_library.scanner import build_char_token_map, detect_mod_folder_char
+
+    token_map = build_char_token_map(root)
+    try:
+        candidates = list(os.scandir(mods_dir))
+    except OSError:
+        return False
+    for dent in candidates:
+        if dent.name.startswith('.') or not dent.is_dir():
+            continue
+        if is_folder_ignored(data_root, plugin_dir, dent.name):
+            continue
+        if detect_mod_folder_char(root, Path(dent.path), token_map).casefold() == want:
+            return True
+    return False
+
+
+def restore_eff_mod(
+    data_root: Path,
+    plugin_dir: Path,
+    trash_id: str,
+    *,
+    root: Path | None = None,
+) -> dict[str, Any]:
     tid = _valid_trash_id(trash_id)
     entry_dir = trash_root(data_root) / tid
     meta = _read_meta(entry_dir) if entry_dir.is_dir() else None
@@ -144,15 +201,31 @@ def restore_eff_mod(data_root: Path, plugin_dir: Path, trash_id: str) -> dict[st
     if not payload.is_dir():
         raise ValueError(tr('library.errors.trash_not_found', id=tid))
     in_mods = bool(meta.get('in_mods', True))
+    restored_to_library = False
+    if (
+        in_mods
+        and root is not None
+        and _has_active_char_conflict(root, plugin_dir, str(meta.get('char_id') or ''), data_root)
+    ):
+        # Avoid introducing a same-character active conflict in mods/: restore safely into mod_library/.
+        in_mods = False
+        restored_to_library = True
     dest_base = plugin_dir / ('mods' if in_mods else 'mod_library')
     dest_base.mkdir(parents=True, exist_ok=True)
     dest = dest_base / folder_name
     if dest.exists():
         raise ValueError(tr('library.errors.trash_conflict', name=folder_name))
+    if restored_to_library:
+        from studio.core.mod_library.scanner import set_folder_inis_live
+
+        set_folder_inis_live(payload, make_live=False)
     shutil.move(str(payload), str(dest))
     shutil.rmtree(entry_dir, ignore_errors=True)
     restored = dict(meta)
     restored['restored_path'] = str(dest.resolve())
+    if restored_to_library:
+        restored['in_mods'] = False
+        restored['restored_to_library'] = True
     return restored
 
 

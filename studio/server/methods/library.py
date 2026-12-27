@@ -266,7 +266,12 @@ def register(registry: dict) -> None:
         return {**result, 'scan': snap}
 
     def library_trash_list(ctx: ServerContext, params):
-        return {'items': list_eff_trash(ctx.data_root)}
+        plugin: Path | None = None
+        try:
+            plugin = _plugin_dir(ctx, params if isinstance(params, dict) else None)
+        except Exception:
+            plugin = None
+        return {'items': list_eff_trash(ctx.data_root, plugin_dir=plugin)}
 
     def library_restore(ctx: ServerContext, params):
         if not isinstance(params, dict) or not str(params.get('id') or '').strip():
@@ -274,7 +279,12 @@ def register(registry: dict) -> None:
         with LIBRARY_MUTATION_LOCK:
             plugin = _plugin_dir(ctx, params)
             try:
-                restored = restore_eff_mod(ctx.data_root, plugin, str(params['id']))
+                restored = restore_eff_mod(
+                    ctx.data_root,
+                    plugin,
+                    str(params['id']),
+                    root=ctx.resource_root,
+                )
             except (OSError, RuntimeError, ValueError) as exc:
                 raise invalid_params(str(exc)) from exc
         snap = _changed(ctx)

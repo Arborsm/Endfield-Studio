@@ -101,6 +101,37 @@ def list_ignored_folders(data_root: Path | None, plugin_dir: Path) -> list[str]:
     return out
 
 
+def _sync_switcher_ini_exclusions(plugin_dir: Path, patterns: list[str]) -> None:
+    """Keep ``plugin/eff_mod_switcher.ini`` ``exclude=`` in sync with Studio's ignore list."""
+    ini_path = Path(plugin_dir) / 'eff_mod_switcher.ini'
+    if not ini_path.is_file():
+        return
+    try:
+        raw = ini_path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return
+    newline = '\r\n' if '\r\n' in raw else '\n'
+    out_lines: list[str] = []
+    for line in raw.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped.startswith('exclude='):
+            continue
+        out_lines.append(line)
+    if patterns:
+        if out_lines and not out_lines[-1].endswith(('\n', '\r')):
+            out_lines.append(newline)
+        out_lines.append(f'exclude={",".join(patterns)}{newline}')
+    tmp = ini_path.with_name(f'.{ini_path.name}.{os.getpid()}.tmp')
+    try:
+        tmp.write_text(''.join(out_lines), encoding='utf-8', newline='')
+        tmp.replace(ini_path)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def set_ignored_folders(data_root: Path, plugin_dir: Path, patterns: list[str]) -> list[str]:
     cleaned: list[str] = []
     seen: set[str] = set()
@@ -118,6 +149,7 @@ def set_ignored_folders(data_root: Path, plugin_dir: Path, patterns: list[str]) 
     assert bucket is not None
     bucket['ignoredFolders'] = cleaned
     _save_store(data_root, doc)
+    _sync_switcher_ini_exclusions(plugin_dir, cleaned)
     return cleaned
 
 

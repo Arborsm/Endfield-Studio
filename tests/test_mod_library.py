@@ -413,3 +413,49 @@ class LibraryRenameAndGroupsTests(unittest.TestCase):
             # POSIX-style keys preserve the new folder name's case.
             self.assertEqual(updated['overrides'], {'eff:f:/x/newname': 'zhuangfangyi'})
             self.assertEqual(updated['ungrouped'], ['eff:/y/NewName'])
+
+    def test_case_only_rename_ignore_ini_sync_and_trash_isolation(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            data_root = td_path / 'data'
+            pdir_a = td_path / 'plugin_a'
+            pdir_b = td_path / 'plugin_b'
+            (pdir_a / 'mods' / 'MixedCase').mkdir(parents=True)
+            (pdir_a / 'mods' / 'MixedCase' / 'mod.ini').write_text('[Mod]\nid=m\n', encoding='utf-8')
+            (pdir_a / 'eff_mod_switcher.ini').write_text('toggle_key=END\r\nlanguage=auto\r\n', encoding='utf-8')
+
+            # 1. Case-only rename must succeed without triggering rename_exists.
+            res = mlm.rename_eff_mod(root, pdir_a, 'MixedCase', 'mixedcase', True, data_root=data_root)
+            self.assertEqual(res['new'], 'mixedcase')
+            self.assertTrue((pdir_a / 'mods' / 'mixedcase' / 'mod.ini').is_file())
+
+            # 2. Ignore list syncs into eff_mod_switcher.ini `exclude=`.
+            mlm.add_ignored_folder(data_root, pdir_a, 'ExternalTool*')
+            ini_text = (pdir_a / 'eff_mod_switcher.ini').read_text(encoding='utf-8')
+            self.assertIn('exclude=ExternalTool*', ini_text)
+            mlm.remove_ignored_folder(data_root, pdir_a, 'ExternalTool*')
+            ini_after = (pdir_a / 'eff_mod_switcher.ini').read_text(encoding='utf-8')
+            self.assertNotIn('exclude=', ini_after)
+
+            # 3. Trash list filters by plugin_dir; restore avoids same-char conflict in mods/.
+            (pdir_b / 'mods' / 'ModB').mkdir(parents=True)
+            (pdir_b / 'mods' / 'ModB' / 'mod.ini').write_text('[Mod]\nid=b\n', encoding='utf-8')
+            meta_a = mlm.trash_eff_mod(
+                data_root, pdir_a, 'mixedcase', True, char_id='ardelia', char_display='艾尔黛拉'
+            )
+            meta_b = mlm.trash_eff_mod(data_root, pdir_b, 'ModB', True)
+            self.assertEqual([i['id'] for i in mlm.list_eff_trash(data_root, plugin_dir=pdir_a)], [meta_a['id']])
+            self.assertEqual([i['id'] for i in mlm.list_eff_trash(data_root, plugin_dir=pdir_b)], [meta_b['id']])
+
+            # Place another active Ardelia mod in pdir_a/mods so restoring meta_a lands safely in mod_library/.
+            peer = pdir_a / 'mods' / 'ardelia_active'
+            peer.mkdir(parents=True)
+            (peer / 'mod.ini').write_text(
+                '[Mod]\nid=a2\n[Replace0]\ntarget.asset=S_actor_ardelia_body_01_lod0\n',
+                encoding='utf-8',
+            )
+            restored = mlm.restore_eff_mod(data_root, pdir_a, meta_a['id'], root=root)
+            self.assertTrue(restored.get('restored_to_library'))
+            self.assertFalse(restored['in_mods'])
+            self.assertTrue((pdir_a / 'mod_library' / 'mixedcase' / 'mod.ini.off').is_file())

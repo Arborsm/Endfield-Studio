@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cwchar>
 #include <fstream>
+#include <mutex>
 #include <system_error>
 
 namespace SwitcherCore {
@@ -34,6 +35,11 @@ namespace {
 std::vector<std::wstring>& ScanExclusions() {
   static NoDestructor<std::vector<std::wstring>> list;
   return *list;
+}
+
+std::mutex& ScanExclusionsMutex() {
+  static NoDestructor<std::mutex> mu;
+  return *mu;
 }
 
 wchar_t LowerWide(wchar_t c) {
@@ -68,6 +74,7 @@ bool GlobMatch(const std::wstring& pattern, const std::wstring& text) {
 }  // namespace
 
 void SetScanExclusions(std::vector<std::wstring> names) {
+  std::lock_guard<std::mutex> lk(ScanExclusionsMutex());
   auto& list = ScanExclusions();
   list.clear();
   for (auto& name : names) {
@@ -81,6 +88,7 @@ void SetScanExclusions(std::vector<std::wstring> names) {
 
 bool IsExcludedFolderName(const std::wstring& name) {
   if (name.empty()) return false;
+  std::lock_guard<std::mutex> lk(ScanExclusionsMutex());
   for (const auto& pattern : ScanExclusions()) {
     if (GlobMatch(pattern, name)) return true;
   }
