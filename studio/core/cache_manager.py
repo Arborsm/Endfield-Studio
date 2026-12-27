@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from studio.core.fs_utils import safe_rmtree
 from studio.core.official_sources import (
     canonical_package_path,
     is_character_source_prefab,
@@ -50,7 +51,7 @@ def _clear_dir_contents(path: Path) -> tuple[int, int]:
     for child in list(path.iterdir()):
         try:
             if child.is_dir() and not child.is_symlink():
-                shutil.rmtree(child, ignore_errors=True)
+                safe_rmtree(child, ignore_errors=True)
             else:
                 child.unlink(missing_ok=True)
         except OSError:
@@ -147,7 +148,7 @@ def migrate_legacy_official_characters(data_root: Path) -> int:
             target.parent.mkdir(parents=True, exist_ok=True)
             if is_valid_official_package(target):
                 # Canonical copy already exists; drop the duplicate.
-                shutil.rmtree(child, ignore_errors=True)
+                safe_rmtree(child, ignore_errors=True)
                 moved += 1
             else:
                 try:
@@ -204,7 +205,7 @@ def trim_viewer_tex_cache(cache_dir: Path, max_bytes: int = _TEX_CACHE_MAX_BYTES
     # Clean retired v1 texture cache directory if present
     legacy_v1 = cache_dir.parent / 'viewer-tex'
     if legacy_v1.is_dir():
-        shutil.rmtree(legacy_v1, ignore_errors=True)
+        safe_rmtree(legacy_v1, ignore_errors=True)
 
     if not cache_dir.is_dir():
         return 0

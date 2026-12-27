@@ -135,13 +135,13 @@ def ensure_actor_companion_packages(
             stem_label = Path(prefab).stem.removesuffix('_postmodel')
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with TemporaryDirectory(prefix='eff-comp-') as tmp, TemporaryDirectory(
-                    dir=target.parent
+                with TemporaryDirectory(prefix='eff-comp-', ignore_cleanup_errors=True) as tmp, TemporaryDirectory(
+                    dir=target.parent, ignore_cleanup_errors=True
                 ) as publish:
-                    staged = Path(tmp) / Path(prefab).with_suffix('.eff')
                     from studio import platform_compat as pc
 
                     if pc.NATIVE_WINDOWS:
+                        staged = Path(tmp) / 'pkg'
                         from studio.core.endfield_exporter import (
                             endfield_exporter,
                             is_exporter_cached,
@@ -154,8 +154,10 @@ def ensure_actor_companion_packages(
                         exporter = endfield_exporter(Path(exe).parent, Path(game), workspace)
                         if on_stage:
                             on_stage('unpack', stem_label)
+                        staged.mkdir(parents=True, exist_ok=True)
                         exporter.export_prefab_package(prefab, staged)
                     else:
+                        staged = Path(tmp) / Path(prefab).with_suffix('.eff')
                         if on_stage:
                             on_stage('unpack', stem_label)
                         command, child_env = pc.tool_command(

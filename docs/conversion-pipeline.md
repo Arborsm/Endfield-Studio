@@ -71,8 +71,8 @@
 
 - EFMI merged skeleton 是全局槽位表；
 - `BLENDINDICES` 已是 merged-skeleton 全局 slot，不应再按 Component offset 二次偏移；
-- 骨骼路径可能重名，vertex group 必须保留 slot 元数据；
-- 一个顶点组只能使用该 slot 所属 Component 的官方 mesh donor；
+- 骨骼路径可能重名，审计依赖 `studio/pipeline/blender/bone_names.py` 写入的 `efmi_vertex_group_bone_slots_json` 和 `efmi_vertex_group_bone_components_json`，不能只保留顶点组名；
+- 顶点组可跨 Component 引用槽位（包括 `donor_only_components`），但 donor 只能取自原始 slot 所属 Component 的官方网格；
 - 上游 EFF exporter 默认会合并共享骨架上的所有 donor，`studio/pipeline/blender/export/entry.py` 已按对象 scope catalog 并清理 skin cache。
 
 缺少这组修正时，离线 rest pose 可能正常，但游戏内姿态变化会出现放射状拉丝、手腿扭曲和脸部错位。
@@ -533,6 +533,14 @@ studio/pipeline/blender/audits/import_geometry.py     # 要求坏顶点/坏权�
 ```
 
 同时检查导出的 `mod.ini` 不存在 `F9`/`F10`/`INSERT`/`HOME`/`END` 等全局热键冲突，并在源包有 `.dds` 但导出 0 贴图时发出告警。批量并行转换时应为每个 worker 隔离 `TEMP`/`TMP` 并确保同角色任务落在同一队列或先预热官方 `.blend` 缓存，避免并发读写共享缓存或解包锁。
+
+单独复查时，在仓库根目录替换下列占位符运行。第一项必须载入已导入官方包并挂接骨架的转换场景；后两项从空场景启动。不要加 `--factory-startup`，否则会卸载 EFF 导入操作符。
+
+```text
+blender -b <conversion.blend> -noaudio --python studio/pipeline/blender/audits/exported_bone_sources.py -- <slot_map> <package_dir> <bones_report.json>
+blender -b -noaudio --python studio/pipeline/blender/audits/verify_import.py -- <package_dir> <import_report.json>
+blender -b -noaudio --python studio/pipeline/blender/audits/import_geometry.py -- <package_dir> <geometry_report.json>
+```
 
 离线分析器 `python -m studio.cli.analyze` 不启动 Blender，比较源 mod 与导出包，判定规则见下文“离线分析器的判定规则”。`uv_channels`：导出 mesh 缺少源 draw 的 VB1 带有的 UV 通道（按 `buffers.texcoord_channel_moves` 换算到导出通道号）即 fail；官方网格有而作者缓冲区没有的通道不要求。`textures` 检查 Material 的 `texture.<槽>=` 是否指向带文件的 Texture 段（悬空引用、缺文件 fail），并列出源 draw 绑定了但源包里没有文件的贴图（warn，`source_missing_textures`）。
 

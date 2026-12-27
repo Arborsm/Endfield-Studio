@@ -11,6 +11,7 @@ import sys
 from datetime import datetime
 from typing import Any
 
+from studio.core.fs_utils import safe_rmtree
 from studio.deps.progress import emit_progress
 from studio.i18n import tr
 from studio.pipeline.blender.export.outguard import OutputDirError
@@ -216,13 +217,13 @@ def backup_replaced_target(target: Path, *, stamp: str | None = None) -> Path:
     try:
         shutil.copytree(target, backup)
     except (OSError, shutil.Error) as exc:
-        shutil.rmtree(backup, ignore_errors=True)
+        safe_rmtree(backup, ignore_errors=True)
         raise OutputDirError(
             f'could not copy the replaced package {target} to {backup}; '
             f'nothing was replaced: {exc}'
         ) from exc
     try:
-        shutil.rmtree(target)
+        safe_rmtree(target)
     except OSError as exc:
         raise OutputDirError(
             f'backed up the replaced package to {backup}, but removing {target} '
@@ -265,7 +266,7 @@ def install_exported_package(
                 shutil.move(str(out), str(target))
             except OSError:
                 shutil.copytree(out, target)
-                shutil.rmtree(out, ignore_errors=True)
+                safe_rmtree(out, ignore_errors=True)
             final_out = target
         else:
             shutil.copytree(out, target)

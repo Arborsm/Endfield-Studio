@@ -72,6 +72,12 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
+_win_manifest = (
+    os.path.join(SPECPATH, 'windows-longpath.manifest')
+    if sys.platform == 'win32'
+    else None
+)
+
 exe = EXE(
     pyz,
     a.scripts,
@@ -91,4 +97,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    manifest=_win_manifest,
 )

@@ -46,5 +46,7 @@ Endfield Studio（`https://github.com/Arborsm/Endfield-Studio`）采用「**共�
 
 ### 5. GameBanana 流式浏览与标题栏统一任务中心
 
+GameBanana API v13 不提供匿名文本搜索。`Mod/Index` 用 `_aFilters[Generic_Game]` 限定游戏，分页和排序传 `_nPage`、`_sSort`。`/{Model}/{id}/Posts` 只返回顶层评论，回复另取 `/Post/{postId}/Posts`。原图地址由 ProfilePage 的 `_aPreviewContent.screenshots[]` 中的 `sBaseUrl` 与 `_sFile` 拼接；`/static/img/defaults/avatar.gif` 是有效的默认头像。
+
 - `gb.feed`（`Mod/Index`）配本地高清干员头像匹配（`GbFilterRail.tsx`）与防竞态 `IntersectionObserver` 无限流加载（NSFW 过滤后自动补页）；`gb.download.start` 接收 `targetEcosystem`（`efmi` / `eff` / `bem` / `none`），完成后自动导入或送转，失败保留源文件并通过 `gb.download.redeploy` 免重下改部署。
 - 下载队列、后台转换、LOD/贴图优化与拖放导入统一收敛至标题栏 `BackgroundJobsButton` 浮层（全部 / 下载 / 任务三栏），通过 `jobStore` + `downloadStore` 与后端通知实时同步。

@@ -385,20 +385,22 @@ def export_package(
                 export_facility(ready, config, Path(exe), Path(game), workspace)
                 ready.rename(target)
             return target
-        with TemporaryDirectory(prefix='eff-') as tmp, TemporaryDirectory(
-            dir=target.parent
+        with TemporaryDirectory(prefix='eff-', ignore_cleanup_errors=True) as tmp, TemporaryDirectory(
+            dir=target.parent, ignore_cleanup_errors=True
         ) as publish:
-            result = Path(tmp) / Path(prefab).with_suffix('.eff')
             from studio import platform_compat as pc
             if pc.NATIVE_WINDOWS:
+                result = Path(tmp) / 'pkg'
                 from studio.core.endfield_exporter import endfield_exporter, is_exporter_cached
                 if on_stage and not is_exporter_cached(Path(exe).parent, Path(game), workspace):
                     on_stage('vfs', stem)
                 exporter = endfield_exporter(Path(exe).parent, Path(game), workspace)
                 if on_stage:
                     on_stage('unpack', stem)
+                result.mkdir(parents=True, exist_ok=True)
                 exporter.export_prefab_package(prefab, result)
             else:
+                result = Path(tmp) / Path(prefab).with_suffix('.eff')
                 if on_stage:
                     on_stage('unpack', stem)
                 command, child_env = pc.tool_command(

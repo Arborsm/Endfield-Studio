@@ -23,6 +23,8 @@
 
 选定主 INI 后，解析器还会把 mod 目录树（递归）里所有其他 `*.ini` 的 section 并入命名空间——3dmigoto 会加载整个目录树的 ini，入口 INI 里的 `run = <section>` 经常指向兄弟文件中的命令列表。典型布局如 Kay：`mod.ini` 只有 `[Constants]` + `TextureOverride_EntryPoint_*` 入口和 `[Resource*]` 网格缓冲声明，真正的 `drawindexed` 段在 `Main/Main.ini`、贴图 `Resource` 定义在 `Main/Resources.ini`、按键/toggle 常量在 `UI_*.ini`。合并规则：组件入口发现只扫主 INI（避免兄弟 INI 的 `TextureOverride_IB_*` 段产生重复组件）；资源、`copy_desc`、key/toggle 常量、`run =` 目标查找、draw 段遍历覆盖全部 INI；同名 section/资源以主 INI 为准；`disabled*`/`backup*` 文件名不作为活跃 secondary INI 合并；非主 INI 中的 `filename =` 相对该 ini 所在目录解析（自动改写成根相对路径）。与主 INI 关联的备份/原始副本（如 `mod.ini.bak`、`mod.backup.ini`、`mod.ini.persistbak`）会单独解析到 `ParsedMod.backup_ini_sections`：它们不参与 draw/resource 收集，当前只把其中的 `[Constants]` 作为活跃 INI 缺失 persist 默认值时的补源，完整 section 结构保留给前置改写分支语义分析。
 
+**同角色多形态**：`auto_detect_character` 优先用 Component / `EntryPoint` 段的指纹评分。玩家形态 `chr_*` 和敌方形态 `eny_*` 可能共享 IB 哈希或索引数，不能用全文件命中次数决定主目标。例如 Si-Dragon 的主入口使用 `Meshes/`，另有 `SiBossVariant_*` 拦截 `BossMeshes/`。误用敌方骨架会使面部叠层上浮约 0.3 m；排查时核对主组件的骨骼调色板是否匹配 `S_actor_*`。
+
 当前已支持的入口与绘制格式包括：
 - EFMI 标准 / Alpha-7 / Alpha-8：`TextureOverride_EntryPoint_Component<N>`、`TextureOverride_EntryPoint_Component<N>_LOD0`、`TextureOverride_Component<N>`（优先采用 section 内显式 `$\EFMIv1\component_id = N` 与 `Callback_Component_DrawCustom` / `run = CommandList_Draw_*` 映射）；
 - EFMI MergedSkeleton LOD EntryPoint：`TextureOverride_EntryPoint_LOD<n>.<hash>_<count>_<first>` + `CommandList_Draw_LOD<n>...`；LOD1+/LOD2+ 入口用 section 内 `$draw_component_id`（或 `$\EFMIv1\component_id`）声明组件号、用 `$draw_lod_level` 声明档位——只携带 LOD1/LOD2 档位的 mod（如赛希）按最佳可用档位转换，index count 匹配负责找到对应官方 LOD mesh；
@@ -340,6 +342,8 @@ $Pool_MergedSkeleton_Component_VertexGroupCounts[$component_id] = <count>
 完整约束与元数据链路（`studio/pipeline/shared/bone_slots.py` → `studio/pipeline/blender/bone_names.py` → `studio/pipeline/blender/export/entry.py` → `studio/pipeline/blender/audits/exported_bone_sources.py`）见 `docs/conversion-pipeline.md` 第 4 节「merged skeleton 和 bone_sources」。
 
 ## 贴图资源语义
+
+`ps-tN->Format` 只说明像素格式。`_infer_ps_slot_kind` 仅对 `PS_SLOT_TO_KIND` 内的槽位采信单独的格式提示。`ps-t14/15` 既可能绑定普通材质贴图，也可能是游戏槽位备份；不能仅凭 sRGB 或线性格式推断 `_BaseMap` 或 `_BumpMap`。它们也不是 RabbitFX 2.8 的专用槽位，后者为 `ps-t60/61/70..74`，见 `studio/pipeline/efmi/rabbitfx_slots.py`。
 
 ### 官方贴图后缀体系（解包 `.mat` 权威映射）
 

@@ -4040,7 +4040,8 @@ def main(argv: list[str] | None = None) -> int:
         out, out_mod_root, ROOT, force=force_out, installed_roots=installed_roots
     )
     if out.exists():
-        shutil.rmtree(out)
+        from studio.core.fs_utils import safe_rmtree
+        safe_rmtree(out)
     # Mark the emptied directory as an interrupted export until the export
     # manifest replaces this marker, so a rerun is allowed to replace it.
     try:

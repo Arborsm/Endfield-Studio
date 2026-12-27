@@ -1,8 +1,18 @@
 # 3D 查看器：动作、材质排查与已知差异
 
-查看器（`studio/viewer/` 后端 + `apps/studio-desktop/src/viewer/` 前端）可直接打开 EFF / EFMI / BEM 三种生态的模组包。包内 INI、EFFMAT 与 EFFMESH 的格式事实见仓库根 `AGENTS.md` 的 "Viewer V3 facts"。
+查看器（`studio/viewer/` 后端 + `apps/studio-desktop/src/viewer/` 前端）可直接打开 EFF / EFMI / BEM 三种生态的模组包。
+
+## 官方源与资源格式
+
+- 官方解包的 `inputs/eff-character-sources/<chr>_postmodel.eff` 使用原始 `EFFMESH\0`（`author_offset=0`），不带 Format 3 的 `EFF_AUTHOR_FILE3` 封套。`[MeshS_*]` / `[RenderS_*]` 分 LOD0–3，默认隐藏 `vfxpart`。
+- `.mat` 和 EFFMAT 资源是以 `format=EFFMAT` 标识的键值文本。内嵌的 `EFF_MATERIAL_IMPORT` 可能包含 Unity 导出的 `m_ValidKeywords`、`m_TexEnvs`、`m_Floats`。
+- 官方 `[Texture*]` 直接指向 `textures/*.png`。解析 `TextureT_x_N` 时去掉 `Texture` 前缀和末尾数字后缀 `_<数字>`，按大小写不敏感方式匹配 `T_x.png`。
 
 ## 动作与绑定
+
+优先从本地游戏 VFS 解码动作、表情、随从和同步音频，缺少本地资源时才回退到 `warfarin_clips.py`。模块分工见[生态架构](ecosystem-architecture.md)。
+
+EFFMESH `bindposes` 是行向量布局的逆绑定矩阵，按列主序重解释一次即可，不能再转置。Three.js 骨架必须挂入场景树，否则 `matrixWorld` 会保持单位矩阵。官方 `.eff` 与 Warfarin GLB 的静置世界坐标均为 +Y 向上、+Z 向前，但不能跨骨架直接复制局部 TRS。
 
 - **动作清单**：以 `chr_0025_ardelia` 为例，原始动作 304 个，精选条目 42 个（菜单 13、移动 11、战斗 18）。[动作编排](../studio/viewer/motion.py)
 - **三种绑定方式**（[动作烘焙](../apps/studio-desktop/src/viewer/animation.ts) · [挂点与特效](../apps/studio-desktop/src/viewer/motionDecor.ts)）：
@@ -13,11 +23,24 @@
 - **面部**：菜单 GLB 可能自带眼、眉、嘴的动态骨轨，即使动作清单没有 `face.anim`。动作面骨、手选表情和自动眨眼各有控制条件，默认表情不会覆盖正在播放的骨轨。[面部求值](../apps/studio-desktop/src/viewer/faceRig.ts)
 - **声音与满潜**：声音按片段配轨，并接入中、英、日、韩语音事件（[声音调度](../apps/studio-desktop/src/viewer/motionAudio.ts)）。满潜另加载粒子清单与星形贴图，挂点为 `L_ribbonA_07_jnt` 与 `R_ribbonA_07_jnt`；持续发射与瞬时爆发共用粒子数上限，拖动进度时按出生时间和寿命还原当前帧。[满潜资源](../studio/viewer/potential.py)
 
+### Ardelia 动作对照
+
+- 总览入场长 11.5333 秒，控制器在 10.7147 秒切入 2.5 秒循环；终结技由四段组成，其中一个镜头长 2.6667 秒。
+- 人物沿用世界空间重定向的 Z 向上转换。粉羊的顶点和逆绑定矩阵经 `(-x,y,z)` 变换才与道具 GLB 一致，不要把同一转换套到两者上。
+- `face.json` 驱动骨骼而非顶点形变。`face_Head`、`eyeRtJoint`、`eyeLfJoint` 等中间节点没有网格逆绑定项，`skeleton.ts` 需继承祖先世界矩阵，`faceRig.ts` 需合成未绑定父节点的变换。菜单面骨轨道也要应用面部坐标基和眼部父节点折叠补偿。
+
 ## 材质排查顺序
 
 1. **确认网格实际绑定的 EFFMAT**：从包内 INI 查网格对应的材质，不要按材质名猜测。[材质解析](../studio/server/methods/viewer.py)
 2. **核对材质开关**：发光严格受 `_UseEmission` 控制，即使 `_EmissionMap` 指向白色贴图也不发光（否则脸部发白）。发片和布料贴花可能同时设置 `_AlphaClip=0`、`_EnableAlphaTest=1`。眼影使用乘色混合。[材质绑定](../apps/studio-desktop/src/viewer/materials.ts) · [着色器](../apps/studio-desktop/src/viewer/effToonMaterial.ts)
 3. **核对贴图**：Ramp、SDF、阴影 LUT 不在模组包里，位于 `inputs/eff-character-sources/<chr>/textures/`。脸部 SDF 的前向、右向随头骨更新；头发用 `_LineMap` 和 `_SpecRampMap` 生成双带高光；虹膜反射读取 `_MatcapTex`。这些材质可独立于全局曝光排查。
+
+`_UseGrayAsAlpha=1` 的眼影、眼白阴影和发影叠层使用 `MultiplyBlending` 并开启 `premultipliedAlpha`。
+
+### Ardelia 渲染对照
+
+- 参考站使用 `1024×32` 的 `_ShadowLutTex` 表示三维 LUT。实测主光默认倍率为 2.0，AP1 胶片曲线前后的饱和度倍率分别为 1.08 和 0.93。粉羊的 21,303 索引绘制不参与人物自阴影通道。
+- 总览 9.9 秒处，EFF 与 GLB 的丝袜切线符号一致。角色预设的灯光偏航角为 +12°。
 
 **丝袜染色**（网格 `cloth_06`，材质 `M_actor_ardelia_cloth_04`）：
 

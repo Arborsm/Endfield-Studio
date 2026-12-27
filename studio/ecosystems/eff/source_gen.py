@@ -6,11 +6,14 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from typing import Any
 
 from studio import platform_compat as pc
+from studio.core.fs_utils import safe_move_dir
+from studio.core.fs_utils import safe_rmtree
 from studio.core.settings import load_settings
 from studio.core.source_versions import write_source_info
 from studio.deps.progress import emit_progress
@@ -281,16 +284,24 @@ def generate_eff_source(
             game = active_resolver.resolve_game_dir(configured=saved_cfg.get('game_dir'))
 
     stem = Path(prefab).stem
-    staging = Path(work).resolve() / 'source-generation' / stem
     ws_path = (
         Path(workspace).resolve()
         if workspace
         else (resolve_deps_dir(d_root) / 'animestudio-workspace').resolve()
     )
     rel_prefab_eff = Path(str(prefab).replace('\\', '/').lstrip('/')).with_suffix('.eff')
-    expected = staging / rel_prefab_eff
-    if staging.exists() and not dry:
-        shutil.rmtree(staging)
+    # Auto-heal legacy deeply-nested staging folders left behind by older Studio
+    # builds (work/convert/<long-mod>/source-generation/<stem>/assets/...) that
+    # could exceed Windows MAX_PATH (260 chars) and fail subsequent retries with
+    # WinError 145.
+    legacy_staging = Path(work).resolve() / 'source-generation' / stem
+    if not dry and legacy_staging.exists():
+        safe_rmtree(legacy_staging, ignore_errors=True)
+        try:
+            if legacy_staging.parent.is_dir() and not any(legacy_staging.parent.iterdir()):
+                legacy_staging.parent.rmdir()
+        except OSError:
+            pass
 
     current_index = ws_path / 'index' / 'endfield_assets.eidx'
     rejected_file = ws_path / 'index' / 'rejected-prebuilt-indexes.txt'
@@ -367,42 +378,53 @@ def generate_eff_source(
         percent=85,
     )
 
-    exported_in_process = False
-    if not dry and pc.NATIVE_WINDOWS:
-        try:
-            from studio.core.endfield_exporter import endfield_exporter
-            exporter = endfield_exporter(Path(animestudio).parent, Path(game), ws_path)
-            expected.parent.mkdir(parents=True, exist_ok=True)
-            exporter.export_prefab_package(prefab, expected)
-            exported_in_process = (expected / 'mod.ini').is_file()
-        except Exception as exc:  # noqa: BLE001 - Broad catch: fall back to AnimeStudio CLI
-            print(
-                '[source] in-process exporter unavailable, falling back to AnimeStudio CLI:',
-                exc,
-                flush=True,
-            )
-
-    if not exported_in_process:
-        export_args = ['--export-eff-prefab', game, ws_path, prefab, staging]
-        run_windows_tool(animestudio, export_args, log_path, dry, cwd=res_root)
     if dry:
+        dry_staging = Path(tempfile.gettempdir()) / f'eff-src-{stem}'
+        export_args = ['--export-eff-prefab', game, ws_path, prefab, dry_staging]
+        run_windows_tool(animestudio, export_args, log_path, dry, cwd=res_root)
         return target_path
+
+    # Stage in a short OS temp directory rather than work/convert/<mod_name>/...
+    # so nested prefab paths + asset filenames stay well below Windows MAX_PATH.
+    staging = Path(tempfile.mkdtemp(prefix='eff-src-')).resolve()
+    inproc_pkg = staging / 'pkg'
+    expected = staging / rel_prefab_eff
     try:
-        produced = expected
-        if not (produced / 'mod.ini').is_file() and staging.is_dir():
-            match = next(
-                (
-                    ini.parent
-                    for ini in sorted(staging.rglob('mod.ini'))
-                    if ini.parent.name.lower() == f'{stem.lower()}.eff'
-                ),
-                None,
-            )
-            if match is not None:
-                produced = match
+        exported_in_process = False
+        if pc.NATIVE_WINDOWS:
+            try:
+                from studio.core.endfield_exporter import endfield_exporter
+                exporter = endfield_exporter(Path(animestudio).parent, Path(game), ws_path)
+                inproc_pkg.mkdir(parents=True, exist_ok=True)
+                exporter.export_prefab_package(prefab, inproc_pkg)
+                exported_in_process = (inproc_pkg / 'mod.ini').is_file()
+            except Exception as exc:  # noqa: BLE001 - Broad catch: fall back to AnimeStudio CLI
+                print(
+                    '[source] in-process exporter unavailable, falling back to AnimeStudio CLI:',
+                    exc,
+                    flush=True,
+                )
+
+        if exported_in_process:
+            produced = inproc_pkg
+        else:
+            export_args = ['--export-eff-prefab', game, ws_path, prefab, staging]
+            run_windows_tool(animestudio, export_args, log_path, dry, cwd=res_root)
+            produced = expected
+            if not (produced / 'mod.ini').is_file() and staging.is_dir():
+                match = next(
+                    (
+                        ini.parent
+                        for ini in sorted(staging.rglob('mod.ini'))
+                        if ini.parent.name.lower() == f'{stem.lower()}.eff'
+                    ),
+                    None,
+                )
+                if match is not None:
+                    produced = match
         if not (produced / 'mod.ini').is_file():
             raise RuntimeError(
-                f'AnimeStudio did not produce expected source package: {expected}'
+                f'AnimeStudio did not produce expected source package: {produced}'
             )
         target_path.parent.mkdir(parents=True, exist_ok=True)
         if target_path.exists():
@@ -411,14 +433,13 @@ def generate_eff_source(
             )
             shutil.move(str(target_path), str(backup))
             print('[source] previous source moved to', backup, flush=True)
-        shutil.move(str(produced), str(target_path))
+        safe_move_dir(produced, target_path)
         try:
             write_source_info(target_path, prefab)
         except OSError as exc:
             print('[source] WARNING failed to write source version marker:', exc, flush=True)
     finally:
-        if staging.exists():
-            shutil.rmtree(staging, ignore_errors=True)
+        safe_rmtree(staging, ignore_errors=True)
     emit_progress(
         stage='source',
         name=tr('cli.progress.official_source_ready', stem=stem),
