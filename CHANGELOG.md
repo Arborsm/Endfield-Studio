@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-27
+
+### 修复
+- **兼容锁定版 `EFF_Blender` (`44973f79`) 材质槽签名（#18）**：`studio/pipeline/blender/export/entry.py` 的 `_official_material_slot` 现兼容上游 `7a27cd4d` / `44973f79` 新增的可选第二参数 `matched_slot=None`，同时保持 EFMI 重建对象自身的官方子网格材质槽索引，彻底修复升级插件后导出报 `TypeError: _official_material_slot() takes 1 positional argument but 2 were given` 的问题。
+- **首页模组库空态高度与布局优化**：修复空态卡片因内联 `padding="0"` 被压扁的问题，改为固定高度（`320px`）居中展示图标、引导提示与重置筛选按钮。
+
+### 新增与优化
+- **AI 诊断支持外部 AI 调用（本机外部 AI CLI + MCP / 独立命令行）**：
+  - **本机外部 AI CLI**：AI 诊断弹窗新增「内置模型 API / 外部 AI CLI」切换，自动探测本机 `claude`（Claude Code）、`codex`（Codex CLI）、`gemini`（Gemini CLI）、`opencode`（OpenCode）及自定义命令模板（`Claude` / `Codex` 默认只读模式），可直接复用现有 CLI 订阅额度分析 Mod INI 并输出经过 `validate_supplement` 确定性校验的 `efmi2eff.json` 补丁，支持流式日志与多轮追问；
+  - **MCP 与 CLI 外部 Agent 工具**：`studio.mcp` 新增 `diagnose_context`、`list_mod_ini_sections`、`read_mod_ini_sections`、`inspect_conversion_report`、`validate_supplement`、`save_supplement` 6 个诊断与补丁工具，并新增独立命令行入口 `python -m studio.cli.diagnose`，便于外部 Agent 直接闭环诊断与复测。
+- **更新后自动弹出多版本更新日志**：
+  - 应用内自更新下载完成后及常规启动时自动记录 `changelog_seen_version`（跨多版本升级保留更早基线），更新至新版本后自动以固定高度浮窗连续展示区间内全部版本的更新日志并提供版本快速跳转条；
+  - 在「设置」页按住 `Shift` 点击「更新日志」可手动触发多版本更新弹窗预览以便测试。
+
 ## [1.7.0] - 2026-12-27
 
 ### 新增与优化
