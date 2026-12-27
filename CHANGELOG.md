@@ -4,9 +4,24 @@
 
 ## [Unreleased]
 
+## [1.7.2] - 2026-12-27
+
 ### 修复
-- **GitHub Release 资产下载与 BEM-Tools 版本识别**：`studio/deps/downloads.py` 增加 GitHub API 资产端点回退（`api.github.com/repos/.../releases/assets/<id>`，支持 Range），`studio/deps/native_tools.py` 的共享工具清单与安装器优先使用 API 资产地址；BEM-Tools 版本从资产文件名解析（`BEM-Tools-1.7.5-win-x64.zip` → `1.7.5`）并优先使用 GitHub 提供的资产 SHA256，修复更新进度瞬间走完但版本不变与版本号误用 BEM 框架 tag 的问题。
-- **打开所在目录在含空格路径下失败**：`apps/studio-desktop/src-tauri/src/native.rs` 与 `studio/server/methods/app.py` 的 `explorer.exe /select` 参数改为只给路径加引号，修复 `Arknights Endfield\plugin` 下的 EFF 运行时框架与 EFF Mod Switcher 无法定位的问题。
+- **入口条件化 `run` → `handling = skip` 传播与菜单批控开关识别（#18）**：`studio/pipeline/efmi/component_scan.py` 与 `parser.py` 现按 `if/elif/else/endif` 条件栈跟踪 `run = CommandList_*` 链里的 `handling = skip`（自动滤除 `$mod_enabled` / `DRAW_TYPE` 等运行时守卫），受用户开关守卫的跳过不再误标 `taken_over`，自动把守卫传播至自定义 draw 并写入 `vanilla_fallback_conditions`；新增 `classify_meta_control_switches` 将仅批量修改其他开关变量的菜单按钮（如全开/全关）单独归类为 `meta_control_switches`，不再误报为 `switches_unmapped`。
+- **Supplement v2 命名空间变量归一化与导出器热键双向匹配（#18）**：`studio/pipeline/supplement.py` 对带命名空间的变量（如 `$\Ns\var` ↔ `$var`）自动归一化到规范开关名，并在 `parse.component_patches[cid]` 支持 `vanilla_fallback_conditions`；`studio/pipeline/blender/export/switches.py` 补齐按叶名查找 `[Key*]` 热键与 `switches_unmapped` 双向匹配。
+- **弹窗内下拉菜单层级与定位修复**：修复 `StudioSelect` 在 Fluent UI `<Dialog>` 内因 `z-index: 2200` 被遮挡的问题（提升至 `z-index: 2000000` 并保留 `document.body` 视口坐标定位）。
+- **Release ZIP 路径分隔符兼容（#18）**：新增 `scripts/make_zip.py`（基于 Python `zipfile`），替换发版与 Nightly 脚本中的 PowerShell `Compress-Archive`，强制写入 POSIX 正斜杠 `/` 并在打包后校验无反斜杠条目。
+- **GitHub Release 资产下载与 BEM-Tools 版本识别（#19）**：`studio/deps/downloads.py` 增加 GitHub API 资产端点回退（`api.github.com/repos/.../releases/assets/<id>`，支持 Range），`studio/deps/native_tools.py` 的共享工具清单与安装器优先使用 API 资产地址；BEM-Tools 版本从资产文件名解析（`BEM-Tools-1.7.5-win-x64.zip` → `1.7.5`）并优先使用 GitHub 提供的资产 SHA256，修复更新进度瞬间走完但版本不变与版本号误用 BEM 框架 tag 的问题。
+- **打开所在目录在含空格路径下失败（#19）**：`apps/studio-desktop/src-tauri/src/native.rs` 与 `studio/server/methods/app.py` 的 `explorer.exe /select` 参数改为只给路径加引号，修复 `Arknights Endfield\plugin` 下的 EFF 运行时框架与 EFF Mod Switcher 无法定位的问题。
+
+### 新增与优化
+- **AI 诊断沙盒试转换复核、语义仿真 Diff 与会话上限可调面板**：
+  - `validate_supplement()` 新增 `simulation_diff` 与高危语义告警（含默认态空目标 `default_state_empty_target`、兜底热键告警），内置 AI 与外部 AI CLI 出现错误或高危告警时自动触发最多 1 轮带仿真 Diff 的自检复核；
+  - 新增 `simulate_slot_map`（纯 Python 秒级槽位预演）与 `run_trial_conversion`（隔离临时目录 LOD0 试转换 + `analyze.py` 离线核查 + 导出 `mod.ini` 默认态检查），同步暴露至内置 AI、独立 CLI（`studio.cli.diagnose`）与 MCP（`studio.mcp`）；
+  - 放宽默认会话上限（默认 60 轮请求 / 120 次工具调用 / 累计 Token 不限 / 思考输出 32k–64k / 试转换默认 2 次），并在诊断弹窗新增可折叠「上限与复核」配置面板（持久化至 `ai_diagnose_limits`）。
+- **AI 设置页模型按年代排序、旧模型/无日期模型自动折叠与配置自动测通**：
+  - 目录解析统一提取模型发布日期（`models.dev` / 远端 `/models` / 模型 ID 与年代兜底表），按最新到最旧排序；早于 2026 年或已弃用模型自动收进「较早模型（2026 年前）」，无发布日期模型收进「其他模型（无发布日期）」折叠栏（搜索时自动展开）；
+  - 切换默认/快速模型、添加自定义模型或保存提供方凭据时自动发送测试消息，`test_connection` 增加 25 秒超时与空回复判定，无响应或失败时显示醒目警告横幅与重试按钮。
 
 ## [1.7.1] - 2026-12-27
 
