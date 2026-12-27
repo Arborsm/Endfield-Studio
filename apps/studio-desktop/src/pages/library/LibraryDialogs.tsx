@@ -38,7 +38,8 @@ export function LibraryDeleteDialog({
   useEffect(() => {
     setStage('trash');
   }, [target]);
-  const permanent = ecosystem !== 'eff' || stage === 'permanent';
+  const trashable = ecosystem === 'eff' || ecosystem === 'efmi';
+  const permanent = !trashable || stage === 'permanent';
   return (
     <Dialog
       open={target != null}
@@ -51,12 +52,12 @@ export function LibraryDeleteDialog({
       <DialogSurface>
         <DialogBody>
           <DialogTitle>
-            {ecosystem === 'eff' && stage === 'trash'
+            {trashable && stage === 'trash'
               ? t('library.trashTitle', '移入回收站')
               : t('library.deleteTitle', '删除模组')}
           </DialogTitle>
           <DialogContent>
-            {ecosystem === 'eff' ? (
+            {trashable ? (
               stage === 'trash' ? (
                 <>
                   {t(
@@ -80,7 +81,7 @@ export function LibraryDeleteDialog({
             )}
           </DialogContent>
           <DialogActions>
-            {ecosystem === 'eff' && stage === 'permanent' ? (
+            {trashable && stage === 'permanent' ? (
               <Button appearance="secondary" onClick={() => setStage('trash')}>
                 {t('common.back', '返回')}
               </Button>
@@ -89,13 +90,13 @@ export function LibraryDeleteDialog({
                 {t('common.cancel', '取消')}
               </Button>
             )}
-            {ecosystem === 'eff' && stage === 'trash' ? (
+            {trashable && stage === 'trash' ? (
               <Button appearance="secondary" onClick={() => setStage('permanent')}>
                 {t('library.deletePermanent', '彻底删除')}
               </Button>
             ) : null}
             <Button appearance="primary" onClick={() => onConfirm(permanent)}>
-              {ecosystem === 'eff' && stage === 'trash'
+              {trashable && stage === 'trash'
                 ? t('library.moveToTrash', '移入回收站')
                 : t('library.deleteTitle', '删除模组')}
             </Button>

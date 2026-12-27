@@ -1,9 +1,8 @@
 /** EFF-specific toolbar actions, inline folder/archive import strip, and stale-export badge. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from '@tanstack/react-router';
 import { Button, Input } from '@fluentui/react-components';
-import { ActivityIcon, ConvertIcon, FolderIcon, PlusIcon } from '../../components/Icons';
+import { ActivityIcon, FolderIcon, PlusIcon } from '../../components/Icons';
 import { StudioCard } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
 import type { LibraryTextureDiagnosticsResult } from '../../rpc/schema';
@@ -42,21 +41,13 @@ export function ExportStaleBadge({ item }: { item: LibraryItem }) {
 export function EffHeaderActions({
   busy,
   scanLoaded,
-  setBusy,
-  onNotice,
-  onError,
   onLibraryChanged,
 }: {
-  entries: LibraryItem[];
   busy: boolean;
   scanLoaded: boolean;
-  setBusy: (busy: boolean) => void;
-  onNotice: (text: string) => void;
-  onError: (text: string) => void;
   onLibraryChanged?: () => void;
 }) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [diagnosticsData, setDiagnosticsData] = useState<LibraryTextureDiagnosticsResult | null>(null);
   const jobs = useJobStore((s) => s.jobs);
@@ -121,27 +112,6 @@ export function EffHeaderActions({
     };
   }, [diagnosticsData]);
 
-  const runEfmiBatch = async () => {
-    setBusy(true);
-    try {
-      const result = await call('library.efmiBatch', {});
-      if (result.added.length) {
-        onNotice(
-          t('library.batchAdded', '已入队 {{count}} 个模组', {
-            count: result.added.length,
-          }),
-        );
-        void navigate({ to: '/queue' });
-      } else {
-        onNotice(t('library.batchNone', '没有找到可转换的 EFMI 模组'));
-      }
-    } catch (err) {
-      onError(String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <>
       <button
@@ -167,25 +137,18 @@ export function EffHeaderActions({
         initialData={diagnosticsData}
         onData={setDiagnosticsData}
       />
-      <button
-        type="button"
-        className="lib-head-btn"
-        disabled={busy}
-        onClick={() => void runEfmiBatch()}
-      >
-        <ConvertIcon size={13} />
-        <span>{t('library.efmiBatch', '批量转换 EFMI')}</span>
-      </button>
     </>
   );
 }
 
 export function EffImportCard({
+  ecosystem = 'eff',
   busy,
   setBusy,
   onImported,
   onError,
 }: {
+  ecosystem?: 'eff' | 'efmi';
   busy: boolean;
   setBusy: (busy: boolean) => void;
   onImported: () => void;
@@ -201,7 +164,11 @@ export function EffImportCard({
     }
     setBusy(true);
     try {
-      await call('library.import', { sourcePath: trimmed });
+      if (ecosystem === 'efmi') {
+        await call('ecosystem.mods.import', { ecosystem: 'efmi', sourcePath: trimmed });
+      } else {
+        await call('library.import', { sourcePath: trimmed });
+      }
       setImportPath('');
       onImported();
     } catch (err) {

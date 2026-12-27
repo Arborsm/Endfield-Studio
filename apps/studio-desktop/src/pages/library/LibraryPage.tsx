@@ -21,6 +21,7 @@ import {
   StudioCard,
 } from '../../components/StudioPrimitives';
 import type { EcosystemId } from '../../ecosystems/types';
+import { call } from '../../rpc/client';
 import { getEnabledEcosystems, useAppStore } from '../../stores/appStore';
 import { BemModOptionsDialog } from './BemModOptionsDialog';
 import { EffHeaderActions, EffImportCard } from './EffModActions';
@@ -81,6 +82,25 @@ export function LibraryPage({
     const dest =
       eco === 'efmi' ? '/eco/efmi/library' : eco === 'bem' ? '/eco/bem/library' : '/library';
     void navigate({ to: dest });
+  };
+
+  const runEfmiBatch = async () => {
+    ctl.setBusy(true);
+    try {
+      const result = await call('library.efmiBatch', { dir: ctl.scan?.dir });
+      if (result.added?.length) {
+        ctl.setNotice(
+          t('library.batchAdded', '已入队 {{count}} 个模组', { count: result.added.length }),
+        );
+        void navigate({ to: '/queue' });
+      } else {
+        ctl.setNotice(t('library.batchNone', '没有找到可转换的 EFMI 模组'));
+      }
+    } catch (err) {
+      ctl.setError(String(err));
+    } finally {
+      ctl.setBusy(false);
+    }
   };
 
   const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
@@ -214,14 +234,21 @@ export function LibraryPage({
             <div className="lib-head-group">
               {ecosystem === 'eff' ? (
                 <EffHeaderActions
-                  entries={ctl.entries}
                   busy={ctl.busy}
                   scanLoaded={ctl.scan != null}
-                  setBusy={ctl.setBusy}
-                  onNotice={ctl.setNotice}
-                  onError={ctl.setError}
                   onLibraryChanged={() => ctl.refresh(true)}
                 />
+              ) : null}
+              {ecosystem === 'efmi' ? (
+                <button
+                  type="button"
+                  className="lib-head-btn"
+                  disabled={ctl.busy}
+                  onClick={() => void runEfmiBatch()}
+                >
+                  <ConvertIcon size={13} />
+                  <span>{t('library.efmiBatch', '批量转换 EFMI')}</span>
+                </button>
               ) : null}
               {ecosystem === 'bem' ? (
                 <button
@@ -258,18 +285,20 @@ export function LibraryPage({
                 </button>
               ) : null}
               {ecosystem === 'eff' ? (
+                <button
+                  type="button"
+                  className="lib-head-btn"
+                  onClick={() => setGroupsDialog({ open: true, target: null })}
+                  title={t('library.manageGroups', '管理分组')}
+                >
+                  <span>{t('library.manageGroups', '管理分组')}</span>
+                  {ctl.groups.length > 0 ? (
+                    <span className="lib-head-badge">{ctl.groups.length}</span>
+                  ) : null}
+                </button>
+              ) : null}
+              {ecosystem === 'eff' || ecosystem === 'efmi' ? (
                 <>
-                  <button
-                    type="button"
-                    className="lib-head-btn"
-                    onClick={() => setGroupsDialog({ open: true, target: null })}
-                    title={t('library.manageGroups', '管理分组')}
-                  >
-                    <span>{t('library.manageGroups', '管理分组')}</span>
-                    {ctl.groups.length > 0 ? (
-                      <span className="lib-head-badge">{ctl.groups.length}</span>
-                    ) : null}
-                  </button>
                   <button
                     type="button"
                     className="lib-head-btn"
@@ -309,7 +338,7 @@ export function LibraryPage({
                 className="lib-head-btn is-primary"
                 disabled={ctl.busy}
                 onClick={() => {
-                  if (ecosystem === 'eff') {
+                  if (ecosystem === 'eff' || ecosystem === 'efmi') {
                     ctl.setImportOpen((v) => !v);
                   } else {
                     void ctl.handleImportEco();
@@ -366,8 +395,9 @@ export function LibraryPage({
         onClearSelected={ctl.clearChecked}
       />
 
-      {ecosystem === 'eff' && ctl.importOpen ? (
+      {(ecosystem === 'eff' || ecosystem === 'efmi') && ctl.importOpen ? (
         <EffImportCard
+          ecosystem={ecosystem}
           busy={ctl.busy}
           setBusy={ctl.setBusy}
           onImported={() => ctl.setImportOpen(false)}
@@ -523,7 +553,7 @@ export function LibraryPage({
                               : undefined
                           }
                           onIgnore={
-                            ecosystem === 'eff'
+                            ecosystem === 'eff' || ecosystem === 'efmi'
                               ? () => void ctl.handleIgnoreItem(item)
                               : undefined
                           }
@@ -599,7 +629,9 @@ export function LibraryPage({
                             : undefined
                         }
                         onIgnore={
-                          ecosystem === 'eff' ? () => void ctl.handleIgnoreItem(item) : undefined
+                          ecosystem === 'eff' || ecosystem === 'efmi'
+                            ? () => void ctl.handleIgnoreItem(item)
+                            : undefined
                         }
                         onSendToConvert={(targetEco) => ctl.sendToConvert(item, targetEco)}
                         onOpenDir={() => void openLocalPath(item.path)}

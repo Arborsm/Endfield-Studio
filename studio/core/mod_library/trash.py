@@ -249,3 +249,163 @@ def purge_eff_trash(data_root: Path, trash_id: str | None = None) -> list[str]:
             except OSError:
                 pass
     return purged
+
+
+# ---------------------------------------------------------------------------
+# EFMI recycle bin (``<data_root>/trash/library/efmi/<id>/``)
+# ---------------------------------------------------------------------------
+
+def efmi_trash_root(data_root: Path) -> Path:
+    return Path(data_root).joinpath('trash', 'library', 'efmi')
+
+
+def _efmi_ignored(data_root: Path | None, mods_root: Path, rel_id: str) -> bool:
+    from studio.core.characters import clean_efmi_folder_name
+
+    top = str(rel_id or '').replace('\\', '/').strip('/').split('/', 1)[0].strip()
+    if not top:
+        return False
+    if is_folder_ignored(data_root, mods_root, top):
+        return True
+    cleaned = clean_efmi_folder_name(top)
+    return bool(cleaned) and cleaned != top and is_folder_ignored(data_root, mods_root, cleaned)
+
+
+def trash_efmi_mod(
+    data_root: Path,
+    mods_root: Path,
+    mod_id: str,
+    *,
+    char_id: str = '',
+    char_display: str = '',
+    size_mb: float = 0.0,
+) -> dict[str, Any]:
+    """Move an EFMI mod folder (relative mod id) into ``trash/library/efmi``."""
+    root_dir = Path(mods_root).resolve()
+    rel_id = str(mod_id or '').replace('\\', '/').strip('/')
+    if not rel_id or '..' in Path(rel_id).parts or ':' in rel_id or rel_id.startswith('/'):
+        raise ValueError(tr('library.errors.mod_not_found', folder=mod_id))
+    src = (root_dir / rel_id).resolve()
+    try:
+        src.relative_to(root_dir)
+    except ValueError as exc:
+        raise ValueError(tr('library.errors.mod_not_found', folder=mod_id)) from exc
+    if _efmi_ignored(data_root, root_dir, rel_id):
+        raise ValueError(tr('library.errors.ignored_mod', folder=rel_id))
+    if not src.is_dir():
+        raise ValueError(tr('library.errors.mod_not_found', folder=rel_id))
+
+    root = efmi_trash_root(data_root)
+    root.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    trash_id = f'{stamp}-{uuid.uuid4().hex[:6]}'
+    while (root / trash_id).exists():
+        trash_id = f'{stamp}-{uuid.uuid4().hex[:6]}'
+    entry_dir = root / trash_id
+    entry_dir.mkdir(parents=True)
+    meta = {
+        'id': trash_id,
+        'ecosystem': 'efmi',
+        'folder_name': Path(rel_id).name,
+        'mod_id': rel_id,
+        'in_mods': True,
+        'original_path': str(src),
+        'deleted_at': time.time(),
+        'deleted_at_iso': time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime()),
+        'size_mb': round(float(size_mb or 0.0), 2),
+        'char_id': char_id,
+        'char_display': char_display,
+    }
+    try:
+        payload = entry_dir / rel_id
+        payload.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(payload))
+        (entry_dir / 'meta.json').write_text(
+            json.dumps(meta, ensure_ascii=False, indent=2),
+            encoding='utf-8',
+        )
+    except Exception:
+        payload = entry_dir / rel_id
+        if payload.is_dir() and not src.exists():
+            try:
+                shutil.move(str(payload), str(src))
+            except OSError:
+                pass
+        shutil.rmtree(entry_dir, ignore_errors=True)
+        raise
+    return meta
+
+
+def list_efmi_trash(data_root: Path) -> list[dict[str, Any]]:
+    root = efmi_trash_root(data_root)
+    if not root.is_dir():
+        return []
+    items: list[dict[str, Any]] = []
+    try:
+        entries = list(os.scandir(root))
+    except OSError:
+        return []
+    for dent in entries:
+        if not dent.is_dir():
+            continue
+        meta = _read_meta(Path(dent.path))
+        if not meta:
+            continue
+        rel_id = str(meta.get('mod_id') or meta.get('folder_name') or '')
+        meta['available'] = (Path(dent.path) / rel_id).is_dir()
+        meta['trash_path'] = str(Path(dent.path).resolve())
+        items.append(meta)
+    items.sort(key=lambda m: float(m.get('deleted_at') or 0), reverse=True)
+    return items
+
+
+def restore_efmi_mod(data_root: Path, mods_root: Path, trash_id: str) -> dict[str, Any]:
+    tid = _valid_trash_id(trash_id)
+    entry_dir = efmi_trash_root(data_root) / tid
+    meta = _read_meta(entry_dir) if entry_dir.is_dir() else None
+    if not meta:
+        raise ValueError(tr('library.errors.trash_not_found', id=tid))
+    rel_id = str(meta.get('mod_id') or meta.get('folder_name') or '')
+    if not rel_id:
+        raise ValueError(tr('library.errors.trash_not_found', id=tid))
+    root_dir = Path(mods_root).resolve()
+    if _efmi_ignored(data_root, root_dir, rel_id):
+        raise ValueError(tr('library.errors.ignored_mod', folder=rel_id))
+    payload = entry_dir / rel_id
+    if not payload.is_dir():
+        raise ValueError(tr('library.errors.trash_not_found', id=tid))
+    dest = (root_dir / rel_id).resolve()
+    try:
+        dest.relative_to(root_dir)
+    except ValueError as exc:
+        raise ValueError(tr('library.errors.trash_not_found', id=tid)) from exc
+    if dest.exists():
+        raise ValueError(tr('library.errors.trash_conflict', name=rel_id))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(payload), str(dest))
+    shutil.rmtree(entry_dir, ignore_errors=True)
+    restored = dict(meta)
+    restored['restored_path'] = str(dest)
+    return restored
+
+
+def purge_efmi_trash(data_root: Path, trash_id: str | None = None) -> list[str]:
+    root = efmi_trash_root(data_root)
+    if not root.is_dir():
+        return []
+    purged: list[str] = []
+    if trash_id:
+        tid = _valid_trash_id(trash_id)
+        target = root / tid
+        if target.is_dir():
+            shutil.rmtree(target)
+            purged.append(tid)
+        return purged
+    for dent in list(os.scandir(root)):
+        if dent.is_dir():
+            try:
+                shutil.rmtree(dent.path)
+                purged.append(dent.name)
+            except OSError:
+                pass
+    return purged
