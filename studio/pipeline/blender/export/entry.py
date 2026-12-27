@@ -83,6 +83,7 @@ from studio.pipeline.blender.export.materials import transfer_author_channels  #
 from studio.pipeline.blender.export.shape_bindings import bind_switch_driven_shapes_in_ini  # noqa: E402
 from studio.pipeline.blender.export.shape_bake import bake_shape_positions  # noqa: E402
 from studio.pipeline.blender.export.shape_bake import resolve_shape_default  # noqa: E402
+from studio.pipeline.blender.export.switches import _var_tail  # noqa: E402
 from studio.pipeline.blender.export.switches import collect_unmapped_switches
 from studio.pipeline.blender.export.switches import create_efmi_switch_collections  # noqa: E402
 from studio.pipeline.blender.export.switches import object_switch_membership  # noqa: E402
@@ -275,10 +276,18 @@ def synthesize_persist_switch_domains(
     variables, runtime-computed state, and machine-generated per-draw plumbing
     (``$draw_component_<n>_<hash>``) are excluded.  ``switch_domains`` and
     ``key_swaps`` are updated in place.
+
+    A key can also be bound under the local name (``$short_hair``, in the INI
+    that declares the variable) while the condition in another INI uses the
+    namespaced one (``$\\Ns\\short_hair``).  Both denote the same variable, so the
+    namespaced name takes over that binding instead of an empty one, unless
+    several namespaces have a variable of that name.
     """
     synthesized_persist: list[str] = []
     combined_conditions = '\n'.join(condition_texts)
-    for var in sorted(persist_variables):
+    persist = sorted(persist_variables)
+    namespaced_tails = [_var_tail(var) for var in persist if '\\' in var]
+    for var in persist:
         if (
             var in switch_domains
             or var in float_switch_domains
@@ -306,6 +315,22 @@ def synthesize_persist_switch_domains(
         default_raw = efmi_defaults.get(var)
         if isinstance(default_raw, (int, float)) and math.isfinite(float(default_raw)):
             values.add(int(round(float(default_raw))))
+        tail = _var_tail(var)
+        bound = key_swaps.get(tail)
+        if (
+            tail != var
+            and namespaced_tails.count(tail) == 1
+            and tail not in float_switch_domains
+            and isinstance(bound, Mapping)
+            and bound.get('key')
+        ):
+            # Keep the order the key cycles in; values only a condition names
+            # (set by a menu, for example) follow.
+            cycle = list(switch_domains.get(tail) or bound.get('values') or ())
+            domain = cycle + sorted(values.difference(cycle))
+            switch_domains[var] = domain
+            key_swaps[var] = {**bound, 'values': domain}
+            continue
         if len(values) < 2:
             values.update((0, 1))
         domain = sorted(values)

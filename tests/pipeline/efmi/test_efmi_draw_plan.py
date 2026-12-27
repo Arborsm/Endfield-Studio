@@ -366,6 +366,42 @@ class ExporterAliasTests(unittest.TestCase):
             ],
         )
 
+    def _synthesize(self, persist, key_swaps, conditions, defaults=None, floats=None):
+        from studio.pipeline.blender.export.entry import synthesize_persist_switch_domains
+
+        switch_domains = {var: list(meta['values']) for var, meta in key_swaps.items()}
+        synthesized = synthesize_persist_switch_domains(
+            conditions, persist, switch_domains, floats or {}, [], key_swaps, defaults or {}
+        )
+        return switch_domains, synthesized
+
+    def test_a_namespaced_condition_keeps_the_key_of_the_local_name(self):
+        # main.ini (`namespace = Mod\Master`) binds the key to `$short_hair`;
+        # mod.ini tests `$\Mod\Master\short_hair`.
+        name = '$\\Mod\\Master\\short_hair'
+        key_swaps = {'$short_hair': {'key': 'CTRL VK_OEM_COMMA', 'values': [0, 1]}}
+        domains, synthesized = self._synthesize(
+            {name, '$short_hair'}, key_swaps, [name + ' == 1'], {name: 0}
+        )
+        self.assertEqual(key_swaps[name], {'key': 'CTRL VK_OEM_COMMA', 'values': [0, 1]})
+        self.assertEqual(domains[name], [0, 1])
+        self.assertEqual(synthesized, [])
+
+    def test_the_cycle_of_the_key_is_kept_and_extended(self):
+        name = '$\\Mod\\style'
+        key_swaps = {'$style': {'key': 'CTRL 1', 'values': [2, 0]}}
+        domains, _ = self._synthesize({name}, key_swaps, [name + ' == 3', name + ' == 0'])
+        self.assertEqual(domains[name], [2, 0, 3])
+        self.assertEqual(key_swaps[name]['values'], [2, 0, 3])
+        self.assertEqual(key_swaps['$style']['values'], [2, 0])
+
+    def test_a_name_used_in_two_namespaces_takes_no_key(self):
+        names = ['$\\A\\style', '$\\B\\style']
+        key_swaps = {'$style': {'key': 'CTRL 1', 'values': [0, 1]}}
+        _, synthesized = self._synthesize(set(names), key_swaps, [n + ' == 1' for n in names])
+        self.assertEqual(synthesized, names)
+        self.assertEqual([key_swaps[n]['key'] for n in names], ['', ''])
+
     def test_a_scene_saved_before_the_fix_keeps_its_behaviour(self):
         # An old .blend has no alias sources property: the conditions stay as
         # written and nothing new is synthesized (the pre-fix behaviour).
