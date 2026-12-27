@@ -156,6 +156,10 @@ def _compact_component_table(parsed: Any) -> list[dict[str, Any]]:
             crow['taken_over'] = True
         if comp.ib_skip_only:
             crow['ib_skip_only'] = True
+        if comp.texture_only_passthrough:
+            crow['texture_only_passthrough'] = True
+        if getattr(comp, 'vanilla_fallback_conditions', None):
+            crow['vanilla_fallback_conditions'] = list(comp.vanilla_fallback_conditions)
         if comp.texture_refs:
             crow['texture_refs'] = dict(comp.texture_refs)
         rows.append(crow)
@@ -200,6 +204,7 @@ def build_ai_context(
         adapter_reports=report.get('adapters') if report else None,
         skin_sanitized=report.get('skin_sanitized') if report else None,
         hidden_targets=report.get('hidden_targets') if report else None,
+        switches_unmapped=report.get('switches_unmapped') if report else None,
     )
 
     # Trim long texture catalogs from the initial bundle when no texture gaps exist;
@@ -218,6 +223,17 @@ def build_ai_context(
         compact_gaps['official_catalog'] = cat
 
     res_names_sorted = sorted(parsed.resources.keys())
+    unmapped_cf = {
+        str(v).casefold()
+        for v in (
+            (compact_gaps.get('branch_and_draw_anomalies') or {}).get('switches_unmapped')
+            or ()
+        )
+    }
+    ordered_swaps = sorted(
+        parsed.key_swaps.items(),
+        key=lambda kv: (0 if str(kv[0]).casefold() in unmapped_cf else 1, str(kv[0]).casefold()),
+    )
     bundle: dict[str, Any] = {
         'mod_root': str(mod_path),
         'mod_name': mod_path.name,
@@ -226,10 +242,10 @@ def build_ai_context(
         'existing_profile': profile,
         'parse_path': parsed.parse_path,
         'has_merged_skeleton': bool(parsed.has_merged_skeleton),
-        'defaults': dict(list(parsed.defaults.items())[:48]),
+        'defaults': dict(list(parsed.defaults.items())[:96]),
         'key_swaps': {
             k: {'values': v.get('values'), 'key': v.get('key', '')}
-            for k, v in list(parsed.key_swaps.items())[:32]
+            for k, v in ordered_swaps[:96]
         },
         'components': _compact_component_table(parsed),
         'resource_count': len(res_names_sorted),
@@ -263,7 +279,7 @@ def read_ini_sections(
     mod_root: Path | str,
     names: list[str],
     *,
-    max_chars: int = 8000,
+    max_chars: int = 16000,
 ) -> dict[str, Any]:
     """Return raw INI text for requested section names, capped at ``max_chars``."""
     mod_path = Path(mod_root).resolve()
@@ -348,6 +364,8 @@ def inspect_conversion_report(
             'hidden_targets': list(report.get('hidden_targets') or ())[:40],
             'skipped_unmapped_components': list(report.get('skipped_unmapped_components') or ()),
             'skipped_unmodified_targets': _enrich_unmodified_targets(report) or [],
+            'switches_unmapped': list(report.get('switches_unmapped') or ())[:40],
+            'meta_control_switches': dict(report.get('meta_control_switches') or {}),
             'skin_sanitized': list(report.get('skin_sanitized') or ())[:20],
             'adapters': [
                 {

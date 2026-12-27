@@ -500,6 +500,7 @@ export function StudioSelect({
                 width: menuPos.width,
                 maxHeight: menuPos.maxHeight,
               }}
+              onMouseDown={(e) => e.stopPropagation()}
               onKeyDown={onKeyNav}
             >
               {showSearch ? (

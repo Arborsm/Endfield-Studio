@@ -38,7 +38,7 @@
 - 拆分图集的 UV 识别要求计算着色器把换算结果写回绘制使用的顶点常量缓冲区，并且命令表能把换算、绘制条件和材质贴图对应起来。
 - 同目录下非 `DISABLED*` 的 `IBSkip*.ini` 中的 `handling = skip` 节会自动吸收为空绘制隐藏组件，确保原皮中被跳过但未在主 INI 重绘的子部件（例如 `cloth_02`/`cloth_05`）同步隐藏。兄弟 `LOD*.ini` 中重复声明同一 Component 的 entrypoint 时，主 INI 的 LOD0 entrypoint 优先，次级 LOD 文件不会被误当作替换主网格重放。
 - 只调用 `CommandList\EFMIv1\OverrideTextures` / `CommandList\RabbitFX\*` 或仅做 `$object_detected = 1` 探测、且不含 `handling = skip` / 几何绘制指令的入口属于直通组件（`ComponentDef.texture_only_passthrough`，由 `studio/pipeline/efmi/component_scan.py` 判定）：保留原版网格绘制并对其应用已解析的贴图覆盖，不能仅凭没有替换 draw 就隐藏该组件。
-- Raw CrossIB 中把 `handling = skip` 写在条件分支内（如 `if $gui03_ears == 0: handling = skip`）的入口，补集状态仍绘制原版网格，导出器自动为补集状态补齐原版网格副本（含 `else` 分支贴图）；`CommandList*Init*` 中绑定的中性默认资源别名（如 `ResourceColorAtlasActive = ref Resource-...-DiffuseMap`）在 `ps-t*` 贴图类型推断时穿透还原。
+- Raw CrossIB 中把 `handling = skip` 写在条件分支内（如 `if $gui03_ears == 0: handling = skip`）的入口，以及 EFMI 标准入口把含 `handling = skip` 的共用 `run = CommandList_*` 包裹在用户开关条件 `if` 内的入口（如 `if $mod_enabled && DRAW_TYPE == 4 && $\Ns\draw_short_hair == 1` → `run = CommandList_Component_DrawInstances`），补集状态仍绘制原版网格，解析器会将用户开关守卫传播至自定义 draw 并写入 `vanilla_fallback_conditions`，导出器自动为补集状态补齐原版网格副本（含 `else` 分支贴图）；`CommandList*Init*` 中绑定的中性默认资源别名（如 `ResourceColorAtlasActive = ref Resource-...-DiffuseMap`）在 `ps-t*` 贴图类型推断时穿透还原。
 - 手写的 `TextureOverride` 可以仅声明原生 hash 和 `match_index_count`，把 `drawindexedinstanced` 委托给多级 CommandList；解析器跟踪最终绘制时的 IB/VB 绑定。
 - 比较命名空间变量时忽略大小写，生成材质条件时沿用源 INI 声明的拼写，避免同一变量形成重复开关。Raw CrossIB 的 `Resource*` 引用按大小写不敏感归一到已声明资源名（如 `Resource-body01_a_d` → `Resource-Body01_A_D`），否则贴图会因找不到 filename 被静默丢弃。
 

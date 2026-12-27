@@ -244,10 +244,13 @@ def build_actionable_gaps(
     adapter_reports: list[dict[str, Any]] | None = None,
     skin_sanitized: list[dict[str, Any]] | None = None,
     hidden_targets: list[str] | None = None,
+    switches_unmapped: list[str] | None = None,
 ) -> dict[str, Any]:
     """Compute structured 5-ledger ``actionable_gaps`` for diagnostics & AI."""
+    from studio.pipeline.blender.export.switches import collect_unmapped_switches
     from studio.pipeline.efmi.draw_plan import build_draw_plan
     from studio.pipeline.efmi.parser import parse_mod
+    from studio.pipeline.efmi.switch_states import classify_meta_control_switches
 
     mod_path = Path(mod_root)
     if parsed is None:
@@ -351,6 +354,29 @@ def build_actionable_gaps(
         (parsed.shader_variants or {}).get('dropped') or ()
     )[:16]
 
+    meta_control_switches = classify_meta_control_switches(parsed)
+    meta_cf = {k.casefold() for k in meta_control_switches}
+    if switches_unmapped is not None:
+        unmapped_switches_list = [
+            str(v) for v in switches_unmapped
+            if str(v).strip() and str(v).casefold() not in meta_cf
+        ]
+    else:
+        consumed_vars: set[str] = set(meta_control_switches.keys())
+        for sk, sv in (getattr(parsed, 'shape_controls', None) or {}).items():
+            if isinstance(sk, str) and sk.startswith('$'):
+                consumed_vars.add(sk)
+            driver = getattr(sv, 'driver_var', None)
+            if driver:
+                consumed_vars.add(str(driver))
+        unmapped_switches_list = collect_unmapped_switches(
+            getattr(parsed, 'key_swaps', None) or {},
+            set((plan.switch_domains or {}).keys()),
+            (),
+            consumed_variables=consumed_vars,
+            use_efmi_switches=True,
+        )
+
     # 4. Unresolved resources.
     resources_gap = _find_unresolved_resources(parsed, slot_map)
 
@@ -409,6 +435,7 @@ def build_actionable_gaps(
         'unknown_condition_variables': len(plan.unknown_variables),
         'always_hidden_draws': len(always_hidden_draws),
         'uncovered_switch_components': len(uncovered_components),
+        'switches_unmapped': len(unmapped_switches_list),
         'orphan_ini_draw_sections': len(orphan_sections),
         'unresolved_textures': len(resources_gap['unresolved_textures']),
         'downgraded_effects': len(downgraded_effects),
@@ -432,6 +459,8 @@ def build_actionable_gaps(
             'unknown_condition_variables': list(plan.unknown_variables),
             'always_hidden_draws': always_hidden_draws[:24],
             'uncovered_switch_states': uncovered_components[:16],
+            'switches_unmapped': unmapped_switches_list[:32],
+            'meta_control_switches': meta_control_switches,
             'orphan_ini_draw_sections': orphan_sections,
             'dropped_shader_variants': dropped_shader_variants,
         },

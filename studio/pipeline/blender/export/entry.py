@@ -3727,6 +3727,9 @@ def main(argv: list[str] | None = None) -> int:
             component_entry.get('switch_variables') or []
         )
     consumed_switch_vars: set[str] = set(endpoint_controls)
+    meta_control_switches = slot_map.get('meta_control_switches') or {}
+    if isinstance(meta_control_switches, dict):
+        consumed_switch_vars.update(str(v) for v in meta_control_switches if v)
     for spec_key, spec_val in shape_specs.items():
         if isinstance(spec_key, str) and spec_key.startswith('$'):
             consumed_switch_vars.add(spec_key)
@@ -4521,6 +4524,11 @@ def main(argv: list[str] | None = None) -> int:
         'hidden_targets': [o.name for o in hidden_targets],
         'switches': switch_info,
         'switches_unmapped': switches_unmapped,
+        **(
+            {'meta_control_switches': meta_control_switches}
+            if meta_control_switches
+            else {}
+        ),
         'texture_variants': texture_variant_reports,
         'material_repairs': material_repairs,
         'adapters': adapter_reports,

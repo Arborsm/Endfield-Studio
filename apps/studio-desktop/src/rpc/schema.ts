@@ -305,6 +305,10 @@ export interface AiModelRecord {
   thinking?: AiModelThinkingSpec;
   toolCall?: boolean;
   vision?: boolean;
+  releaseDate?: string;
+  deprecated?: boolean;
+  isRolling?: boolean;
+  isLegacy?: boolean;
   source?: string;
 }
 
@@ -397,6 +401,13 @@ export interface SupplementValidationResult {
   valid: boolean;
   errors: string[];
   warnings: string[];
+  semantic_warnings?: Array<{
+    code: string;
+    severity: string;
+    component?: number;
+    variable?: string;
+    message: string;
+  }>;
   items: SupplementItemCard[];
   applied_preview?: string[];
   before_after?: {
@@ -404,7 +415,10 @@ export interface SupplementValidationResult {
     always_hidden_draws?: { before: number; after: number };
     unknown_variables?: { before: string[]; after: string[] };
     switch_count?: { before: number; after: number };
+    switches_unmapped?: { before: string[]; after: string[] };
+    meta_control_switches?: Record<string, string[]>;
   };
+  simulation_diff?: Record<string, unknown>;
 }
 
 export interface AiActionableGaps {
@@ -441,12 +455,24 @@ export interface AiDiagnosisUsage {
   isFree?: boolean;
 }
 
+export interface AiDiagnoseLimits {
+  maxTrialConversions?: number;
+  maxRequests?: number;
+  maxToolCalls?: number;
+  totalTokensLimit?: number;
+  maxOutputTokens?: number;
+  historyBudgetTokens?: number;
+}
+
 export interface AiContextBudget {
   contextWindow?: number;
   maxOutput?: number;
   historyBudgetTokens?: number;
   totalTokensLimit?: number;
   requestLimit?: number;
+  toolCallsLimit?: number;
+  maxTrialConversions?: number;
+  trialConversionsUsed?: number;
   compactionCount?: number;
   savedTokensEst?: number;
 }
@@ -470,6 +496,7 @@ export interface AiExternalCliListResult {
     cliId: string;
     model: string;
     customCommand: string;
+    limits?: AiDiagnoseLimits;
   };
 }
 
@@ -1492,6 +1519,7 @@ export interface RpcMethodMap {
         customCommand?: string;
         timeoutSec?: number;
       };
+      limits?: AiDiagnoseLimits;
     },
     { jobId: string }
   >;

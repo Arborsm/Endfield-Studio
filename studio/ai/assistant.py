@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+import json
 from pathlib import Path
+import tempfile
 from typing import Any, Literal
 import uuid
 
@@ -33,6 +35,10 @@ from studio.ai.context import (
     read_ini_sections,
 )
 from studio.ai.providers import LlmConfig, build_model_settings, build_pydantic_model
+from studio.ai.trial_convert import (
+    run_trial_conversion as _run_trial_conversion,
+    simulate_slot_map as _simulate_slot_map,
+)
 from studio.ai.usage import estimate_usage_cost
 from studio.pipeline.supplement import (
     SUPPLEMENT_SCHEMA_VERSION,
@@ -92,6 +98,8 @@ class ComponentPatchSpec(BaseModel):
     taken_over: bool | None = None
     ib_skip_only: bool | None = None
     cpu_posed: bool | None = None
+    texture_only_passthrough: bool | None = None
+    vanilla_fallback_conditions: list[str] | None = None
     match_index_count: int | None = None
     bone_index_offset: int | None = None
     hash: str | None = None
@@ -186,6 +194,24 @@ class TransparencySpec(BaseModel):
     zwrite: int | None = None
     render_queue: int | None = None
     donor_material: str = ''
+    mask_resource: str = ''
+    mask_channel: int = 3
+
+
+class OpacitySpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    kind: str
+    alpha: float | None = None
+    mask: str = ''
+    variable: str = ''
+    mask_channel: int = 0
+    mask_invert: bool = False
+
+
+class EmissionSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    kind: str
+    brightness: float | None = None
 
 
 class MaterialDecisionSpec(BaseModel):
@@ -193,6 +219,8 @@ class MaterialDecisionSpec(BaseModel):
     component: int
     source_index: int | None = None
     textures: dict[str, str] = Field(default_factory=dict)
+    opacity: OpacitySpec | None = None
+    emission: EmissionSpec | None = None
     transparency: TransparencySpec | None = None
     material_props: dict[str, Any] = Field(default_factory=dict)
     reason: str = ''
@@ -234,9 +262,11 @@ Hard rules:
 5. CRITICAL — understand `skipped_unmodified_targets` correctly: in EFF Format 3, skipping an unmodified target is a **benign optimization** meaning the converter does NOT emit a redundant `[Replace]` mesh because the mod's geometry & textures match vanilla — the game continues rendering the original official vanilla mesh cleanly (skipping it does **NOT** delete, hide, or lose that part!). NEVER add `keep_unmodified_targets` just because a vanilla-identical mesh (such as `hairshadow_01` or `eyeshadow_01`) appears in `skipped_unmodified_targets`. Only add `keep_unmodified_targets` when there is concrete evidence the mod actually modified that part (e.g., the user explicitly reports a missing tweak/texture on it, or you are simultaneously adding a `texture_hash_aliases` / `material_decisions` override targeting it). If no real conversion defect remains, return an empty `supplement` (`{}`) and explain that no patch is needed.
 6. For drifted texture hashes, add `supplement.slot_map.texture_hash_aliases` pointing to an existing official texture or `(component, kind)`.
 7. NEVER invent resource names, INI section names, or official mesh names. NEVER put disallowed EFFMAT keys in `material_props` (only `float.*`, `int.*`, `value4.*`, `color.*`, `texture_scale.*`, `texture_offset.*`, `keyword.*`, `remove.*`, `tag.*`, `texture.*`, `render_queue`).
-8. Call `validate_proposal` before finishing whenever you construct non-empty rules, and ensure every validation error is resolved.
-9. Incremental / follow-up diagnosis: check `existing_profile.supplement` and `existing_profile.notes` from `get_conversion_context`. If the user already has saved supplement rules and is diagnosing an additional symptom, **preserve every still-valid existing rule** in your returned `supplement` alongside your new fixes (only modify or drop an existing rule if it was wrong or directly conflicts with the new fix).
-10. Reply in the user's requested language (default Chinese when unspecified) for `summary`, `findings`, and `reason` fields.
+8. Conditional replacement & vanilla fallback: when gating a replaced component's draws on a switch (e.g. `$draw_short_hair == 1`), check whether the default state would leave that component with 0 visible draws; if vanilla geometry should render when the toggle is off, also set `supplement.parse.component_patches[cid].vanilla_fallback_conditions` (e.g. `["!($draw_short_hair == 1)"]`). Prefer canonical variable names from `key_swaps` (without redundant namespace prefixes when `key_swaps` uses the short name). Note that `meta_control_switches` (menu "all on / all off" buttons that only write other switch variables) do not drive draws and do not need supplement rules.
+9. Call `validate_proposal` before finishing whenever you construct non-empty rules, and ensure every validation error and high-severity semantic warning (such as `default_state_empty_target` or `namespace_split_switch`) is resolved. For slot-map / split-mesh changes, you can also call `simulate_slot_map` (<1s, pure Python) to verify bone palettes and component targets.
+10. When `run_trial_conversion` is available and the case is non-trivial (e.g. material/texture overrides, split-mesh bone remaps, conditional vanilla fallbacks, or multi-switch branch fixes), run it ONCE after `validate_proposal` passes to verify the real sandboxed LOD0 export + `analyze.py` offline audit + exported `mod.ini` default-state visibility, then fix any defects surfaced by the trial audit before finalizing.
+11. Incremental / follow-up diagnosis: check `existing_profile.supplement` and `existing_profile.notes` from `get_conversion_context`. If the user already has saved supplement rules and is diagnosing an additional symptom, **preserve every still-valid existing rule** in your returned `supplement` alongside your new fixes (only modify or drop an existing rule if it was wrong or directly conflicts with the new fix).
+12. Reply in the user's requested language (default Chinese when unspecified) for `summary`, `findings`, and `reason` fields.
 """
 
 
@@ -247,8 +277,16 @@ class _AgentDeps:
     report_path: Path | None
     context_bundle: dict[str, Any]
     trace: list[dict[str, Any]]
+    character: str | None = None
+    settings: Mapping[str, Any] | None = None
+    resource_root: Path | None = None
+    max_trial_conversions: int = 2
+    trial_conversions_used: int = 0
+    trial_report_dir: Path | None = None
+    trial_runner_override: Callable[[list[str], Path], tuple[int, str]] | None = None
     on_event: Callable[[dict[str, Any]], None] | None = None
     cancel_check: Callable[[], bool] | None = None
+    semantic_review_used: bool = False
 
     def emit(self, kind: str, message: str, detail: dict[str, Any] | None = None) -> None:
         entry: dict[str, Any] = {'kind': kind, 'message': message}
@@ -275,6 +313,7 @@ def _build_agent(
     retries: int,
     *,
     capabilities: list[Any] | None = None,
+    enable_trial_conversion: bool = True,
 ) -> Any:
     agent: Agent[_AgentDeps, SupplementProposal] = Agent(
         model,
@@ -339,6 +378,67 @@ def _build_agent(
             official_package=ctx.deps.official_package,
         )
 
+    @agent.tool
+    def simulate_slot_map(ctx: RunContext[_AgentDeps], supplement: SupplementSpec) -> dict[str, Any]:
+        """Run pure-Python build_bone_slot_map with a candidate supplement (<1s, no Blender)."""
+        ctx.deps.emit('tool', 'Simulating bone slot map & split-mesh targets')
+        payload = _strip_empty(supplement.model_dump(exclude_none=True))
+        return _simulate_slot_map(
+            ctx.deps.mod_root,
+            {'supplement': payload},
+            character=ctx.deps.character,
+            official_package=ctx.deps.official_package,
+        )
+
+    if enable_trial_conversion:
+        @agent.tool
+        def run_trial_conversion(ctx: RunContext[_AgentDeps], supplement: SupplementSpec) -> dict[str, Any]:
+            """Run an isolated LOD0 sandbox trial conversion + analyze.py offline audit (quota-limited)."""
+            if ctx.deps.trial_conversions_used >= ctx.deps.max_trial_conversions:
+                return {
+                    'ok': False,
+                    'quota_exhausted': True,
+                    'used': ctx.deps.trial_conversions_used,
+                    'max': ctx.deps.max_trial_conversions,
+                    'error': (
+                        f'Trial conversion limit reached '
+                        f'({ctx.deps.trial_conversions_used}/{ctx.deps.max_trial_conversions}). '
+                        'Finalize your supplement using the evidence already gathered.'
+                    ),
+                }
+            next_idx = ctx.deps.trial_conversions_used + 1
+            ctx.deps.emit(
+                'trial_convert',
+                f'Running sandboxed trial conversion ({next_idx}/{ctx.deps.max_trial_conversions})',
+            )
+            payload = _strip_empty(supplement.model_dump(exclude_none=True))
+            res = _run_trial_conversion(
+                ctx.deps.mod_root,
+                {'supplement': payload},
+                character=ctx.deps.character,
+                official_package=ctx.deps.official_package,
+                settings=ctx.deps.settings,
+                resource_root=ctx.deps.resource_root,
+                keep_report_dir=ctx.deps.trial_report_dir,
+                cancel_check=ctx.deps.cancel_check,
+                on_event=lambda ev: ctx.deps.emit(
+                    str(ev.get('kind') or 'trial_convert'),
+                    f'[{next_idx}/{ctx.deps.max_trial_conversions}] {ev.get("message", "")}',
+                ),
+                runner_override=ctx.deps.trial_runner_override,
+            )
+            if res.get('quota_consumed'):
+                ctx.deps.trial_conversions_used += 1
+            trial_rep = str(res.get('trial_report_path') or '').strip()
+            if trial_rep and Path(trial_rep).is_file():
+                ctx.deps.report_path = Path(trial_rep)
+            res['trial_budget'] = {
+                'used': ctx.deps.trial_conversions_used,
+                'max': ctx.deps.max_trial_conversions,
+                'remaining': max(0, ctx.deps.max_trial_conversions - ctx.deps.trial_conversions_used),
+            }
+            return res
+
     @agent.output_validator
     def _validate_final_proposal(
         ctx: RunContext[_AgentDeps],
@@ -359,6 +459,37 @@ def _build_agent(
             raise ModelRetry(
                 'Supplement validation failed. Fix these exact errors and return a valid proposal:\n- '
                 + '\n- '.join(result['errors'])
+            )
+        high_warnings = [
+            w
+            for w in (result.get('semantic_warnings') or ())
+            if isinstance(w, dict) and w.get('severity') == 'high'
+        ]
+        if payload and high_warnings and not ctx.deps.semantic_review_used:
+            ctx.deps.semantic_review_used = True
+            ctx.deps.emit(
+                'semantic_review',
+                f'Found {len(high_warnings)} high-severity semantic warning(s); requesting 1-round review',
+                {'warnings': [w.get('message', '') for w in high_warnings]},
+            )
+            review_blob = json.dumps(
+                {
+                    'proposed_supplement': payload,
+                    'semantic_warnings': high_warnings,
+                    'simulation_diff': result.get('simulation_diff') or {},
+                    'before_after': result.get('before_after') or {},
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            raise ModelRetry(
+                'Your supplement passed syntax validation, but deterministic DrawPlan simulation '
+                'flagged high-severity semantic warning(s). Review your final JSON and simulation diff below:\n'
+                f'```json\n{review_blob}\n```\n'
+                'Fix the root cause (for example, add `parse.component_patches[cid].vanilla_fallback_conditions` '
+                'if vanilla geometry should render when a toggle is off, or use the canonical switch variable name), '
+                'or if the default-state disappearance is strictly intentional, explain why in `summary`/`findings` '
+                'and return your confirmed proposal.'
             )
         ctx.deps.emit('validated', 'Supplement passed deterministic validation')
         return proposal
@@ -455,10 +586,15 @@ def diagnose_mod(
     session_id: str = '',
     followup_question: str = '',
     language: str = 'zh',
+    limits_override: Mapping[str, Any] | None = None,
+    max_trial_conversions: int | None = None,
+    settings: Mapping[str, Any] | None = None,
+    resource_root: Path | None = None,
     on_event: Callable[[dict[str, Any]], None] | None = None,
     on_stream: Callable[[dict[str, Any]], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
     model_override: Any = None,
+    trial_runner_override: Callable[[list[str], Path], tuple[int, str]] | None = None,
 ) -> dict[str, Any]:
     """Run the Pydantic AI diagnostic agent and return a validated supplement proposal."""
     mod_path = Path(mod_root).resolve()
@@ -495,20 +631,32 @@ def diagnose_mod(
     pkg_dir = Path(context_bundle['official_package']) if context_bundle.get('official_package') else None
 
     cfg = config.resolved()
+    merged_overrides = dict(limits_override) if isinstance(limits_override, Mapping) else {}
+    if max_trial_conversions is not None:
+        merged_overrides['maxTrialConversions'] = int(max_trial_conversions)
     limits = resolve_model_limits(
         cfg.provider,
         cfg.model,
         cfg.protocol,
         reasoning_effort=cfg.reasoning_effort,
+        overrides=merged_overrides or None,
     )
+    eff_max_trials = int(limits.get('maxTrialConversions', 2))
     compaction_events: list[dict[str, Any]] = []
 
+    trial_tmp_ctx = tempfile.TemporaryDirectory(prefix='efmi-ai-trial-reports-')
     deps = _AgentDeps(
         mod_root=mod_path,
         official_package=pkg_dir,
         report_path=Path(report_path) if report_path else None,
         context_bundle=context_bundle,
         trace=trace,
+        character=character,
+        settings=settings,
+        resource_root=resource_root,
+        max_trial_conversions=eff_max_trials,
+        trial_report_dir=Path(trial_tmp_ctx.name),
+        trial_runner_override=trial_runner_override,
         on_event=on_event,
         cancel_check=cancel_check,
     )
@@ -532,12 +680,17 @@ def diagnose_mod(
         model,
         retries=cfg.max_retries,
         capabilities=[ProcessHistory(compactor)],
+        enable_trial_conversion=(eff_max_trials > 0),
     )
+    req_lim = int(limits['requestLimit']) if int(limits['requestLimit']) > 0 else None
+    tools_lim = int(limits['toolCallsLimit']) if int(limits['toolCallsLimit']) > 0 else None
+    tot_lim = int(limits['totalTokensLimit']) if int(limits['totalTokensLimit']) > 0 else None
+    inp_lim = int(limits['perRequestInputLimit']) if int(limits['perRequestInputLimit']) > 0 else None
     usage_limits = UsageLimits(
-        request_limit=int(limits['requestLimit']),
-        tool_calls_limit=int(limits['toolCallsLimit']),
-        total_tokens_limit=int(limits['totalTokensLimit']),
-        per_request_input_tokens_limit=int(limits['perRequestInputLimit']),
+        request_limit=req_lim,
+        tool_calls_limit=tools_lim,
+        total_tokens_limit=tot_lim,
+        per_request_input_tokens_limit=inp_lim,
     )
 
     lang_hint = 'Simplified Chinese (简体中文)' if str(language).lower().startswith('zh') else 'English'
@@ -563,7 +716,11 @@ def diagnose_mod(
         f'Calling {cfg.provider}:{cfg.model} (effort={cfg.reasoning_effort or "default"}, '
         f'ctx={limits["contextWindow"] // 1000}k, max_out={limits["effectiveMaxOutput"]})',
     )
-    model_settings = build_model_settings(cfg) if model_override is None else None
+    model_settings = (
+        build_model_settings(cfg, max_tokens=int(limits['effectiveMaxOutput']))
+        if model_override is None
+        else None
+    )
     thinking_text = ''
     try:
         if _model_supports_stream(model):
@@ -590,8 +747,14 @@ def diagnose_mod(
     except UsageLimitExceeded as exc:
         raise RuntimeError(
             f'AI diagnosis stopped after reaching context/request budget limit '
-            f'(requests<={limits["requestLimit"]}, total_tokens<={limits["totalTokensLimit"]}): {exc}'
+            f'(requests<={req_lim or "unlimited"}, tools<={tools_lim or "unlimited"}, '
+            f'total_tokens<={tot_lim or "unlimited"}): {exc}'
         ) from exc
+    finally:
+        try:
+            trial_tmp_ctx.cleanup()
+        except Exception:
+            pass
     proposal: SupplementProposal = run_result.output
     supplement_dict = _strip_empty(proposal.supplement.model_dump(exclude_none=True))
     validation = validate_supplement(
@@ -667,6 +830,9 @@ def diagnose_mod(
             'historyBudgetTokens': limits['historyBudgetTokens'],
             'totalTokensLimit': limits['totalTokensLimit'],
             'requestLimit': limits['requestLimit'],
+            'toolCallsLimit': limits['toolCallsLimit'],
+            'maxTrialConversions': eff_max_trials,
+            'trialConversionsUsed': deps.trial_conversions_used,
             'compactionCount': len(compaction_events),
             'savedTokensEst': sum(int(ev.get('savedTokens', 0)) for ev in compaction_events),
         },

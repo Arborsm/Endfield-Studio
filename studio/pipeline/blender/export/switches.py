@@ -129,9 +129,31 @@ def create_efmi_switch_collections(
         if isinstance(switch_overrides, dict)
         else {}
     )
+    key_swaps_cf = {str(k).casefold(): v for k, v in key_swaps.items()}
+    key_swaps_by_tail: dict[str, list[dict[str, Any]]] = {}
+    for k, v in key_swaps.items():
+        if isinstance(v, dict):
+            key_swaps_by_tail.setdefault(_var_tail(str(k)).casefold(), []).append(v)
+
+    def _lookup_key_swap_info(var: str) -> dict[str, Any]:
+        direct = key_swaps.get(var)
+        if isinstance(direct, dict):
+            return direct
+        ci = key_swaps_cf.get(var.casefold())
+        if isinstance(ci, dict):
+            return ci
+        tail_key = _var_tail(var).casefold()
+        ci_tail = key_swaps_cf.get(tail_key)
+        if isinstance(ci_tail, dict):
+            return ci_tail
+        tail_matches = key_swaps_by_tail.get(tail_key) or ()
+        if len(tail_matches) == 1:
+            return tail_matches[0]
+        return {}
+
     for variable in sorted(by_variable, key=switch_order):
         states_by_value = by_variable[variable]
-        info = key_swaps.get(variable, {})
+        info = _lookup_key_swap_info(variable)
         values, default = switch_states(
             variable, info.get('values', []), states_by_value, efmi_defaults
         )
@@ -143,7 +165,10 @@ def create_efmi_switch_collections(
         override = (
             raw_override
             if isinstance(raw_override, dict)
-            else overrides_cf.get(variable.casefold(), {})
+            else overrides_cf.get(
+                variable.casefold(),
+                overrides_cf.get(_var_tail(variable).casefold(), {}),
+            )
         )
         if 'default' in override and override['default'] is not None:
             try:
@@ -258,6 +283,8 @@ def collect_unmapped_switches(
         if vcf in mapped_cf or vcf in consumed_cf:
             continue
         if '\\' in var_str and (tail_cf in mapped_cf or tail_cf in consumed_cf):
+            continue
+        if '\\' not in var_str and vcf in mapped_tails_cf:
             continue
         if tail_cf in mapped_tails_cf and isinstance(meta, dict):
             sec = str(meta.get('section') or '').strip()

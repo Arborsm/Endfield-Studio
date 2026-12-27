@@ -225,8 +225,41 @@ def compact_tool_return(
             'valid': content.get('valid'),
             'errors': list(content.get('errors') or ())[:10],
             'warnings': list(content.get('warnings') or ())[:10],
-            'draw_count_before': content.get('draw_count_before'),
-            'draw_count_after': content.get('draw_count_after'),
+            'semantic_warnings': list(content.get('semantic_warnings') or ())[:8],
+            'before_after': content.get('before_after'),
+        }
+
+    elif tool_name == 'simulate_slot_map' and isinstance(content, Mapping):
+        compacted = {
+            'compacted': True,
+            'ok': content.get('ok'),
+            'total_slots': content.get('total_slots'),
+            'mapped_count': len(content.get('mapped_components') or ()),
+            'unmapped_components': list(content.get('unmapped_components') or ())[:8],
+            'split_mesh_overlaps': list(content.get('split_mesh_overlaps') or ())[:8],
+            'switches_unmapped': list(content.get('switches_unmapped') or ())[:12],
+            'warnings': list(content.get('warnings') or ())[:8],
+        }
+
+    elif tool_name == 'run_trial_conversion' and isinstance(content, Mapping):
+        rep_sum = content.get('report_summary') if isinstance(content.get('report_summary'), Mapping) else {}
+        ini_aud = content.get('exported_mod_ini_audit') if isinstance(content.get('exported_mod_ini_audit'), Mapping) else {}
+        ana = content.get('analyze_report') if isinstance(content.get('analyze_report'), Mapping) else {}
+        non_ok_checks = {
+            k: v
+            for k, v in (ana.get('checks') or {}).items()
+            if isinstance(v, Mapping) and v.get('status') != 'ok'
+        }
+        compacted = {
+            'compacted': True,
+            'ok': content.get('ok'),
+            'error': content.get('error', ''),
+            'duration_sec': content.get('duration_sec'),
+            'switches_unmapped': list(rep_sum.get('switches_unmapped') or ())[:12],
+            'empty_default_targets': list(ini_aud.get('empty_default_targets') or ())[:12],
+            'analyze_verdict': ana.get('verdict'),
+            'analyze_non_ok_checks': non_ok_checks,
+            'material_warnings_count': len(rep_sum.get('material_warnings') or ()),
         }
 
     elif aggressive:

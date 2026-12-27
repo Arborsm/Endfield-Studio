@@ -1,5 +1,5 @@
 /** Floating modal dialog for deterministic 5-ledger gap inspection & AI supplementary parsing. */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
 import {
@@ -23,12 +23,46 @@ import { call, onNotification } from '../rpc/client';
 import type {
   AiActionableGaps,
   AiCatalogState,
+  AiDiagnoseLimits,
   AiDiagnosisResult,
   AiExternalCliInfo,
   AiThinkingLevel,
   SupplementItemCard,
   SupplementValidationResult,
 } from '../rpc/schema';
+
+const DEFAULT_AI_DIAGNOSE_LIMITS: Required<AiDiagnoseLimits> = {
+  maxTrialConversions: 2,
+  maxRequests: 60,
+  maxToolCalls: 120,
+  totalTokensLimit: 0,
+  maxOutputTokens: 0,
+  historyBudgetTokens: 0,
+};
+
+function sanitizeNonNegInt(raw: unknown, fallback: number, maxVal?: number): number {
+  if (raw === undefined || raw === null) return fallback;
+  if (typeof raw === 'string' && raw.trim() === '') return fallback;
+  const n = typeof raw === 'number' ? raw : Number(String(raw).trim());
+  if (!Number.isFinite(n) || Number.isNaN(n)) return fallback;
+  const clamped = Math.max(0, Math.floor(n));
+  return maxVal !== undefined ? Math.min(maxVal, clamped) : clamped;
+}
+
+const LIMITS_INPUT_STYLE: CSSProperties = {
+  width: '100%',
+  minWidth: 0,
+  height: 30,
+  padding: '0 10px',
+  borderRadius: 7,
+  border: '1px solid var(--studio-border-strong)',
+  backgroundColor: 'var(--studio-card-bg)',
+  color: 'var(--studio-text)',
+  fontSize: 12.5,
+  fontVariantNumeric: 'tabular-nums',
+  boxSizing: 'border-box',
+  outline: 'none',
+};
 import { useJobStore } from '../stores/jobStore';
 
 function buildFilteredSupplement(
@@ -231,6 +265,10 @@ export function AiDiagnoseDrawer({
   const [selectedProviderId, setSelectedProviderId] = useState('');
   const [selectedModelId, setSelectedModelId] = useState('');
   const [reasoningEffort, setReasoningEffort] = useState<AiThinkingLevel>('');
+  const [limitsOpen, setLimitsOpen] = useState(false);
+  const [diagnoseLimits, setDiagnoseLimits] = useState<Required<AiDiagnoseLimits>>({
+    ...DEFAULT_AI_DIAGNOSE_LIMITS,
+  });
   const [loadingCtx, setLoadingCtx] = useState(false);
   const [gaps, setGaps] = useState<AiActionableGaps | null>(null);
   const [existingProfile, setExistingProfile] = useState<Record<string, unknown>>({});
@@ -342,6 +380,30 @@ export function AiDiagnoseDrawer({
         }
         if (res.saved?.model) setExternalCliModel(res.saved.model);
         if (res.saved?.customCommand) setCustomCliCommand(res.saved.customCommand);
+        if (res.saved?.limits && typeof res.saved.limits === 'object') {
+          const sv = res.saved.limits;
+          setDiagnoseLimits({
+            maxTrialConversions: sanitizeNonNegInt(
+              sv.maxTrialConversions,
+              DEFAULT_AI_DIAGNOSE_LIMITS.maxTrialConversions,
+              5,
+            ),
+            maxRequests: sanitizeNonNegInt(sv.maxRequests, DEFAULT_AI_DIAGNOSE_LIMITS.maxRequests),
+            maxToolCalls: sanitizeNonNegInt(sv.maxToolCalls, DEFAULT_AI_DIAGNOSE_LIMITS.maxToolCalls),
+            totalTokensLimit: sanitizeNonNegInt(
+              sv.totalTokensLimit,
+              DEFAULT_AI_DIAGNOSE_LIMITS.totalTokensLimit,
+            ),
+            maxOutputTokens: sanitizeNonNegInt(
+              sv.maxOutputTokens,
+              DEFAULT_AI_DIAGNOSE_LIMITS.maxOutputTokens,
+            ),
+            historyBudgetTokens: sanitizeNonNegInt(
+              sv.historyBudgetTokens,
+              DEFAULT_AI_DIAGNOSE_LIMITS.historyBudgetTokens,
+            ),
+          });
+        }
       })
       .catch(() => undefined);
     void call('ai.collectContext', {
@@ -516,6 +578,7 @@ export function AiDiagnoseDrawer({
       void call('settings.set', {
         patch: {
           ai_diagnose_mode: diagnoseMode,
+          ai_diagnose_limits: diagnoseLimits,
           ...(diagnoseMode === 'cli'
             ? {
                 ai_external_cli_id: selectedCliId,
@@ -534,6 +597,7 @@ export function AiDiagnoseDrawer({
         sessionId: isFollowup ? proposal?.sessionId : undefined,
         followupQuestion: isFollowup ? cleanFollowup : undefined,
         language: i18n.language || 'zh',
+        limits: diagnoseLimits,
         ...(diagnoseMode === 'cli'
           ? {
               externalCli: {
@@ -873,8 +937,201 @@ export function AiDiagnoseDrawer({
                     >
                       {t('ai.drawer.cliRefresh', '重新检测')}
                     </Button>
-                  ) : null}
+                  ) : (
+                    <button
+                      type="button"
+                      className="studio-seg-btn"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '4px 10px',
+                        fontSize: 12,
+                        borderRadius: 7,
+                        border: `1px solid ${limitsOpen ? 'var(--studio-accent)' : 'var(--studio-border-strong)'}`,
+                        background: limitsOpen
+                          ? 'color-mix(in srgb, var(--studio-accent) 10%, var(--studio-card-bg))'
+                          : 'var(--studio-card-subtle)',
+                        color: limitsOpen ? 'var(--studio-accent)' : 'var(--studio-text)',
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => setLimitsOpen((v) => !v)}
+                    >
+                      {limitsOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+                      <span>
+                        {t('ai.drawer.limitsBtn', '上限与复核 · 试转×{{trials}} · {{req}}', {
+                          trials: diagnoseLimits.maxTrialConversions,
+                          req:
+                            diagnoseLimits.maxRequests === 0
+                              ? t('ai.drawer.unlimitedShort', '不限轮')
+                              : t('ai.drawer.requestsShort', '{{n}}轮', { n: diagnoseLimits.maxRequests }),
+                        })}
+                      </span>
+                    </button>
+                  )}
                 </div>
+
+                {diagnoseMode === 'api' && limitsOpen ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 12,
+                      padding: '12px 14px',
+                      borderRadius: 10,
+                      backgroundColor: 'var(--studio-card-subtle)',
+                      border: '1px solid var(--studio-border)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <Text weight="semibold" size={200}>
+                        {t('ai.drawer.limitsPanelTitle', '会话上限与沙盒试转换复核设置')}
+                      </Text>
+                      <Button
+                        size="small"
+                        appearance="subtle"
+                        onClick={() => {
+                          const reset = { ...DEFAULT_AI_DIAGNOSE_LIMITS };
+                          setDiagnoseLimits(reset);
+                          void call('settings.set', {
+                            patch: { ai_diagnose_limits: reset },
+                          }).catch(() => undefined);
+                        }}
+                      >
+                        {t('ai.drawer.limitsReset', '恢复默认')}
+                      </Button>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                        flexWrap: 'wrap',
+                        paddingBottom: 10,
+                        borderBottom: '1px solid var(--studio-border)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 220, flex: 1 }}>
+                        <Text size={200} weight="medium">
+                          {t('ai.drawer.trialConvertLabel', 'AI 沙盒试转换复核次数')}
+                        </Text>
+                        <Text size={100} style={{ color: 'var(--studio-text-muted)' }}>
+                          {t(
+                            'ai.drawer.trialConvertHint',
+                            '复杂情况允许 AI 在临时目录执行 LOD0 试转换并用 analyze.py 离线复核（0 为关闭，不改动原文件）',
+                          )}
+                        </Text>
+                      </div>
+                      <div className="studio-seg-group" style={{ flexShrink: 0 }}>
+                        {[0, 1, 2, 3, 5].map((cnt) => (
+                          <button
+                            key={cnt}
+                            type="button"
+                            className={
+                              diagnoseLimits.maxTrialConversions === cnt
+                                ? 'studio-seg-btn studio-seg-btn-active'
+                                : 'studio-seg-btn'
+                            }
+                            style={{ padding: '4px 9px', fontSize: 11.5 }}
+                            onClick={() => {
+                              const next = { ...diagnoseLimits, maxTrialConversions: cnt };
+                              setDiagnoseLimits(next);
+                              void call('settings.set', {
+                                patch: { ai_diagnose_limits: next },
+                              }).catch(() => undefined);
+                            }}
+                          >
+                            {cnt === 0
+                              ? t('ai.drawer.trialOff', '关闭')
+                              : t('ai.drawer.trialCount', '{{n}} 次', { n: cnt })}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                        gap: '10px 14px',
+                      }}
+                    >
+                      {(
+                        [
+                          {
+                            key: 'maxRequests' as const,
+                            label: t('ai.drawer.maxRequestsLabel', '最大请求轮次 (0=不限)'),
+                            step: 10,
+                          },
+                          {
+                            key: 'maxToolCalls' as const,
+                            label: t('ai.drawer.maxToolCallsLabel', '最大工具调用数 (0=不限)'),
+                            step: 10,
+                          },
+                          {
+                            key: 'totalTokensLimit' as const,
+                            label: t('ai.drawer.totalTokensLimitLabel', '累计 Token 上限 (0=不限)'),
+                            step: 100000,
+                          },
+                          {
+                            key: 'maxOutputTokens' as const,
+                            label: t('ai.drawer.maxOutputLabel', '单次最大输出 (0=自动)'),
+                            step: 4096,
+                          },
+                          {
+                            key: 'historyBudgetTokens' as const,
+                            label: t('ai.drawer.historyBudgetLabel', '历史压缩阈值 (0=自动)'),
+                            step: 10000,
+                          },
+                        ]
+                      ).map((item) => (
+                        <label
+                          key={item.key}
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 4,
+                            minWidth: 0,
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontSize: 11.5,
+                              color: 'var(--studio-text-muted)',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {item.label}
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            step={item.step}
+                            style={LIMITS_INPUT_STYLE}
+                            value={diagnoseLimits[item.key]}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              const nextVal = raw.trim() === '' ? 0 : sanitizeNonNegInt(raw, 0);
+                              setDiagnoseLimits((cur) => ({
+                                ...cur,
+                                [item.key]: nextVal,
+                              }));
+                            }}
+                            onBlur={() => {
+                              void call('settings.set', {
+                                patch: { ai_diagnose_limits: diagnoseLimits },
+                              }).catch(() => undefined);
+                            }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
 
                 {diagnoseMode === 'api' && catalog ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -1211,6 +1468,14 @@ export function AiDiagnoseDrawer({
                       {(proposal.turnCount || 1) > 1 ? (
                         <StatusPill tone="accent">
                           {t('ai.drawer.turnBadge', '第 {{n}} 轮', { n: proposal.turnCount })}
+                        </StatusPill>
+                      ) : null}
+                      {(proposal.contextBudget?.trialConversionsUsed || 0) > 0 ? (
+                        <StatusPill tone="info">
+                          {t('ai.drawer.trialUsedBadge', '沙盒试转 {{used}}/{{max}}', {
+                            used: proposal.contextBudget?.trialConversionsUsed || 0,
+                            max: proposal.contextBudget?.maxTrialConversions || 0,
+                          })}
                         </StatusPill>
                       ) : null}
                       {proposal.usage?.totalTokens ? (

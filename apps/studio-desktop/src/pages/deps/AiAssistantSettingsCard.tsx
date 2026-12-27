@@ -20,7 +20,15 @@ import {
   Text,
 } from '@fluentui/react-components';
 import { AiProviderIcon } from '../../components/AiProviderIcon';
-import { CloseIcon, ExternalLinkIcon, PlusIcon, RefreshIcon, SearchIcon } from '../../components/Icons';
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  ExternalLinkIcon,
+  PlusIcon,
+  RefreshIcon,
+  SearchIcon,
+} from '../../components/Icons';
 import { StatusPill, StudioCard, StudioSelect } from '../../components/StudioPrimitives';
 import { call, onNotification } from '../../rpc/client';
 import type {
@@ -308,33 +316,6 @@ function parseRoleKey(val: string): { provider: string; model: string } {
   return { provider: val.slice(0, idx), model: val.slice(idx + 2) };
 }
 
-function classifyModelFamily(providerId: string, model: AiModelRecord): string {
-  const low = `${model.id} ${model.name}`.toLowerCase();
-  if (providerId === 'deepseek') {
-    if (low.includes('v4') || low.includes('deepseek-flash')) return 'DeepSeek V4';
-    if (low.includes('r1') || low.includes('reasoner')) return 'DeepSeek Reasoning';
-    if (low.includes('v3') || low.includes('deepseek-chat')) return 'DeepSeek V3';
-    return 'Other';
-  }
-  if (providerId === 'openai') {
-    if (low.includes('gpt-5')) return 'GPT-5';
-    if (/\bo[134]\b|o1-|o3-|o4-/.test(low)) return 'o-Series Reasoning';
-    if (low.includes('gpt-4.1') || low.includes('gpt-4o')) return 'GPT-4o / 4.1';
-    return 'Other';
-  }
-  if (providerId === 'anthropic') {
-    if (low.includes('claude-4') || low.includes('-4-') || low.includes('4.5') || low.includes('4.6')) return 'Claude 4';
-    if (low.includes('3.7') || low.includes('3-7') || low.includes('3.5') || low.includes('3-5')) return 'Claude 3.5 / 3.7';
-    return 'Other';
-  }
-  if (providerId === 'google') {
-    if (low.includes('gemini-3') || low.includes('gemini-2.5')) return 'Gemini 2.5 / 3';
-    if (low.includes('gemini-2.0')) return 'Gemini 2.0';
-    return 'Other';
-  }
-  return '';
-}
-
 export function AiAssistantSettingsCard() {
   const styles = useStyles();
   const { t } = useTranslation();
@@ -370,6 +351,9 @@ export function AiAssistantSettingsCard() {
   const [dsAvatarFailed, setDsAvatarFailed] = useState(false);
   const [testingModelKey, setTestingModelKey] = useState<string | null>(null);
   const [modelPingMap, setModelPingMap] = useState<Record<string, { ok: boolean; ms: number; err?: string }>>({});
+  const [testWarning, setTestWarning] = useState<{ provider: string; model: string; error: string } | null>(null);
+  const [showLegacyModels, setShowLegacyModels] = useState(false);
+  const [showOtherModels, setShowOtherModels] = useState(false);
   const [syncingDev, setSyncingDev] = useState(false);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [importingOmp, setImportingOmp] = useState(false);
@@ -603,6 +587,8 @@ export function AiAssistantSettingsCard() {
     setDraftApiKey('');
     setShowKey(false);
     setCapFilter('all');
+    setShowLegacyModels(false);
+    setShowOtherModels(false);
   }, [selectedProvider?.id, selectedProvider?.baseUrl]);
 
   const { enabledProviders, directoryProviders } = useMemo(() => {
@@ -628,21 +614,30 @@ export function AiAssistantSettingsCard() {
     });
   }, [selectedProvider, modelQuery, capFilter]);
 
-  const groupedModels = useMemo(() => {
+  const defRole = catalog?.roles.default ?? { provider: '', model: '', effort: '' as AiThinkingLevel };
+  const fastRole = catalog?.roles.fast ?? { provider: '', model: '', effort: '' as AiThinkingLevel };
+  const defKey = roleKey(defRole.provider, defRole.model);
+  const fastKey = roleKey(fastRole.provider, fastRole.model);
+
+  const { recentModels, legacyModels, otherModels } = useMemo(() => {
     const pid = selectedProvider?.id || '';
-    const slice = filteredModels.slice(0, 120);
-    if (slice.length < 6 || modelQuery.trim()) {
-      return [{ group: '', items: slice }];
+    const recent: AiModelRecord[] = [];
+    const legacy: AiModelRecord[] = [];
+    const other: AiModelRecord[] = [];
+    for (const m of filteredModels.slice(0, 180)) {
+      const mk = roleKey(pid, m.id);
+      if (mk === defKey || mk === fastKey || m.source === 'custom' || m.isRolling) {
+        recent.push(m);
+      } else if (m.isLegacy) {
+        legacy.push(m);
+      } else if (!m.releaseDate) {
+        other.push(m);
+      } else {
+        recent.push(m);
+      }
     }
-    const map = new Map<string, AiModelRecord[]>();
-    for (const m of slice) {
-      const g = classifyModelFamily(pid, m);
-      if (!map.has(g)) map.set(g, []);
-      map.get(g)!.push(m);
-    }
-    if (map.size <= 1) return [{ group: '', items: slice }];
-    return [...map.entries()].map(([group, items]) => ({ group, items }));
-  }, [selectedProvider?.id, filteredModels, modelQuery]);
+    return { recentModels: recent, legacyModels: legacy, otherModels: other };
+  }, [selectedProvider?.id, filteredModels, defKey, fastKey]);
 
   const roleSelectOptions = useMemo(() => {
     if (!catalog) return [];
@@ -710,6 +705,16 @@ export function AiAssistantSettingsCard() {
                 backend: res.catalog.keyring.backendName,
               }),
         );
+        if (!clearKey) {
+          const updatedProv = res.catalog.providers.find((p) => p.id === selectedProvider.id);
+          const targetM =
+            defRole.provider === selectedProvider.id && defRole.model
+              ? defRole.model
+              : updatedProv?.defaultModel || updatedProv?.models[0]?.id || '';
+          if (updatedProv?.configured && targetM) {
+            void handlePingModel(selectedProvider.id, targetM, false, 'auto');
+          }
+        }
       }
     } catch (err) {
       showToast('error', String(err));
@@ -779,6 +784,9 @@ export function AiAssistantSettingsCard() {
         ...(role === 'default' ? { reasoningEffort: defaultEffort } : {}),
       });
       setCatalog(res.catalog);
+      if (providerId && modelId) {
+        void handlePingModel(providerId, modelId, false, 'auto');
+      }
     } catch (err) {
       showToast('error', String(err));
     }
@@ -803,7 +811,12 @@ export function AiAssistantSettingsCard() {
     }
   };
 
-  const handlePingModel = async (providerId: string, modelId: string, saveIfNewKey = false) => {
+  const handlePingModel = async (
+    providerId: string,
+    modelId: string,
+    saveIfNewKey = false,
+    trigger: 'manual' | 'auto' = 'manual',
+  ) => {
     const k = roleKey(providerId, modelId);
     setTestingModelKey(k);
     try {
@@ -817,11 +830,18 @@ export function AiAssistantSettingsCard() {
         apiKey: isCurrentSelected && !isDeepSeekAccount ? draftApiKey.trim() || undefined : undefined,
         headers: isCurrentSelected && !isDeepSeekAccount ? selectedProvider?.headers : undefined,
       });
+      const responded = Boolean(res.ok && String(res.reply || '').trim());
+      const errMsg = responded
+        ? ''
+        : res.error || t('ai.settings.testNoReply', '模型测试消息无响应，请检查 API Key、Base URL 或模型名');
       setModelPingMap((prev) => ({
         ...prev,
-        [k]: { ok: res.ok, ms: res.latencyMs, err: res.error },
+        [k]: { ok: responded, ms: res.latencyMs, err: errMsg },
       }));
-      if (res.ok) {
+      if (responded) {
+        setTestWarning((cur) =>
+          cur && cur.provider === providerId && cur.model === modelId ? null : cur,
+        );
         if (saveIfNewKey && isCurrentSelected && draftApiKey.trim()) {
           await persistProvider({ silent: true });
         }
@@ -830,11 +850,28 @@ export function AiAssistantSettingsCard() {
           `${providerId}/${modelId} · ${t('ai.settings.testOk', '连接成功 · {{ms}}ms', { ms: res.latencyMs })}`,
         );
       } else {
-        showToast('error', `${providerId}/${modelId}: ${res.error}`);
+        setTestWarning({ provider: providerId, model: modelId, error: errMsg });
+        showToast(
+          'warning',
+          trigger === 'auto'
+            ? t('ai.settings.autoTestWarn', '模型 {{model}} 无响应：{{error}}', {
+                model: `${providerId}/${modelId}`,
+                error: errMsg,
+              })
+            : `${providerId}/${modelId}: ${errMsg}`,
+        );
       }
     } catch (err) {
-      setModelPingMap((prev) => ({ ...prev, [k]: { ok: false, ms: 0, err: String(err) } }));
-      showToast('error', String(err));
+      const errMsg = String(err);
+      setModelPingMap((prev) => ({ ...prev, [k]: { ok: false, ms: 0, err: errMsg } }));
+      setTestWarning({ provider: providerId, model: modelId, error: errMsg });
+      showToast(
+        'warning',
+        t('ai.settings.autoTestWarn', '模型 {{model}} 无响应：{{error}}', {
+          model: `${providerId}/${modelId}`,
+          error: errMsg,
+        }),
+      );
     } finally {
       setTestingModelKey(null);
     }
@@ -910,19 +947,19 @@ export function AiAssistantSettingsCard() {
 
   const handleAddManualModel = async (modelId: string, displayName: string) => {
     if (!selectedProvider || !modelId.trim()) return;
+    const cleanId = modelId.trim();
     const existingCustom: AiModelRecord[] = selectedProvider.models.filter((m) => m.source === 'custom');
     const nextCustom: AiModelRecord[] = [
       ...existingCustom,
-      { id: modelId.trim(), name: displayName.trim() || modelId.trim(), toolCall: true, source: 'custom' },
+      { id: cleanId, name: displayName.trim() || cleanId, toolCall: true, source: 'custom' },
     ];
     const res = await call('ai.saveProvider', { id: selectedProvider.id, customModels: nextCustom });
     setCatalog(res.catalog);
     setAddModelModalOpen(false);
-    showToast('success', `${selectedProvider.name}: +${modelId.trim()}`);
+    showToast('success', `${selectedProvider.name}: +${cleanId}`);
+    void handlePingModel(selectedProvider.id, cleanId, false, 'auto');
   };
 
-  const defRole = catalog?.roles.default ?? { provider: '', model: '', effort: '' as AiThinkingLevel };
-  const fastRole = catalog?.roles.fast ?? { provider: '', model: '', effort: '' as AiThinkingLevel };
   const defProvider = catalog?.providers.find((p) => p.id === defRole.provider);
   const defModel = defProvider?.models.find((m) => m.id === defRole.model);
   const defThinking = defModel?.thinking ?? {
@@ -942,8 +979,6 @@ export function AiAssistantSettingsCard() {
     return lvl;
   };
 
-  const defKey = roleKey(defRole.provider, defRole.model);
-  const fastKey = roleKey(fastRole.provider, fastRole.model);
   const dsPrimaryBalance = dsAccount?.balance?.balances?.[0];
   const isDeepSeekAccountMode = selectedProvider?.id === 'deepseek' && selectedProvider.authMode === 'account';
 
@@ -986,6 +1021,106 @@ export function AiAssistantSettingsCard() {
           <span className={styles.dot} style={{ backgroundColor: 'var(--studio-success, #22c55e)' }} />
         ) : null}
       </button>
+    );
+  };
+
+  const renderModelRow = (m: AiModelRecord) => {
+    if (!selectedProvider) return null;
+    const mk = roleKey(selectedProvider.id, m.id);
+    const isDef = defKey === mk;
+    const isFast = fastKey === mk;
+    const ping = modelPingMap[mk];
+    const pinging = testingModelKey === mk;
+    const ctxStr = formatCtx(m.contextWindow);
+    const priceStr = formatPrice(m.inputCost, m.outputCost);
+    const metaParts: string[] = [];
+    if (m.releaseDate) metaParts.push(m.releaseDate.slice(0, 7));
+    if (ctxStr) metaParts.push(t('ai.settings.contextShort', '{{ctx}} 上下文', { ctx: ctxStr }));
+    if (m.thinking?.mode === 'effort') {
+      metaParts.push(t('ai.settings.capEffort', '推理 {{n}}档', { n: m.thinking.options.length }));
+    } else if (m.thinking?.mode === 'toggle') {
+      metaParts.push(t('ai.settings.capToggleThink', '可切换思考'));
+    } else if (m.thinking?.mode === 'always_on') {
+      metaParts.push(t('ai.settings.capReasoning', '推理'));
+    }
+    if (m.vision) metaParts.push(t('ai.settings.capVision', '视觉'));
+    if (priceStr) metaParts.push(`${priceStr} / 1M`);
+
+    return (
+      <div
+        key={m.id}
+        className={`${styles.modelRow} ${isDef ? styles.modelRowActive : ''}`}
+        onClick={() => void handleAssignRole('default', selectedProvider.id, m.id)}
+        title={t('ai.settings.clickToDefault', '点击设为默认诊断模型')}
+      >
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <Text weight="semibold" size={300}>
+              {m.name}
+            </Text>
+            {m.name !== m.id ? (
+              <Text
+                size={200}
+                style={{ fontFamily: 'Consolas, monospace', color: 'var(--studio-text-muted)' }}
+              >
+                {m.id}
+              </Text>
+            ) : null}
+            {isDef ? <StatusPill tone="accent">{t('ai.settings.isDefault', '默认')}</StatusPill> : null}
+            {isFast ? <StatusPill tone="info">{t('ai.settings.isFast', '快速')}</StatusPill> : null}
+            {pinging ? (
+              <StatusPill tone="info">
+                {t('ai.settings.testingPill', '测试中…')}
+              </StatusPill>
+            ) : ping ? (
+              <StatusPill tone={ping.ok ? 'success' : 'warning'}>
+                {ping.ok ? `${ping.ms}ms` : t('ai.settings.noReplyPill', '无响应')}
+              </StatusPill>
+            ) : null}
+          </div>
+          {metaParts.length > 0 ? (
+            <div
+              style={{
+                marginTop: 3,
+                fontSize: 11.5,
+                color: 'var(--studio-text-muted)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {metaParts.join(' · ')}
+            </div>
+          ) : null}
+        </div>
+
+        <div
+          style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <Button
+            size="small"
+            appearance="subtle"
+            disabled={pinging}
+            onClick={() => void handlePingModel(selectedProvider.id, m.id)}
+          >
+            {pinging ? <Spinner size="tiny" /> : t('ai.settings.pingShort', '测通')}
+          </Button>
+          <Button
+            size="small"
+            appearance={isFast ? 'secondary' : 'subtle'}
+            onClick={() =>
+              void handleAssignRole(
+                'fast',
+                isFast ? '' : selectedProvider.id,
+                isFast ? '' : m.id,
+              )
+            }
+          >
+            {isFast ? t('ai.settings.unsetFast', '取消快速') : t('ai.settings.fastShort', '快速')}
+          </Button>
+        </div>
+      </div>
     );
   };
 
@@ -1677,109 +1812,147 @@ export function AiAssistantSettingsCard() {
                 </div>
 
                 <div className={styles.modelList}>
+                  {testWarning ? (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '8px 12px',
+                        borderRadius: 8,
+                        backgroundColor: 'color-mix(in srgb, var(--studio-warning, #d97706) 12%, var(--studio-card-bg))',
+                        border: '1px solid color-mix(in srgb, var(--studio-warning, #d97706) 45%, transparent)',
+                        marginBottom: 4,
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 0 }}>
+                        <Text weight="semibold" size={200} style={{ color: 'var(--studio-warning, #d97706)' }}>
+                          {t('ai.settings.testWarnTitle', '模型测试消息无响应：{{model}}', {
+                            model: `${testWarning.provider}/${testWarning.model}`,
+                          })}
+                        </Text>
+                        <Text
+                          size={100}
+                          style={{
+                            color: 'var(--studio-text-muted)',
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          {testWarning.error}
+                        </Text>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                        <Button
+                          size="small"
+                          appearance="secondary"
+                          disabled={testingModelKey !== null}
+                          onClick={() => void handlePingModel(testWarning.provider, testWarning.model)}
+                        >
+                          {t('ai.settings.retryTest', '重试')}
+                        </Button>
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          icon={<CloseIcon size={12} />}
+                          onClick={() => setTestWarning(null)}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+
                   {filteredModels.length === 0 ? (
                     <Text size={200} style={{ color: 'var(--studio-text-muted)', padding: '24px 4px', textAlign: 'center' }}>
                       {t('ai.settings.noModels', '暂无匹配模型，可点击「拉取 /models」或进入「参数与同步」同步 models.dev。')}
                     </Text>
                   ) : (
-                    groupedModels.map((sec) => (
-                      <div key={sec.group || '_all'} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        {sec.group ? <div className={styles.modelFamilyHead}>{sec.group}</div> : null}
-                        {sec.items.map((m) => {
-                          const mk = roleKey(selectedProvider.id, m.id);
-                          const isDef = defKey === mk;
-                          const isFast = fastKey === mk;
-                          const ping = modelPingMap[mk];
-                          const pinging = testingModelKey === mk;
-                          const ctxStr = formatCtx(m.contextWindow);
-                          const priceStr = formatPrice(m.inputCost, m.outputCost);
-                          const metaParts: string[] = [];
-                          if (ctxStr) metaParts.push(t('ai.settings.contextShort', '{{ctx}} 上下文', { ctx: ctxStr }));
-                          if (m.thinking?.mode === 'effort') {
-                            metaParts.push(t('ai.settings.capEffort', '推理 {{n}}档', { n: m.thinking.options.length }));
-                          } else if (m.thinking?.mode === 'toggle') {
-                            metaParts.push(t('ai.settings.capToggleThink', '可切换思考'));
-                          } else if (m.thinking?.mode === 'always_on') {
-                            metaParts.push(t('ai.settings.capReasoning', '推理'));
-                          }
-                          if (m.vision) metaParts.push(t('ai.settings.capVision', '视觉'));
-                          if (priceStr) metaParts.push(`${priceStr} / 1M`);
-
-                          return (
-                            <div
-                              key={m.id}
-                              className={`${styles.modelRow} ${isDef ? styles.modelRowActive : ''}`}
-                              onClick={() => void handleAssignRole('default', selectedProvider.id, m.id)}
-                              title={t('ai.settings.clickToDefault', '点击设为默认诊断模型')}
-                            >
-                              <div style={{ flex: 1, minWidth: 0 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                  <Text weight="semibold" size={300}>
-                                    {m.name}
-                                  </Text>
-                                  {m.name !== m.id ? (
-                                    <Text
-                                      size={200}
-                                      style={{ fontFamily: 'Consolas, monospace', color: 'var(--studio-text-muted)' }}
-                                    >
-                                      {m.id}
-                                    </Text>
-                                  ) : null}
-                                  {isDef ? <StatusPill tone="accent">{t('ai.settings.isDefault', '默认')}</StatusPill> : null}
-                                  {isFast ? <StatusPill tone="info">{t('ai.settings.isFast', '快速')}</StatusPill> : null}
-                                  {ping ? (
-                                    <StatusPill tone={ping.ok ? 'success' : 'error'}>
-                                      {ping.ok ? `${ping.ms}ms` : 'ERR'}
-                                    </StatusPill>
-                                  ) : null}
-                                </div>
-                                {metaParts.length > 0 ? (
-                                  <div
-                                    style={{
-                                      marginTop: 3,
-                                      fontSize: 11.5,
-                                      color: 'var(--studio-text-muted)',
-                                      overflow: 'hidden',
-                                      textOverflow: 'ellipsis',
-                                      whiteSpace: 'nowrap',
-                                    }}
-                                  >
-                                    {metaParts.join(' · ')}
-                                  </div>
-                                ) : null}
-                              </div>
-
-                              <div
-                                style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <Button
-                                  size="small"
-                                  appearance="subtle"
-                                  disabled={pinging}
-                                  onClick={() => void handlePingModel(selectedProvider.id, m.id)}
-                                >
-                                  {pinging ? <Spinner size="tiny" /> : t('ai.settings.pingShort', '测通')}
-                                </Button>
-                                <Button
-                                  size="small"
-                                  appearance={isFast ? 'secondary' : 'subtle'}
-                                  onClick={() =>
-                                    void handleAssignRole(
-                                      'fast',
-                                      isFast ? '' : selectedProvider.id,
-                                      isFast ? '' : m.id,
-                                    )
-                                  }
-                                >
-                                  {isFast ? t('ai.settings.unsetFast', '取消快速') : t('ai.settings.fastShort', '快速')}
-                                </Button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ))
+                    <>
+                      {recentModels.map((m) => renderModelRow(m))}
+                      {legacyModels.length > 0 ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: recentModels.length > 0 ? 6 : 0 }}>
+                          <button
+                            type="button"
+                            onClick={() => setShowLegacyModels((v) => !v)}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              padding: '7px 10px',
+                              borderRadius: 8,
+                              border: '1px dashed var(--studio-border-strong)',
+                              backgroundColor: 'var(--studio-card-subtle)',
+                              color: 'var(--studio-text-muted)',
+                              fontSize: 12,
+                              fontWeight: 500,
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              {showLegacyModels || Boolean(modelQuery.trim()) ? (
+                                <ChevronDownIcon size={12} />
+                              ) : (
+                                <ChevronRightIcon size={12} />
+                              )}
+                              {t('ai.settings.legacyModelsToggle', '较早模型（2026 年前 · {{count}} 个）', {
+                                count: legacyModels.length,
+                              })}
+                            </span>
+                            <span style={{ fontSize: 11 }}>
+                              {showLegacyModels || Boolean(modelQuery.trim())
+                                ? t('ai.settings.collapse', '收起')
+                                : t('ai.settings.expand', '展开')}
+                            </span>
+                          </button>
+                          {showLegacyModels || Boolean(modelQuery.trim())
+                            ? legacyModels.map((m) => renderModelRow(m))
+                            : null}
+                        </div>
+                      ) : null}
+                      {otherModels.length > 0 ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: recentModels.length > 0 || legacyModels.length > 0 ? 6 : 0 }}>
+                          <button
+                            type="button"
+                            onClick={() => setShowOtherModels((v) => !v)}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              padding: '7px 10px',
+                              borderRadius: 8,
+                              border: '1px dashed var(--studio-border-strong)',
+                              backgroundColor: 'var(--studio-card-subtle)',
+                              color: 'var(--studio-text-muted)',
+                              fontSize: 12,
+                              fontWeight: 500,
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              {showOtherModels || Boolean(modelQuery.trim()) ? (
+                                <ChevronDownIcon size={12} />
+                              ) : (
+                                <ChevronRightIcon size={12} />
+                              )}
+                              {t('ai.settings.otherModelsToggle', '其他模型（无发布日期 · {{count}} 个）', {
+                                count: otherModels.length,
+                              })}
+                            </span>
+                            <span style={{ fontSize: 11 }}>
+                              {showOtherModels || Boolean(modelQuery.trim())
+                                ? t('ai.settings.collapse', '收起')
+                                : t('ai.settings.expand', '展开')}
+                            </span>
+                          </button>
+                          {showOtherModels || Boolean(modelQuery.trim())
+                            ? otherModels.map((m) => renderModelRow(m))
+                            : null}
+                        </div>
+                      ) : null}
+                    </>
                   )}
                 </div>
               </div>

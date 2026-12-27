@@ -406,6 +406,8 @@ def _draw_conditions(parsed: ParsedMod) -> list[str]:
     """Return every expanded condition expression a draw is gated by."""
     found: list[str] = []
     for comp in parsed.components.values():
+        for condition in getattr(comp, 'vanilla_fallback_conditions', ()) or ():
+            found.append(str(condition))
         for draw in comp.draws:
             for condition in draw.conditions:
                 found.append(str(condition))

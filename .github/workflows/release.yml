@@ -94,7 +94,8 @@ jobs:
           Copy-Item plugins/eff-mod-switcher/bin/eff_mod_switcher.dll release/switcher-pkg/
           Copy-Item plugins/eff-mod-switcher/README.md release/switcher-pkg/
           Copy-Item -Recurse assets/character_icons release/switcher-pkg/eff_mod_switcher_icons
-          Compress-Archive -Path "release/switcher-pkg/*" -DestinationPath "release/eff-mod-switcher-v$ver-win64.zip" -Force
+          python scripts/make_zip.py release/switcher-pkg "release/eff-mod-switcher-v$ver-win64.zip"
+          if ($LASTEXITCODE -ne 0) { throw "switcher zip packaging failed" }
           echo "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
           echo "STUDIO_ZIP=release/$pkg-v$ver-win64-tauri.zip" >> $env:GITHUB_ENV
           echo "SWITCHER_ZIP=release/eff-mod-switcher-v$ver-win64.zip" >> $env:GITHUB_ENV

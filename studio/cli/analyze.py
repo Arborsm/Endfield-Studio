@@ -572,7 +572,13 @@ def merged_slot_table(parsed, eff_source: Path | None, eiem) -> tuple[dict[int, 
     return table, warnings
 
 
-def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
+def load_efmi_side(
+    mod_dir: Path,
+    eff_source: Path | None,
+    eiem,
+    *,
+    profile: dict | None = None,
+):
     """Decode source geometry positions and bone assignments independent of the
     pipeline's own slot map.
 
@@ -586,7 +592,7 @@ def load_efmi_side(mod_dir: Path, eff_source: Path | None, eiem):
 
     # The parser prints progress notes of its own; they are not part of a report.
     with contextlib.redirect_stdout(io.StringIO()):
-        parsed = emr.parse_mod(mod_dir)
+        parsed = emr.parse_mod(mod_dir, profile=profile)
 
     # position key -> [(dominant bone leaf, dominant weight, component id)]
     pos_bone: dict[tuple, list[tuple[str, float]]] = {}
@@ -3507,7 +3513,14 @@ def check_overlap(parsed, mod_dir: Path, targets: dict[int, str] | None = None, 
 # ---------------------------------------------------------------------------
 # Report / baseline
 # ---------------------------------------------------------------------------
-def analyze_one(pkg_dir: Path, mod_dir: Path | None, eff_source: Path | None, eiem) -> dict:
+def analyze_one(
+    pkg_dir: Path,
+    mod_dir: Path | None,
+    eff_source: Path | None,
+    eiem,
+    *,
+    profile: dict | None = None,
+) -> dict:
     t0 = time.time()
     report = {'package': pkg_dir.name, 'checks': {}, 'errors': []}
     export = load_export_side(pkg_dir, eiem)
@@ -3520,7 +3533,7 @@ def analyze_one(pkg_dir: Path, mod_dir: Path | None, eff_source: Path | None, ei
     efmi = {'pos_bone': {}, 'comp_info': {}, 'warnings': [], 'parsed': None}
     if mod_dir and mod_dir.is_dir():
         try:
-            efmi = load_efmi_side(mod_dir, eff_source, eiem)
+            efmi = load_efmi_side(mod_dir, eff_source, eiem, profile=profile)
         except Exception as exc:  # noqa: BLE001 - Broad catch: report EFMI parse failure without aborting package checks
             report['errors'].append(f'efmi parse failed: {exc}')
             # The source was named but could not be read: every source check

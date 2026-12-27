@@ -281,6 +281,8 @@ def register(registry: dict) -> None:
 
     def ai_external_clis(ctx: ServerContext, _params):
         settings = ctx.settings()
+        raw_limits = settings.get('ai_diagnose_limits')
+        saved_limits = dict(raw_limits) if isinstance(raw_limits, dict) else {}
         return {
             'clis': detect_external_clis(),
             'saved': {
@@ -288,6 +290,7 @@ def register(registry: dict) -> None:
                 'cliId': str(settings.get('ai_external_cli_id') or ''),
                 'model': str(settings.get('ai_external_cli_model') or ''),
                 'customCommand': str(settings.get('ai_external_cli_command') or ''),
+                'limits': saved_limits,
             },
         }
 
@@ -317,6 +320,11 @@ def register(registry: dict) -> None:
         session_id = str(params.get('sessionId') or '')
         followup_question = str(params.get('followupQuestion') or '')
         language = str(params.get('language') or ctx.settings().get('language') or 'zh')
+        cur_settings = ctx.settings()
+        saved_limits = cur_settings.get('ai_diagnose_limits')
+        limits_override: dict[str, Any] = dict(saved_limits) if isinstance(saved_limits, dict) else {}
+        if isinstance(params.get('limits'), dict):
+            limits_override.update(params['limits'])
 
         def _worker(job, emit_progress, emit_log) -> dict[str, str]:
             step_counter = {'n': 0}
@@ -435,6 +443,9 @@ def register(registry: dict) -> None:
                     session_id=session_id,
                     followup_question=followup_question,
                     language=language,
+                    limits_override=limits_override or None,
+                    settings=cur_settings,
+                    resource_root=ctx.resource_root,
                     on_event=_on_event,
                     on_stream=_on_stream,
                     cancel_check=lambda: bool(job.cancel_requested),

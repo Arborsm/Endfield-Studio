@@ -447,6 +447,10 @@ def _canonicalize_lockstep_switches(
         return re.sub(r'\$[\\\w]+', _repl, expr)
 
     for comp in components.values():
+        if comp.vanilla_fallback_conditions:
+            comp.vanilla_fallback_conditions = [
+                _sub_var_tokens(c) for c in comp.vanilla_fallback_conditions
+            ]
         for d in comp.draws:
             if d.conditions:
                 d.conditions = [_sub_var_tokens(c) for c in d.conditions]
@@ -653,8 +657,22 @@ def parse_mod(
         except (ArithmeticError, ValueError):
             return None
 
+    derived_conditions = collect_present_derivations(all_sections, key_swaps)
+    entry_switch_vars = (
+        set(all_known_switches)
+        | set(float_key_swaps)
+        | set(persist_variables)
+        | set(toggle_aliases)
+        | set(derived_conditions)
+    )
+    entry_runtime_vars = {
+        v for v in dynamic_variables
+        if v.casefold() not in {sv.casefold() for sv in entry_switch_vars}
+    }
     components, draw_section_to_cids = discover_component_entrypoints(
-        sections + secondary_sections
+        sections + secondary_sections,
+        runtime_variables=entry_runtime_vars,
+        switch_variables=entry_switch_vars,
     )
 
     mesh_comment_re = re.compile(
@@ -800,6 +818,23 @@ def parse_mod(
         trace_texture_helper=_trace_texture_helper,
     )
 
+    # Propagate conditional entry-point skip guards (e.g.
+    # ``if $mod_enabled && DRAW_TYPE == 4 && $draw_short_hair == 1`` wrapping
+    # ``run = CommandList_Component_DrawInstances``) onto the component's draws
+    # so custom draws only show when the entry point actually executes.
+    for comp in components.values():
+        if not comp.entry_conditions or not comp.draws:
+            continue
+        for draw in comp.draws:
+            existing_cf = {str(c).strip().casefold() for c in draw.conditions}
+            prefix = [
+                cond
+                for cond in comp.entry_conditions
+                if cond.strip() and cond.strip().casefold() not in existing_cf
+            ]
+            if prefix:
+                draw.conditions = prefix + list(draw.conditions)
+
     # ``parse_raw_crossib_components`` mutates ``components`` in place and
     # draws only when no EFMI entrypoint component exists.  Audit only: never
     # serialized into DrawPlan or the texture snapshots.
@@ -848,7 +883,6 @@ def parse_mod(
 
     apply_ib_skip_components(root, ini_path, sections, components)
 
-    derived_conditions = collect_present_derivations(all_sections, key_swaps)
     rewritten_conditions = expand_derived_conditions(components, derived_conditions)
     if rewritten_conditions:
         print(
@@ -918,6 +952,8 @@ def parse_mod(
 
     referenced_vars: set[str] = set()
     for component in components.values():
+        for fb_cond in component.vanilla_fallback_conditions:
+            referenced_vars.update(re.findall(r'\$[\\\w]+', fb_cond))
         for draw in component.draws:
             for condition in draw.conditions:
                 referenced_vars.update(re.findall(r'\$[\\\w]+', condition))

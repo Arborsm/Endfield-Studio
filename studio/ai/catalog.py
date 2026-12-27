@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import time
 from typing import Any
 
@@ -54,6 +55,126 @@ __all__ = [
 ]
 
 MODELS_DEV_URL = 'https://models.dev/api.json'
+LEGACY_MODEL_CUTOFF = '2026-01-01'
+
+_ISO_DATE_RE = re.compile(r'\b(202[0-9])[-_](0[1-9]|1[0-2])(?:[-_](0[1-9]|[12]\d|3[01]))?\b')
+_COMPACT_DATE_RE = re.compile(r'(?:^|[^0-9])(202[0-9])(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:[^0-9]|$)')
+
+# Rolling/latest unversioned aliases that always track the vendor's current flagship.
+_ROLLING_CURRENT_RE = re.compile(
+    r'^(?:deepseek-chat|deepseek-reasoner|qwen-plus|qwen-max|qwen-turbo|'
+    r'mistral-large-latest|mistral-medium-latest|mistral-small-latest|'
+    r'codestral-latest|grok-beta|kimi-latest|glm-4-plus)$',
+    re.IGNORECASE,
+)
+
+# Curated fallback release-date patterns (most-specific first) for catalog entries
+# that lack an explicit ``release_date`` from models.dev or ``created`` from /models.
+_FALLBACK_RELEASE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # 2026+ releases
+    (re.compile(r'(?:claude[-_.])?(?:opus|sonnet|haiku)[-_.]?4[-_.]?6|\bclaude[-_.]?4[-_.]?6', re.I), '2026-02-17'),
+    (re.compile(r'\bgpt[-_.]?5[-_.]?4\b', re.I), '2026-05-01'),
+    (re.compile(r'\bgpt[-_.]?5[-_.]?3\b', re.I), '2026-03-15'),
+    (re.compile(r'\bgpt[-_.]?5[-_.]?2\b', re.I), '2026-01-20'),
+    (re.compile(r'\bgemini[-_.]?3(?:\.\d+)?', re.I), '2026-02-01'),
+    (re.compile(r'\bdeepseek[-_.]?(?:v4(?:\.\d+)?|flash)', re.I), '2026-03-01'),
+    (re.compile(r'\bqwen[-_.]?4\b|\bqwen4[-_.]|\bqwen[-_.]?3\.5\b', re.I), '2026-02-15'),
+    (re.compile(r'\bkimi[-_.]?k2\.5\b', re.I), '2026-01-27'),
+    (re.compile(r'\bglm[-_.]?(?:4\.[789]|5(?:\.\d+)?)\b', re.I), '2026-02-01'),
+    (re.compile(r'\bminimax[-_.]?m2', re.I), '2026-01-15'),
+    (re.compile(r'\bgrok[-_.]?4\.2|\bgrok[-_.]?5\b', re.I), '2026-03-01'),
+    (re.compile(r'\bllama[-_.]?4\b', re.I), '2026-01-10'),
+    # 2025 releases
+    (re.compile(r'\bgpt[-_.]?5[-_.]?1\b', re.I), '2025-11-13'),
+    (re.compile(r'\bgpt[-_.]?5(?:\b|[-_](?:mini|nano|pro|chat|codex))', re.I), '2025-08-07'),
+    (re.compile(r'(?:claude[-_.])?(?:opus|sonnet|haiku)[-_.]?4[-_.]?5|\bclaude[-_.]?4[-_.]?5', re.I), '2025-10-15'),
+    (re.compile(r'(?:claude[-_.])?(?:opus|sonnet)[-_.]?4\b|\bclaude[-_.]?4(?:\b|[-_.]?0)', re.I), '2025-05-22'),
+    (re.compile(r'claude[-_.]?3[-_.]?7', re.I), '2025-02-24'),
+    (re.compile(r'\bgpt[-_.]?4\.5\b', re.I), '2025-02-27'),
+    (re.compile(r'\bgpt[-_.]?4\.1\b', re.I), '2025-04-14'),
+    (re.compile(r'\bo4[-_.]?mini\b|\bo3\b|\bo3[-_.]?(?:mini|pro)\b', re.I), '2025-04-16'),
+    (re.compile(r'\bgemini[-_.]?2\.5\b', re.I), '2025-03-25'),
+    (re.compile(r'\bdeepseek[-_.]?v3\.[12]\b', re.I), '2025-09-29'),
+    (re.compile(r'\bdeepseek[-_.]?(?:v3|r1)\b', re.I), '2025-01-20'),
+    (re.compile(r'\bqwen[-_.]?3\b|\bqwen3[-_.]', re.I), '2025-04-29'),
+    (re.compile(r'\bkimi[-_.]?k2\b', re.I), '2025-07-11'),
+    (re.compile(r'\bglm[-_.]?4\.[56]\b', re.I), '2025-07-28'),
+    (re.compile(r'\bminimax[-_.]?m1\b', re.I), '2025-06-16'),
+    (re.compile(r'\bgrok[-_.]?4\b', re.I), '2025-07-09'),
+    (re.compile(r'\bgrok[-_.]?3\b', re.I), '2025-02-17'),
+    # 2024 & earlier releases
+    (re.compile(r'\bgemini[-_.]?2\.0\b', re.I), '2024-12-11'),
+    (re.compile(r'\bgemini[-_.]?1\.[05]\b', re.I), '2024-02-15'),
+    (re.compile(r'\bo1\b|\bo1[-_.]?(?:mini|preview|pro)\b', re.I), '2024-12-05'),
+    (re.compile(r'\bgpt[-_.]?4o\b', re.I), '2024-05-13'),
+    (re.compile(r'\bgpt[-_.]?4[-_.]?turbo\b', re.I), '2024-04-09'),
+    (re.compile(r'\bgpt[-_.]?4\b', re.I), '2023-03-14'),
+    (re.compile(r'\bgpt[-_.]?3\.5\b', re.I), '2023-03-01'),
+    (re.compile(r'claude[-_.]?3[-_.]?5', re.I), '2024-06-20'),
+    (re.compile(r'claude[-_.]?3\b', re.I), '2024-03-04'),
+    (re.compile(r'claude[-_.]?2\b', re.I), '2023-07-11'),
+    (re.compile(r'\bdeepseek[-_.]?v2\b', re.I), '2024-05-07'),
+    (re.compile(r'\bqwen[-_.]?2\.5\b|\bqwen2\.5', re.I), '2024-09-19'),
+    (re.compile(r'\bqwen[-_.]?2\b|\bqwen2[-_.]', re.I), '2024-06-07'),
+    (re.compile(r'\bllama[-_.]?3\.[123]\b', re.I), '2024-07-23'),
+    (re.compile(r'\bllama[-_.]?3\b', re.I), '2024-04-18'),
+    (re.compile(r'\bgrok[-_.]?2\b', re.I), '2024-08-13'),
+    (re.compile(r'\bglm[-_.]?4\b', re.I), '2024-06-05'),
+)
+
+
+def _normalize_release_date(raw: Any) -> str:
+    """Normalize an ISO date string or Unix timestamp into ``YYYY-MM-DD``."""
+    if raw is None or isinstance(raw, bool):
+        return ''
+    if isinstance(raw, (int, float)):
+        ts = float(raw)
+        if ts > 1_000_000_000_000:
+            ts /= 1000.0
+        if 1_577_836_800 <= ts <= 2_524_608_000:  # 2020-01-01 .. 2050-01-01
+            return datetime.fromtimestamp(ts, tz=timezone.utc).strftime('%Y-%m-%d')
+        return ''
+    text = str(raw).strip()
+    if not text:
+        return ''
+    m = _ISO_DATE_RE.search(text)
+    if m:
+        return f'{m.group(1)}-{m.group(2)}-{m.group(3) or "01"}'
+    m2 = _COMPACT_DATE_RE.search(text)
+    if m2:
+        return f'{m2.group(1)}-{m2.group(2)}-{m2.group(3)}'
+    return ''
+
+
+def _infer_model_release_date(model_id: str, name: str = '', explicit: Any = None) -> str:
+    """Return ``YYYY-MM-DD`` release date from explicit metadata, ID date, or known family."""
+    norm = _normalize_release_date(explicit)
+    if norm:
+        return norm
+    tail = str(model_id or '').strip().rsplit('/', 1)[-1]
+    from_id = _normalize_release_date(tail)
+    if from_id:
+        return from_id
+    combined = f'{tail} {name}'
+    for pattern, date_str in _FALLBACK_RELEASE_PATTERNS:
+        if pattern.search(combined):
+            return date_str
+    return ''
+
+
+def _is_legacy_model(model: Mapping[str, Any]) -> bool:
+    """Return True if ``model`` is deprecated or released earlier than ``2026-01-01``."""
+    if str(model.get('source') or '') == 'custom':
+        return False
+    tail = str(model.get('id') or '').strip().rsplit('/', 1)[-1]
+    if _ROLLING_CURRENT_RE.fullmatch(tail):
+        return False
+    if model.get('deprecated'):
+        return True
+    rdate = str(model.get('releaseDate') or '').strip()
+    if rdate and rdate < LEGACY_MODEL_CUTOFF:
+        return True
+    return False
 
 #: Curated first-class provider metadata (order = default sidebar order).
 CURATED_PROVIDERS: tuple[dict[str, Any], ...] = (
@@ -539,6 +660,7 @@ def _load_genai_prices_models() -> dict[str, list[dict[str, Any]]]:
                     except (TypeError, ValueError):
                         pass
             low = f'{mid} {name} {desc}'.lower()
+            rdate = _infer_model_release_date(mid, name)
             models.append({
                 'id': mid,
                 'name': name,
@@ -551,6 +673,8 @@ def _load_genai_prices_models() -> dict[str, list[dict[str, Any]]]:
                 'reasoning': any(k in low for k in ('reason', 'thinking', 'r1', 'o1', 'o3', 'o4', 'v4', 'pro', 'opus')),
                 'toolCall': 'embedding' not in low and 'tts' not in low and 'whisper' not in low,
                 'vision': any(k in low for k in ('vision', 'visual', 'multimodal', 'image', '4o', '4.1', 'gemini', 'claude', 'v4.1')),
+                'releaseDate': rdate,
+                'deprecated': bool(getattr(m, 'deprecated', False)),
                 'source': 'genai-prices',
             })
         if models:
@@ -587,9 +711,16 @@ def _load_models_dev_cache(data_root: Path | None = None) -> tuple[dict[str, lis
             cost = minfo.get('cost') if isinstance(minfo.get('cost'), dict) else {}
             modalities = minfo.get('modalities') if isinstance(minfo.get('modalities'), dict) else {}
             in_mods = modalities.get('input') if isinstance(modalities.get('input'), list) else []
+            m_id = str(minfo.get('id') or mid)
+            m_name = str(minfo.get('name') or mid)
+            rdate = _infer_model_release_date(
+                m_id,
+                m_name,
+                minfo.get('release_date') or minfo.get('last_updated'),
+            )
             rows.append({
-                'id': str(minfo.get('id') or mid),
-                'name': str(minfo.get('name') or mid),
+                'id': m_id,
+                'name': m_name,
                 'description': '',
                 'contextWindow': int(limit['context']) if isinstance(limit.get('context'), (int, float)) else None,
                 'maxOutput': int(limit['output']) if isinstance(limit.get('output'), (int, float)) else None,
@@ -599,6 +730,8 @@ def _load_models_dev_cache(data_root: Path | None = None) -> tuple[dict[str, lis
                 'reasoning': bool(minfo.get('reasoning')),
                 'toolCall': bool(minfo.get('tool_call', True)),
                 'vision': 'image' in in_mods,
+                'releaseDate': rdate,
+                'deprecated': bool(minfo.get('status') == 'deprecated'),
                 'source': 'models.dev',
             })
         if rows:
@@ -761,6 +894,29 @@ def load_ai_registry_state(
             )
             m['thinking'] = tspec
             m['reasoning'] = tspec['mode'] != 'none'
+            rdate = _infer_model_release_date(
+                m['id'],
+                str(m.get('name') or ''),
+                m.get('releaseDate'),
+            )
+            m['releaseDate'] = rdate
+            tail_id = str(m.get('id') or '').strip().rsplit('/', 1)[-1]
+            m['isRolling'] = bool(_ROLLING_CURRENT_RE.fullmatch(tail_id))
+            m['isLegacy'] = _is_legacy_model(m)
+
+        def _model_sort_key(m: Mapping[str, Any]) -> tuple[int, int, str, str]:
+            is_leg = 1 if m.get('isLegacy') else 0
+            rdate = str(m.get('releaseDate') or '')
+            # Sort descending by date via complement digits so newest comes first.
+            if rdate:
+                inv_date = ''.join(chr(ord('9') - (ord(ch) - ord('0'))) if ch.isdigit() else ch for ch in rdate)
+                has_date = 0
+            else:
+                inv_date = 'z'
+                has_date = 1
+            return (is_leg, has_date, inv_date, str(m.get('id') or '').lower())
+
+        models.sort(key=_model_sort_key)
         default_model = str(
             user_override.get('defaultModel')
             or base_spec.get('defaultModel')
@@ -835,6 +991,21 @@ def load_ai_registry_state(
     }
 
 
+def _opt_nonneg_int(mapping: Mapping[str, Any] | None, key: str) -> int | None:
+    if not isinstance(mapping, Mapping) or key not in mapping or mapping[key] is None:
+        return None
+    raw = mapping[key]
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, str) and not raw.strip():
+        return None
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return max(0, val)
+
+
 def resolve_model_limits(
     provider_id: str,
     model_id: str,
@@ -842,12 +1013,17 @@ def resolve_model_limits(
     *,
     reasoning_effort: str = '',
     data_root: Path | None = None,
+    overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return effective context-window, output-token, and usage-limit budgets.
 
     Looks up ``contextWindow`` and ``maxOutput`` from the unified provider/model
     registry (genai-prices, models.dev, curated presets, remote ``/models``, and
     imported configs) and falls back to safe protocol-aware defaults.
+
+    A ``0`` value for ``requestLimit``, ``toolCallsLimit``, or
+    ``totalTokensLimit`` means unlimited (converted to ``None`` for
+    ``pydantic_ai.UsageLimits``).
     """
     pid = str(provider_id or '').strip().lower()
     mid = str(model_id or '').strip()
@@ -887,19 +1063,59 @@ def resolve_model_limits(
         else:
             ctx_win = 128_000
 
-    # DeepSeek V3/V4/reasoner & modern reasoning models need headroom for thinking + JSON output.
-    default_out = 16_384 if thinking_active else 8_192
+    # Modern thinking models (DeepSeek V4/R1, Qwen3/4, Claude, Gemini) routinely
+    # emit 16k-32k+ reasoning tokens in a single turn before the final JSON.
+    default_out = 32_768 if thinking_active else 16_384
     if max_out is None:
         max_out = default_out
+    out_cap = 65_536 if thinking_active else 16_384
     effective_max_output = max(
         2048,
-        min(max_out, 16_384 if thinking_active else 8_192, ctx_win // 4),
+        min(max_out, out_cap, ctx_win // 2),
     )
 
     # Trigger history compaction well before hitting the provider's window.
-    per_request_input_limit = max(8_192, min(int(ctx_win * 0.80), 96_000))
-    history_budget_tokens = max(6_000, min(int(ctx_win * 0.55), 48_000))
-    total_tokens_limit = max(32_000, min(int(ctx_win * 2.0), 180_000))
+    per_request_input_limit = max(16_384, min(int(ctx_win * 0.88), 220_000))
+    history_budget_tokens = max(12_000, min(int(ctx_win * 0.70), 140_000))
+    # Cumulative total tokens across turns can legitimately reach 1M-3M+ with
+    # KV/prompt caching on multi-turn tool loops; default to unlimited (0).
+    total_tokens_limit = 0
+    request_limit = 60
+    tool_calls_limit = 120
+    max_trial_conversions = 2
+
+    if isinstance(overrides, Mapping):
+        ov_req = _opt_nonneg_int(overrides, 'maxRequests')
+        if ov_req is None:
+            ov_req = _opt_nonneg_int(overrides, 'requestLimit')
+        if ov_req is not None:
+            request_limit = ov_req
+
+        ov_tools = _opt_nonneg_int(overrides, 'maxToolCalls')
+        if ov_tools is None:
+            ov_tools = _opt_nonneg_int(overrides, 'toolCallsLimit')
+        if ov_tools is not None:
+            tool_calls_limit = ov_tools
+
+        ov_tot = _opt_nonneg_int(overrides, 'totalTokensLimit')
+        if ov_tot is not None:
+            total_tokens_limit = ov_tot
+
+        ov_out = _opt_nonneg_int(overrides, 'maxOutputTokens')
+        if ov_out is not None and ov_out > 0:
+            effective_max_output = max(2048, min(ov_out, ctx_win))
+
+        ov_hist = _opt_nonneg_int(overrides, 'historyBudgetTokens')
+        if ov_hist is not None and ov_hist > 0:
+            history_budget_tokens = max(6_000, min(ov_hist, int(ctx_win * 0.90)))
+
+        ov_inp = _opt_nonneg_int(overrides, 'perRequestInputLimit')
+        if ov_inp is not None and ov_inp > 0:
+            per_request_input_limit = max(8_192, min(ov_inp, ctx_win))
+
+        ov_trial = _opt_nonneg_int(overrides, 'maxTrialConversions')
+        if ov_trial is not None:
+            max_trial_conversions = min(5, ov_trial)
 
     return {
         'contextWindow': ctx_win,
@@ -909,8 +1125,9 @@ def resolve_model_limits(
         'historyBudgetTokens': history_budget_tokens,
         'perRequestInputLimit': per_request_input_limit,
         'totalTokensLimit': total_tokens_limit,
-        'requestLimit': 14,
-        'toolCallsLimit': 20,
+        'requestLimit': request_limit,
+        'toolCallsLimit': tool_calls_limit,
+        'maxTrialConversions': max_trial_conversions,
     }
 
 
@@ -1006,9 +1223,15 @@ def fetch_remote_models(
                 mid = mid[len('models/'):]
             if not mid:
                 continue
+            m_name = str(item.get('display_name') or item.get('displayName') or item.get('name') or mid)
+            rdate = _infer_model_release_date(
+                mid,
+                m_name,
+                item.get('created') or item.get('created_at') or item.get('release_date'),
+            )
             discovered.append({
                 'id': mid,
-                'name': str(item.get('display_name') or item.get('displayName') or item.get('name') or mid),
+                'name': m_name,
                 'contextWindow': (
                     int(item['context_length'])
                     if isinstance(item.get('context_length'), (int, float))
@@ -1023,6 +1246,7 @@ def fetch_remote_models(
                     if isinstance(item.get('outputTokenLimit'), (int, float))
                     else None
                 ),
+                'releaseDate': rdate,
                 'toolCall': True,
                 'source': 'remote',
             })
