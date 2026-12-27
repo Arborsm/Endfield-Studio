@@ -4,17 +4,32 @@
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-27
+
 ### 新增与优化
-- **EFF 模组库管理增强**：
-  - 新增 EFF 忽略名单（不再管理）：`library.ignore` / `library.unignore`，规则保存在 `<data_root>/library-prefs.json`（按 plugin 路径分组，支持 `*` / `?` 通配），扫描与激活/停用/归档/删除/重命名等接口跳过命中目录，无硬编码第三方目录名；
-  - 新增回收站式删除：`library.delete` 默认移入 `<data_root>/trash/library/eff/`，支持 `library.trash.list` / `library.restore` / `library.purge`，`permanent: true` 时仍直接彻底删除；
-  - 新增模组文件夹重命名 `library.rename`，同步 `eff_mod_switcher_state.ini`、自定义分组、角色分组覆盖与方案预设引用；
-  - 新增自定义分组与角色分组管理：支持新建分组提示框、成员移入/移出、删除分组、自定义分组覆盖自动角色分组、把未分组模组移入角色分组/移出到未分组；分组归属与角色覆盖保存在 `library-prefs.json`；
-  - 支持卡片/列表单条生成封面与多选「生成所选封面」。
-- **eff_mod_switcher 扫描排除名单**：`eff_mod_switcher.ini` 支持多行 `exclude=`（逗号/分号/竖线分隔，大小写不敏感，支持 `*` / `?`）；命中的顶层文件夹不参与扫描、互斥、停用改名、搬移，也不会写入 `.eff_managed`；不内置第三方目录名。
+- **应用内 AI 诊断助手、多阶段补充解析引擎（Supplement v2）与 DeepSeek 官方账号登录（SSO）**：
+  - **AI 转换诊断与追问**：基于 `pydantic-ai` 内置确定性五账本缺口扫描与工具调用 Agent，支持流式思考过程展示、在已有报告基础上追加诊断与自由追问、自动上下文压缩、以及确定性 `validate_proposal` 校验后一键保存/应用 `efmi2eff.json` 补充解析补丁；
+  - **多提供方模型工作台与系统原生密钥存储**：重写「设置 → AI 助手」页面，内置 16+ 主流提供方预设（DeepSeek / OpenAI / Anthropic / Gemini / OpenRouter / 阿里云百炼 / Kimi / 硅基流动 / 智谱 / Ollama 及自定义中转站）、实时 `models.dev` 目录同步、按模型动态匹配的思考/推理强度，并通过 `keyring` 使用各操作系统原生密钥凭证（无阻塞元数据索引，打开页面不触发系统解锁弹窗）；
+  - **DeepSeek 官方浏览器 SSO（PKCE）与用量/计费看板**：支持 DeepSeek 账号一键浏览器登录（与 API Key 双模式切换）、头像 / 用户 ID / 充值与赠金余额显示、自动 `/models` 发现，并在报告面板与 AI 设置页提供 Token 用量统计、计费估算及完整明细弹窗（按模型/提供方/历史记录分组与 CSV/JSON 导出）；
+  - **底层多阶段适配器与合图网格拆分器**：将适配器体系下沉覆盖 `parse` / `slot_map` / `export` 全链路，新增合并 IB 拆分求解器（`split_mesh_solver.py`），并重做转换队列配置与总结面板（自适应单/双栏布局、补充解析规则卡片、标题栏响应式防重叠与分段按钮居中修复）。
+- **EFF 模组库管理增强与 `eff_mod_switcher` 扫描排除名单**（#15）：
+  - 新增 EFF 忽略名单（不再管理）：`library.ignore` / `library.unignore`，规则保存在 `<data_root>/library-prefs.json`（按 plugin 路径分组，支持 `*` / `?` 通配），并同步写入 `eff_mod_switcher.ini` 排除规则，扫描/激活/停用/归档/删除/重命名均自动跳过命中目录；
+  - 新增按 plugin 隔离的回收站式删除：`library.delete` 默认移入 `<data_root>/trash/library/eff/`，支持 `library.trash.list` / `library.restore` / `library.purge`，`permanent: true` 时仍直接彻底删除；
+  - 新增模组文件夹重命名 `library.rename`（支持 Windows 仅改大小写重命名），同步 `eff_mod_switcher_state.ini`、自定义分组、角色分组覆盖与方案预设引用；
+  - 新增自定义分组与角色分组管理，以及卡片/列表单条与多选批量生成封面；
+  - `eff_mod_switcher.ini` 支持多行 `exclude=`（逗号/分号/竖线分隔，大小写不敏感，支持 `*` / `?`），命中顶层目录不参与扫描、互斥、停用改名、搬移及 `.eff_managed` 写入。
+- **上游生态适配（EFF v2.0.39–v2.0.41 / BEM v4.4+ / EFF-blender）**：
+  - **BEM v4.4+ 顶层预览图与 Web UI 元数据**：支持读取与导出顶层 `manifest["preview"]` 与 ZIP 根目录 `preview.png`，识别 `manifest["ui"]` / `ui/index.html`（`has_preview` / `has_web_ui`），并保留历史旧包回退；
+  - **EFF v2.0.39+ 3D `[Interact*]` 语法升级**：EFMI 管线与可视化魔改工坊完整支持 `cursor_mode`、`allow_in`、`block_over_ui`、`max_hit_distance`、`drag_sensitivity`、`modifier_match`、自定义按键触发（如 `key=MOUSE4`）及战斗中自动剔除（`when=!game.in_combat`），向后兼容旧 `require_cursor=` 导入；
+  - **EFF v2.0.41 Opt-in 顶层 NTFS Junction 支持**：支持读写 `plugin/eff.ini` `[Compatibility] allow_mod_junctions`，Python 模组库与 C++ `eff_mod_switcher` 仅在开启时识别顶层目录联接、拒绝嵌套 reparse point，停用/归档/删除时仅安全解绑联接而不破坏外部目标目录；
+  - **依赖版本同步与 `render_queue` 保留**：`activate_material_alpha_cutout` 保留原有 cutout 材质的 `eiem_render_queue`，并将最低 EFF 运行时/原生工具版本同步至 **`v2.0.41`**、锁定 `EFF_Blender` 修订至 `44973f79`。
 
 ### 修复
-- **模组库列表视图重叠**：列表行 key 纳入 mods/mod_library 位置与路径信息，并在筛选结果变化时重新测量虚拟列表、重置滚动位置。
+- **跨文件 / 多段 `namespace` 中间开关变量解析与未映射开关上报（#17）**：
+  - 修复 `[CommandListProcessToggles]`、`_derived_flags`、通用每帧 `CommandList` 推导及 `expand_toggle_aliases` 漏登记全限定名 `$\<namespace>\<var>` 的问题，并支持多段命名空间（如 `$\Zhuangfangyi\Master\draw_horn`）的跨文件扫描与域传播；
+  - 已启用的多状态作者 `[Key*]` 开关若最终未能映射到任何 EFF `KeySwitch`，现在会可靠写入 `switches_unmapped` 并在报告中给出警告，不再静默丢失；
+  - JSON-RPC 后台任务失败时优先提取真实异常行（如 `RuntimeError: no reconstructed EFMI objects`），过滤 `Blender x.y.z ...` / `Blender quit` / 栈帧等噪声行。
+- **模组库列表视图重叠**（#15）：列表行 key 纳入 mods/mod_library 位置与路径信息，并在筛选结果变化时重新测量虚拟列表、重置滚动位置。
 
 ## [1.6.2] - 2026-12-26
 
