@@ -6,6 +6,7 @@ namespace SwitcherCore {
 
 bool Manager::SelectMod(const std::string& charKey, const std::wstring& folderName) {
   std::lock_guard<std::mutex> lk(mtx);
+  if (IsExcludedFolderName(folderName)) return false;
   // If user explicitly activates a mod while globally suspended, exit global suspend cleanly.
   if (globalSuspended) {
     globalSuspended = false;
@@ -168,6 +169,7 @@ bool Manager::ToggleGlobalSuspend() {
       if (!ent.is_directory(ec)) continue;
       std::wstring fn = ent.path().filename().wstring();
       if (!fn.empty() && fn[0] == L'.') continue;
+      if (IsExcludedFolderName(fn)) continue;
       FolderInfo info = ScanFolderInfo(ent.path());
       if (!info.hasLive) continue;
       int failed = 0;
@@ -210,6 +212,10 @@ bool Manager::ToggleGlobalSuspend() {
     int restored = 0;
     int failedRestore = 0;
     for (const auto& fn : suspendedFolders) {
+      if (IsExcludedFolderName(fn)) {
+        Log("GlobalSuspend restore: skipped excluded folder: " + WideToUtf8(fn));
+        continue;
+      }
       // Locate the folder: ideally already organized into mod_library/, but a
       // failed organizational move may have left it inside mods/.
       bool inLibrary = fs::exists(libraryDir / fn);

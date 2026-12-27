@@ -25,8 +25,11 @@ export function LibraryGridCard({
   charLabel,
   coverHeight,
   selected,
+  checked = false,
+  selectMode = false,
   pending,
   onSelect,
+  onToggleChecked,
   onToggle,
   onArchive,
   onEdit,
@@ -35,6 +38,10 @@ export function LibraryGridCard({
   onOpenBemOptions,
   onPreview3d,
   onOptimizeLod,
+  onGenerateCover,
+  onRename,
+  onAssignGroup,
+  onIgnore,
   onSendToConvert,
   onOpenDir,
   onLightbox,
@@ -43,8 +50,11 @@ export function LibraryGridCard({
   charLabel: string;
   coverHeight: number;
   selected: boolean;
+  checked?: boolean;
+  selectMode?: boolean;
   pending: boolean;
   onSelect: () => void;
+  onToggleChecked?: () => void;
   onToggle: () => void;
   onArchive?: () => void;
   onEdit: () => void;
@@ -53,6 +63,10 @@ export function LibraryGridCard({
   onOpenBemOptions?: () => void;
   onPreview3d: () => void;
   onOptimizeLod?: () => void;
+  onGenerateCover?: () => void;
+  onRename?: () => void;
+  onAssignGroup?: () => void;
+  onIgnore?: () => void;
   onSendToConvert: (targetEco: 'eff' | 'bem') => void;
   onOpenDir: () => void;
   onLightbox: (url: string) => void;
@@ -75,18 +89,30 @@ export function LibraryGridCard({
       className="lib-card studio-glass-card"
       data-active={item.enabled}
       data-selected={selected}
-      onClick={onSelect}
+      data-checked={checked}
+      data-select-mode={selectMode || undefined}
+      onClick={selectMode && onToggleChecked ? onToggleChecked : onSelect}
     >
       <div
         className="lib-cover"
         style={{ height: coverHeight }}
         onClick={(e) => {
+          if (selectMode && onToggleChecked) {
+            e.stopPropagation();
+            onToggleChecked();
+            return;
+          }
           if (fullUrl) {
             e.stopPropagation();
             onLightbox(fullUrl);
           }
         }}
       >
+        {selectMode ? (
+          <span className="lib-cover-check" data-checked={checked} aria-hidden="true">
+            {checked ? '✓' : ''}
+          </span>
+        ) : null}
         {previewUrl && previewUrl !== failedUrl ? (
           <img
             className="lib-cover-img"
@@ -220,6 +246,21 @@ export function LibraryGridCard({
             <MenuPopover>
               <MenuList>
                 <MenuItem onClick={onEdit}>{t('library.editInfo')}</MenuItem>
+                {onGenerateCover ? (
+                  <MenuItem onClick={onGenerateCover}>
+                    {t('library.generateCover', '生成封面')}
+                  </MenuItem>
+                ) : null}
+                {onRename ? (
+                  <MenuItem onClick={onRename}>
+                    {t('library.renameTitle', '重命名文件夹')}
+                  </MenuItem>
+                ) : null}
+                {onAssignGroup ? (
+                  <MenuItem onClick={onAssignGroup}>
+                    {t('library.groupsMenu', '分组…')}
+                  </MenuItem>
+                ) : null}
                 <MenuItem onClick={onPreview3d}>
                   {t('library.preview3d', '在 3D 查看器中打开')}
                 </MenuItem>
@@ -254,6 +295,11 @@ export function LibraryGridCard({
                 {item.ecosystem === 'eff' && item.inActiveDir && onArchive ? (
                   <MenuItem onClick={onArchive}>
                     {t('library.archive', '归档')}
+                  </MenuItem>
+                ) : null}
+                {onIgnore ? (
+                  <MenuItem onClick={onIgnore}>
+                    {t('library.ignoreAction', '不再管理（忽略）')}
                   </MenuItem>
                 ) : null}
                 <MenuItem onClick={onDelete}>
