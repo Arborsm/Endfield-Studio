@@ -14,6 +14,7 @@ def parsed_mod_summary(parsed: ParsedMod) -> dict:
         'ini': str(parsed.ini_path),
         'defaults': parsed.defaults,
         'persist_variables': sorted(parsed.persist_variables),
+        'switch_aliases': parsed.switch_aliases,
         'key_swaps': parsed.key_swaps,
         'float_key_swaps': {
             k: list(v) for k, v in sorted(parsed.float_key_swaps.items())

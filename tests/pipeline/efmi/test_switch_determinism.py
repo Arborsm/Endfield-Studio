@@ -99,6 +99,18 @@ print(json.dumps([(r['variable'], r['label'], r['default_eff_key']) for r in row
         ])
         self.assertEqual(collect_key_swaps([key, command]), {})
 
+    def test_auto_allocation_does_not_take_a_later_declared_key(self):
+        bindings = [('$alpha', ''), ('$zeta', 'CTRL+SHIFT+1')]
+
+        def resolve(items):
+            switches = [dict(variable=name, source_key=key) for name, key in items]
+            resolve_default_eff_keys(switches)
+            return [(item['variable'], item['default_eff_key']) for item in switches]
+
+        expected = [('$alpha', 'CTRL+SHIFT+2'), ('$zeta', 'CTRL+SHIFT+1')]
+        self.assertEqual(resolve(bindings), expected)
+        self.assertEqual(resolve(reversed(bindings)), expected)
+
     def test_order_conflicts_and_reserved_keys(self):
         bindings = [
             ('$coat', 'F9'), ('$hat', 'F10'), ('$mode2', 'K'),

@@ -6,6 +6,8 @@
 
 ## 运行时换装
 
+跨 INI 开关按[变量作用域](../efmi/ini.md#跨文件开关)解析，检查、绘制计划与转换共用同一身份。整数循环保留作者顺序，再追加条件独有的状态；浮点循环仍按原始数值求值，EFF 写出对应的状态索引。无冲突的作者按键先于自动分配，保留键、缺失或冲突的按键才需要改配。例如庄方宜的 `CTRL VK_OEM_COMMA` 应导出为 `CTRL+COMMA`。已有导出包需要重新转换。
+
 `--efmi-switches` 支持以下换装控制：
 
 1. **传统 `[Key*]` 按键开关**：从 EFMI INI 的 `[KeySwap_*]` / `[Key*]` 读取 key/type/values，创建 EFF switch collection，并把同一 Replacement 下不同状态的 mesh 写成多个 Part（空 state collection 也会保留）。

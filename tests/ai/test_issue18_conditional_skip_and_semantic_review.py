@@ -38,9 +38,10 @@ from studio.ai.context import build_ai_context, inspect_conversion_report
 from studio.ai.external_cli import clear_external_cli_sessions, diagnose_mod_external_cli
 from studio.ai.providers import LlmConfig
 from studio.pipeline.efmi.draw_plan import build_draw_plan
+from studio.pipeline.efmi.model import ParsedMod
 from studio.pipeline.efmi.parser import parse_mod
 from studio.pipeline.efmi.switch_states import classify_meta_control_switches
-from studio.pipeline.supplement import validate_supplement
+from studio.pipeline.supplement import apply_parse_supplement, validate_supplement
 
 
 def _write_conditional_entry_mod(root: Path) -> None:
@@ -228,10 +229,22 @@ class Issue18FollowUpTests(unittest.TestCase):
             self.assertTrue(toggled_states)
             self.assertTrue(all(len(d) == 1 for d in toggled_states))
 
+            # The declaration names are namespace-local, but the draw-facing ids
+            # keep the full spelling used by the conditions.
+            self.assertIn('$\\Zhuangfangyi\\Master\\draw_short_hair', parsed.key_swaps)
+            self.assertIn('$\\Zhuangfangyi\\Master\\draw_coat', parsed.key_swaps)
             # Meta-control switch ($swapvar_toggle_30) is classified separately, not unmapped.
             meta = classify_meta_control_switches(parsed)
             self.assertIn('$swapvar_toggle_30', meta)
-            self.assertIn('$draw_short_hair', meta['$swapvar_toggle_30'])
+            self.assertIn(
+                '$\\Zhuangfangyi\\Master\\draw_short_hair',
+                meta['$swapvar_toggle_30'],
+            )
+            self.assertIn(
+                '$\\Zhuangfangyi\\Master\\draw_coat',
+                meta['$swapvar_toggle_30'],
+            )
+            self.assertNotIn('$draw_short_hair', meta['$swapvar_toggle_30'])
 
             # AI context surfaces vanilla_fallback_conditions, meta_control_switches, and 0 unmapped.
             ctx = build_ai_context(mod_dir)
@@ -311,6 +324,82 @@ class Issue18FollowUpTests(unittest.TestCase):
                 c1_diff2['vanilla_fallback_conditions'],
                 ['!($draw_short_hair == 1)'],
             )
+
+    def test_supplement_switch_lookup_keeps_namespaces_apart(self) -> None:
+        style_a = '$\\A\\style'
+        style_b = '$\\B\\style'
+        entry_a = {
+            'section': 'Key_StyleA',
+            'key': 'CTRL A',
+            'type': 'cycle',
+            'condition': '',
+            'values': [0, 1],
+        }
+        parsed = ParsedMod(
+            root=Path('.'),
+            ini_path=Path('mod.ini'),
+            pre_kv={},
+            sections=[],
+            resources={},
+            components={},
+            defaults={style_a: 0},
+            key_swaps={style_a: dict(entry_a)},
+            switch_aliases={
+                style_a.casefold(): style_a,
+                '$style': style_a,
+            },
+        )
+
+        # A supplement may name the same tail in another namespace; that is a
+        # separate control and must not overwrite the known switch.
+        apply_parse_supplement(
+            parsed,
+            {'switch_domains': {style_b: [0, 1, 2]}},
+        )
+        self.assertEqual(parsed.key_swaps[style_a], entry_a)
+        self.assertIn(style_b, parsed.key_swaps)
+        self.assertNotEqual(parsed.key_swaps[style_b].get('key'), 'CTRL A')
+        self.assertEqual(parsed.key_swaps[style_b]['values'], [0, 1, 2])
+        self.assertEqual(parsed.defaults[style_b], 0)
+        self.assertEqual(parsed.defaults[style_a], 0)
+
+        # Legacy short spellings still resolve to the single qualified owner.
+        apply_parse_supplement(
+            parsed,
+            {'switch_domains': {'$style': {'values': [0, 1], 'default': 1}}},
+        )
+        self.assertNotIn('$style', parsed.key_swaps)
+        self.assertEqual(parsed.key_swaps[style_a]['key'], 'CTRL A')
+        self.assertEqual(parsed.defaults[style_a], 1)
+
+        # Two owners make the short spelling ambiguous: keep it as its own
+        # control instead of picking one namespace.
+        ambiguous = ParsedMod(
+            root=Path('.'),
+            ini_path=Path('mod.ini'),
+            pre_kv={},
+            sections=[],
+            resources={},
+            components={},
+            defaults={style_a: 0, style_b: 1},
+            key_swaps={
+                style_a: dict(entry_a),
+                style_b: dict(entry_a, section='Key_StyleB', key='CTRL B'),
+            },
+            switch_aliases={
+                style_a.casefold(): style_a,
+                style_b.casefold(): style_b,
+            },
+        )
+        apply_parse_supplement(
+            ambiguous,
+            {'switch_domains': {'$style': [0, 1]}},
+        )
+        self.assertIn('$style', ambiguous.key_swaps)
+        self.assertEqual(ambiguous.key_swaps[style_a], entry_a)
+        self.assertEqual(ambiguous.key_swaps[style_b]['key'], 'CTRL B')
+        self.assertEqual(ambiguous.defaults[style_a], 0)
+        self.assertEqual(ambiguous.defaults[style_b], 1)
 
     def test_pydantic_schema_exposes_vanilla_fallback_and_material_specs(self) -> None:
         cp = ComponentPatchSpec(

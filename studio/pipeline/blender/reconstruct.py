@@ -646,7 +646,8 @@ def extract_float_key_swaps(parsed: Any) -> dict[str, list[float]]:
             out[str(k)] = flist
 
     sections = list(
-        getattr(parsed, 'all_sections', None)
+        getattr(parsed, 'controller_sections', None)
+        or getattr(parsed, 'all_sections', None)
         or getattr(parsed, 'sections', ())
         or ()
     )
@@ -666,18 +667,18 @@ def extract_float_key_swaps(parsed: Any) -> dict[str, list[float]]:
                 fvals = [float(p) for p in parts]
             except ValueError:
                 continue
-            if any(not fv.is_integer() for fv in fvals) and lhs not in out:
-                out[lhs] = fvals
+            if any(not fv.is_integer() for fv in fvals):
+                out.setdefault(lhs, list(dict.fromkeys(fvals)))
                 # Ensure `key_swaps` knows the key if not disabled by `condition = 0`.
                 if lhs not in parsed.key_swaps:
-                    key_str = '' if cond == '0' else str(
+                    key_str = '' if cond.casefold() in ('0', '0.0', 'false') else str(
                         sec.kv.get('key') or sec.kv.get('Key') or ''
                     )
                     parsed.key_swaps[lhs] = {
                         'section': sec.name,
                         'key': key_str,
                         'type': 'cycle',
-                        'values': list(range(len(fvals))),
+                        'values': list(range(len(out[lhs]))),
                     }
     return out
 
@@ -1567,6 +1568,9 @@ def write_scene_efmi_metadata(
         if isinstance(item, dict)
     ]
     scene['efmi_reconstruction_source'] = str(mod_root)
+    scene['efmi_switch_aliases_json'] = json.dumps(
+        getattr(parsed, 'switch_aliases', {}), ensure_ascii=False, separators=(',', ':')
+    )
     scene['efmi_key_swaps_json'] = json.dumps(
         parsed.key_swaps, ensure_ascii=False, separators=(',', ':')
     )

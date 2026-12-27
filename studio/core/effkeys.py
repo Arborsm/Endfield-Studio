@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from studio.pipeline.efmi.keymap import split_key_chord
@@ -208,16 +209,39 @@ def allocate_switch_label(variable: str, occupied: set[str], preferred: str = ''
     return col_name
 
 
+def declared_switch_key(raw: str, validate: Any = validate_eff_key) -> str | None:
+    """Return the canonical key an author binding requests, if it is valid."""
+    candidate = normalize_switch_chord(raw) or str(raw or '')
+    if not candidate:
+        return None
+    try:
+        return validate(candidate)
+    except (RuntimeError, ValueError):
+        return None
+
+
+def declared_switch_keys(
+    raws: Iterable[str], validate: Any = validate_eff_key
+) -> frozenset[str]:
+    """Canonical author-declared keys that auto allocation must leave alone."""
+    return frozenset(
+        key
+        for key in (declared_switch_key(raw, validate) for raw in raws)
+        if key
+    )
+
+
 def resolve_default_eff_keys(switches: list[dict[str, Any]]) -> None:
     """Assign preview bindings in the same order as the Blender exporter."""
     switches.sort(key=lambda item: switch_order(item['variable']))
+    raws = [str(item.get('source_key', '') or '') for item in switches]
+    reserved = declared_switch_keys(raws)
     used: set[str] = set()
     labels = {'EFF Switches'}
-    for item in switches:
+    for item, raw in zip(switches, raws):
         item['label'] = allocate_switch_label(item['variable'], labels)
         labels.add(item['label'])
-        raw = item.get('source_key', '')
-        key = allocate_switch_key(raw, used, validate_eff_key)
+        key = allocate_switch_key(raw, used, validate_eff_key, reserved)
         item['default_eff_key'] = key
         item['key_auto_mapped'] = key != validate_eff_key(raw)
 
@@ -254,17 +278,42 @@ FALLBACK_SWITCH_KEYS = tuple(
 )
 
 
-def allocate_switch_key(raw: str, used: set[str], validate: Any) -> str:
-    """Allocate a non-conflicting EFF hotkey from ``raw`` or the fallback pool."""
-    normalized = normalize_switch_chord(raw) or raw
-    for candidate in (normalized, *FALLBACK_SWITCH_KEYS):
+def allocate_switch_key(
+    raw: str,
+    used: set[str],
+    validate: Any,
+    reserved: Iterable[str] = (),
+) -> str:
+    """Allocate a non-conflicting EFF hotkey from ``raw`` or the fallback pool.
+
+    ``reserved`` lists author-declared canonical keys (``declared_switch_keys``):
+    the raw binding is always tried first so a switch keeps its own declaration,
+    while automatic fallback allocation skips keys that a later real declaration
+    has claimed.
+    """
+    reserved_keys = frozenset(reserved)
+
+    def _candidate(candidate: str, *, honour_reserved: bool) -> str:
         if not candidate:
-            continue
+            return ''
         try:
             key = validate(candidate)
         except (RuntimeError, ValueError):
-            continue
-        if key and key not in used and key.upper() not in RESERVED_SWITCH_KEYS:
-            used.add(key)
-            return key
-    raise RuntimeError('no available EFF fallback switch key')
+            return ''
+        if not key or key in used or key.upper() in RESERVED_SWITCH_KEYS:
+            return ''
+        if honour_reserved and key in reserved_keys:
+            return ''
+        return key
+
+    normalized = normalize_switch_chord(raw) or raw
+    key = _candidate(normalized, honour_reserved=False)
+    if not key:
+        for candidate in FALLBACK_SWITCH_KEYS:
+            key = _candidate(candidate, honour_reserved=True)
+            if key:
+                break
+    if not key:
+        raise RuntimeError('no available EFF fallback switch key')
+    used.add(key)
+    return key

@@ -10,8 +10,11 @@ from collections.abc import Iterable, Mapping
 import re
 
 from studio.pipeline.efmi.expressions import eval_condition_default
+from studio.pipeline.efmi.switch_names import switch_aliases_for
 
-_VARIABLE_RE = re.compile(r'\$(\w+)')
+#: Namespaced EFMI variables keep their namespace prefix; matching only the
+#: first ``$word`` would silently collapse ``$\A\style`` and ``$\B\style``.
+_VARIABLE_RE = re.compile(r'\$[\\\w]+')
 
 __all__ = [
     'classify_meta_control_switches',
@@ -34,8 +37,7 @@ def condition_variables(conditions: Iterable[str] | None) -> set[str]:
     """
     found: set[str] = set()
     for condition in conditions or ():
-        for name in _VARIABLE_RE.findall(str(condition)):
-            found.add('$' + name)
+        found.update(_VARIABLE_RE.findall(str(condition)))
     return found
 
 
@@ -204,16 +206,11 @@ _META_RENDER_CMD_RE = re.compile(
 )
 
 
-def _var_keys(name: str) -> set[str]:
-    s = str(name or '').strip()
-    if not s:
-        return set()
-    keys = {s.casefold()}
-    if '\\' in s:
-        leaf = s.rsplit('\\', 1)[-1].strip()
-        if leaf:
-            keys.add(('$' + leaf).casefold())
-    return keys
+def _norm_switch_name(value: object) -> str:
+    s = str(value or '').strip()
+    if s and not s.startswith('$'):
+        s = '$' + s
+    return s
 
 
 def classify_meta_control_switches(parsed: object) -> dict[str, list[str]]:
@@ -233,16 +230,25 @@ def classify_meta_control_switches(parsed: object) -> dict[str, list[str]]:
     if not key_swaps:
         return {}
 
-    all_switch_keys: dict[str, str] = {}
-    for svar in key_swaps:
-        for k in _var_keys(str(svar)):
-            all_switch_keys.setdefault(k, str(svar))
+    aliases = switch_aliases_for(parsed)
+    declared_by_cf = {str(name).casefold(): str(name) for name in key_swaps}
+
+    def _resolve(name: object) -> str:
+        token = _norm_switch_name(name)
+        if not token:
+            return ''
+        return aliases.get(token.casefold(), token)
+
+    def _declared(name: object) -> str | None:
+        return declared_by_cf.get(_resolve(name).casefold())
 
     render_referenced: set[str] = set()
 
     def _mark_expr(text: object) -> None:
         for tok in _FULL_VAR_RE.findall(str(text or '')):
-            render_referenced.update(_var_keys(tok))
+            actual = _declared(tok)
+            if actual is not None:
+                render_referenced.add(actual.casefold())
 
     for comp in (getattr(parsed, 'components', None) or {}).values():
         for cond in getattr(comp, 'vanilla_fallback_conditions', ()) or ():
@@ -296,15 +302,26 @@ def classify_meta_control_switches(parsed: object) -> dict[str, list[str]]:
 
     candidates = [
         str(v) for v in key_swaps
-        if not (_var_keys(str(v)) & render_referenced)
+        if str(v).casefold() not in render_referenced
     ]
     if not candidates:
         return {}
 
-    cand_by_key: dict[str, str] = {}
-    for cvar in candidates:
-        for k in _var_keys(cvar):
-            cand_by_key.setdefault(k, cvar)
+    candidate_cf = {cvar.casefold() for cvar in candidates}
+
+    def _candidate(name: object) -> str | None:
+        actual = _declared(name)
+        if actual is not None and actual.casefold() in candidate_cf:
+            return actual
+        return None
+
+    def _mentioned_candidates(text: object) -> set[str]:
+        mentioned: set[str] = set()
+        for tok in _FULL_VAR_RE.findall(str(text or '')):
+            cand = _candidate(tok)
+            if cand is not None:
+                mentioned.add(cand)
+        return mentioned
 
     writes_by_cand: dict[str, set[str]] = {c: set() for c in candidates}
     switch_writes_by_cand: dict[str, set[str]] = {c: set() for c in candidates}
@@ -318,24 +335,24 @@ def classify_meta_control_switches(parsed: object) -> dict[str, list[str]]:
         if sec_low.startswith('key'):
             kv = getattr(sec, 'kv', None) or {}
             key_cands = [
-                cand_by_key[k]
+                cand
                 for raw_k in kv
                 if str(raw_k).startswith('$')
-                for k in _var_keys(str(raw_k))
-                if k in cand_by_key
+                for cand in (_candidate(raw_k),)
+                if cand is not None
             ]
             if key_cands:
                 for raw_k in kv:
                     if not str(raw_k).startswith('$'):
                         continue
-                    rk_keys = _var_keys(str(raw_k))
+                    own = _candidate(raw_k)
+                    other_switch = _declared(raw_k)
                     for cvar in key_cands:
-                        if rk_keys & _var_keys(cvar):
+                        if own is not None and own.casefold() == cvar.casefold():
                             continue
                         writes_by_cand[cvar].add(str(raw_k))
-                        for k in rk_keys:
-                            if k in all_switch_keys and all_switch_keys[k] != cvar:
-                                switch_writes_by_cand[cvar].add(all_switch_keys[k])
+                        if other_switch and other_switch.casefold() != cvar.casefold():
+                            switch_writes_by_cand[cvar].add(other_switch)
             continue
 
         if not (sec_low == 'present' or sec_low.startswith('commandlist')):
@@ -348,31 +365,16 @@ def classify_meta_control_switches(parsed: object) -> dict[str, list[str]]:
                 continue
             low = line.lower()
             if low.startswith('if '):
-                mentioned = {
-                    cand_by_key[k]
-                    for tok in _FULL_VAR_RE.findall(line[3:])
-                    for k in _var_keys(tok)
-                    if k in cand_by_key
-                }
+                mentioned = _mentioned_candidates(line[3:])
                 cond_stack.append(mentioned)
                 continue
             if low.startswith('elif '):
-                mentioned = {
-                    cand_by_key[k]
-                    for tok in _FULL_VAR_RE.findall(line[5:])
-                    for k in _var_keys(tok)
-                    if k in cand_by_key
-                }
+                mentioned = _mentioned_candidates(line[5:])
                 if cond_stack:
                     cond_stack[-1] = cond_stack[-1] | mentioned
                 continue
             if low.startswith('else if '):
-                mentioned = {
-                    cand_by_key[k]
-                    for tok in _FULL_VAR_RE.findall(line[8:])
-                    for k in _var_keys(tok)
-                    if k in cand_by_key
-                }
+                mentioned = _mentioned_candidates(line[8:])
                 if cond_stack:
                     cond_stack[-1] = cond_stack[-1] | mentioned
                 continue
@@ -396,14 +398,13 @@ def classify_meta_control_switches(parsed: object) -> dict[str, list[str]]:
             am = _META_ASSIGN_RE.match(line)
             if am:
                 lhs = am.group(1)
-                lhs_keys = _var_keys(lhs)
+                lhs_switch = _declared(lhs)
                 for cvar in active_cands:
-                    if lhs_keys & _var_keys(cvar):
+                    if lhs_switch is not None and lhs_switch.casefold() == cvar.casefold():
                         continue
                     writes_by_cand[cvar].add(lhs)
-                    for k in lhs_keys:
-                        if k in all_switch_keys and all_switch_keys[k] != cvar:
-                            switch_writes_by_cand[cvar].add(all_switch_keys[k])
+                    if lhs_switch is not None and lhs_switch.casefold() != cvar.casefold():
+                        switch_writes_by_cand[cvar].add(lhs_switch)
 
     meta_controls: dict[str, list[str]] = {}
     for cvar in sorted(candidates):

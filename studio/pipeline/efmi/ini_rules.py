@@ -160,6 +160,9 @@ def _source_to_eff_variable(
     # The Blender exporter publishes ``$switch_<sha256(namespace\\0variable)[:16]>``.
     # A float cycle is exported as an integer switch index (0..N-1), so it is
     # only reused when its default still equals the source variable's default.
+    aliases = getattr(parsed, 'switch_aliases', None)
+    if isinstance(aliases, dict):
+        source_variable = aliases.get(source_variable.casefold(), source_variable)
     digest = switch_control_id(mod_root.name, source_variable)
     candidate = f'$switch_{digest}'
     existing = _existing_variables(sections)

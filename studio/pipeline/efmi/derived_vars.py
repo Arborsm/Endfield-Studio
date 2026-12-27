@@ -29,9 +29,9 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable
 
-_GUARD_ATOM_RE = re.compile(r'^\(?\s*\$(\w+)\s*(==|!=)\s*(-?\d+)\s*\)?$')
-_ASSIGN_RE = re.compile(r'^\$(\w+)\s*=\s*(-?\d+)$')
-_ALIAS_RE = re.compile(r'^\$(\w+)\s*=\s*(\(.+\))$')
+_GUARD_ATOM_RE = re.compile(r'^\(?\s*\$([\\\w]+)\s*(==|!=)\s*(-?\d+)\s*\)?$')
+_ASSIGN_RE = re.compile(r'^\$([\\\w]+)\s*=\s*(-?\d+)$')
+_ALIAS_RE = re.compile(r'^\$([\\\w]+)\s*=\s*(\(.+\))$')
 _IF_RE = re.compile(r'^if\s+(.+)$', re.IGNORECASE)
 _ELIF_RE = re.compile(r'^(?:elif|else\s+if)\s+(.+)$', re.IGNORECASE)
 _ENDIF = 'endif'

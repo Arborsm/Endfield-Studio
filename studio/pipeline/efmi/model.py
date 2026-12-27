@@ -233,6 +233,9 @@ class ParsedMod:
         default_factory=lambda: {'collapsed': [], 'dropped': []}
     )
 
+    # Case-folded source spellings -> one stable exported control name.
+    switch_aliases: dict[str, str] = field(default_factory=dict)
+
     def section(self, name: str) -> IniSection | None:
         """Look up a primary INI section by exact or case-insensitive name."""
         for section in self.sections:
