@@ -71,6 +71,12 @@ jobs:
         working-directory: apps/studio-desktop
         run: pnpm exec tsc --noEmit
 
+      - name: Verify pinned EFF_Blender release zip contract
+        shell: pwsh
+        run: |
+          python scripts/check_eff_addon_contract.py
+          python scripts/check_eff_addon_contract.py --verify-pinned-zip
+
       - name: Build eff_mod_switcher.dll & run C++ unit tests
         shell: cmd
         run: plugins\eff-mod-switcher\build.bat

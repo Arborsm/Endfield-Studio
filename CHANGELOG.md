@@ -7,7 +7,7 @@
 ## [1.7.1] - 2026-12-27
 
 ### 修复
-- **兼容锁定版 `EFF_Blender` (`44973f79`) 材质槽签名（#18）**：`studio/pipeline/blender/export/entry.py` 的 `_official_material_slot` 现兼容上游 `7a27cd4d` / `44973f79` 新增的可选第二参数 `matched_slot=None`，同时保持 EFMI 重建对象自身的官方子网格材质槽索引，彻底修复升级插件后导出报 `TypeError: _official_material_slot() takes 1 positional argument but 2 were given` 的问题。
+- **兼容锁定版 `EFF_Blender` (`44973f79`) 材质槽签名并新增上游签名契约门禁（#18）**：`studio/pipeline/blender/export/entry.py` 的 `_official_material_slot` 现兼容上游 `7a27cd4d` / `44973f79` 新增的可选第二参数 `matched_slot=None`，同时保持 EFMI 重建对象自身的官方子网格材质槽索引；同步 `reference/upstream/EFF-blender` 子模块至 `44973f79`，并在单测、CI 与发版流水线新增 `scripts/check_eff_addon_contract.py`（离线 AST 签名/调用点契约 + 发版前实际锁定 ZIP SHA256 解包复核），防止插件签名漂移再次漏检。
 - **首页模组库空态高度与布局优化**：修复空态卡片因内联 `padding="0"` 被压扁的问题，改为固定高度（`320px`）居中展示图标、引导提示与重置筛选按钮。
 
 ### 新增与优化
