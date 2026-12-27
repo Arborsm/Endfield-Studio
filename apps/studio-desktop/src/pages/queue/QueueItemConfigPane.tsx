@@ -36,6 +36,26 @@ import { StatusPill, StudioSelect, type PillTone } from '../../components/Studio
 import { call } from '../../rpc/client';
 import type { CharacterEntry, QueueItemRecord } from '../../rpc/schema';
 import type { JobEntry, LogLine } from '../../stores/jobStore';
+import {
+  DEFAULT_TEXTURE_MIP_POLICY,
+  DEFAULT_TEXTURE_TIER,
+  isLossyTextureTier,
+  normalizeTextureMipPolicy,
+  normalizeTextureTier,
+  TEXTURE_MIP_POLICY_ORDER,
+  TEXTURE_TIER_ORDER,
+  textureMipPolicyHintKey,
+  textureMipPolicyLabelKey,
+  textureTierCapDim,
+  textureTierHintKey,
+  textureTierIsDisabled,
+  textureTierLabelKey,
+} from '../library/texturePolicy';
+import {
+  MATERIAL_HIGHLIGHT_POLICY_ORDER,
+  materialHighlightLabelKey,
+  normalizeMaterialHighlightPolicy,
+} from '../workspace/materialPolicy';
 import { ProfileEditor } from '../workspace/ProfileEditor';
 import type { InspectResult, ModProfile } from '../workspace/types';
 import { ItemExportSummaryCard } from './QueueExportSummary';
@@ -126,8 +146,8 @@ export function countItemOverrides(item: QueueItemRecord, targetEco = item.targe
   if ((item.lods || '0,1,2,3') !== '0,1,2,3') n++;
   if (item.optimizeTextures === false) n++;
   else if (
-    (item.textureTier && item.textureTier !== '4k') ||
-    item.textureGenerateMips === false ||
+    normalizeTextureTier(item.textureTier) !== DEFAULT_TEXTURE_TIER ||
+    normalizeTextureMipPolicy(item.textureMipPolicy) !== DEFAULT_TEXTURE_MIP_POLICY ||
     item.textureCompressRgba === false
   ) {
     n++;
@@ -150,6 +170,7 @@ export function countItemOverrides(item: QueueItemRecord, targetEco = item.targe
   if (targetEco === 'eff' && item.generateStudioPanel === false) n++;
   if (targetEco === 'eff' && item.cutoutMode && item.cutoutMode !== 'auto') n++;
   if (targetEco === 'eff' && item.cutoutMaxDim && item.cutoutMaxDim !== 0) n++;
+  if (targetEco === 'eff' && normalizeMaterialHighlightPolicy(item.materialHighlightPolicy) !== 'auto') n++;
   if (item.colors === false) n++;
   if (item.ttl === false) n++;
   if (item.ttlMaterialToken?.trim()) n++;
@@ -191,10 +212,10 @@ export function buildCliPreview(item: QueueItemRecord, targetEco: 'eff' | 'bem')
   if ((item.lods || '0,1,2,3') !== '0,1,2,3') a.push(`--lods ${item.lods}`);
   if (item.optimizeTextures !== false) {
     a.push('--optimize-textures');
-    if (item.textureTier && item.textureTier !== '4k') {
-      a.push(`--texture-tier ${item.textureTier}`);
-    }
-    if (item.textureGenerateMips === false) a.push('--no-texture-mips');
+    const tier = normalizeTextureTier(item.textureTier);
+    if (tier !== DEFAULT_TEXTURE_TIER) a.push(`--texture-tier ${tier}`);
+    const mipPolicy = normalizeTextureMipPolicy(item.textureMipPolicy);
+    if (mipPolicy !== DEFAULT_TEXTURE_MIP_POLICY) a.push(`--texture-mips ${mipPolicy}`);
     if (item.textureCompressRgba === false) a.push('--no-texture-compress');
   } else if (Number(item.maxTextureSize || 0) !== 0) {
     a.push(`--max-texture-size ${item.maxTextureSize}`);
@@ -229,6 +250,10 @@ export function buildCliPreview(item: QueueItemRecord, targetEco: 'eff' | 'bem')
   }
   if (typeof item.cutoutMaxDim === 'number' && item.cutoutMaxDim !== 0) {
     a.push(`--cutout-max-dim ${item.cutoutMaxDim}`);
+  }
+  const materialPolicy = normalizeMaterialHighlightPolicy(item.materialHighlightPolicy);
+  if (materialPolicy !== 'auto') {
+    a.push(`--material-highlight-policy ${materialPolicy}`);
   }
   if (item.colors === false) a.push('--no-colors');
   if (item.ttl === false) a.push('--no-ttl');
@@ -658,34 +683,38 @@ export function QueueItemConfigPane({
     </div>
   );
 
+  const textureTier = normalizeTextureTier(item.textureTier);
+  const textureMipPolicy = normalizeTextureMipPolicy(item.textureMipPolicy);
+  const textureCapLabel =
+    textureTierCapDim(textureTier) === 2048
+      ? '2K'
+      : textureTierCapDim(textureTier) === 1024
+        ? '1K'
+        : '4K';
+
   const optimizeCard = (
     <div className="studio-cfg-card">
       <strong style={{ fontSize: 13 }}>{t('queue.sectionOptimize', '显存与 LOD 优化')}</strong>
 
       <div className="studio-cfg-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 9 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-          <strong style={{ fontSize: 12.5 }}>{t('library.texdiag.samplingTier', '贴图优化')}</strong>
+          <strong style={{ fontSize: 12.5 }}>{t('library.texdiag.samplingTier', '贴图策略')}</strong>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <div className="studio-seg-group" role="group">
-              {(
-                [
-                  ['lossless', t('library.texdiag.tierLosslessShort', '无损')],
-                  ['4k', '4K'],
-                  ['2k', '2K'],
-                  ['1k', '1K'],
-                ] as const
-              ).map(([id, label]) => {
-                const curTier = item.textureTier || '4k';
-                const active = item.optimizeTextures !== false && curTier === id;
+            <div className="studio-seg-group" role="group" aria-label={t('library.texdiag.samplingTier', '贴图策略')}>
+              {TEXTURE_TIER_ORDER.map((id) => {
+                const active = item.optimizeTextures !== false && textureTier === id;
                 return (
                   <button
                     key={id}
                     type="button"
                     disabled={isLocked}
+                    title={t(textureTierHintKey(id), id)}
+                    data-testid={`queue-tex-tier-${id}`}
+                    aria-pressed={active}
                     className={`studio-seg-btn ${active ? 'studio-seg-btn-active' : ''}`}
                     onClick={() => onPatch({ optimizeTextures: true, textureTier: id })}
                   >
-                    {label}
+                    {t(textureTierLabelKey(id), id)}
                   </button>
                 );
               })}
@@ -696,20 +725,34 @@ export function QueueItemConfigPane({
               onChange={(_, d) =>
                 onPatch({
                   optimizeTextures: d.checked,
-                  textureTier: item.textureTier || '4k',
+                  textureTier,
+                  textureMipPolicy,
                 })
               }
             />
           </div>
         </div>
-        {item.optimizeTextures !== false ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-            <Checkbox
-              disabled={isLocked}
-              checked={item.textureGenerateMips !== false}
-              label={t('library.texdiag.generateMips', '补全 Mipmap')}
-              onChange={(_, d) => onPatch({ textureGenerateMips: Boolean(d.checked) })}
-            />
+        {item.optimizeTextures !== false && textureTier !== 'strict' && !textureTierIsDisabled(textureTier) ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11.5, color: 'var(--studio-text-muted)' }}>
+              {t('library.texdiag.mipPolicy', 'Mipmap 策略')}
+            </span>
+            <div className="studio-seg-group" role="group" aria-label={t('library.texdiag.mipPolicy', 'Mipmap 策略')}>
+              {TEXTURE_MIP_POLICY_ORDER.map((policy) => (
+                <button
+                  key={policy}
+                  type="button"
+                  disabled={isLocked}
+                  title={t(textureMipPolicyHintKey(policy), policy)}
+                  data-testid={`queue-tex-mip-${policy}`}
+                  className={`studio-seg-btn ${textureMipPolicy === policy ? 'studio-seg-btn-active' : ''}`}
+                  aria-pressed={textureMipPolicy === policy}
+                  onClick={() => onPatch({ optimizeTextures: true, textureMipPolicy: policy })}
+                >
+                  {t(textureMipPolicyLabelKey(policy), policy)}
+                </button>
+              ))}
+            </div>
             <Checkbox
               disabled={isLocked}
               checked={item.textureCompressRgba !== false}
@@ -717,6 +760,19 @@ export function QueueItemConfigPane({
               onChange={(_, d) => onPatch({ textureCompressRgba: Boolean(d.checked) })}
             />
           </div>
+        ) : null}
+        {item.optimizeTextures !== false && textureTierIsDisabled(textureTier) ? (
+          <span style={{ fontSize: 11, color: 'var(--studio-text-muted)' }}>
+            {t('library.texdiag.originalHint', '保持原样：不重写任何贴图文件。')}
+          </span>
+        ) : null}
+        {item.optimizeTextures !== false && isLossyTextureTier(textureTier) ? (
+          <span style={{ fontSize: 11, color: 'var(--studio-warning-text, #B45309)' }}>
+            {t('library.texdiag.lossyWarning', {
+              defaultValue: '此预设会把超过 {{cap}} 的贴图降采样；仅在明确接受画质取舍时使用。',
+              cap: textureCapLabel,
+            })}
+          </span>
         ) : null}
       </div>
 
@@ -830,6 +886,50 @@ export function QueueItemConfigPane({
             disabled={isLocked}
             onChange={(_e, d) => onPatch({ generateStudioPanel: d.checked })}
           />
+        </div>
+      </div>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexWrap: 'wrap',
+          paddingTop: 9,
+          borderTop: '1px solid var(--studio-border)',
+        }}
+      >
+        <div style={{ flex: 1, minWidth: 170 }}>
+          <strong style={{ fontSize: 12.5 }}>{t('queue.materialHighlight', '材质高光策略')}</strong>
+          <div style={{ fontSize: 11, color: 'var(--studio-text-muted)', marginTop: 2 }}>
+            {t(
+              'queue.materialHighlightHint',
+              '自动：仅处理已确认会继承高光的风险组合；原版保留源效果；关闭虹彩移除替换服装继承的高光色带、虹彩模式与清漆，不关闭普通高光；普通布料额外去除金属感与强镜面。皮肤、头发与明确自带相应特效的材质始终保护。',
+            )}
+          </div>
+        </div>
+        <div
+          className="studio-seg-group"
+          role="group"
+          aria-label={t('queue.materialHighlight', '材质高光策略')}
+        >
+          {MATERIAL_HIGHLIGHT_POLICY_ORDER.map((policy) => {
+            const active =
+              normalizeMaterialHighlightPolicy(item.materialHighlightPolicy) === policy;
+            return (
+              <button
+                key={policy}
+                type="button"
+                disabled={isLocked}
+                aria-pressed={active}
+                data-testid={`queue-material-highlight-${policy}`}
+                className={`studio-seg-btn ${active ? 'studio-seg-btn-active' : ''}`}
+                onClick={() => onPatch({ materialHighlightPolicy: policy })}
+              >
+                {t(materialHighlightLabelKey(policy), policy)}
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>

@@ -1,6 +1,6 @@
-# EFF Mod Switcher (`eff_mod_switcher.dll` v1.2.0)
+# EFF Mod Switcher (`eff_mod_switcher.dll` v1.3.0)
 
-《明日方舟：终末地》EFF 框架配套的游戏内角色换装与部件切换插件（ApplePie Plugin API）。按下 **`END`** 即可在游戏内呼出悬浮面板，支持 3 列大图卡片预览、同角色与多形态（本体/大招/首领）互斥换皮热重载、卡片内联部件开关与体型滑条，以及默认开启的防冲突键盘热键屏蔽。
+《明日方舟：终末地》EFF 框架配套的游戏内角色换装与部件切换插件（ApplePie Plugin API）。按下 **`END`** 即可在游戏内呼出悬浮面板，支持 3 列大图卡片预览、按角色与形态（本体/大招/首领）切换或叠加 Mod、热重载、卡片内联部件开关与体型滑条。
 
 > 推荐使用 **[Endfield Studio](https://github.com/Arborsm/Endfield-Studio)** 的「设置 → 生态」（EFF 分区）一键安装/更新，无需手动复制文件。
 
@@ -13,18 +13,18 @@
 - 左侧展示带官方角色头像的角色列表（自动读取 `plugin\eff_mod_switcher_icons\<char>.png`）及各角色已收录 Mod 数量；
    - 右侧以 3 列卡片展示当前角色的所有 Mod，自动读取包内 `preview.jpg` / `preview.png` / `1.png` / `cover.*`（采用内存流解码，**不占用磁盘文件句柄**，不影响目录切换）；
    - 点击卡片右上角「**放大**」弹出大图预览浮层，点击任意位置或按 `ESC` 关闭。
-2. **同角色互斥换皮 & 自动热重载**：
-   - 每个角色同时最多生效 1 套 Mod（生效目录 `plugin\mods\`，待命库 `plugin\mod_library\`）；
-   - 点击任意卡片自动停用同角色旧 Mod、启用目标 Mod，并通过 EFF 导出的 `AP_ReloadConfig` 触发异步热重载（带自动重试与 `eff_log.txt` 结果回读）；
+2. **同角色单选、多 Mod 与自动热重载**：
+   - 「恢复官方原皮」左侧的「**多 Mod**」默认关闭。此时点击卡片会替换同角色当前生效的 Mod（生效目录 `plugin\mods\`，待命库 `plugin\mod_library\`）；
+   - 开启后逐张点击卡片即可叠加，点击生效中的卡片仅停用这一套。开关按角色和形态分别保存，关闭时优先保留最近选择且仍生效的一套。修改相同资源的 Mod 仍可能冲突；
+   - 启停 Mod 会通过 EFF 导出的 `AP_ReloadConfig` 触发异步热重载（带自动重试与 `eff_log.txt` 结果回读）；
    - **零文件锁停用机制**：停用通过重命名 `mod.ini` → `mod.ini.off` 实现，即使游戏正在读取贴图/网格也能稳定停用，热重载释放句柄后再静默整理回 `plugin\mod_library\`；
    - 支持单角色「**恢复官方原皮**」及顶部栏「**临时关闭全部 / 恢复全部 Mod**」。
 3. **生效卡片的外观面板与全部参数**：
    - 带有效布局的 `studio_panel.json` 默认打开「原版面板」。悬停查看名称和状态，左键正向、右键反向循环，双态两键均切换。可直接拖动原位滑条和色板。分页中保留完整参数、复位和独立颜色控制；同图多态只占一个格子，点下方分段直达某一档。全部控件列表仍显示 `[Key*]`、`[ShapeControl*]` 与公开 `[Parameter*]`，`[UI*]` 提供友好标签。
    - **需要 EFF v2.0.19 或更新版本**。公开参数走官方 `EFF_SetModControlValue`，RGB 分三次提交；旧版只读按键入口或拒绝直接设值的循环开关回退到 `EFF_InvokeModBinding`。游戏端由 EFF 写入偏好后异步回读，无需热重载，不使用 `legacy_lua_panels`。
-4. **默认开启的全局热键屏蔽（避免多 Mod 按键冲突）**：
-   - 顶部栏提供「**`● 热键已屏蔽 · 仅GUI`**」按钮（**默认开启**，持久化在 `eff_mod_switcher_state.ini` 的 `block_hotkeys=1/0`）；
-   - 通过安全 Hook `eff.dll` 的 `user32.dll!GetAsyncKeyState` IAT 槽位拦截所有物理键盘触发的 Mod 开关（自动放行 `eff.ini` 中配置的全局热重载 `F10` 与 EFF 面板 `INSERT`）；
-   - 仍习惯使用键盘快捷键的玩家可随时点按顶部按钮切换为「**`○ 原生热键已开启`**」，胶囊按钮也会同步显示快捷键提示。
+4. **可选的全局 Mod 热键屏蔽**：
+   - 屏蔽默认关闭，顶部显示「**原生热键已开启**」，部件按钮显示快捷键提示。升级到 v1.3.0 时旧版热键屏蔽设置重置为关闭，此后会记住手动选择；
+   - 需要避免按键冲突时，点击顶部按钮切换为「**热键已屏蔽 · 仅GUI**」。此时仍放行 `eff.ini` 中配置的全局热重载（默认 `F10`）与 EFF 面板（默认 `INSERT`）。
 5. **中英双语界面与角色显示名**：
    - 面板标题、按钮、状态、空列表提示、部件开关与角色名均由嵌入式 catalog 提供 `zh-CN` / `en-US` 文案；
    - 语言优先级为 `eff_mod_switcher.ini` 显式设置 > 宿主 `AP_SetLanguage()` > Windows UI 语言 > `zh-CN`。
@@ -65,7 +65,7 @@
 ├─ eff_mod_switcher.dll         # 本插件本体
 ├─ eff_mod_switcher.ini         # 配置文件（首次启动自动生成）
 ├─ eff_mod_switcher_icons\      # 角色头像 PNG（来自仓库 assets/character_icons/）
-├─ mods\                        # 当前生效中的 EFF Mod（同角色最多 1 套）
+├─ mods\                        # 当前生效中的 EFF Mod
 └─ mod_library\                 # 待命库（已停用 Mod，含 mod.ini.off）
 ```
 
@@ -85,7 +85,7 @@ language=auto
 
 ### 自动维护的状态与日志
 
-- `plugin\eff_mod_switcher_state.ini`：保存全局临时关闭列表、`block_hotkeys=1/0`、以及每个角色最近一次选中的 Mod；
+- `plugin\eff_mod_switcher_state.ini`：保存全局临时关闭列表、热键屏蔽（`block_hotkeys_v2=1/0`）、开启多 Mod 的角色（每行 `multi=角色键`）及每个角色最近一次选中的 Mod；
 - `plugin\eff_mod_switcher_log.txt`：运行日志，用于排查文件占用、热重载结果与开关触发记录。
 
 ---

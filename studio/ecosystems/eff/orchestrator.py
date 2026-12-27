@@ -477,6 +477,22 @@ def run_conversion(
     geom_rep = reports / f'{stem}-audit-geometry.json'
 
     use_fast_single_session = not args.legacy_multiprocess and physics_mode != 'inherit'
+    from studio.core.texture_optimizer import TIER_MAX_DIM, normalize_tier
+
+    run_tex_opt = bool(getattr(args, 'optimize_textures', False) or opts.get('optimize_textures'))
+    tex_tier = normalize_tier(getattr(args, 'texture_tier', None) or opts.get('texture_tier') or opts.get('textureTier'))
+    cutout_limit = int(getattr(args, 'cutout_max_dim', 0) or opts.get('cutout_max_dim') or 0)
+    # The earlier Cutout bake must not silently defeat a fidelity preset.
+    if run_tex_opt and not cutout_limit and not TIER_MAX_DIM[tex_tier]:
+        cutout_limit = -1
+    material_highlight_policy = str(
+        getattr(args, 'material_highlight_policy', None)
+        or opts.get('material_highlight_policy')
+        or opts.get('materialHighlightPolicy')
+        or 'auto'
+    ).strip().lower()
+    if material_highlight_policy not in ('auto', 'original', 'neutral', 'fabric'):
+        material_highlight_policy = 'auto'
 
     diffuse_manifest = None
     if (
@@ -524,11 +540,8 @@ def run_conversion(
             'cutout_mode': str(
                 getattr(args, 'cutout_mode', None) or opts.get('cutout_mode') or 'auto'
             ),
-            'cutout_max_dim': int(
-                getattr(args, 'cutout_max_dim', 0)
-                if getattr(args, 'cutout_max_dim', 0) != 0
-                else opts.get('cutout_max_dim', 0)
-            ),
+            'cutout_max_dim': cutout_limit,
+            'material_highlight_policy': material_highlight_policy,
             'color_switches': bool(
                 not args.no_colors and opts.get('color_switches', True) is not False
             ),
@@ -703,13 +716,10 @@ def run_conversion(
         )
         if eff_cutout_mode in ('pixel', 'geometry'):
             export_args.extend(['--cutout-mode', eff_cutout_mode])
-        eff_cutout_max_dim = int(
-            getattr(args, 'cutout_max_dim', 0)
-            if getattr(args, 'cutout_max_dim', 0) != 0
-            else opts.get('cutout_max_dim', 0)
-        )
-        if eff_cutout_max_dim != 0:
-            export_args.extend(['--cutout-max-dim', str(eff_cutout_max_dim)])
+        if cutout_limit:
+            export_args.extend(['--cutout-max-dim', str(cutout_limit)])
+        if material_highlight_policy != 'auto':
+            export_args.extend(['--material-highlight-policy', material_highlight_policy])
         if args.no_colors or opts.get('color_switches', True) is False:
             export_args.append('--no-color-switches')
         if switch_overrides_path is not None:
@@ -843,83 +853,65 @@ def run_conversion(
             copied_skeletons = copy_official_skeletons(eff, out, dry=False)
             if copied_skeletons:
                 print(f'[EXPORT] copied official skeletons: {copied_skeletons}', flush=True)
-        run_tex_opt = bool(getattr(args, 'optimize_textures', False) or opts.get('optimize_textures'))
         tex_cap = int(getattr(args, 'max_texture_size', 0) or 0)
+        texopt_result: dict[str, Any] | None = None
+        texopt_label = ''
+        texopt_policy = 'auto'
+        texopt_compress = True
         if run_tex_opt:
-            tex_tier = str(
-                getattr(args, 'texture_tier', None)
-                or opts.get('texture_tier')
-                or '4k'
-            ).strip()
-            if tex_tier not in ('lossless', '4k', '2k', '1k'):
-                tex_tier = '4k'
-            cap_by_tier = {'lossless': 4096, '4k': 4096, '2k': 2048, '1k': 1024}
-            cap = cap_by_tier[tex_tier]
-            gen_mips = not bool(
-                getattr(args, 'no_texture_mips', False)
-                or opts.get('texture_generate_mips') is False
-            )
+            texopt_label = tex_tier
+            explicit_policy = str(getattr(args, 'texture_mips', None) or '').strip().lower()
+            if explicit_policy in ('auto', 'keep', 'full'):
+                texopt_policy = explicit_policy
+            elif getattr(args, 'no_texture_mips', False) or opts.get('texture_generate_mips') is False:
+                texopt_policy = 'keep'
+            elif opts.get('texture_generate_mips') is True:
+                texopt_policy = 'full'
             compress_rgba = not bool(
                 getattr(args, 'no_texture_compress', False)
                 or opts.get('texture_compress_rgba') is False
             )
+            texopt_compress = bool(compress_rgba)
             emit_progress(
                 stage='pipeline',
                 step='export',
                 name=tr('cli.progress.optimize_textures', label=tex_tier),
                 percent=90,
             )
-            from studio.core.texture_optimizer import optimize_eff_packages
             from studio.ecosystems.eff.atlas_repacker import optimize_package_textures
 
-            repacked_paths: set[str] = set()
-            repacked_cnt = 0
-            repacked_saved = 0.0
             try:
-                atlas_mode = 'lossless' if tex_tier == 'lossless' else 'tight4k'
-                atlas_res = optimize_package_textures(
+                texopt_result = optimize_package_textures(
                     out,
-                    mode=atlas_mode,
-                    max_dim=cap,
-                    generate_mips=gen_mips,
+                    mode=tex_tier,
+                    mip_policy=texopt_policy,
+                    max_dim=TIER_MAX_DIM[tex_tier],
                     compress_rgba=compress_rgba,
                     backup=False,
                     explicit_source=eff,
                     data_root=data_dir,
                     resource_root=root,
                 )
-                repacked_cnt = int(atlas_res.get('repackedTextures') or 0)
-                repacked_saved = float(atlas_res.get('savedMb') or 0.0)
-                repacked_paths = {
-                    str(p).replace('\\', '/').lower()
-                    for p in (atlas_res.get('repackedTexturePaths') or [])
-                }
-            except Exception as exc:  # noqa: BLE001 - fall back to direct resize if UV repack unavailable
-                print(f'[texopt] UV repack skipped ({exc})', flush=True)
-
-            direct_cnt = 0
-            direct_saved = 0.0
-            if tex_tier != 'lossless':
-                try:
-                    opt_res = optimize_eff_packages(
-                        data_dir,
-                        [out],
-                        max_dim=cap,
-                        compress_rgba=compress_rgba,
-                        half_step=False,
-                        backup=False,
-                        generate_mips=gen_mips,
-                        skip_rel_paths=repacked_paths,
-                    )
-                    direct_cnt = int(opt_res.get('optimized') or 0)
-                    direct_saved = float(opt_res.get('saved_mb') or 0.0)
-                except Exception as exc:  # noqa: BLE001 - do not abort conversion on texture pass error
-                    print(f'[texopt] direct optimize skipped ({exc})', flush=True)
-            print(
-                f'[texopt] tier={tex_tier} repacked={repacked_cnt} '
-                f'direct={direct_cnt} saved={repacked_saved + direct_saved:.1f}MB',
-                flush=True,
-            )
+            except (OSError, ValueError, RuntimeError) as exc:
+                # Never deploy a package with an unresolved installation journal.
+                if (out / '.studio-tex-journal').exists():
+                    raise
+                texopt_result = {'validation': 'NOT_APPLIED', 'skipReasons': [str(exc)]}
+                print(f'[texopt] texture optimization skipped ({exc})', flush=True)
+            if isinstance(texopt_result, dict):
+                print(
+                    f"[texopt] tier={tex_tier} mips={texopt_policy} "
+                    f"repacked={int(texopt_result.get('repackedTextures') or 0)} "
+                    f"optimized={int(texopt_result.get('optimized') or 0)} "
+                    f"saved={float(texopt_result.get('savedMb') or 0.0):.1f}MB "
+                    f"skipReasons={len(texopt_result.get('skipReasons') or ())}",
+                    flush=True,
+                )
+                for rejected in (texopt_result.get('audit') or {}).get('rejectedGroups', []):
+                    print(f"[texopt] {rejected['groupId']} kept original: {rejected['reason']}", flush=True)
+                validation = texopt_result.get('validation')
+                if validation:
+                    print(f'[texopt] validation: {validation}', flush=True)
         elif tex_cap != 0:
             half_step = tex_cap < 0
             label = (
@@ -937,7 +929,9 @@ def run_conversion(
             opt_res = optimize_eff_packages(
                 data_dir,
                 [out],
+                tier=None,
                 max_dim=0 if half_step else tex_cap,
+                mip_policy='keep',
                 compress_rgba=True,
                 half_step=half_step,
                 backup=False,
@@ -996,20 +990,35 @@ def run_conversion(
             )
 
     if not args.dry_run:
-        from studio.ecosystems.eff.exact_texture_opt import package_exact_textures
         from studio.ecosystems.eff.package_budget import package_budget
         from studio.ecosystems.eff.texture_dedupe import dedupe_texture_files
 
         report_data = json.loads(report.read_text(encoding='utf-8'))
-        if run_tex_opt:
-            exact = package_exact_textures(out, out / 'mod.ini', apply=True)
-            report_data['exact_texture_optimization'] = exact
-            print(f"[texopt] exact={exact['optimized']} saved={exact['savedBytes']} bytes", flush=True)
-        dedupe = dedupe_texture_files(out, apply=True)
-        report_data['texture_dedupe'] = dedupe
+        if isinstance(texopt_result, dict):
+            report_data['texture_optimization'] = {
+                'tier': str(texopt_result.get('mode') or texopt_label),
+                'mipPolicy': str(texopt_result.get('mipPolicy') or texopt_policy),
+                'maxDim': int(texopt_result.get('maxDim') or TIER_MAX_DIM.get(texopt_label, 0)),
+                'compressRgba': bool(texopt_compress),
+                'optimized': int(texopt_result.get('optimized') or 0),
+                'repackedTextures': int(texopt_result.get('repackedTextures') or 0),
+                'repackedMeshes': int(texopt_result.get('repackedMeshes') or 0),
+                'savedMb': float(texopt_result.get('savedMb') or 0.0),
+                'skipReasons': list(texopt_result.get('skipReasons') or ()),
+                'skippedReasons': texopt_result.get('skippedReasons') or {},
+                'changedPaths': list(texopt_result.get('changedPaths') or ()),
+                'audit': texopt_result.get('audit'),
+                'validation': texopt_result.get('validation'),
+            }
+        if texopt_label != 'original':
+            dedupe = dedupe_texture_files(out, apply=True)
+            report_data['texture_dedupe'] = dedupe
 
     if args.audit and not args.dry_run:
-        validate_export_audits(mod, out, bone_rep, import_rep, geom_rep)
+        validate_export_audits(
+            mod, out, bone_rep, import_rep, geom_rep,
+            materials_enabled=bool(opts.get('efmi_materials', True)),
+        )
 
     if not args.dry_run:
         try:

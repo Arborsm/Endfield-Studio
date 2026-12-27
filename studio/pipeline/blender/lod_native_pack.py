@@ -244,8 +244,8 @@ def _export_chunk(
     return legacy_v6_fallback
 
 
-def _validate_manifest(lib, mod_root: Path) -> tuple[int, str]:
-    ini_path = mod_root / 'mod.ini'
+def _validate_manifest(lib, mod_root: Path, ini_name: str = 'mod.ini') -> tuple[int, str]:
+    ini_path = mod_root / ini_name
     ini_bytes = ini_path.read_bytes()
     buf = ctypes.create_string_buffer(ini_bytes, len(ini_bytes))
     resp = ctypes.create_string_buffer(65536)
@@ -296,16 +296,44 @@ def _fill_native_fields(mods, eiem_format, author_source, mesh: dict) -> None:
     }
 
 
+def texture_template_flags(source, targets: list) -> dict:
+    """External pixel storage alone does not imply Unity streaming residency."""
+    flags = {}
+    for path, asset in targets:
+        matches = source.find_all('Texture2D', path, asset)
+        if len(matches) != 1:
+            continue
+        try:
+            tree = source.tree(matches[0])
+            stream = tree['m_StreamData']
+            flags[f'{path}|{asset}'.casefold()] = {
+                'streamingMipmaps': bool(tree['m_StreamingMipmaps'].data),
+                'isReadable': bool(tree['m_IsReadable'].data),
+                'streamPath': str(stream['path'].data), 'streamSize': int(stream['size'].data),
+                'width': int(tree['m_Width'].data), 'height': int(tree['m_Height'].data),
+                'mipCount': int(tree['m_MipCount'].data), 'format': int(tree['m_TextureFormat'].data),
+            }
+        except (KeyError, ValueError):
+            # An unsupported Unity schema provides no evidence for adding mips.
+            continue
+    return flags
+
+
 def run(job_path: str, result_path: str) -> dict:
     job = json.loads(Path(job_path).read_text(encoding='utf-8'))
     lib = _load_assets_dll(Path(job['toolsDir']) / 'nativepack' / 'eff_author_assets.dll')
     if lib.EFF_AuthorAssetsAbi() != 3:
         raise RuntimeError('Unsupported eff_author_assets.dll ABI')
+    if job.get('validateOnly'):
+        status, message = _validate_manifest(lib, Path(job['modRoot']), job['iniName'])
+        return {'ok': True, 'validationStatus': status, 'validation': message}
     addon_dir = Path(job['addonDir'])
     eiem_format = _load_eiem_format(addon_dir)
     mods = _load_nativepack(addon_dir)
     author_core = mods['author_source'].AuthorCore(Path(job['toolsDir']) / 'nativepack' / 'eff_author_core.dll')
     author_source = mods['author_source'].AuthorSource(Path(job['sourcePackage']), author_core)
+    if 'textureTargets' in job:
+        return {'ok': True, 'flags': texture_template_flags(author_source, job['textureTargets'])}
     source_package = Path(job['sourcePackage'])
     mod_root = Path(job['modRoot'])
     meshes = job['meshes']

@@ -107,6 +107,13 @@ export function useViewerDebugBridge({
       playback: sceneHandle.current?.getPlaybackState() ?? playback,
       perfStats: latestStatsRef.current,
     }),
+    getMaterialDiagnostics: () =>
+      Object.fromEntries(
+        Object.entries(model?.materialProps ?? {}).map(([key, props]) => [
+          key,
+          props.featureDiagnostics ?? [],
+        ]),
+      ),
     inspectSkinned: () => sceneHandle.current?.inspectSkinned?.() ?? [],
     inspectUV: (pattern?: string) => sceneHandle.current?.inspectUV?.(pattern) ?? [],
     setPartVisible: (name: string, visible: boolean) => sceneHandle.current?.setPartVisible(name, visible),

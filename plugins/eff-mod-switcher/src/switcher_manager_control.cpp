@@ -40,11 +40,8 @@ void Manager::Init(const fs::path& dir) {
   LoadStateLocked();
   EffHotkeyBridge::SetBlockModHotkeys(blockModHotkeys);
   ScanLocked();
-  // Enforce one-active-per-character at startup. No hot reload here:
-  // EFF's initial scan may not have happened yet and picks the rename up naturally.
-  if (EnforceMutexLocked(false)) {
-    ScanLocked();
-  }
+  // EFF's initial scan picks up any renames without a hot reload.
+  EnforceMutexLocked(false);
 }
 
 void Manager::ToggleBlockModHotkeys() {
@@ -264,10 +261,9 @@ void Manager::Log(const std::string& msg) const {
 void Manager::Refresh() {
   std::lock_guard<std::mutex> lk(mtx);
   LoadStateLocked();
+  EffHotkeyBridge::SetBlockModHotkeys(blockModHotkeys);
   ScanLocked();
-  // Enforce mutex and hot-reload if anything had to be disabled.
-  bool enforced = EnforceMutexLocked(true);
-  if (enforced) ScanLocked();
+  EnforceMutexLocked(true);
   // Organizational reconcile: fully disabled folders still sitting in mods/
   // (because an earlier post-reload move hit transient locks) get one quiet retry.
   ReconcileLibraryPlacementLocked();

@@ -605,6 +605,9 @@ def build_conversion_summary(
             add_feat('driven_shapes', count=len(driven_shapes), tone='info')
         elif shape_controls > 0 and not material_slider_params:
             add_feat('shape_controls', count=shape_controls, tone='info')
+        highlights = report.get('material_highlights') or {}
+        if status == 'done' and _safe_int(highlights.get('changed')) > 0:
+            add_feat('cloth_highlights', count=_safe_int(highlights['changed']))
         if pixel_cutouts > 0:
             add_feat('pixel_cutouts', count=pixel_cutouts, tone='success')
         if geometry_cutouts > 0:
@@ -626,8 +629,23 @@ def build_conversion_summary(
             detail = f'{preset} (LOD{"-".join(str(x) for x in lod_levels)})' if len(lod_levels) > 1 else preset
             add_feat('auto_lod', count=len(lod_levels) if len(lod_levels) > 1 else None, detail=detail, tone='success')
         if status == 'done' and opts.get('optimizeTextures') is not False:
-            tier = str(opts.get('textureTier') or '4k').upper()
-            add_feat('texture_opt', detail=tier, tone='success')
+            texopt = report.get('texture_optimization') if isinstance(report.get('texture_optimization'), dict) else {}
+            tier = str(texopt.get('tier') or opts.get('textureTier') or 'smart').upper()
+            policy = str(texopt.get('mipPolicy') or opts.get('textureMipPolicy') or '').lower()
+            detail = f'{tier} · mips {policy}' if policy in ('keep', 'full') else tier
+            if tier != 'ORIGINAL':
+                validation = texopt.get('validation')
+                rejected = (texopt.get('audit') or {}).get('rejectedGroups') or []
+                if rejected or validation == 'NOT_APPLIED':
+                    tone = 'warning'
+                else:
+                    tone = 'info' if validation == 'NO_CHANGES_NEEDED' else 'success'
+                for group in rejected[:max(0, _MAX_DIAGNOSTICS - len(diagnostics))]:
+                    diagnostics.append({
+                        'source': group['groupId'], 'severity': 'warning', 'category': 'post_export',
+                        'title': f"Kept original textures: {group['label']}", 'detail': group['reason'],
+                    })
+                add_feat('texture_opt', detail=detail, tone=tone)
         if health.get('physics') or (status == 'done' and opts.get('physics') == 'inherit'):
             add_feat('physics_inherit', tone='success')
         if deduped_resources > 0 or pruned_switches > 0:

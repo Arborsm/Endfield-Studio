@@ -72,6 +72,7 @@ class TexoptWorkerTests(unittest.TestCase):
                 rc = texopt.run_texopt_cli([
                     '--mods', str(mods_file),
                     '--data-root', str(data_root),
+                    '--max-dim', '2048',
                 ])
             self.assertEqual(rc, 0)
             self.assertEqual(captured.get('root'), data_root.resolve())

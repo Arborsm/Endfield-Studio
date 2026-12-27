@@ -20,6 +20,17 @@ RabbitFX GlowMap 的透明遮罩会预乘到发光贴图 RGB。烘焙缓存 `.ef
 - **跨版本拆分网格自动求解（`studio/pipeline/blender/split_mesh_solver.py`）**：若旧游戏版本制作的单组件因后续官方把一个网格拆成两个（如索引数恰好等于两个未被占用的官方 LOD0 网格之和、且合并骨骼槽数与两网格骨骼并集一致）而无法匹配单一网格，`bone_slots.py` 在单网格匹配后自动触发三步确定性求解：① `find_split_mesh_match` 唯一配对两个未占用 LOD0 网格；② `solve_split_bone_palette` 将组件 VB0 顶点坐标与 VB2 蒙皮权重和官方两网格（及 body 辅助参考，严格限定候选骨骼并集）做最近邻皮肤权重归一化相关性求解，还原拆分前真实的 1-to-1 槽位排序及每个槽位的官方 `donor_mesh`/`donor_local_index`（避免简单拼接把骨骼顺序错位）；③ `assign_draws_to_split_targets` 按每条 draw 到两官方网格的中位空间距离分别路由 `draw_official_targets`，使每条 draw 继承对应官方网格的材质与渲染器 pass，`entry.py` 按 `donor_mesh` 精确取骨骼 donor 并自动隐藏未被直接替换的伴生官方网格，防止原版重影叠加；
 - 导出阶段复制 Blender 对象时，副本的名字一律由 `studio/pipeline/blender/export/naming.py` 的 `derived_name(source, suffix, prefix='')` 给出：`prefix + source + suffix`，超过 60 个字符时前缀与后缀完整保留，源名截短并补上 `_<sha256(source)[:10]>`。名字只取决于源对象名、副本种类与序号，不取决于 Blender 里已有哪些对象，所以不会出现 `.001`，Part id（全名的摘要）也不随创建顺序变化。副本种类按创建顺序：析取条件的第 2 个起的盒 `__altN`（`disjunction_box_name`）、渲染器多余的材质 pass `__mpassN`（`material_pass_name`，`N` 是材质槽，`transfer.py`）、TTL 底色状态 `__diffuse_N`（`diffuse_variant_name`）或颜色格 `__cvarN`（`colour_cell_name`，draw 与直通官方对象都用它；同一对象只会走两者之一）、剪裁状态组 `__cutN`（`cutout_variant_name`）、组件回退保留的官方对象 `C<cid>_vanilla_fallback[_N]_<官方名>`（`vanilla_fallback_name`，前缀式）、直通官方对象的条件贴图格 `__ctex_N`（`conditional_texture_name`）、被剔除替代的剪裁源 `__unculled_src`（`unculled_source_name`，随后解除链接，不导出）。每次复制记进转换报告的 `derived_copies`（`kind/source/index/object`，按创建顺序）。名字过长时用源名的摘要区分，前若干个字符相同的源不会给出同名副本。重建阶段按 draw 建的对象名（`reconstruct.safe_name(...)[:58]`）不是副本：同名的 draw 在 INI 的 draw 顺序里得到 `.001`，顺序由源包决定，分析器按同一顺序复现（`blender_unique_names`）。60 字符的预算：Blender 5.2 对象名上限 255 字节（`bpy.types.Object` 的 `name.length_max == 256`，实测 256 个字符截成 255），60 个字符即使每个 4 字节也留得下 `.001`；EFF Part id 不受这个长度影响——上游 exporter 对超过 24 个字符（或含 `[A-Za-z0-9_.-]` 以外字符）的名字一律写成 `<14 字符 stem>_<sha256(全名)[:10]>`，运行时对 Part 段名没有长度限制；
 
+## 服装高光策略
+
+原版服装的高光色带、虹彩模式和清漆会影响新贴图，黑色、灰色或白色服装在游戏里可能出现彩色反光。转换工作区和队列的「材质高光策略」独立于贴图优化；CLI 用 `--material-highlight-policy`。已有包需要重新转换，不会改动官方源。
+
+- `auto`（默认）：只对更换了底色、法线、材质参数图且与官方 UV 不匹配的服装，检查启用的高光色带和当前换色部件的实际采样。色带明显偏彩而底色接近灰阶时，关闭该部件继承的高光色带、虹彩模式和清漆。采样依据不足、平铺、UV 变换、原版部件或有色底图保持原样。与服装共用材质、但网格名或显示条件明确标为眼镜、角、翅膀等配件的绘制也保留原效果。
+- `original`：保留原版高光，适合对比或本来就需要镭射效果的服装。
+- `neutral`：对换了底图的服装关闭上述继承效果，不取消普通高光。适合自动判断未命中的彩色布料。
+- `fabric`：在 `neutral` 基础上关闭金属参数贴图、金属度与镜面强度，并限制光滑度。会改变质感，不适合金属、皮革和玻璃。
+
+替换材质按部件、换色状态隔离。显式高光绑定和参数控制、丝袜、MatCap、特殊效果材质不做通用去色。`*-conversion-report.json` 的 `material_highlights.draws` 给出部件、原因及实际调整值；`changed` 是调整的绘制数量，不是去重后的材质文件数。实机验收要在同一镜头、光照和换装下对比 `original` 与 `auto`，转动镜头检查反光，再分别切换袖套、腿带和眼镜。
+
 ## 绑定与导出
 
 - 每个 draw 的 polygon `material_index` 使用命中的官方 submesh/material slot，不能统一写 0；

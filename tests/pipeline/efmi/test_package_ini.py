@@ -11,6 +11,38 @@ from studio.pipeline.efmi.package_ini import (
 
 
 class PackageIniTests(unittest.TestCase):
+    def test_author_highlights_survive_official_inheritance_and_explicit_ini_wins(self):
+        from studio.pipeline.efmi.texture_variants import _build_material_envelope
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sources = root / 'sources'
+            mats = sources / 'chr_0001_demo_postmodel.eff/materials'
+            mats.mkdir(parents=True)
+            (mats / 'M_cloth.mat').write_text('float._UseSpecRampMap=1\nfloat._ClearCoat=1\n'
+                                              'float._Smoothness=0.9\nkeyword._SPEC_RAMP_ON=1\n')
+            package = root / 'test'
+            (package / 'materials').mkdir(parents=True)
+            source = 'assets/actor/girl/demo/materials/m_cloth.mat'
+            section = 'MaterialSleeve'
+            path = 'materials/sleeve.effres'
+            (package / path).write_bytes(_build_material_envelope(
+                ['EFF_AUTHOR_MATERIAL_EDITS/1', section, path, source, 'M_cloth'],
+                b'format=EFFMAT\nfloat._UseSpecRampMap=0\nfloat._ClearCoat=0\nkeyword._SPEC_RAMP_ON=0\n'
+                b'keyword._CLEARCOAT=0\nfloat._Smoothness=0.3\n'))
+            ini = package / 'mod.ini'
+            ini.write_text(f'[{section}]\npath={path}\nsource.path={source}\nsource.asset=M_cloth\n'
+                           'float._Smoothness = 0.7\n\n[MaterialGlasses]\nsource.asset=M_cloth\n')
+            inherit_official_material_params(package, sources)
+            sleeve, glasses = ini.read_text().split('[MaterialGlasses]')
+            for key in ('float._UseSpecRampMap', 'float._ClearCoat', 'keyword._SPEC_RAMP_ON'):
+                self.assertIn(key + '=0\n', sleeve)
+                self.assertIn(key + '=1\n', glasses)
+            self.assertIn('keyword._CLEARCOAT=0\n', sleeve)
+            self.assertEqual(sleeve.count('float._Smoothness'), 1)
+            self.assertIn('float._Smoothness = 0.7', sleeve)
+            self.assertEqual(inherit_official_material_params(package, sources)['patched'], 0)
+
     def test_crlf_and_double_cr_are_normalized(self):
         with tempfile.TemporaryDirectory() as td:
             package = Path(td)

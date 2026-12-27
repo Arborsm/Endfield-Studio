@@ -1106,7 +1106,10 @@ def describe_bem_for_viewer(ctx: Any, bem_path: Path) -> dict[str, Any]:
                 'parts': grp_part_entries,
             })
 
-    material_props = extract_material_props(material_payloads)
+    material_props = extract_material_props(
+        material_payloads,
+        {key: info.get('textureBindings') or {} for key, info in materials.items()},
+    )
     has_animation = bool(skeletons) and any_skinned
 
     tex_cache_dir = (ctx.data_root / Work.TEXTURES).resolve()

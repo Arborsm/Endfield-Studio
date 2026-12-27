@@ -3,6 +3,7 @@ import json
 import sys
 import shutil
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -20,6 +21,7 @@ from studio.pipeline.adapters import apply_adapters
 from studio.ecosystems.eff.post_export import backup_replaced_target
 from studio.ecosystems.eff.post_export import check_install_target
 from studio.ecosystems.eff.post_export import install_exported_package
+from studio.ecosystems.eff.post_export import validate_export_audits
 from studio.pipeline.blender.export.entry import FATAL_POST_EXPORT_STAGES
 from studio.pipeline.blender.export.entry import post_export_error
 from studio.pipeline.blender.export.entry import post_export_exit_code
@@ -756,6 +758,217 @@ class InProcessScriptTest(unittest.TestCase):
         self.assertEqual(order, ['run', 'after', 'run'])
         self.assertEqual(exit_code, 3)
         self.assertEqual(sys.argv, original_argv)
+
+
+_MODEL_TEXTURE_INI = """\
+namespace = TestMod
+
+[ResourceBodyTexture]
+filename = Textures/Body.dds
+
+[TextureOverrideBody]
+hash = 01234567
+match_index_count = 300
+ps-t0 = ref ResourceBodyTexture
+drawindexed = 300, 0, 0
+"""
+
+_UI_TEXTURE_INI = """\
+namespace = TestMod
+
+[Present]
+run = CommandListUi
+
+[ResourceMenuIcon]
+filename = UI/Menu.dds
+
+[CommandListUi]
+ps-t0 = ref ResourceMenuIcon
+draw = 6, 0
+"""
+
+_MESH_ONLY_INI = """\
+namespace = TestMod
+
+[TextureOverrideBody]
+hash = 01234567
+match_index_count = 300
+drawindexed = 300, 0, 0
+"""
+
+_UNUSED_TEXTURE_INI = """\
+namespace = TestMod
+
+[ResourceUnused]
+filename = Textures/Unused.dds
+
+[TextureOverrideBody]
+hash = 01234567
+match_index_count = 300
+drawindexed = 300, 0, 0
+"""
+
+
+def _audit_case(
+    tmp: str,
+    ini: str,
+    *,
+    textures: dict[str, bytes] | None = None,
+    exported: tuple[str, ...] = (),
+) -> tuple[Path, Path, Path, Path, Path]:
+    """Write a source package, export directory and the three audit reports."""
+    root = Path(tmp)
+    mod = root / 'src'
+    out = root / 'out'
+    reports = root / 'reports'
+    for directory in (mod, out, reports):
+        directory.mkdir(parents=True, exist_ok=True)
+    (mod / 'mod.ini').write_text(textwrap.dedent(ini), encoding='utf-8')
+    for relative, payload in (textures or {}).items():
+        path = mod / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload)
+    (out / 'mod.ini').write_text('', encoding='utf-8')
+    for name in exported:
+        path = out / 'textures' / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'DDS ')
+    (reports / 'bone.json').write_text(
+        json.dumps({'counts': {'checked_groups': 0, 'mismatched_groups': 0}}),
+        encoding='utf-8',
+    )
+    (reports / 'import.json').write_text(
+        json.dumps({
+            'import_result': ['FINISHED'],
+            'counts': {'meshes': 1, 'materials': 0},
+        }),
+        encoding='utf-8',
+    )
+    (reports / 'geom.json').write_text(json.dumps({'objects': []}), encoding='utf-8')
+    return (
+        mod, out,
+        reports / 'bone.json', reports / 'import.json', reports / 'geom.json',
+    )
+
+
+class ExportAuditTextureLossTests(unittest.TestCase):
+    """--audit fails a model export that dropped every source material texture."""
+
+    def test_model_textures_with_zero_exported_dds_fail_the_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, out, bone, imp, geom = _audit_case(
+                tmp, _MODEL_TEXTURE_INI,
+                textures={'Textures/Body.dds': b'DDS '},
+            )
+            with self.assertRaises(SystemExit) as raised:
+                validate_export_audits(mod, out, bone, imp, geom)
+        self.assertIn('model texture', str(raised.exception))
+        self.assertIn('Textures/Body.dds', str(raised.exception))
+
+    def test_ui_textures_are_not_model_textures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, out, bone, imp, geom = _audit_case(
+                tmp, _UI_TEXTURE_INI,
+                textures={'UI/Menu.dds': b'DDS '},
+            )
+            validate_export_audits(mod, out, bone, imp, geom)
+
+    def test_declared_but_unreferenced_and_undeclared_dds_are_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, out, bone, imp, geom = _audit_case(
+                tmp, _UNUSED_TEXTURE_INI,
+                textures={
+                    'Textures/Unused.dds': b'DDS ',
+                    'preview.dds': b'DDS ',
+                },
+            )
+            validate_export_audits(mod, out, bone, imp, geom)
+
+    def test_metadata_and_saved_resource_references_are_not_material_bindings(self):
+        ini = _UNUSED_TEXTURE_INI + '\n[Constants]\n$label = ResourceUnused\n[CommandListSave]\nResourceUnused = ref ps-t0\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            validate_export_audits(*_audit_case(tmp, ini, textures={'Textures/Unused.dds': b'DDS '}))
+
+    def test_a_mesh_only_package_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, out, bone, imp, geom = _audit_case(tmp, _MESH_ONLY_INI)
+            validate_export_audits(mod, out, bone, imp, geom)
+
+    def test_disabled_materials_never_expect_exported_textures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, out, bone, imp, geom = _audit_case(
+                tmp, _MODEL_TEXTURE_INI,
+                textures={'Textures/Body.dds': b'DDS '},
+            )
+            validate_export_audits(
+                mod, out, bone, imp, geom, materials_enabled=False,
+            )
+
+    def test_declared_paths_resolve_case_insensitively_through_nesting(self):
+        ini = _MODEL_TEXTURE_INI.replace(
+            'filename = Textures/Body.dds',
+            'filename = Textures\\Sub\\Body.DDS',
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, out, bone, imp, geom = _audit_case(
+                tmp, ini, textures={'textures/sub/body.dds': b'DDS '},
+            )
+            with self.assertRaises(SystemExit):
+                validate_export_audits(mod, out, bone, imp, geom)
+
+    def test_uppercase_exported_dds_counts_as_textures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, out, bone, imp, geom = _audit_case(
+                tmp, _MODEL_TEXTURE_INI,
+                textures={'Textures/Body.dds': b'DDS '},
+                exported=('Body.DDS',),
+            )
+            validate_export_audits(mod, out, bone, imp, geom)
+
+    def test_a_texture_bound_only_inside_a_switch_branch_counts(self):
+        ini = """\
+namespace = TestMod
+
+[Constants]
+global $material_mode = 0
+
+[ResourceBodyTexture]
+filename = Textures/Body.dds
+
+[TextureOverrideBody]
+hash = 01234567
+match_index_count = 300
+if $material_mode == 1
+    ps-t0 = ref ResourceBodyTexture
+endif
+drawindexed = 300, 0, 0
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, out, bone, imp, geom = _audit_case(
+                tmp, ini, textures={'Textures/Body.dds': b'DDS '},
+            )
+            with self.assertRaises(SystemExit):
+                validate_export_audits(mod, out, bone, imp, geom)
+
+    def test_a_this_resource_texture_override_is_a_model_texture(self):
+        ini = """\
+namespace = TestMod
+
+[ResourceBodyTexture]
+filename = Textures/Body.dds
+
+[TextureOverrideBodyTexture]
+hash = 01234567
+if $object_detected
+    this = ResourceBodyTexture
+endif
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, out, bone, imp, geom = _audit_case(
+                tmp, ini, textures={'Textures/Body.dds': b'DDS '},
+            )
+            with self.assertRaises(SystemExit):
+                validate_export_audits(mod, out, bone, imp, geom)
 
 
 if __name__ == '__main__':

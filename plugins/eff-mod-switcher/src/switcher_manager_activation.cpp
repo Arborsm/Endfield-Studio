@@ -4,6 +4,18 @@
 
 namespace SwitcherCore {
 
+void Manager::ToggleMultiMod(const std::string& charKey) {
+  std::lock_guard<std::mutex> lk(mtx);
+  const auto* group = FindGroupLocked(charKey);
+  if (!group || charKey == "other") return;
+  const bool enabled = multiModCharacters.insert(charKey).second;
+  if (!enabled) multiModCharacters.erase(charKey);
+  SaveStateLocked();
+  lastStatus = SwitcherI18n::trf(enabled ? "core.multi.on" : "core.multi.off",
+                                 {{L"character", group->charDisplay}});
+  if (!enabled) EnforceMutexLocked(true, charKey);
+}
+
 bool Manager::SelectMod(const std::string& charKey, const std::wstring& folderName) {
   std::lock_guard<std::mutex> lk(mtx);
   if (IsExcludedFolderName(folderName)) return false;
@@ -25,7 +37,10 @@ bool Manager::SelectMod(const std::string& charKey, const std::wstring& folderNa
     }
   }
   if (!target) return false;
-  std::wstring targetDisplay = target->displayName;
+  const bool multi = multiModCharacters.count(charKey) != 0;
+  if (multi && target->active) return DisableModsLocked(*grp, target);
+  const std::wstring charDisp = grp->charDisplay;
+  const std::wstring targetDisplay = target->displayName;
 
   // 1. Make sure the target folder physically sits in mods/.
   //    Track the effective folder name in case a collision forced a numeric suffix.
@@ -52,21 +67,19 @@ bool Manager::SelectMod(const std::string& charKey, const std::wstring& folderNa
   }
   SetManagedMarkerLocked(modsDir / effectiveFolder, true);
 
-  // 3. Mutex: disable every OTHER active mod of this character by renaming its ini off.
-  //    ini rename semantics do not depend on moving asset files, so rendering locks cannot
-  //    block it.
-  int disabled = 0;
+  // 3. Only exclusive selections retire the previous active folders.
   int disableFailed = 0;
   std::vector<std::wstring> disabledFolders;
-  for (const auto& m : grp->mods) {
-    if (m.folderName == effectiveFolder || !m.active) continue;
-    int failed = 0;
-    int n = SetInisLiveLocked(modsDir / m.folderName, false, failed);
-    if (n > 0 && failed == 0) {
-      ++disabled;
-      disabledFolders.push_back(m.folderName);
-    } else if (failed > 0 || n == 0) {
-      ++disableFailed;
+  if (!multi) {
+    for (const auto& m : grp->mods) {
+      if (m.folderName == effectiveFolder || !m.active) continue;
+      int failed = 0;
+      int n = SetInisLiveLocked(modsDir / m.folderName, false, failed);
+      if (n > 0 && failed == 0) {
+        disabledFolders.push_back(m.folderName);
+      } else {
+        ++disableFailed;
+      }
     }
   }
 
@@ -76,7 +89,6 @@ bool Manager::SelectMod(const std::string& charKey, const std::wstring& folderNa
 
   // 5. Hot reload once; afterwards the game releases the old assets so the
   //    library-organization moves below can actually succeed.
-  ScanLocked();
   std::wstring reloadNote;
   TriggerEffReload(reloadNote);
   ScheduleReloadRetriesLocked();
@@ -89,29 +101,35 @@ bool Manager::SelectMod(const std::string& charKey, const std::wstring& folderNa
   }
   ScanLocked();
 
-  std::wstring charDisp = grp->charDisplay;
   lastStatus = SwitcherI18n::trf(
-      "core.select.done",
+      multi ? "core.multi.enabled" : "core.select.done",
       {{L"character", charDisp}, {L"name", targetDisplay}, {L"reload", reloadNote}});
   if (disableFailed > 0) {
     lastStatus += SwitcherI18n::trf("core.select.disable_warning",
                                     {{L"count", std::to_wstring(disableFailed)}});
   }
   Log("SelectMod: char=" + charKey + " folder=" + WideToUtf8(folderName) +
-      " disabled=" + std::to_string(disabled) + " disableFailed=" + std::to_string(disableFailed));
+      " disabled=" + std::to_string(disabledFolders.size()) +
+      " disableFailed=" + std::to_string(disableFailed));
   return true;
 }
 
 bool Manager::DisableCharacter(const std::string& charKey) {
   std::lock_guard<std::mutex> lk(mtx);
   const CharacterGroup* grp = FindGroupLocked(charKey);
-  if (!grp) return false;
+  return grp && DisableModsLocked(*grp, nullptr);
+}
 
+bool Manager::DisableModsLocked(const CharacterGroup& group, const ModEntry* only) {
+  // The final scan replaces group and its entries.
+  const std::string charKey = group.charKey;
+  const std::wstring charDisp = group.charDisplay;
+  const std::wstring name = only ? only->displayName : std::wstring();
   int disabled = 0;
   int failedCount = 0;
   std::vector<std::wstring> disabledFolders;
-  for (const auto& m : grp->mods) {
-    if (!m.active) continue;
+  for (const auto& m : group.mods) {
+    if (!m.active || (only && &m != only)) continue;
     int failed = 0;
     int n = SetInisLiveLocked(modsDir / m.folderName, false, failed);
     if (n > 0 && failed == 0) {
@@ -123,11 +141,11 @@ bool Manager::DisableCharacter(const std::string& charKey) {
     }
   }
 
-  selectedByChar.erase(charKey);
-  SaveStateLocked();
-  ScanLocked();
-
-  std::wstring charDisp = grp->charDisplay;
+  const auto sel = selectedByChar.find(charKey);
+  if (sel != selectedByChar.end() && (!only || (disabled && sel->second == only->folderName))) {
+    selectedByChar.erase(sel);
+    SaveStateLocked();
+  }
   std::wstring reloadNote;
   if (disabled > 0) {
     TriggerEffReload(reloadNote);
@@ -136,10 +154,11 @@ bool Manager::DisableCharacter(const std::string& charKey) {
       SetManagedMarkerLocked(modsDir / fn, false);
       MoveFolderLocked(modsDir / fn, libraryDir / fn, false);
     }
-    ScanLocked();
   }
 
-  if (disabled > 0 && failedCount == 0) {
+  if (only && disabled) {
+    lastStatus = SwitcherI18n::trf("core.multi.disabled", {{L"name", name}, {L"reload", reloadNote}});
+  } else if (disabled > 0 && failedCount == 0) {
     lastStatus = SwitcherI18n::trf(
         "core.disable.restored",
         {{L"character", charDisp}, {L"count", std::to_wstring(disabled)}, {L"reload", reloadNote}});
@@ -154,6 +173,7 @@ bool Manager::DisableCharacter(const std::string& charKey) {
   } else {
     lastStatus = SwitcherI18n::trf("core.disable.already_original", {{L"character", charDisp}});
   }
+  ScanLocked();
   Log("DisableCharacter: char=" + charKey + " disabled=" + std::to_string(disabled) +
       " failed=" + std::to_string(failedCount));
   return failedCount == 0;
@@ -253,6 +273,8 @@ bool Manager::ToggleGlobalSuspend() {
     suspendedFolders.clear();
     SaveStateLocked();
     ScanLocked();
+    // A character can return to exclusive mode while all mods are suspended.
+    restored -= EnforceMutexLocked(false);
     std::wstring reloadNote;
     TriggerEffReload(reloadNote);
     ScheduleReloadRetriesLocked();

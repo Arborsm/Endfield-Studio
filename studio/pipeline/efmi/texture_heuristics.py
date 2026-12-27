@@ -580,6 +580,7 @@ class TextureKindInference:
                 return 'SplitNormalMap'
         if (
             'lightmap' in low
+            or low.endswith('property') or stem_low.endswith('property')
             or low.endswith(('_l', '_p', '_mor', '-mor', '_m1', '_m2'))
             or stem_low == 'tm'
             or stem_low.endswith(('_tm', '-tm'))

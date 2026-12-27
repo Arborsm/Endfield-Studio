@@ -30,14 +30,9 @@ from studio.server.methods import build_registry
 from tests.ecosystems.eff.test_texture_symmetry import _dds
 
 
-def _write_test_dds(path: Path, width: int = 4096, height: int = 4096, mips: int = 1) -> None:
+def _write_test_dds(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    hdr = bytearray(148)
-    hdr[:4] = b'DDS '
-    struct.pack_into('<IIIII', hdr, 12, height, width, 0, 0, mips)
-    struct.pack_into('<I4sI', hdr, 80, 0, b'DX10', 0)
-    struct.pack_into('<I', hdr, 128, 98)  # BC7_UNORM
-    path.write_bytes(bytes(hdr) + b'\0' * 64)
+    _dds(path, 1024, 1024, bytes((255, 0, 0, 0, 0, 0, 0, 0)) * 131071 + bytes(8), fmt=83)
 
 
 def _write_minimal_format3_package(root: Path) -> None:
@@ -257,7 +252,8 @@ class TestAtlasRepacker(unittest.TestCase):
                 self.assertEqual(len(extract_calls), 2)
                 self.assertEqual(extract_calls[-1][1]['use_backup'], False)
 
-                with (root / 'textures' / 'a.dds').open('ab') as stream:
+                with (root / 'textures' / 'a.dds').open('r+b') as stream:
+                    stream.seek(148)
                     stream.write(b'changed')
                 changed = inspect_package_optimization(root, include_uv_analysis=True, data_root=data_root)
                 self.assertEqual(changed['uvAnalysisCacheMisses'], 1)
@@ -345,7 +341,7 @@ class TestAtlasRepacker(unittest.TestCase):
             (root / TEX_BACKUP_DIR / 'meshes' / 'm.effres').write_bytes(b'ORIG_MESH')
 
             with patch(
-                'studio.ecosystems.eff.atlas_repacker.optimize_eff_packages',
+                'studio.ecosystems.eff.atlas_repacker.apply_direct_textures',
                 return_value={'optimized': 1, 'skipped': 0, 'failed': 0, 'before_mb': 1.0, 'after_mb': 0.5, 'saved_mb': 0.5},
             ):
                 optimize_package_textures(root, mode='downscale', max_dim=2048, backup=True)

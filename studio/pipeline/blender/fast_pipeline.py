@@ -750,6 +750,9 @@ def main() -> int:
         export_args.extend(['--cutout-mode', str(cfg['cutout_mode'])])
     if int(cfg.get('cutout_max_dim') or 0) != 0:
         export_args.extend(['--cutout-max-dim', str(int(cfg['cutout_max_dim']))])
+    material_highlight_policy = str(cfg.get('material_highlight_policy') or 'auto')
+    if material_highlight_policy != 'auto':
+        export_args.extend(['--material-highlight-policy', material_highlight_policy])
     if not cfg.get('color_switches', True):
         export_args.append('--no-color-switches')
     if cfg.get('switch_overrides_path'):

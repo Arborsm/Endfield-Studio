@@ -626,6 +626,11 @@ class OemKeymapAndExportHealthTests(unittest.TestCase):
             (pkg / 'physics' / 'phys.effres').write_bytes(b'PHYS')
             (pkg / 'textures' / 'albedo.dds').write_bytes(b'DDS ')
             (pkg / 'preview.jpg').write_bytes(b'\xff\xd8\xff')
+            (pkg / '.studio-tex-audit').mkdir()
+            (pkg / '.studio-tex-audit' / 'uvg.png').write_bytes(b'overlay')
+            (pkg / '.studio-tex-backup').mkdir()
+            (pkg / '.studio-tex-backup' / 'old.dds').write_bytes(b'DDS ')
+            (pkg / '.studio-tex-backup' / 'old.mesh').write_bytes(b'EFFMESH\x00')
 
             health = summarize_export_health(pkg)
             self.assertEqual(health['meshes'], 6)

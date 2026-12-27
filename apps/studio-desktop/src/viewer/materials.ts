@@ -36,6 +36,25 @@ export interface MaterialSection {
   textureBindings: Record<string, string>;
 }
 
+export type MaterialFeatureId =
+  | 'iridescent'
+  | 'clearCoat'
+  | 'specRamp'
+  | 'silkStockings'
+  | 'matcap'
+  | 'emission';
+
+export type MaterialFeatureState = 'enabled' | 'disabled' | 'unknown';
+export type MaterialFeatureOrigin = 'source' | 'custom' | 'unknown';
+
+export interface MaterialFeatureDiagnostic {
+  id: MaterialFeatureId;
+  state: MaterialFeatureState;
+  origin: MaterialFeatureOrigin;
+  reason?: string;
+  values?: Record<string, string | number | number[] | null | undefined>;
+}
+
 export interface MaterialProps {
   name?: string;
   source?: string;
@@ -96,6 +115,14 @@ export interface MaterialProps {
   specular?: number;
   specRampIridescence?: number;
   metallic?: number;
+  useMetallicGloss?: boolean;
+  smoothness?: number;
+  clearCoat?: boolean;
+  clearCoatSmoothness?: number;
+  clearCoatMetallic?: number;
+  clearCoatNormalMode?: number;
+  clearCoatColor?: [number, number, number, number];
+  featureDiagnostics?: MaterialFeatureDiagnostic[];
   bumpScale?: number;
   anisotropy?: number;
   anisotropyIntensity?: number;
@@ -457,6 +484,7 @@ export class MaterialFactory {
     const allowEmission = props.useEmission === true;
     const allowRamp = !rule?.noRamp && props.useDiffRamp !== false;
     const allowSpecRamp = props.useSpecRamp !== false;
+    const allowMetallicGloss = props.useMetallicGloss !== false;
     const allowLut = props.useShadowLut !== false;
     const allowSdf = props.useSdf !== false;
     const role = classifyMaterialRole(
@@ -465,6 +493,7 @@ export class MaterialFactory {
       props,
     );
 
+    const allowClearCoat = props.clearCoat === true && role !== 'eye' && role !== 'hair' && role !== 'hairt';
     const [
       albedoInfo,
       lightInfo,
@@ -480,9 +509,12 @@ export class MaterialFactory {
       lineMapInfo,
       matcapInfo,
       splitNormalInfo,
+      clearCoatMaskInfo,
     ] = await Promise.all([
       this.resolveSlot(materialKey, section, ['_BaseMap', '_BaseColorMap'], true),
-      this.resolveSlot(materialKey, section, ['_MetallicGlossMap', '_LightMap'], false),
+      allowMetallicGloss
+        ? this.resolveSlot(materialKey, section, ['_MetallicGlossMap', '_LightMap'], false)
+        : Promise.resolve(null),
       this.resolveSlot(materialKey, section, ['_BumpMap', '_NormalMap'], false),
       allowRamp
         ? this.resolveSlot(materialKey, section, ['_DiffRampMap'], true, true, false)
@@ -507,6 +539,9 @@ export class MaterialFactory {
       role === 'hair' || role === 'hairt'
         ? this.resolveSlot(materialKey, section, ['_SplitNormalMap'], false)
         : null,
+      allowClearCoat
+        ? this.resolveSlot(materialKey, section, ['_ClearCoatMask'], false)
+        : Promise.resolve(null),
     ]);
 
     const furInfo = role === 'fur' && props.furDyeEnable === true
@@ -536,6 +571,13 @@ export class MaterialFactory {
       lineMapScale: props.lineMapScale,
       lineMapOffset: props.lineMapOffset,
       matcap: matcapInfo?.texture ?? null,
+      clearCoat: allowClearCoat,
+      clearCoatMask: clearCoatMaskInfo?.texture ?? null,
+      clearCoatSmoothness: props.clearCoatSmoothness,
+      clearCoatMetallic: props.clearCoatMetallic,
+      clearCoatNormalMode: props.clearCoatNormalMode,
+      clearCoatColor: props.clearCoatColor,
+      smoothness: props.smoothness,
       alphaCutoff,
       transparent,
       depthWrite: props.depthWrite,

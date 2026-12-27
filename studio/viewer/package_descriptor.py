@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 import zlib
 from graphlib import CycleError, TopologicalSorter
@@ -763,11 +764,212 @@ def parse_eff_material_import(payload: str) -> dict[str, Any] | None:
     return doc if isinstance(doc, dict) else None
 
 
-def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[str, Any]]:
+def _material_feature_diagnostics(
+    *,
+    floats: dict[str, float],
+    colors: dict[str, list[float]],
+    keywords: list[str],
+    effmat_textures: dict[str, str],
+    baseline_floats: set[str],
+    baseline_colors: set[str],
+    baseline_textures: dict[str, str],
+    text_floats: set[str],
+    text_colors: set[str],
+    text_textures: set[str],
+    is_override: bool,
+    ini_bindings: dict[str, str],
+    ini_floats: set[str],
+) -> list[dict[str, Any]]:
+    """Describe the authored gate state of viewer-visible material features.
+
+    ``origin`` separates values inherited from the embedded Unity baseline or
+    official material text (source) from explicit EFFMAT/INI edits (custom).
+    A gate that is absent from both snapshots is ``unknown`` rather than
+    silently treated as enabled.
+    """
+    def origin_of(keys: tuple[str, ...]) -> str:
+        source = False
+        for key in keys:
+            if key in ini_floats or key in ini_bindings:
+                return 'custom'
+            if key in text_floats or key in text_colors or key in text_textures:
+                if is_override:
+                    return 'custom'
+                source = True
+            elif key in baseline_floats or key in baseline_colors or key in baseline_textures:
+                source = True
+        return 'source' if source else 'unknown'
+
+    def map_slot(slot: str) -> str:
+        return ini_bindings.get(slot, effmat_textures.get(slot, baseline_textures.get(slot, '')))
+
+    features: list[dict[str, Any]] = []
+
+    # Iridescent specular: the authored mode only has an effect through the
+    # coloured specular ramp, so both gates and the ramp texture must be live.
+    spec_ramp_gate = floats.get('_UseSpecRampMap')
+    spec_ramp_map = map_slot('_SpecRampMap')
+    iridescent = floats.get('_SpecRampIridescentMode')
+    if iridescent is None:
+        iridescent_state, iridescent_reason = 'unknown', 'gateAbsent'
+        iridescent_origin = 'unknown'
+    elif iridescent <= 0.5:
+        iridescent_state, iridescent_reason = 'disabled', 'gateOff'
+        iridescent_origin = origin_of(('_SpecRampIridescentMode',))
+    elif spec_ramp_gate is not None and spec_ramp_gate <= 0.5:
+        iridescent_state, iridescent_reason = 'disabled', 'specRampOff'
+        iridescent_origin = origin_of(('_SpecRampIridescentMode', '_UseSpecRampMap'))
+    elif spec_ramp_gate is None:
+        iridescent_state, iridescent_reason = 'unknown', 'specRampGateAbsent'
+        iridescent_origin = origin_of(('_SpecRampIridescentMode',))
+    elif not spec_ramp_map:
+        iridescent_state, iridescent_reason = 'unknown', 'missingMap'
+        iridescent_origin = origin_of(('_SpecRampIridescentMode', '_UseSpecRampMap', '_SpecRampMap'))
+    else:
+        iridescent_state, iridescent_reason = 'enabled', ''
+        iridescent_origin = origin_of(('_SpecRampIridescentMode', '_UseSpecRampMap', '_SpecRampMap'))
+    features.append({
+        'id': 'iridescent',
+        'state': iridescent_state,
+        'origin': iridescent_origin,
+        'reason': iridescent_reason,
+        'values': {
+            'mode': iridescent,
+            'specRamp': spec_ramp_gate,
+            'map': spec_ramp_map,
+        },
+    })
+
+    # Clear coat: gate on _ClearCoat. The mask is optional; its absence does
+    # not turn an authored coat off.
+    coat = floats.get('_ClearCoat')
+    coat_mask = map_slot('_ClearCoatMask')
+    if coat is None:
+        coat_state, coat_reason = 'unknown', 'gateAbsent'
+    elif coat <= 0.5:
+        coat_state, coat_reason = 'disabled', 'gateOff'
+    else:
+        coat_state, coat_reason = 'enabled', ''
+    features.append({
+        'id': 'clearCoat',
+        'state': coat_state,
+        'origin': origin_of(('_ClearCoat', '_ClearCoatMask')),
+        'reason': coat_reason,
+        'values': {
+            'smoothness': floats.get('_ClearCoatSmoothness'),
+            'metallic': floats.get('_ClearCoatMetallic'),
+            'normalMode': floats.get('_ClearCoatNormalMode'),
+            'color': colors.get('_ClearCoatColor'),
+            'mask': coat_mask,
+        },
+    })
+
+    # Coloured specular ramp: _UseSpecRampMap is the gate; a texture reference
+    # alone must never re-enable a material whose author disabled it.
+    if spec_ramp_gate is None:
+        ramp_state, ramp_reason = 'unknown', 'gateAbsent'
+    elif spec_ramp_gate <= 0.5:
+        ramp_state, ramp_reason = 'disabled', 'gateOff'
+    elif not spec_ramp_map:
+        ramp_state, ramp_reason = 'unknown', 'missingMap'
+    else:
+        ramp_state, ramp_reason = 'enabled', ''
+    features.append({
+        'id': 'specRamp',
+        'state': ramp_state,
+        'origin': origin_of(('_UseSpecRampMap', '_SpecRampMap')),
+        'reason': ramp_reason,
+        'values': {'iridescentMode': iridescent, 'map': spec_ramp_map},
+    })
+
+    # Silk stockings use the authored _SilkStockings switch only. Deployed
+    # official materials also carry the legacy _Pantyhose flag; report it but
+    # never treat it as the preview gate.
+    silk = floats.get('_SilkStockings')
+    pantyhose = floats.get('_Pantyhose')
+    if silk is None:
+        silk_state = 'unknown'
+        silk_reason = 'legacyPantyhose' if (pantyhose or 0) > 0.5 else 'gateAbsent'
+    elif silk <= 0.5:
+        silk_state, silk_reason = 'disabled', 'gateOff'
+    else:
+        silk_state, silk_reason = 'enabled', ''
+    features.append({
+        'id': 'silkStockings',
+        'state': silk_state,
+        'origin': origin_of(('_SilkStockings',)),
+        'reason': silk_reason,
+        'values': {
+            'min': floats.get('_SilkStockingsMinAffect', floats.get('_SilkStocingsMinAffect')),
+            'max': floats.get('_SilkStockingsMaxAffect', floats.get('_SilkStocingsMaxAffect')),
+            'legacyPantyhose': pantyhose,
+        },
+    })
+
+    # MatCap: only the authored switch counts; the map is required.
+    matcap_gate = floats.get('_UseMatcap')
+    matcap_map = map_slot('_MatcapTex')
+    if matcap_gate is None:
+        matcap_state, matcap_reason = 'unknown', 'gateAbsent'
+    elif matcap_gate <= 0.5:
+        matcap_state, matcap_reason = 'disabled', 'gateOff'
+    elif not matcap_map:
+        matcap_state, matcap_reason = 'unknown', 'missingMap'
+    else:
+        matcap_state, matcap_reason = 'enabled', ''
+    features.append({
+        'id': 'matcap',
+        'state': matcap_state,
+        'origin': origin_of(('_UseMatcap', '_MatcapTex')),
+        'reason': matcap_reason,
+        'values': {'map': matcap_map, 'color': colors.get('_MatcapColor')},
+    })
+
+    # Original emission map: _UseEmission strictly gates it. A white emission
+    # texture (e.g. official face materials) must stay dark when the switch is
+    # off. Keyword-only evidence is reported as undetermined provenance.
+    emission_gate = floats.get('_UseEmission')
+    emission_map = map_slot('_EmissionMap')
+    emission_keyword = any('EMISSION' in kw.upper() for kw in keywords)
+    if emission_gate is None:
+        if emission_keyword and emission_map:
+            emission_state, emission_reason = 'unknown', 'keywordInferred'
+        else:
+            emission_state, emission_reason = 'unknown', 'gateAbsent'
+        emission_origin = 'unknown'
+    elif emission_gate <= 0.5:
+        emission_state, emission_reason = 'disabled', 'gateOff'
+        emission_origin = origin_of(('_UseEmission',))
+    elif not emission_map:
+        emission_state, emission_reason = 'unknown', 'missingMap'
+        emission_origin = origin_of(('_UseEmission',))
+    else:
+        emission_state, emission_reason = 'enabled', ''
+        emission_origin = origin_of(('_UseEmission', '_EmissionMap'))
+    features.append({
+        'id': 'emission',
+        'state': emission_state,
+        'origin': emission_origin,
+        'reason': emission_reason,
+        'values': {
+            'brightness': floats.get('_EmissionBrightness'),
+            'color': colors.get('_EmissionColor'),
+            'map': emission_map,
+        },
+    })
+    return features
+
+
+def extract_material_props(
+    material_payloads: dict[str, str],
+    material_bindings: dict[str, dict[str, str]] | None = None,
+    *, material_sections: dict[str, dict[str, str]] | None = None,
+) -> dict[str, dict[str, Any]]:
     """Decode EFFMAT text and embedded Unity JSON dumps into viewer shader properties."""
     out: dict[str, dict[str, Any]] = {}
-    for mat_key, payload in material_payloads.items():
-        if not payload:
+    for mat_key in dict.fromkeys([*material_payloads, *(material_bindings or {})]):
+        payload = material_payloads.get(mat_key, '')
+        if not payload and not material_bindings:
             continue
         props: dict[str, Any] = {}
         keywords: list[str] = []
@@ -776,6 +978,13 @@ def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[
         tex_scales: dict[str, list[float]] = {}
         tex_offsets: dict[str, list[float]] = {}
         effmat_textures: dict[str, str] = {}
+        baseline_floats: set[str] = set()
+        baseline_colors: set[str] = set()
+        baseline_textures: dict[str, str] = {}
+        text_floats: set[str] = set()
+        text_colors: set[str] = set()
+        text_textures: set[str] = set()
+        ini_bindings = (material_bindings or {}).get(mat_key) or {}
 
         # 1. Embedded Unity JSON dump (vanilla pre-edit baseline in author .effres
         #    and official .mat files) — loaded first so explicit EFFMAT mod edits
@@ -792,8 +1001,26 @@ def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[
                     if isinstance(row, dict) and isinstance(row.get('first'), str):
                         try:
                             floats[row['first']] = float(row.get('second'))
+                            baseline_floats.add(row['first'])
                         except (TypeError, ValueError):
                             pass
+                for row in saved.get('m_TexEnvs') or []:
+                    if isinstance(row, dict) and isinstance(row.get('first'), str):
+                        second = row.get('second') if isinstance(row.get('second'), dict) else {}
+                        texture = second.get('m_Texture') if isinstance(second.get('m_Texture'), dict) else {}
+                        name = ''
+                        if texture.get('m_FileID') or texture.get('m_PathID'):
+                            name = str(row['first'])
+                        baseline_textures[row['first']] = name
+                converted_textures = doc.get('textures')
+                if isinstance(converted_textures, dict):
+                    for slot, entry in converted_textures.items():
+                        if not isinstance(slot, str):
+                            continue
+                        imported = ''
+                        if isinstance(entry, dict):
+                            imported = str(entry.get('importedFile') or '')
+                        baseline_textures[slot] = imported.rsplit('/', 1)[-1].rsplit('\\', 1)[-1]
                 for row in saved.get('m_Colors') or []:
                     if (
                         isinstance(row, dict)
@@ -801,6 +1028,7 @@ def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[
                         and isinstance(row.get('second'), dict)
                     ):
                         c = row['second']
+                        baseline_colors.add(row['first'])
                         colors[row['first']] = [
                             float(c.get('r', 1)),
                             float(c.get('g', 1)),
@@ -811,6 +1039,7 @@ def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[
                 pass
 
         # 2. Plain-text EFFMAT explicit key=value edits override the JSON baseline.
+        is_override = doc is not None
         for raw_line in payload.splitlines():
             line = raw_line.strip()
             if not line or line.startswith((';', '#')) or '=' not in line:
@@ -818,7 +1047,9 @@ def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[
             k, v = line.split('=', 1)
             k = k.strip()
             v = v.strip()
-            if k == 'name':
+            if k == 'overrides':
+                is_override = v.casefold() in ('true', '1')
+            elif k == 'name':
                 props['name'] = v
             elif k == 'source':
                 props['source'] = v
@@ -830,16 +1061,19 @@ def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[
             elif k.startswith('float.'):
                 try:
                     floats[k[6:]] = float(v)
+                    text_floats.add(k[6:])
                 except ValueError:
                     pass
             elif k.startswith('value4.'):
                 vec = _parse_vec_csv(v, 4)
                 if vec is not None:
                     colors[k[7:]] = vec
+                    text_colors.add(k[7:])
             elif k.startswith('color.'):
                 vec = _parse_vec_csv(v, 4)
                 if vec is not None:
                     colors[k[6:]] = vec
+                    text_colors.add(k[6:])
             elif k.startswith('keyword.'):
                 kw_name = k[8:].strip()
                 if kw_name:
@@ -859,6 +1093,24 @@ def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[
                     tex_offsets[k[15:]] = vec
             elif k.startswith('texture.'):
                 effmat_textures[k[8:]] = v
+                text_textures.add(k[8:])
+
+        # INI values may be explicit user edits or copied official defaults.
+        # Preserve provenance when they merely repeat a baseline scalar.
+        ini_floats: set[str] = set()
+        for key, value in (material_sections or {}).get(mat_key, {}).items():
+            if not key.startswith('float.'):
+                continue
+            name = key[6:]
+            try:
+                scalar = float(value)
+            except ValueError:
+                continue
+            if not math.isfinite(scalar):
+                continue
+            if name not in floats or not math.isclose(scalar, floats[name], rel_tol=1e-6):
+                ini_floats.add(name)
+            floats[name] = scalar
 
         if keywords:
             props['keywords'] = keywords
@@ -928,6 +1180,26 @@ def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[
             props['disableDrawUnderHair'] = floats['_DisableDrawUnderHair'] > 0.5
         if '_EnablePreDepthPass' in floats:
             props['enablePreDepthPass'] = floats['_EnablePreDepthPass'] > 0.5
+
+        # Metallic/smoothness without a packed metallic-gloss texture. The
+        # conversion pipeline can disable _UseMetallicGlossMap while leaving
+        # the authored scalar values in place; the preview must honour them.
+        if '_UseMetallicGlossMap' in floats:
+            props['useMetallicGloss'] = floats['_UseMetallicGlossMap'] > 0.5
+        if '_Smoothness' in floats:
+            props['smoothness'] = floats['_Smoothness']
+        elif '_Glossiness' in floats:
+            props['smoothness'] = floats['_Glossiness']
+        if '_ClearCoat' in floats:
+            props['clearCoat'] = floats['_ClearCoat'] > 0.5
+        if '_ClearCoatSmoothness' in floats:
+            props['clearCoatSmoothness'] = floats['_ClearCoatSmoothness']
+        if '_ClearCoatMetallic' in floats:
+            props['clearCoatMetallic'] = floats['_ClearCoatMetallic']
+        if '_ClearCoatNormalMode' in floats:
+            props['clearCoatNormalMode'] = floats['_ClearCoatNormalMode']
+        if '_ClearCoatColor' in colors:
+            props['clearCoatColor'] = colors['_ClearCoatColor']
 
         surface_explicit = '_Surface' in floats or '_SurfaceType' in floats
         surface_transparent = (
@@ -1060,8 +1332,22 @@ def extract_material_props(material_payloads: dict[str, str]) -> dict[str, dict[
         if '_EyeScatteringColor' in colors:
             props['eyeScatteringColor'] = colors['_EyeScatteringColor']
 
-        if props:
-            out[mat_key] = props
+        props['featureDiagnostics'] = _material_feature_diagnostics(
+            floats=floats,
+            colors=colors,
+            keywords=keywords,
+            effmat_textures=effmat_textures,
+            baseline_floats=baseline_floats,
+            baseline_colors=baseline_colors,
+            baseline_textures=baseline_textures,
+            text_floats=text_floats,
+            text_colors=text_colors,
+            text_textures=text_textures,
+            is_override=is_override,
+            ini_bindings=ini_bindings,
+            ini_floats=ini_floats,
+        )
+        out[mat_key] = props
     return out
 
 
@@ -1573,7 +1859,11 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
                 entry['defaultVisible'] = False
 
     actor = _extract_actor(materials, material_payloads, replaces, renders=renders, pkg_dir=pkg_dir)
-    material_props = extract_material_props(material_payloads)
+    material_props = extract_material_props(
+        material_payloads,
+        {key: info.get('textureBindings') or {} for key, info in materials.items()},
+        material_sections=sections,
+    )
     switch_groups = _build_switch_groups(
         constants,
         key_switches,
@@ -1738,6 +2028,7 @@ def resolve_toon_textures(ctx: Any, model: dict[str, Any]) -> dict[str, dict[str
             '_LineMap',
             '_SplitNormalMap',
             '_MatcapTex',
+            '_ClearCoatMask',
             '_FurDyeMap',
             '_FurDirMap',
             '_FurMap',

@@ -80,15 +80,36 @@ python3 -m studio.cli.convert ... \
 在 EFMI 中，单张身体/服装底图常通过多张 `ps-t61` / `ps-t116` / `FXMap` 遮罩在 GPU 实时丢弃被衣服遮挡的皮肤像素；转换为 EFF 时，像素级 alpha-test 需为每种不同遮罩烘焙独立的 `Cutout_*.dds`。当原底图为 4K/6K 且开关/端点组合较多时（如庄方宜完整端点版衍生 24 张 6K Cutout 占 864 MiB），烘焙变体会成为包体与显存主要开销。当前提供三层可控优化：
 
 1. **有效 UV 区域遮罩去重（`cutouts.py::cutout_masks_equivalent_on_mesh`）**：在 `partition_pixel_cutout_states` 阶段精确比较两张遮罩在当前网格实际 UV 三角形覆盖像素上的裁剪结果；仅在空白 UV 区或其他部件区域存在差异的遮罩直接合并为同一规范变体，避免烘焙重复的 `Cutout_*.dds`。
-2. **多变体自动分辨率上限（`--cutout-max-dim` / 队列「裁切烘焙贴图上限」）**：默认 `0`（自动）——单底图仅衍生 1–3 个 Cutout 变体时保持原图分辨率；一旦单底图跨组件衍生 **≥ 4 个** Cutout 变体，自动将烘焙出的 `Cutout_*.dds` 缩至 **2048px BC7**（4 MiB/张，相比 6K 36 MiB 降幅 ~89%），而主底图与其他未裁切贴图保持原分辨率。也可显式指定 `2048`、`4096` 或 `-1`（强制原图）。
+2. **多变体自动分辨率上限（`--cutout-max-dim` / 队列「裁切烘焙贴图上限」）**：默认 `0`（自动）。启用智能、严格或原样策略时保留原尺寸；其他情况下同一底图衍生至少 4 个 Cutout 变体时，把烘焙图限制为 2048px BC7。显式指定的 `2048`、`4096` 或 `-1`（强制原图）优先。
 3. **无跨边零损自动几何剔除与可选模式（`--cutout-mode auto|pixel|geometry`）**：
    - `auto`（默认）：通过 `cutout_mask_is_triangle_clean()` 验证遮罩是否严格按完整三角形划分（既不污染保留三角形，也不在剔除三角形内残留可见像素）；满足时几何剔除与像素 alpha-test 100% 等价，自动走几何剔除、产出 **0 张额外 `Cutout_*.dds`**；其余情况走像素级烘焙。
    - `geometry`：强制使用几何级三角形剔除，所有换装状态共用同一张 `_BaseMap`（0 张额外 Cutout 贴图，最省磁盘与显存，适合藏在不透明衣服底下的防穿模身体遮罩）；`pixel` 则强制保留像素级烘焙（适合暴露在外的精细蕾丝花边）。
 4. **待真机验证的远期优化方向（独立遮罩槽 `_DissolveTex`）**：官方 `HGRP/CharacterNPR` 部分材质（如 `M_actor_*_body_03.mat`）声明了 `_DissolveTex` / `_DissolveScheduleOffset` / `_DissolveEmissiveEdge` 等溶解属性；理论上若运行时允许在不触发溶解发光边与副作用的前提下用独立单通道小遮罩（如 1024×1024 BC4 = 0.5 MiB）完成纯二值丢弃，所有状态即可共用单张 `_BaseMap` 且保持像素级锐利边缘。但该路径所需的 Unity shader keyword、边缘描边关闭条件及跨角色材质可用性**尚未在真机游戏内验证**，当前严禁未实测盲写，保留为后续实测研究项。
 
+## 贴图策略与验收
+
+队列新建 EFF 任务默认智能保真，CLI 用 `--optimize-textures --texture-tier smart --texture-mips auto`。已转换的包可从「3D 预览 → LOD → 贴图瘦身」单独分析，也可在模组库的显存诊断中批量操作。先关游戏，保留独立备份，再选择策略。
+
+| 策略 | 选择依据 |
+|---|---|
+| `smart` 智能保真 | 不降低有效 UV 像素密度。优先搬移原始块；必要时同密度重新编码，允许按选项将 RGBA 转 BC7。重新编码不是逐像素无损。 |
+| `strict` 严格无损 | 限于可证明的精确缩减或原始块搬移，不二次压缩、不新增 mip。任一级相位、边界或采样不安全就保留。 |
+| `4k` 均衡 | 优先 1:1 重排，放不下才降采样；保护脸、眼睛等高细节资源。 |
+| `2k` 显存优先、`1k` 极限 | 可有损降采样。尺寸是目标上限，不强制改写特殊贴图。 |
+| `original` 原样 | 跳过额外贴图优化，不取消转换所需的合成、裁切或独立的 LOD 选项。 |
+
+`--texture-mips keep` 保留现有级数（不超过新尺寸的合法上限），`full` 为适用的 DDS 补全，`auto` 仅在源模板具有外部像素、允许流送且不可读等条件成立时考虑补齐。模板未知不假定可流送。完整链比仅顶层多约三分之一数据；流送与尺寸限制是两件事。开启 EFF `mod_texture_max_size` 前核对超限贴图有可用的较小 mip，否则有原版绑定的贴图可能回退。保留原分辨率用 `0`。
+
+- 可原样搬移压缩块时，自动 Mip 保留已有级数，不为补链而重新压缩；显式 `full` 仍请求完整链。限尺寸档遇到多个网格共享、无法按原密度重排且已有匹配 mip 的贴图时，优先保留网格和 UV，直接复用原始 mip 尾链，其他贴图按需缩放。智能和严格档不会因此降分辨率。
+- 共享组在限尺寸档已有原始 mip 可复用并节省空间时，若单级 BC7 缩放后再压缩会超出误差限制，可直接使用同尺寸的 RGBA8 缩放结果。只在该图不增容且未要求 `full` 时采用；它仍有降采样损失，但没有二次压缩损失。实际格式与被拒的编码记录在 `audit.resizeChecks`。
+- 采样或编码误差超限时保留该 UV 组的原始贴图和网格，其他组继续。未修改 UV 的直接缩放按贴图独立验收。报告的 `audit.rejectedGroups` 列出受影响的组和原因，预计节省不等于实际写入量。文件读写、原生清单或网格回读失败仍会中止整包提交。
+- 只在现有网格边界拆箱，不旋转 UV 岛。混合分辨率须能整比对齐；共用同一布局的所有材质槽同时移动。先比较单正方形、矩形和多正方形的总成本，再考虑默认可见部件、互斥换装和材质族。未知用途、LUT、动态控制、平铺和无法证明安全的共享引用会跳过。详细分析才会计算 UV 占用率，快速列表只复用匹配的分析缓存。
+- 先在隔离副本处理，再提交。检查三角形归属和 UV 映射，原始块路径按 mip 检查采样；有损路径区分缩放与重新编码造成的差异。重排后检查 `.studio-tex-audit/` 下的前后对照 PNG、原生清单和网格回读结果。仅改 DDS 不重写网格。保留 `.studio-tex-backup/` 才能主动还原；若重排后又生成了带备份的自动 LOD，应逆序还原。`state.ini` 不随贴图覆盖。
+- 实机验证：同一场景、阵容和镜头分别保存基线与优化后 EFF 性能报告，一次只改一项。对照画质、贴图回退、换装和性能，再决定是否启用。离线清单通过不代表游戏里一定节省显存。
+
 ## 自动 LOD、官方骨架 sidecar 与 BEM 转换
 
-- **自动 LOD1–3 与贴图/UV 图集优化**（免 Blender）：`--auto-lod`、`--auto-lod-preset quality|balanced|performance`、`--auto-lod-no-protect-face`、`--auto-lod-no-protect-hair`（`studio/ecosystems/eff/lod_generator.py` + `studio/pipeline/shared/meshopt.py`，RPC `eff.lod.{inspect,generate,revert}`）；贴图显存优化与 UV 图集重排用 `--optimize-textures` + `--texture-tier lossless|4k|2k|1k`（`studio/ecosystems/eff/atlas_repacker.py` + `studio/core/texture_optimizer.py`，备份在 `.studio-tex-backup/`）。预设比例、脸/头发保护与图集重排细节见仓库根 `AGENTS.md` 的 Auto-LOD 与 VRAM Diagnostics 条目。
+- **自动 LOD1–3**：`--auto-lod`、`--auto-lod-preset quality|balanced|performance`、`--auto-lod-no-protect-face`、`--auto-lod-no-protect-hair`。LOD 降低几何复杂度，不等于缩小纹理。若只需要 LOD0，不要同时开启自动 LOD。
   Windows 上全程进程内完成；Linux 宿主无法加载 PE 版 author DLL（`invalid ELF header`），因此网格简化与 `mod.ini` 重写仍在本机执行，而官方模板解析、原生字段编码、`.effres` 写入与清单校验通过 Wine 中的 Windows Blender 运行 `studio/pipeline/blender/lod_native_pack.py`（需已安装 Windows 便携版 Blender 与 shared native tools）。
 - **官方骨架 sidecar**：`studio/ecosystems/eff/post_export.py` 的 `copy_official_skeletons()` 把官方源包的 `skeletons/*.skeleton` 复制进输出包，供查看器重建骨架 rest（`studio/viewer/package_descriptor.py` 扫描 `skeletons/` 发现它们）。这些文件是 viewer 专用 sidecar，**绝不能注册为 `mod.ini` 的 `[Skeleton*]` 区块**：运行时要求 skeleton 区块带 `type=skeleton` 且文件是 kind-8 Format-3 封套，不符的注册会让整个 Mod 被 `DEMAND-AUTHOR-MOD-SKIP` 拒载（查看器与切换器 GUI 不经该校验，表现为“查看器正常、游戏拒绝加载”）。`scripts/audit/batch_audit_packages.py` 对缺 `type=skeleton` 的 `[Skeleton*]` 报 `SKELETON_REGISTRATION_REJECTS_MOD`。
 - **BEM 转换**：`studio/cli/convert_bem.py` 是不经 Blender 的 EFMI → BEM 静态转换链路，纯 Python 在 Linux 上原生运行；解析、身份匹配、槽位重编码与打包细节见 [BEM 转换管线](../bem-pipeline.md)。

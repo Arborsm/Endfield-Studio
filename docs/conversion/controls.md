@@ -47,7 +47,7 @@
 - `plugins/eff-mod-switcher/`（默认 `END` 键呼出，可在 `eff_mod_switcher.ini` 自定义）已集成：
   - 每个 Mod 卡片展示 `preview.jpg` 缩略图（采用内存流解码，不占用磁盘文件句柄，避免阻碍目录切换），点击右上角放大按钮可弹出全屏预览灯箱；
   - 生效中的 Mod 卡片下方直接**内联展开**自身的所有 `[KeySwitchN]` 部件开关胶囊与 `[ShapeControlN]` 连续体型滑条（无需独立全局下拉列表，也无需再打开 EFF 的第二个 `INSERT` 面板），通过 EFF v2.0.19+ 官方控制 API（`EFF_InvokeModBinding` / `EFF_SetModControlValue`）即时提交并同步 `<mod>/state.ini`；
-  - 顶部栏提供**默认开启**的「热键已屏蔽 · 仅GUI」开关（持久化至 `eff_mod_switcher_state.ini` 的 `block_hotkeys=1/0`）：通过 `eff_hotkey_bridge.h` Hook `eff.dll` 的 `user32.dll!GetAsyncKeyState` IAT 槽位屏蔽所有物理键盘触发的 Mod 热键（放行 `eff.ini` 中的全局热重载 `F10` 与 GUI `INSERT` 键），避免多 Mod 键位冲突；需要原生键盘热键时可手动点按关闭屏蔽。
+  - 角色栏的「多 Mod」默认关闭，开启后可逐张启停同角色的 Mod。顶部栏的热键屏蔽也默认关闭，若发生键位冲突，可点击「原生热键已开启」切换到「热键已屏蔽 · 仅GUI」。屏蔽不影响 EFF 的热重载与面板快捷键。两项设置均保存在 `eff_mod_switcher_state.ini`。
 
 ## 形态滑条与原生网格复用（`--shape-probe` / `--bake-shapes`）
 

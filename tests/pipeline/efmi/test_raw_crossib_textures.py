@@ -473,5 +473,228 @@ class RawParsePathTests(unittest.TestCase):
         self.assertNotIn('parse_path', ComponentDef.__dataclass_fields__)
 
 
+class HandAuthoredWardrobeDetectTests(unittest.TestCase):
+    """A wardrobe classifies the intercepted shader, then binds by mode.
+
+    ``[Constants]`` only holds ``$material_mode = 0``; the real value comes
+    from ``run = CommandListDetectBodyMaterial`` (ps->cb_size / srv_dimension
+    probes).  Judging ``if $material_mode == N`` against the declared default
+    would drop every Base/Normal/Property binding of the outfit.
+    """
+
+    DETECT = _section(
+        'CommandListDetectBodyMaterial',
+        [
+            '$material_mode = 0',
+            'if ps->cb_size(0) == 45',
+            '    $material_mode = 1',
+            'elif ps->cb_size(0) == 27',
+            '    $material_mode = 2',
+            'endif',
+        ],
+    )
+
+    RESOURCES = [
+        'ResourceBareDiffuse', 'ResourceBareProperty', 'ResourceBareNormal',
+        'ResourceBodyHoseBlackDiffuse', 'ResourceBodyHoseBlackProperty',
+        'ResourceBodyHoseBlackNormal', 'ResourceBodyHoseWhiteDiffuse',
+        'ResourceLeatherBlackDiffuse', 'ResourceLeatherBlackProperty',
+        'ResourceLeatherBlackNormal', 'ResourceLeatherWhiteDiffuse',
+        'ResourceBody_Position', 'ResourceBody_Index',
+        'ResourceLeather_Position', 'ResourceLeather_Index',
+    ]
+
+    @staticmethod
+    def _mode_block(diffuse: str, prop: str, normal: str) -> list[str]:
+        return [
+            'if $material_mode == 1',
+            f'    ps-t16 = ref {diffuse}',
+            f'    ps-t17 = ref {prop}',
+            f'    ps-t18 = ref {normal}',
+            'elif $material_mode == 2',
+            f'    ps-t0 = ref {diffuse}',
+            f'    ps-t1 = ref {normal}',
+            'elif $material_mode == 3',
+            f'    ps-t13 = ref {diffuse}',
+            'endif',
+        ]
+
+    def _parse(self, lines: list[str], extra=()):
+        section = _section(
+            'TextureOverrideWardrobeNear', lines,
+            hash='9cd919fa', match_index_count='60',
+        )
+        sections = [section, self.DETECT, *extra]
+        components: dict = {}
+        parse_raw_crossib_components(
+            sections,
+            _resources(*self.RESOURCES),
+            components,
+            {item.name: item for item in sections},
+            {
+                '$hosiery': {'values': [0, 1]},
+                '$tone': {'values': [0, 1]},
+                '$color': {'values': [0, 1]},
+            },
+            {'$hosiery': 1, '$tone': 0, '$color': 0, '$material_mode': 0},
+            None,
+        )
+        self.assertEqual(len(components), 1)
+        return components[0]
+
+    @staticmethod
+    def _arm(draw, condition: str) -> dict:
+        return next(
+            (dict(arm) for cond, arm in draw.color_bindings.items()
+             if str(cond) == condition),
+            {},
+        )
+
+    def test_mode_arms_keep_base_normal_and_property_maps(self) -> None:
+        component = self._parse([
+            r'if $\EFMIv1\enable_mods',
+            '    run = CommandListDetectBodyMaterial',
+            '    if $hosiery == 0',
+            *[f'        {line}' for line in self._mode_block(
+                'ResourceBareDiffuse', 'ResourceBareProperty', 'ResourceBareNormal')],
+            '    else',
+            *[f'        {line}' for line in self._mode_block(
+                'ResourceBodyHoseBlackDiffuse', 'ResourceBodyHoseBlackProperty',
+                'ResourceBodyHoseBlackNormal')],
+            '    endif',
+            '    vb0 = ref ResourceBody_Position',
+            '    ib = ref ResourceBody_Index',
+            '    drawindexed = 30, 0, 0',
+            'endif',
+        ])
+        draw = component.draws[-1]
+        self.assertEqual(
+            draw.texture_refs,
+            {
+                'Diffuse': 'ResourceBodyHoseBlackDiffuse',
+                'NormalMap': 'ResourceBodyHoseBlackNormal',
+                'LightMap': 'ResourceBodyHoseBlackProperty',
+            },
+        )
+
+    def test_user_switch_arms_do_not_outlive_the_draw_that_bound_them(self) -> None:
+        component = self._parse([
+            r'if $\EFMIv1\enable_mods',
+            '    run = CommandListDetectBodyMaterial',
+            '    if $hosiery == 0',
+            *[f'        {line}' for line in self._mode_block(
+                'ResourceBareDiffuse', 'ResourceBareProperty', 'ResourceBareNormal')],
+            '    else',
+            *[f'        {line}' for line in self._mode_block(
+                'ResourceBodyHoseBlackDiffuse', 'ResourceBodyHoseBlackProperty',
+                'ResourceBodyHoseBlackNormal')],
+            '    endif',
+            '    vb0 = ref ResourceBody_Position',
+            '    ib = ref ResourceBody_Index',
+            '    drawindexed = 30, 0, 0',
+            '    if $color == 0',
+            *[f'        {line}' for line in self._mode_block(
+                'ResourceLeatherBlackDiffuse', 'ResourceLeatherBlackProperty',
+                'ResourceLeatherBlackNormal')],
+            '    else',
+            *[f'        {line}' for line in self._mode_block(
+                'ResourceLeatherWhiteDiffuse', 'ResourceLeatherBlackProperty',
+                'ResourceLeatherBlackNormal')],
+            '    endif',
+            '    vb0 = ref ResourceLeather_Position',
+            '    ib = ref ResourceLeather_Index',
+            '    drawindexed = 30, 30, 0',
+            'endif',
+        ])
+        body, leather = component.draws
+        self.assertEqual(
+            self._arm(body, '$hosiery == 0')['Diffuse'], 'ResourceBareDiffuse'
+        )
+        self.assertEqual(
+            body.texture_refs['LightMap'], 'ResourceBodyHoseBlackProperty'
+        )
+        self.assertEqual(
+            leather.texture_refs,
+            {
+                'Diffuse': 'ResourceLeatherBlackDiffuse',
+                'NormalMap': 'ResourceLeatherBlackNormal',
+                'LightMap': 'ResourceLeatherBlackProperty',
+            },
+        )
+        self.assertEqual(
+            self._arm(leather, '$color == 1')['Diffuse'],
+            'ResourceLeatherWhiteDiffuse',
+        )
+        # The hosiery switch belonged to the body draw; the leather block
+        # rebound all three roles, so none of its arms survive here.
+        self.assertFalse(
+            any('$hosiery' in str(cond) for cond in leather.color_bindings)
+        )
+        self.assertEqual(
+            set(self._arm(leather, '$color == 0')),
+            {'Diffuse'},
+        )
+
+    def test_fixed_material_after_switched_draw_drops_prior_colour_arms(self) -> None:
+        helper = _section('CommandListDrawOutfit', [
+            'if $color == 0',
+            *self._mode_block('ResourceLeatherBlackDiffuse', 'ResourceLeatherBlackProperty', 'ResourceLeatherBlackNormal'),
+            'else',
+            *self._mode_block('ResourceLeatherWhiteDiffuse', 'ResourceLeatherBlackProperty', 'ResourceLeatherBlackNormal'),
+            'endif',
+            'vb0 = ref ResourceLeather_Position', 'ib = ref ResourceLeather_Index',
+            'drawindexed = 30, 0, 0',
+            *self._mode_block('ResourceBareDiffuse', 'ResourceLeatherBlackProperty', 'ResourceLeatherBlackNormal'),
+            'vb0 = ref ResourceBody_Position', 'ib = ref ResourceBody_Index',
+            'drawindexed = 30, 30, 0',
+        ])
+        component = self._parse([
+            'run = CommandListDetectBodyMaterial', 'run = CommandListDrawOutfit',
+        ], extra=(helper,))
+        tinted, fixed = component.draws
+        self.assertEqual(self._arm(tinted, '$color == 1')['Diffuse'], 'ResourceLeatherWhiteDiffuse')
+        self.assertEqual(fixed.texture_refs['Diffuse'], 'ResourceBareDiffuse')
+        self.assertEqual(fixed.color_bindings, {})
+
+    def test_detect_helper_inherits_the_callers_classifier(self) -> None:
+        helper = _section(
+            'CommandListWardrobeShoe',
+            [
+                'if $color == 0',
+                *[f'    {line}' for line in self._mode_block(
+                    'ResourceLeatherBlackDiffuse', 'ResourceLeatherBlackProperty',
+                    'ResourceLeatherBlackNormal')],
+                'else',
+                *[f'    {line}' for line in self._mode_block(
+                    'ResourceLeatherWhiteDiffuse', 'ResourceLeatherBlackProperty',
+                    'ResourceLeatherBlackNormal')],
+                'endif',
+                'vb0 = ref ResourceLeather_Position',
+                'ib = ref ResourceLeather_Index',
+                'drawindexed = 30, 0, 0',
+            ],
+        )
+        component = self._parse([
+            r'if $\EFMIv1\enable_mods',
+            '    run = CommandListDetectBodyMaterial',
+            '    run = CommandListWardrobeShoe',
+            'endif',
+        ], extra=(helper,))
+        draw = component.draws[-1]
+        self.assertEqual(
+            draw.texture_refs,
+            {
+                'Diffuse': 'ResourceLeatherBlackDiffuse',
+                'NormalMap': 'ResourceLeatherBlackNormal',
+                'LightMap': 'ResourceLeatherBlackProperty',
+            },
+        )
+        self.assertEqual(
+            self._arm(draw, '$color == 1')['Diffuse'],
+            'ResourceLeatherWhiteDiffuse',
+        )
+
+
+
 if __name__ == '__main__':
     unittest.main()

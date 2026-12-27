@@ -277,51 +277,41 @@ void Manager::ScanLocked() {
   });
 }
 
-bool Manager::EnforceMutexLocked(bool reloadIfActed) {
-  bool acted = false;
+int Manager::EnforceMutexLocked(bool reloadIfActed, const std::string& onlyChar) {
   int totalDisabled = 0;
-
+  int disableFailed = 0;
+  bool changed = false;
   for (const auto& grp : groups) {
-    if (grp.charKey == "other") continue;
-    std::vector<const ModEntry*> actives;
-    for (const auto& m : grp.mods) {
-      if (m.active) actives.push_back(&m);
-    }
-    if (actives.size() <= 1) continue;
+    if (grp.activeCount <= 1 || grp.charKey == "other" || multiModCharacters.count(grp.charKey) ||
+        (!onlyChar.empty() && grp.charKey != onlyChar)) continue;
 
-    // Pick winner: recorded explicit selection first.
-    const ModEntry* winner = nullptr;
-    auto selIt = selectedByChar.find(grp.charKey);
-    if (selIt != selectedByChar.end()) {
-      for (const auto* m : actives) {
-        if (m->folderName == selIt->second) {
-          winner = m;
-          break;
-        }
-      }
+    // ScanLocked sorts active entries first, in ascending folder order.
+    const auto end = grp.mods.begin() + grp.activeCount;
+    auto winner = end - 1;
+    const auto sel = selectedByChar.find(grp.charKey);
+    if (sel != selectedByChar.end()) {
+      const auto match = std::find_if(grp.mods.begin(), end, [&](const ModEntry& m) {
+        return m.folderName == sel->second;
+      });
+      if (match != end) winner = match;
     }
-    if (!winner) {
-      for (const auto* m : actives) {
-        if (!winner || _wcsicmp(m->folderName.c_str(), winner->folderName.c_str()) > 0) {
-          winner = m;
-        }
-      }
-    }
-
-    for (const auto* m : actives) {
+    for (auto m = grp.mods.begin(); m != end; ++m) {
       if (m == winner) continue;
       int failed = 0;
       int n = SetInisLiveLocked(modsDir / m->folderName, false, failed);
-      if (n > 0) {
-        acted = true;
-        ++totalDisabled;
-        Log("EnforceMutex: char=" + grp.charKey + " disabled conflicting " +
-            WideToUtf8(m->folderName) + " (kept " + WideToUtf8(winner->folderName) + ")");
+      if (n > 0) changed = true;
+      if (n == 0 || failed > 0) {
+        ++disableFailed;
+        continue;
       }
+      ++totalDisabled;
+      SetManagedMarkerLocked(modsDir / m->folderName, false);
+      Log("EnforceMutex: char=" + grp.charKey + " disabled conflicting " +
+          WideToUtf8(m->folderName) + " (kept " + WideToUtf8(winner->folderName) + ")");
     }
   }
 
-  if (acted) {
+  if (changed) {
     ScanLocked();
     // Best-effort organizational move of everything that is now ini-off.
     ReconcileLibraryPlacementLocked();
@@ -333,7 +323,11 @@ bool Manager::EnforceMutexLocked(bool reloadIfActed) {
     lastStatus =
         SwitcherI18n::trf("core.mutex.summary", {{L"count", std::to_wstring(totalDisabled)}});
   }
-  return acted;
+  if (disableFailed) {
+    lastStatus += SwitcherI18n::trf("core.select.disable_warning",
+                                    {{L"count", std::to_wstring(disableFailed)}});
+  }
+  return totalDisabled;
 }
 
 void Manager::ReconcileLibraryPlacementLocked() {
@@ -364,7 +358,8 @@ void Manager::SaveStateLocked() {
   std::ofstream ofs(stateFile, std::ios::trunc | std::ios::binary);
   if (!ofs.is_open() || !ofs.good()) return;
   ofs << "suspended=" << (globalSuspended ? "1" : "0") << "\r\n";
-  ofs << "block_hotkeys=" << (blockModHotkeys ? "1" : "0") << "\r\n";
+  ofs << "block_hotkeys_v2=" << (blockModHotkeys ? "1" : "0") << "\r\n";
+  for (const auto& key : multiModCharacters) ofs << "multi=" << key << "\r\n";
   for (const auto& fn : suspendedFolders) {
     ofs << "mod=" << WideToUtf8(fn) << "\r\n";
   }
@@ -377,7 +372,9 @@ void Manager::SaveStateLocked() {
 void Manager::LoadStateLocked() {
   globalSuspended = false;
   suspendedFolders.clear();
-  // blockModHotkeys defaults to true unless explicitly saved as 0.
+  blockModHotkeys = false;
+  multiModCharacters.clear();
+  selectedByChar.clear();
   std::ifstream ifs(stateFile, std::ios::binary);
   if (!ifs) return;
   std::string line;
@@ -385,10 +382,10 @@ void Manager::LoadStateLocked() {
     if (!line.empty() && line.back() == '\r') line.pop_back();
     if (line == "suspended=1") {
       globalSuspended = true;
-    } else if (line == "block_hotkeys=0") {
-      blockModHotkeys = false;
-    } else if (line == "block_hotkeys=1") {
-      blockModHotkeys = true;
+    } else if (line == "block_hotkeys_v2=0" || line == "block_hotkeys_v2=1") {
+      blockModHotkeys = line.back() == '1';
+    } else if (line.rfind("multi=", 0) == 0 && line.size() > 6) {
+      multiModCharacters.insert(line.substr(6));
     } else if (line.rfind("mod=", 0) == 0) {
       std::wstring fn = Utf8ToWide(line.substr(4));
       if (!fn.empty()) suspendedFolders.push_back(fn);

@@ -81,5 +81,26 @@ class ShaderInjectedSlotTests(unittest.TestCase):
         )
 
 
+class HandAuthoredWardrobeSuffixTests(unittest.TestCase):
+    """Wardrobe INIs spell the official ``_P`` map out as ``...Property``."""
+
+    def test_property_map_is_the_packed_parameter_map(self):
+        inference = _inference('ResourceBodyHoseBlackProperty')
+        self.assertEqual(
+            inference.infer_texture_kind('ResourceBodyHoseBlackProperty'),
+            'LightMap',
+        )
+
+    def test_property_map_on_an_ordinary_slot_keeps_the_role(self):
+        inference = _inference('ResourceBodyHoseBlackProperty')
+        self.assertEqual(
+            _infer_ps_slot_kind(
+                'ps-t17', 'ResourceBodyHoseBlackProperty', [],
+                inference.infer_texture_kind,
+            ),
+            'LightMap',
+        )
+
+
 if __name__ == '__main__':
     unittest.main()

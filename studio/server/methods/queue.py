@@ -35,11 +35,31 @@ _EDITABLE_KEYS = {
     'dropParts', 'collapseSwitches', 'switchKeys', 'switchLabels',
     'backend', 'legacyMultiprocess', 'keepBlends', 'forceOut', 'profile',
     'audit', 'maxTextureSize', 'allowDownload', 'targetEcosystem',
-    'optimizeTextures', 'textureTier', 'textureGenerateMips', 'textureCompressRgba',
+    'optimizeTextures', 'textureTier', 'textureMipPolicy', 'textureCompressRgba',
+    'textureGenerateMips',
     'autoLod', 'autoLodPreset', 'autoLodProtectFace', 'autoLodProtectHair', 'autoLodLockBorder',
-    'generateStudioPanel', 'cutoutMode', 'cutoutMaxDim',
+    'generateStudioPanel', 'cutoutMode', 'cutoutMaxDim', 'materialHighlightPolicy',
     'deploy', 'autoEnable', 'staticOnly', 'bemName', 'bemAuthor', 'bemDir',
 }
+
+
+def _migrate_texture_mip_fields(item: dict) -> None:
+    """Migrate legacy ``textureGenerateMips`` booleans to ``textureMipPolicy``.
+
+    Older profiles and RPC clients sent ``textureGenerateMips``: ``True`` meant
+    "generate the full chain" (now ``full``), ``False`` meant "leave the stored
+    count" (now ``keep``).  An explicit ``textureMipPolicy`` always wins.
+    """
+    policy = str(item.get('textureMipPolicy') or '').strip().lower()
+    if policy in ('auto', 'keep', 'full'):
+        item['textureMipPolicy'] = policy
+        item.pop('textureGenerateMips', None)
+        return
+    legacy = item.pop('textureGenerateMips', None)
+    if isinstance(legacy, bool):
+        item['textureMipPolicy'] = 'full' if legacy else 'keep'
+    else:
+        item.pop('textureMipPolicy', None)
 
 
 def _norm_mod_key(raw: str) -> str:
@@ -96,12 +116,15 @@ class SessionQueue:
                 item['queueId'] = f'q{next(self._counter)}'
                 item.setdefault('name', Path(str(item.get('modDir') or 'mod')).name)
                 item.setdefault('enabled', True)
-                # Enable texture optimization (4K UV repack + mips + BC7) and quality auto-LOD by default for EFF conversions.
+                # Enable fidelity-first texture optimization (smart tier: no
+                # downscale, safe BC7 conversion, auto mips) and quality auto-LOD
+                # by default for EFF conversions.
                 if item.get('targetEcosystem') != 'bem':
+                    _migrate_texture_mip_fields(item)
                     item.setdefault('generateStudioPanel', True)
                     item.setdefault('optimizeTextures', True)
-                    item.setdefault('textureTier', '4k')
-                    item.setdefault('textureGenerateMips', True)
+                    item.setdefault('textureTier', 'smart')
+                    item.setdefault('textureMipPolicy', 'auto')
                     item.setdefault('textureCompressRgba', True)
                     item.setdefault('autoLod', True)
                     item.setdefault('autoLodPreset', 'quality')
@@ -457,9 +480,10 @@ def register(registry: dict) -> None:
         for key in (
             'installDir', 'lods', 'switches', 'colors', 'ttl', 'physics',
             'audit', 'maxTextureSize', 'allowDownload', 'targetEcosystem',
-            'optimizeTextures', 'textureTier', 'textureGenerateMips', 'textureCompressRgba',
+            'optimizeTextures', 'textureTier', 'textureMipPolicy', 'textureCompressRgba',
+            'textureGenerateMips',
             'autoLod', 'autoLodPreset', 'autoLodProtectFace', 'autoLodProtectHair', 'autoLodLockBorder',
-            'generateStudioPanel', 'cutoutMode', 'cutoutMaxDim',
+            'generateStudioPanel', 'cutoutMode', 'cutoutMaxDim', 'materialHighlightPolicy',
             'deploy', 'autoEnable', 'bemDir',
         ):
             if key in params and params[key] not in (None, ''):

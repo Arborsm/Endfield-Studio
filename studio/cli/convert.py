@@ -298,14 +298,27 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument(
         '--texture-tier',
-        choices=['lossless', '4k', '2k', '1k'],
-        default='4k',
-        help='target tier for --optimize-textures (default 4k)',
+        choices=['smart', 'strict', '4k', '2k', '1k', 'original', 'lossless', 'tight4k'],
+        default='smart',
+        help=(
+            'target tier for --optimize-textures: smart (default, no downscale, '
+            'safe BC7 + auto mips), strict (bit-preserving), 4k (balanced), '
+            '2k (VRAM), 1k (extreme), original (no texture changes)'
+        ),
+    )
+    ap.add_argument(
+        '--texture-mips',
+        choices=['auto', 'keep', 'full'],
+        default=None,
+        help=(
+            'mip policy for --optimize-textures: auto (full only when the source '
+            'template streams mips, default), keep (exact stored count), full'
+        ),
     )
     ap.add_argument(
         '--no-texture-mips',
         action='store_true',
-        help='skip generating full mipmap chains during --optimize-textures',
+        help='legacy alias for --texture-mips keep',
     )
     ap.add_argument(
         '--no-texture-compress',
@@ -343,6 +356,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help=(
             'max edge in pixels for baked Cutout_*.dds textures: 0=auto (2048px when '
             'a base texture spawns >=4 cutout variants), >0=explicit cap, -1=original'
+        ),
+    )
+    ap.add_argument(
+        '--material-highlight-policy',
+        choices=('auto', 'original', 'neutral', 'fabric'),
+        default='auto',
+        help=(
+            'inherited high-gloss cleanup for replaced clothing: auto (only confirmed '
+            'risk combinations, default), original (keep source look), neutral (remove '
+            'inherited specular bands, iridescence and clearcoat, keep normal specular), '
+            'fabric (also remove metallic and strong specular from plain cloth)'
         ),
     )
     ap.add_argument(

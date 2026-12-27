@@ -10,6 +10,7 @@
 #include <map>
 #include <mutex>
 #include <new>
+#include <set>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -146,8 +147,8 @@ class Manager {
 
   std::vector<CharacterGroup> groups;
   bool globalSuspended = false;
-  // Default ON: block physical mod keys, operate via GUI.
-  bool blockModHotkeys = true;
+  bool blockModHotkeys = false;
+  std::set<std::string> multiModCharacters;
   std::vector<std::wstring> suspendedFolders;
   // Last explicitly selected mod per character.
   std::map<std::string, std::wstring> selectedByChar;
@@ -203,8 +204,9 @@ class Manager {
   // Returns true when a reload actually fired (caller may want to re-render).
   bool PollReloadScheduler();
 
-  // Activate one mod for its character (mutex: disabling every other active mod of that
-  // character).
+  void ToggleMultiMod(const std::string& charKey);
+
+  // Select exclusively by default; in multi-mod mode toggle just this card.
   bool SelectMod(const std::string& charKey, const std::wstring& folderName);
 
   // Restore official skin for one character (disable all its active mods).
@@ -217,6 +219,7 @@ class Manager {
   EffControlApi::Exports (*probe_)();
   ModEntry* ActiveModLocked(const std::string& charKey, const std::wstring& folderName);
   const CharacterGroup* FindGroupLocked(const std::string& key) const;
+  bool DisableModsLocked(const CharacterGroup& group, const ModEntry* only);
 
   // Rename a file within the same directory with short retry backoff.
   // Transient ERROR_ACCESS_DENIED / SHARING_VIOLATION locks (AV scan, indexer, EFF parse)
@@ -240,12 +243,9 @@ class Manager {
 
   void ScanLocked();
 
-  // Mutex invariant: at most one active mod per character (except the ungrouped "other"
-  // bucket). When a conflict is found, keep the user's last explicit selection if it is
-  // among the actives, otherwise keep the case-insensitively greatest folder name; rename
-  // everything else off. Returns true if anything was disabled. Hot-reloads when something
-  // changed and reloadIfActed is set.
-  bool EnforceMutexLocked(bool reloadIfActed);
+  // Exclusive groups keep the last explicit selection or the greatest active folder name.
+  // Returns the number of mods disabled, rescanning after changes.
+  int EnforceMutexLocked(bool reloadIfActed, const std::string& onlyChar = {});
 
   // Move fully-disabled (ini-off) folders still sitting in mods/ out to mod_library/.
   // Single quiet attempt per folder - purely organizational, never affects semantics.

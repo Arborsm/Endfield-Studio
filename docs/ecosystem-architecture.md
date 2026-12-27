@@ -46,8 +46,8 @@ EFF 与 EFMI 的软删除内容位于数据根下的 `work/archive/trash/library
 
 ### 4. 显存诊断、UV 重排与批量优化
 
-- `library.textureDiagnostics`（带 TTL 缓存，模组增删改/优化后自动失效）统计激活/全库模组的精确 GPU 贴图显存与网格缓冲估算（`meshGpuMb = verts * 64 + indices * 4`，区别于磁盘 `.effres` 体积）、8K/4K 分布、缺失 Mipmap、未压缩 DDS、渲染器数量与真实 LOD 状态。
-- `studio/ecosystems/eff/atlas_repacker.py` 直接读取 EFFMESH UV0 与索引缓冲，基于拓扑 chart 与行位图装箱（按贴图分辨率统一 `_cell_px_for_dim` 网格粒度）执行无损/紧凑 4K 重排；切换为 `downscale` 时同时从 `.studio-tex-backup/` 还原 `textures/` 与 `meshes/`，确保 UV 与贴图始终成对一致。
+- `library.textureDiagnostics` 显示磁盘资源、声明的 DDS、默认换装、当前保存状态及最坏可见组合的估计量。网格缓冲按顶点数 × 64 + 索引数 × 4 字节估算。无法枚举控制条件时显示保守上界；未考虑 GPU 分配、跨包共享、流送和缓存，不能作为实测显存。
+- [贴图策略与验收](conversion/export.md#贴图策略与验收)说明单包、队列和批量操作的画质约束。`texturePerf.import` 读取本地 EFF 性能报告（JSON/TXT）或运行日志；`texturePerf.compare` 仅比较两份可对照的报告。日志中的 DDS 事件是选择性记录，不是驻留清单。
 - `library.optimizeTextures` 与 `eff.lod.{inspect,generate,revert}` 联动：支持批量贴图优化、批量 Auto-LOD1–3 生成（自动跳过已有作者手工多 LOD 的包）或二者同时执行，进度实时推送至标题栏任务中心。
 
 ### 5. GameBanana 流式浏览与标题栏统一任务中心

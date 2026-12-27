@@ -851,6 +851,10 @@ def build_bone_slot_map(
         used_vars: set[str] = set()
         for draw in comp.draws:
             used_vars |= condition_variables(draw.conditions)
+            # A texture-only arm (`$hosiery == 0`) exists on the draw, not on
+            # the component; without it the switch would report as unmapped.
+            for cond in (getattr(draw, 'color_bindings', None) or {}):
+                used_vars |= condition_variables([str(cond)])
         for stack in pass_stacks:
             used_vars |= condition_variables(stack)
         for cond in color_bindings:
@@ -1003,6 +1007,8 @@ def build_bone_slot_map(
             used_vars: set[str] = set()
             for draw in comp.draws:
                 used_vars |= condition_variables(draw.conditions)
+                for cond in (getattr(draw, 'color_bindings', None) or {}):
+                    used_vars |= condition_variables([str(cond)])
             for stack in pass_stacks:
                 used_vars |= condition_variables(stack)
             for cond in color_bindings:

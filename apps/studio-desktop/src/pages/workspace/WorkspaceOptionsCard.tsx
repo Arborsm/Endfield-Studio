@@ -17,6 +17,22 @@ import {
   SearchIcon,
 } from '../../components/Icons';
 import { StudioCard, StudioSelect } from '../../components/StudioPrimitives';
+import {
+  isLossyTextureTier,
+  normalizeTextureMipPolicy,
+  normalizeTextureTier,
+  TEXTURE_MIP_POLICY_ORDER,
+  TEXTURE_TIER_ORDER,
+  textureMipPolicyLabelKey,
+  textureTierCapDim,
+  textureTierIsDisabled,
+  textureTierLabelKey,
+} from '../library/texturePolicy';
+import {
+  MATERIAL_HIGHLIGHT_POLICY_ORDER,
+  materialHighlightLabelKey,
+  normalizeMaterialHighlightPolicy,
+} from './materialPolicy';
 import type { ConvertOptions } from './types';
 
 const useStyles = makeStyles({
@@ -77,6 +93,18 @@ export function WorkspaceOptionsCard({
     onPatchOptions({ lods: ordered.join(',') });
   };
 
+  const textureTier = normalizeTextureTier(options.textureTier);
+  const textureMipPolicy = normalizeTextureMipPolicy(options.textureMipPolicy);
+  const materialHighlightPolicy = normalizeMaterialHighlightPolicy(
+    options.materialHighlightPolicy,
+  );
+  const textureCap =
+    textureTierCapDim(textureTier) === 2048
+      ? '2K'
+      : textureTierCapDim(textureTier) === 1024
+        ? '1K'
+        : '4K';
+
   const advSummary = useMemo(() => {
     const lods = ['0', '1', '2', '3'].filter((k) => lodSet.has(k));
     const lodLabel = `LOD${lods.join(',') || '0'}`;
@@ -111,7 +139,7 @@ export function WorkspaceOptionsCard({
       padding="14px 16px"
       style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
     >
-      <div className={styles.essRow}>
+      <div className={styles.essRow} style={{ gridTemplateColumns: 'minmax(0, 1fr) 210px 170px' }}>
         <Field label={t('workspace.installDir', '安装目录')}>
           <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
             <Input
@@ -148,21 +176,54 @@ export function WorkspaceOptionsCard({
             />
           </div>
         </Field>
-        <Field label={t('workspace.textureSize', '纹理尺寸')}>
+        <Field label={t('library.texdiag.samplingTier', '贴图策略')}>
           <StudioSelect
             size="small"
-            value={String(options.maxTextureSize ?? 0)}
-            onChange={(val) => onPatchOptions({ maxTextureSize: Number(val) })}
-            options={[
-              { value: '0', label: t('workspace.texOriginal', '保持原尺寸') },
-              { value: '4096', label: t('workspace.tex4k', '不超过 4096 (4K)') },
-              { value: '-1', label: t('workspace.texHalf', '仅超 2K 贴图减半') },
-              { value: '2048', label: t('workspace.tex2k', '不超过 2048 (2K)') },
-              { value: '1024', label: t('workspace.tex1k', '不超过 1024 (1K)') },
-            ]}
+            value={textureTier}
+            onChange={(val) =>
+              onPatchOptions({
+                optimizeTextures: true,
+                textureTier: normalizeTextureTier(val),
+              })
+            }
+            options={TEXTURE_TIER_ORDER.map((tier) => ({
+              value: tier,
+              label: t(textureTierLabelKey(tier), tier),
+            }))}
+          />
+        </Field>
+        <Field label={t('library.texdiag.mipPolicy', 'Mipmap 策略')}>
+          <StudioSelect
+            size="small"
+            value={textureTier === 'strict' || textureTier === 'original' ? 'keep' : textureMipPolicy}
+            disabled={options.optimizeTextures === false || textureTier === 'strict' || textureTier === 'original'}
+            onChange={(val) => onPatchOptions({ textureMipPolicy: normalizeTextureMipPolicy(val) })}
+            options={TEXTURE_MIP_POLICY_ORDER.map((policy) => ({
+              value: policy,
+              label: t(textureMipPolicyLabelKey(policy), policy),
+            }))}
           />
         </Field>
       </div>
+
+      <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
+        {t('workspace.textureRecommendation', {
+          defaultValue: '推荐默认保真：智能 + 自动 Mipmap，不静默降低画质。',
+        })}
+      </Text>
+      {options.optimizeTextures !== false && textureTierIsDisabled(textureTier) ? (
+        <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
+          {t('library.texdiag.originalHint', '保持原样：不重写任何贴图文件。')}
+        </Text>
+      ) : null}
+      {options.optimizeTextures !== false && isLossyTextureTier(textureTier) ? (
+        <Text size={200} style={{ color: 'var(--studio-warning-text, #B45309)' }}>
+          {t('library.texdiag.lossyWarning', {
+            defaultValue: '此预设会把超过 {{cap}} 的贴图降采样；仅在明确接受画质取舍时使用。',
+            cap: textureCap,
+          })}
+        </Text>
+      ) : null}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <Button
@@ -200,6 +261,16 @@ export function WorkspaceOptionsCard({
 
           <div className={styles.advGrid}>
             <Checkbox
+              label={t('workspace.optTextures', '优化贴图')}
+              checked={options.optimizeTextures !== false}
+              onChange={(_ev, d) =>
+                onPatchOptions({
+                  optimizeTextures: d.checked === true,
+                  textureTier: d.checked === true ? 'smart' : options.textureTier,
+                })
+              }
+            />
+            <Checkbox
               label={t('workspace.optSwitches', '生成按键开关')}
               checked={options.switches !== false}
               onChange={(_ev, d) => onPatchOptions({ switches: d.checked === true })}
@@ -235,8 +306,37 @@ export function WorkspaceOptionsCard({
 
           <div
             className={styles.essRow}
-            style={{ gridTemplateColumns: '1fr 1fr', marginTop: 10 }}
+            style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', marginTop: 10 }}
           >
+            <Field label={t('queue.materialHighlight', '材质高光策略')}>
+              <StudioSelect
+                size="small"
+                value={materialHighlightPolicy}
+                onChange={(val) =>
+                  onPatchOptions({
+                    materialHighlightPolicy: normalizeMaterialHighlightPolicy(val),
+                  })
+                }
+                options={MATERIAL_HIGHLIGHT_POLICY_ORDER.map((policy) => ({
+                  value: policy,
+                  label: t(materialHighlightLabelKey(policy), policy),
+                }))}
+              />
+            </Field>
+            <Field label={t('workspace.textureSize', '精确贴图上限（高级）')}>
+              <StudioSelect
+                size="small"
+                value={String(options.maxTextureSize ?? 0)}
+                onChange={(val) => onPatchOptions({ maxTextureSize: Number(val) })}
+                options={[
+                  { value: '0', label: t('workspace.texOriginal', '保持原尺寸') },
+                  { value: '4096', label: t('workspace.tex4k', '不超过 4096 (4K)') },
+                  { value: '-1', label: t('workspace.texHalf', '仅超 2K 贴图减半') },
+                  { value: '2048', label: t('workspace.tex2k', '不超过 2048 (2K)') },
+                  { value: '1024', label: t('workspace.tex1k', '不超过 1024 (1K)') },
+                ]}
+              />
+            </Field>
             <Field label={t('workspace.outDir', '自定义输出目录 (可选)')}>
               <div style={{ display: 'flex', gap: 5 }}>
                 <Input
@@ -281,6 +381,19 @@ export function WorkspaceOptionsCard({
               </div>
             </Field>
           </div>
+          <Text
+            size={200}
+            style={{
+              color: 'var(--studio-text-muted)',
+              display: 'block',
+              marginTop: 6,
+            }}
+          >
+            {t(
+              'queue.materialHighlightHint',
+              '自动：仅处理已确认会继承高光的风险组合；原版保留源效果；关闭虹彩移除替换服装继承的高光色带、虹彩模式与清漆，不关闭普通高光；普通布料额外去除金属感与强镜面。皮肤、头发与明确自带相应特效的材质始终保护。',
+            )}
+          </Text>
         </div>
       ) : null}
     </StudioCard>

@@ -48,6 +48,7 @@ function useSummaryLabels() {
       studio_panel: t('queue.summary.feat.studio_panel', '交互面板'),
       driven_shapes: t('queue.summary.feat.driven_shapes', '联动形态键'),
       shape_controls: t('queue.summary.feat.shape_controls', '形态滑条'),
+      cloth_highlights: t('queue.summary.feat.cloth_highlights', '服装高光调整'),
       pixel_cutouts: t('queue.summary.feat.pixel_cutouts', '像素裁剪遮罩'),
       geometry_cutouts: t('queue.summary.feat.geometry_cutouts', '几何裁剪变体'),
       native_ib_overrides: t('queue.summary.feat.native_ib_overrides', '原生 IB 子集替换'),

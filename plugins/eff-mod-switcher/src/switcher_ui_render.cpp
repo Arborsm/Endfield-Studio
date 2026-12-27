@@ -46,7 +46,8 @@ void OverlayWindow::Render() {
   SwitcherCore::CharacterGroup selected;
   const SwitcherCore::CharacterGroup* selGroup = nullptr;
   bool suspended = false;
-  bool blockHotkeys = true;
+  bool blockHotkeys = false;
+  bool multi = false;
   std::wstring status;
   {
     std::lock_guard<std::mutex> lk(mgr->mtx);
@@ -62,6 +63,7 @@ void OverlayWindow::Render() {
     }
     suspended = mgr->globalSuspended;
     blockHotkeys = mgr->blockModHotkeys;
+    multi = mgr->multiModCharacters.count(selectedCharKey) != 0;
     status = mgr->lastStatus;
   }
 
@@ -151,6 +153,7 @@ void OverlayWindow::Render() {
       int idx = static_cast<int>(hits.size());
       Gdiplus::RectF r(x, y, w, h);
       hits.push_back({r, kind, -1, "", L""});
+      if (kind == ToggleMultiMod) hits.back().charKey = selectedCharKey;
       bool hov = (hoverHitIdx == idx && lightboxPath.empty());
       Gdiplus::Color useBg =
           hov ? Gdiplus::Color(bg.GetA(), static_cast<BYTE>(std::min(255, bg.GetR() + 18)),
@@ -304,8 +307,18 @@ void OverlayWindow::Render() {
       g.MeasureString(origTxt.c_str(), -1, &fBtn, Gdiplus::RectF(0.0f, 0.0f, 512.0f, 36.0f),
                       &origBounds);
       float origW = std::max(166.0f, std::ceil(origBounds.Width) + 22.0f);
+      float titleW = rw - origW - 56.0f;
+      if (selGroup->charKey != "other") {
+        const auto label = SwitcherI18n::tr(multi ? "overlay.multi.on" : "overlay.multi.off");
+        const float width = measureBtn(label.c_str());
+        titleW -= width + 8.0f;
+        addBtn(rx0 + rw - origW - width - 8.0f, bodyTop + 13.0f, width, 30.0f, label.c_str(),
+               ToggleMultiMod, multi ? Gdiplus::Color(18, 56, 46) : Gdiplus::Color(34, 42, 58),
+               multi ? Gdiplus::Color(110, 231, 183) : Gdiplus::Color(226, 232, 240),
+               multi ? Gdiplus::Color(16, 185, 129) : Gdiplus::Color(84, 94, 116));
+      }
       g.DrawString(rTitle.c_str(), -1, &fTitle,
-                   Gdiplus::RectF(rx0 + 44.0f, bodyTop + 14.0f, rw - origW - 56.0f, 26.0f),
+                   Gdiplus::RectF(rx0 + 44.0f, bodyTop + 14.0f, titleW, 26.0f),
                    &fmtLeft, &txtLight);
 
       Gdiplus::RectF origRect(rx0 + rw - origW, bodyTop + 13.0f, origW, 30.0f);
@@ -352,7 +365,8 @@ void OverlayWindow::Render() {
         for (size_t k = i; k < row.endIdx; ++k) {
           const auto& m = selGroup->mods[k];
           if (!m.active) continue;
-          const bool opening = visible && selGroup->activeCount == 1 && !panelCache.count(m.iniPath);
+          const bool opening = visible && !multi && selGroup->activeCount == 1 &&
+                               !panelCache.count(m.iniPath);
           PanelView* view = GetPanel(m);
           if (!view && m.switches.empty() && m.sliders.empty()) continue;
           row.drawers.push_back({k, view, 0, {}});
@@ -500,10 +514,9 @@ void OverlayWindow::Render() {
                                                           : Gdiplus::Color(255, 37, 99, 235)));
             FillRoundRect(g, actBg, actBtn.X, actBtn.Y, actBtn.Width, actBtn.Height, 6.0f);
             Gdiplus::SolidBrush actFg(Gdiplus::Color(255, 255, 255, 255));
-            g.DrawString((m.active ? SwitcherI18n::tr("overlay.active")
-                                   : SwitcherI18n::tr("overlay.load_mod"))
-                             .c_str(),
-                         -1, &fBtn, actBtn, &fmtCenter, &actFg);
+            const char* action = m.active ? (multi ? "overlay.disable_mod" : "overlay.active")
+                                          : "overlay.load_mod";
+            g.DrawString(SwitcherI18n::tr(action).c_str(), -1, &fBtn, actBtn, &fmtCenter, &actFg);
 
             // Outer card border drawn last so it cleanly wraps cover + footer.
             Gdiplus::Pen cPen(cBd, m.active ? 1.8f : (cardHov ? 1.4f : 1.0f));

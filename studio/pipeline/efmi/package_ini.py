@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 from studio.pipeline.efmi.dds_files import dds_dxgi_format
+from studio.pipeline.efmi.texture_variants import _read_material_envelope
 
 _PACKAGE_INIS = ('mod.ini', 'mod.ini.off', 'state.ini')
 
@@ -289,6 +290,21 @@ def _official_mat_tables(sources_root: Path, characters: set[str]) -> dict[str, 
     return tables
 
 
+def _material_edits(package: Path, body: str) -> dict[str, str]:
+    """Sparse Format 3 payload edits take precedence over inherited defaults."""
+    path = re.search(r'(?m)^path\s*=\s*(materials[/\\][^\r\n]+)', body)
+    if not path:
+        return {}
+    target = (package / path[1].strip().replace('\\', '/')).resolve()
+    if not target.is_relative_to(package.resolve() / 'materials') or not target.is_file():
+        return {}
+    envelope = _read_material_envelope(target.read_bytes())
+    if envelope is None:
+        return {}
+    payload = envelope[1].decode('utf-8-sig')
+    return dict(re.findall(r'(?m)^((?:float|int|color|value4|keyword)\.\S+?)[ \t]*=[ \t]*([^\r\n]+)', payload))
+
+
 def inherit_official_material_params(package: Path, sources_root: Path) -> dict:
     """Copy ALL missing scalar params from official donor materials into overrides.
 
@@ -331,15 +347,12 @@ def inherit_official_material_params(package: Path, sources_root: Path) -> dict:
         if official is None:
             return body
         params = _parse_official_mat_full(official)
-        inject: list[str] = []
-        for kind in _INHERIT_KINDS:
-            prefix = f'{kind}.'
-            for name, value in params[kind].items():
-                if f'{prefix}{name}=' not in body:
-                    inject.append(f'{prefix}{name}={value}')
-        for name, value in params['keyword'].items():
-            if f'keyword.{name}=' not in body:
-                inject.append(f'keyword.{name}={value}')
+        # Explicit INI > author edits > official defaults. In particular, a disabled
+        # switch in an EFFMAT delta must not be re-enabled by this late pass.
+        values = {f'{kind}.{name}': value for kind, table in params.items() for name, value in table.items()}
+        values.update(_material_edits(package, body))
+        present = set(re.findall(r'(?m)^\s*([^=\s]+)\s*=', body))
+        inject = [f'{key}={value}' for key, value in values.items() if key not in present]
         if not inject:
             return body
         patched += 1

@@ -79,8 +79,8 @@ Desktop mod workbench for *Arknights: Endfield* covering **EFF**, **EFMI (XXMI)*
 
 ### In-Game Mod Switcher (`END`)
 
-- Press **`END`** in-game (`eff_mod_switcher.dll` v1.2.0) to open the overlay, swap skins per character/form with instant hot reload, or zoom covers full-screen.
-- Toggle outfit switches and drag body sliders directly inside the active card via EFF v2.0.19+ control APIs, with stray physical mod hotkeys shielded by default.
+- Press **`END`** in-game (`eff_mod_switcher.dll` v1.3.0) to swap skins with hot reload or zoom covers full-screen. Each character or form uses one mod by default. Turn on **Multi-mod** to combine mods for that character or form.
+- Toggle outfit switches and drag body sliders inside active cards via EFF v2.0.19+ control APIs. Native mod hotkeys work by default; use the top bar to block them.
 - See **[plugins/eff-mod-switcher/README.md](plugins/eff-mod-switcher/README.md)** for full keybind and config options.
 
 <table>

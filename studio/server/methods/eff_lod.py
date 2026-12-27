@@ -95,6 +95,10 @@ def register(registry: dict) -> None:
         explicit_source = params.get('sourcePackage') or None
         include_uv_analysis = params.get('includeUvAnalysis', True) is not False
         refresh_uv_analysis = params.get('refreshUvAnalysis') is True
+        mip_policy = str(params.get('mipPolicy') or 'auto').strip().lower()
+        if mip_policy not in ('auto', 'keep', 'full'):
+            mip_policy = 'auto'
+        compress_rgba = params.get('compressRgba', True) is not False
 
         def _run() -> dict[str, Any]:
             return inspect_package_optimization(
@@ -104,6 +108,8 @@ def register(registry: dict) -> None:
                 resource_root=ctx.resource_root,
                 include_uv_analysis=include_uv_analysis,
                 refresh_uv_analysis=refresh_uv_analysis,
+                mip_policy=mip_policy,
+                compress_rgba=compress_rgba,
             )
 
         if not include_uv_analysis:
@@ -112,10 +118,22 @@ def register(registry: dict) -> None:
             return _run()
 
     def eff_optimize_textures(ctx: ServerContext, params: Any) -> dict[str, Any]:
+        from studio.core.texture_optimizer import TIER_MAX_DIM, normalize_tier
+
         pkg = _require_pkg_dir(params)
-        mode = str(params.get('mode') or 'lossless')
-        max_dim = int(params.get('maxDim') or 4096)
-        generate_mips = params.get('generateMips', True) is not False
+        raw_mode = str(params.get('mode') or 'smart').strip().lower()
+        try:
+            mode = normalize_tier(raw_mode)
+        except ValueError:
+            mode = raw_mode if raw_mode in ('exact', 'downscale') else 'smart'
+        mip_policy = str(params.get('mipPolicy') or '').strip().lower()
+        if mip_policy not in ('auto', 'keep', 'full'):
+            legacy_mips = params.get('generateMips')
+            mip_policy = ('full' if legacy_mips else 'keep') if isinstance(legacy_mips, bool) else 'auto'
+        if mode in TIER_MAX_DIM:
+            max_dim = TIER_MAX_DIM[mode]
+        else:
+            max_dim = int(params.get('maxDim') or 4096)
         compress_rgba = params.get('compressRgba', True) is not False
         backup = params.get('backup', True) is not False
         group_ids = params.get('groupIds') if isinstance(params.get('groupIds'), list) else None
@@ -131,8 +149,8 @@ def register(registry: dict) -> None:
             res = optimize_package_textures(
                 pkg,
                 mode=mode,
+                mip_policy=mip_policy,
                 max_dim=max_dim,
-                generate_mips=generate_mips,
                 compress_rgba=compress_rgba,
                 backup=backup,
                 group_ids=group_ids,

@@ -50,8 +50,8 @@ from studio.core.mod_library.service import (
     thumbnail_for,
 )
 from studio.core.mod_library.switches import load_eff_mod_switches, save_eff_mod_switches
-from studio.core.texture_optimizer import estimate_direct_resize_mb, scan_dds_inventory
-from studio.ecosystems.eff.atlas_repacker import inspect_package_optimization
+from studio.core.texture_optimizer import scan_dds_inventory
+from studio.ecosystems.eff.atlas_repacker import estimate_package_plan, inspect_package_optimization
 from studio.core.mod_profiles import (
     character_key,
     delete_mod_profile,
@@ -66,7 +66,7 @@ from studio.server.rpc import JsonRpcError, invalid_params
 _MUTATION_LOCK = LIBRARY_MUTATION_LOCK
 _thumbnail_for = thumbnail_for
 _TEXDIAG_CACHE_LOCK = threading.Lock()
-_TEXDIAG_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
+_TEXDIAG_CACHE: dict[tuple[str, str, str, bool], tuple[float, dict]] = {}
 _TEXDIAG_CACHE_TTL_SECONDS = 20.0
 
 
@@ -496,9 +496,14 @@ def register(registry: dict) -> None:
 
     def library_texture_diagnostics(ctx: ServerContext, params):
         """Fast whole-library texture/VRAM diagnostics using DDS and .effres headers only."""
-        plugin = _plugin_dir(ctx, params if isinstance(params, dict) else None)
-        force = bool((params or {}).get('force')) if isinstance(params, dict) else False
-        cache_key = (str(plugin), current_language())
+        options = params if isinstance(params, dict) else {}
+        plugin = _plugin_dir(ctx, options)
+        force = bool(options.get('force'))
+        mip_policy = str(options.get('mipPolicy') or 'auto').strip().lower()
+        if mip_policy not in ('auto', 'keep', 'full'):
+            mip_policy = 'auto'
+        compress_rgba = options.get('compressRgba', True) is not False
+        cache_key = (str(plugin), current_language(), mip_policy, bool(compress_rgba))
         now = time.monotonic()
         if not force:
             with _TEXDIAG_CACHE_LOCK:
@@ -561,6 +566,8 @@ def register(registry: dict) -> None:
                 'optimizedMode': None,
                 'riskLevel': 'ok',
                 'estimates': {},
+                'textureBudget': {},
+                'skipReasons': [],
                 'error': None,
             }
             try:
@@ -577,12 +584,6 @@ def register(registry: dict) -> None:
                     and max(0, int(x.get('size') or 0) - (148 if int(x.get('dxgi') or 0) else 128)) >= 32 * 1024 * 1024
                 )
                 row['uncompressedCount'] = sum(1 for x in inventory if x.get('is_uncompressed'))
-                row['estimates'] = {
-                    'lossless': estimate_direct_resize_mb(inventory, max_dim=0),
-                    '4k': estimate_direct_resize_mb(inventory, max_dim=4096),
-                    '2k': estimate_direct_resize_mb(inventory, max_dim=2048),
-                    '1k': estimate_direct_resize_mb(inventory, max_dim=1024),
-                }
             except Exception as exc:  # noqa: BLE001 - one bad package must not fail the library scan
                 row['error'] = str(exc)
 
@@ -600,6 +601,7 @@ def register(registry: dict) -> None:
                 row['hasRealLods'] = bool(health.get('hasRealLods'))
                 row['hasAutoLod'] = bool(health.get('hasAutoLod'))
                 row['hasLodBackup'] = bool(health.get('hasLodBackup'))
+                row['restoreLodFirst'] = bool(health.get('restoreLodFirst'))
                 row['lodLevels'] = list(health.get('lodLevels') or [0])
                 row['estimatedRenderers'] = int(health.get('estimatedRenderers') or 0)
                 row['hasTextureBackup'] = bool(quick.get('hasTextureBackup'))
@@ -616,38 +618,33 @@ def register(registry: dict) -> None:
                         1,
                     )
                     row['uvAnalysisState'] = 'cached' if len(ready) < len(groups) else 'ready'
-                    # Fold cached UV-atlas packing savings into estimates when they beat direct resize.
-                    uv_lossless_saved = round(
-                        sum(float((g.get('losslessTarget') or {}).get('savedMb') or 0.0) for g in ready),
-                        1,
-                    )
-                    uv_tight4k_saved = round(
-                        sum(
-                            float(
-                                ((g.get('tight4kTarget') or g.get('losslessTarget')) or {}).get('savedMb')
-                                or 0.0
-                            )
-                            for g in ready
-                        ),
-                        1,
-                    )
-                    if uv_lossless_saved > float((row['estimates'].get('lossless') or {}).get('savedMb') or 0.0):
-                        row['estimates']['lossless'] = {
-                            'beforeMb': row['textureMb'],
-                            'afterMb': round(max(0.0, row['textureMb'] - uv_lossless_saved), 1),
-                            'savedMb': uv_lossless_saved,
-                            'candidates': sum(1 for g in ready if (g.get('losslessTarget') or {}).get('savedMb')),
-                        }
-                    if uv_tight4k_saved > float((row['estimates'].get('4k') or {}).get('savedMb') or 0.0):
-                        row['estimates']['4k'] = {
-                            'beforeMb': row['textureMb'],
-                            'afterMb': round(max(0.0, row['textureMb'] - uv_tight4k_saved), 1),
-                            'savedMb': uv_tight4k_saved,
-                            'candidates': sum(
-                                1 for g in ready if ((g.get('tight4kTarget') or g.get('losslessTarget')) or {}).get('savedMb')
-                            ),
-                        }
-                row['wrapUnsafeCount'] = sum(1 for g in groups if g.get('wrapUnsafe'))
+                row['wrapUnsafeCount'] = sum(1 for g in groups if any(
+                    code in ('uv-wrap', 'uv-transform', 'texture_transform') for code in g.get('skipReasons', ())
+                ))
+                row['skipReasons'] = sorted({
+                    str(reason)
+                    for group in groups
+                    for reason in (group.get('skipReasons') or ())
+                    if str(reason)
+                })
+                budget = health.get('textureBudget')
+                if isinstance(budget, dict):
+                    row['textureBudget'] = dict(budget)
+                # One shared planner feeds all six presets, so the numbers a user
+                # sees match the optimizer decisions instead of a flat bpp guess.
+                plan_estimates = estimate_package_plan(
+                    root,
+                    quick,
+                    mip_policy=mip_policy,
+                    compress_rgba=compress_rgba,
+                    data_root=ctx.data_root,
+                )
+                if isinstance(plan_estimates, dict) and plan_estimates:
+                    row['estimates'] = {
+                        str(tier): dict(estimate)
+                        for tier, estimate in plan_estimates.items()
+                        if isinstance(estimate, dict)
+                    }
             except Exception:
                 # Texture-only diagnostics are still useful for malformed / legacy packages.
                 pass
@@ -659,9 +656,25 @@ def register(registry: dict) -> None:
             row['legacyBackupMb'] = legacy_mb
             row['textureBackupMb'] = round(float(row['textureBackupMb']) + legacy_mb, 1)
             row['hasTextureBackup'] = bool(row['hasTextureBackup'] or legacy_mb > 0)
-            if row['count8k'] > 0 or row['textureMb'] >= 600 or row['estimatedRenderers'] >= 1000:
+            budget = row['textureBudget'] if isinstance(row['textureBudget'], dict) else {}
+            mesh_mb = float(row['meshGpuMb'] or 0.0)
+            if budget:
+                current_mb = float(budget.get('currentBytes') or 0) / 1048576 + mesh_mb
+                worst_mb = float(budget.get('worstBytes') or 0) / 1048576 + mesh_mb
+            else:
+                # No graph budget: fall back to the measured texture bytes plus
+                # the GPU mesh estimate (never to an 8K file-count shortcut).
+                current_mb = worst_mb = float(row['vramMb'] or 0.0)
+            if worst_mb >= 600 or current_mb >= 600 or row['estimatedRenderers'] >= 1000:
                 row['riskLevel'] = 'high'
-            elif row['textureMb'] >= 300 or row['count4k'] >= 4 or row['mip1Count'] > 0 or row['largeSingleMipCount'] > 0 or row['uncompressedCount'] > 0:
+            elif (
+                worst_mb >= 300
+                or current_mb >= 300
+                or row['count4k'] >= 4
+                or row['mip1Count'] > 0
+                or row['largeSingleMipCount'] > 0
+                or row['uncompressedCount'] > 0
+            ):
                 row['riskLevel'] = 'warn'
             return row
 
@@ -693,6 +706,15 @@ def register(registry: dict) -> None:
             'activeSharedLod0Count': sum(1 for r in rows if r.get('active') and not r.get('hasRealLods')),
             'backupMb': round(sum(float(r.get('textureBackupMb') or 0.0) for r in rows), 1),
         }
+        budgets = [b for b in (r.get('textureBudget') for r in rows) if isinstance(b, dict) and b]
+        if budgets:
+            summary['textureBudget'] = {
+                'declaredBytes': sum(int(b.get('declaredBytes') or 0) for b in budgets),
+                'defaultBytes': sum(int(b.get('defaultBytes') or 0) for b in budgets),
+                'currentBytes': sum(int(b.get('currentBytes') or 0) for b in budgets),
+                'worstBytes': sum(int(b.get('worstBytes') or 0) for b in budgets),
+                'conservative': any(bool(b.get('conservative')) for b in budgets),
+            }
         result = {'pluginDir': str(plugin), 'entries': rows, 'summary': summary}
         with _TEXDIAG_CACHE_LOCK:
             _TEXDIAG_CACHE[cache_key] = (time.monotonic(), result)
@@ -736,19 +758,32 @@ def register(registry: dict) -> None:
         else:
             cli = ctx.resource_root / 'studio' / 'cli' / 'texopt.py'
             cmd = [sys.executable, str(cli), '--mods', spec.name]
-        cmd += [
-            '--max-dim', str(int(params.get('maxDim') or 2048)),
-            '--data-root', str(ctx.data_root),
-            '--delete-mods-file',
-        ]
+        cmd += ['--data-root', str(ctx.data_root), '--delete-mods-file']
         if params.get('backup'):
             cmd.append('--backup')
         if params.get('compressRgba') is False:
             cmd.append('--no-compress')
         if params.get('halfStep'):
             cmd.append('--half-step')
-        if params.get('generateMips'):
-            cmd.append('--generate-mips')
+        raw_tier = str(params.get('samplingTier') or params.get('textureTier') or '').strip().lower()
+        raw_tier = {'lossless': 'strict', 'tight4k': '4k'}.get(raw_tier, raw_tier)
+        legacy_max_dim = 'maxDim' in params and params.get('maxDim') is not None
+        if raw_tier:
+            # An explicit tier always wins; unknown ids fall back to the default
+            # smart preset instead of silently becoming a legacy downscale.
+            tier = raw_tier if raw_tier in ('smart', 'strict', '4k', '2k', '1k', 'original') else 'smart'
+        elif legacy_max_dim:
+            tier = ''
+        else:
+            tier = 'smart'
+        if not tier:
+            cmd += ['--max-dim', str(int(params.get('maxDim') or 2048))]
+        mip_policy = str(params.get('mipPolicy') or '').strip().lower()
+        if mip_policy not in ('auto', 'keep', 'full'):
+            legacy_mips = params.get('generateMips')
+            mip_policy = ('full' if legacy_mips else 'keep') if isinstance(legacy_mips, bool) else ''
+        if mip_policy:
+            cmd += ['--mip-policy', mip_policy]
         optimize_textures = params.get('optimizeTextures', True) is not False
         generate_lods = bool(params.get('generateLods'))
         if not optimize_textures and not generate_lods:
@@ -764,8 +799,7 @@ def register(registry: dict) -> None:
                 cmd.append('--no-lod-protect-face')
             if params.get('lodProtectHair') is False:
                 cmd.append('--no-lod-protect-hair')
-        tier = str(params.get('samplingTier') or '').strip()
-        if tier in ('lossless', '4k', '2k', '1k'):
+        if tier:
             cmd += ['--sampling-tier', tier]
         job = ctx.jobs.start('texopt', cmd, cwd=ctx.resource_root, label='texture-optimize')
         return {'jobId': job.id, 'modCount': len(mod_dirs)}

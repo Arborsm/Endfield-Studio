@@ -220,6 +220,10 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
           selectedCharKey = hr.charKey;
           rightScroll = 0;
           Render();
+        } else if (hr.kind == ToggleMultiMod) {
+          ClearPanels();
+          mgr->ToggleMultiMod(hr.charKey);
+          Render();
         } else if (hr.kind == 6) {
           ClearPanels();
           mgr->DisableCharacter(hr.charKey);

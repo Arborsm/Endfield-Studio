@@ -20,12 +20,42 @@ describe('Queue export options', () => {
     expect(countItemOverrides({ ...BASE, forceOut: true })).toBe(countItemOverrides(BASE) + 1);
   });
 
+  it('keeps the default smart/auto texture policy silent and emits explicit overrides', () => {
+    const defaults = buildCliPreview({ ...BASE, textureTier: 'smart', textureMipPolicy: 'auto' }, 'eff');
+    expect(defaults).toContain('--optimize-textures');
+    expect(defaults).not.toContain('--texture-tier');
+    expect(defaults).not.toContain('--texture-mips');
+    expect(buildCliPreview({ ...BASE, textureTier: '2k' }, 'eff')).toContain('--texture-tier 2k');
+    expect(buildCliPreview({ ...BASE, textureMipPolicy: 'full' }, 'eff')).toContain('--texture-mips full');
+    expect(buildCliPreview({ ...BASE, textureMipPolicy: 'keep' }, 'eff')).toContain('--texture-mips keep');
+    expect(countItemOverrides({ ...BASE, textureMipPolicy: 'keep' })).toBe(countItemOverrides(BASE) + 1);
+    expect(countItemOverrides({ ...BASE, textureTier: 'smart', textureMipPolicy: 'auto' })).toBe(countItemOverrides(BASE));
+  });
+
   it('maps the appearance panel option to the CLI preview', () => {
     expect(buildCliPreview({ ...BASE, generateStudioPanel: false }, 'eff')).toContain('--no-studio-panel');
     expect(buildCliPreview({ ...BASE, generateStudioPanel: true }, 'eff')).not.toContain('--no-studio-panel');
     expect(countItemOverrides({ ...BASE, generateStudioPanel: false }, 'eff')).toBe(countItemOverrides(BASE, 'eff') + 1);
     expect(buildCliPreview({ ...BASE, generateStudioPanel: false }, 'bem')).toBe(buildCliPreview(BASE, 'bem'));
     expect(countItemOverrides({ ...BASE, generateStudioPanel: false }, 'bem')).toBe(countItemOverrides(BASE, 'bem'));
+  });
+
+  it('maps the material highlight policy to the CLI preview only when overridden', () => {
+    expect(buildCliPreview({ ...BASE, materialHighlightPolicy: 'auto' }, 'eff')).not.toContain(
+      '--material-highlight-policy',
+    );
+    expect(buildCliPreview({ ...BASE, materialHighlightPolicy: 'neutral' }, 'eff')).toContain(
+      '--material-highlight-policy neutral',
+    );
+    expect(buildCliPreview({ ...BASE, materialHighlightPolicy: 'fabric' }, 'eff')).toContain(
+      '--material-highlight-policy fabric',
+    );
+    expect(countItemOverrides({ ...BASE, materialHighlightPolicy: 'neutral' }, 'eff')).toBe(
+      countItemOverrides(BASE, 'eff') + 1,
+    );
+    expect(countItemOverrides({ ...BASE, materialHighlightPolicy: 'neutral' }, 'bem')).toBe(
+      countItemOverrides(BASE, 'bem'),
+    );
   });
 
   it('maps cutout mode and cutout max dim options to the CLI preview', () => {

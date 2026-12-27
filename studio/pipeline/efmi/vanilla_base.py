@@ -57,6 +57,11 @@ def _read_ini(path: Path) -> tuple[list[str], list[_Section], bool]:
         elif current is None:
             header.append(text)
         else:
+            # Resource passes also compare whole key prefixes. Canonicalize only
+            # the delimiter, not expressions, comments or embedded '=' signs.
+            if '=' in text and not text.lstrip().startswith((';', '#')):
+                key, _, value = text.partition('=')
+                text = key.strip() + '=' + value.lstrip()
             current.lines.append(text)
     return header, sections, crlf
 

@@ -135,8 +135,10 @@ class TestMeshoptAndAutoLod(unittest.TestCase):
         self.assertIn('--optimize-textures', cmd)
         self.assertIn('--texture-tier', cmd)
         self.assertIn('2k', cmd)
-        self.assertIn('--no-texture-mips', cmd)
+        self.assertIn('--texture-mips', cmd)
+        self.assertIn('keep', cmd)
         self.assertIn('--no-texture-compress', cmd)
+        self.assertNotIn('--no-texture-mips', cmd)
         self.assertIn('--auto-lod', cmd)
         self.assertIn('--auto-lod-preset', cmd)
         self.assertIn('performance', cmd)
@@ -293,8 +295,9 @@ class TestMeshoptAndAutoLod(unittest.TestCase):
 
         eff_item = by_dir['/mods/a']
         self.assertTrue(eff_item['optimizeTextures'])
-        self.assertEqual(eff_item['textureTier'], '4k')
-        self.assertTrue(eff_item['textureGenerateMips'])
+        self.assertEqual(eff_item['textureTier'], 'smart')
+        self.assertEqual(eff_item['textureMipPolicy'], 'auto')
+        self.assertNotIn('textureGenerateMips', eff_item)
         self.assertTrue(eff_item['textureCompressRgba'])
         self.assertTrue(eff_item['autoLod'])
         self.assertEqual(eff_item['autoLodPreset'], 'quality')
@@ -310,6 +313,51 @@ class TestMeshoptAndAutoLod(unittest.TestCase):
         self.assertFalse(custom_item['optimizeTextures'])
         self.assertFalse(custom_item['autoLod'])
         self.assertEqual(custom_item['autoLodPreset'], 'performance')
+
+    def test_queue_migrates_legacy_generate_mips_bool(self) -> None:
+        from types import SimpleNamespace
+        from studio.server.methods.queue import SessionQueue
+
+        queue = SessionQueue(SimpleNamespace(notify=lambda *_a, **_kw: None))
+        added, _duplicates = queue.add_detailed([
+            {'modDir': '/mods/keep', 'textureGenerateMips': False},
+            {'modDir': '/mods/full', 'textureGenerateMips': True},
+            {'modDir': '/mods/explicit', 'textureGenerateMips': False, 'textureMipPolicy': 'auto'},
+            {'modDir': '/mods/tier', 'textureTier': 'lossless'},
+        ])
+        by_dir = {item['modDir']: item for item in added}
+        self.assertEqual(by_dir['/mods/keep']['textureMipPolicy'], 'keep')
+        self.assertEqual(by_dir['/mods/full']['textureMipPolicy'], 'full')
+        self.assertEqual(by_dir['/mods/explicit']['textureMipPolicy'], 'auto')
+        self.assertNotIn('textureGenerateMips', by_dir['/mods/keep'])
+        # Legacy tier ids survive in the queue item and normalize in the CLI builder.
+        self.assertEqual(by_dir['/mods/tier']['textureTier'], 'lossless')
+
+    def test_convert_cmd_normalizes_legacy_tiers_and_mip_policy(self) -> None:
+        class _DummyCtx:
+            resource_root = Path('.')
+
+            def settings(self):
+                return {}
+
+        cmd = build_convert_command(
+            _DummyCtx(),
+            {
+                'modDir': 'C:/mods/sample',
+                'optimizeTextures': True,
+                'textureTier': 'tight4k',
+                'textureMipPolicy': 'full',
+            },
+        )
+        self.assertEqual(cmd[cmd.index('--texture-tier') + 1], '4k')
+        self.assertEqual(cmd[cmd.index('--texture-mips') + 1], 'full')
+
+        legacy = build_convert_command(
+            _DummyCtx(),
+            {'modDir': 'C:/mods/sample', 'optimizeTextures': True, 'textureTier': 'lossless'},
+        )
+        self.assertEqual(legacy[legacy.index('--texture-tier') + 1], 'strict')
+        self.assertNotIn('--texture-mips', legacy)
 
     def test_texopt_cli_batch_lod_invokes_generator_and_skips_authored_lods(self) -> None:
         from unittest import mock

@@ -2762,6 +2762,176 @@
   white-space: nowrap;
 }
 
+.wf-matdiag {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.wf-matdiag-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.wf-matdiag-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--studio-r-ctl);
+  background: var(--studio-card-subtle);
+}
+.wf-matdiag-modes button {
+  height: 26px;
+  border: 0;
+  border-radius: var(--studio-r-sm);
+  background: transparent;
+  color: var(--studio-text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.wf-matdiag-modes button[aria-pressed=true] {
+  background: var(--studio-accent);
+  color: var(--studio-accent-ink);
+  font-weight: 600;
+}
+.wf-matdiag-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+}
+.wf-matdiag-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.wf-matdiag-group-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  opacity: .6;
+}
+.wf-matdiag-card {
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-r-ctl);
+  background: var(--wf-surface-subtle);
+  padding: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.wf-matdiag-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.wf-matdiag-mat {
+  font-size: 11.5px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-matdiag-role {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  line-height: 1.3;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--studio-card-subtle);
+  color: var(--studio-text-muted);
+  font-family: Consolas, "Cascadia Mono", monospace;
+}
+.wf-matdiag-parts,
+.wf-matdiag-empty {
+  font-size: 10.5px;
+  color: var(--studio-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-matdiag-empty {
+  padding: 14px 4px;
+  text-align: center;
+}
+.wf-matdiag-features {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.wf-matdiag-feature {
+  display: grid;
+  grid-template-columns: minmax(64px, 1fr) auto auto;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 3px;
+  border-radius: var(--studio-r-sm);
+}
+.wf-matdiag-feature:hover {
+  background: var(--studio-card-hover);
+}
+.wf-matdiag-feature-name {
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-matdiag-badge {
+  font-size: 9.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.wf-matdiag-badge.is-enabled {
+  background: var(--studio-accent-soft);
+  color: var(--studio-accent);
+}
+.wf-matdiag-badge.is-disabled {
+  background: var(--studio-card-subtle);
+  color: var(--studio-text-muted);
+}
+.wf-matdiag-badge.is-unknown {
+  background: color-mix(in srgb, var(--studio-gold) 18%, transparent);
+  color: var(--studio-gold);
+}
+.wf-matdiag-origin {
+  font-size: 9px;
+  color: var(--studio-text-muted);
+  border: 1px solid var(--studio-border);
+  border-radius: 4px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+.wf-matdiag-origin.is-custom {
+  border-color: var(--studio-accent);
+  color: var(--studio-accent);
+}
+.wf-matdiag-note,
+.wf-matdiag-detail {
+  grid-column: 1 / -1;
+  font-size: 9.5px;
+  color: var(--studio-text-muted);
+  font-family: Consolas, "Cascadia Mono", monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .wf-model-footer {
   display: flex;
   align-items: center;

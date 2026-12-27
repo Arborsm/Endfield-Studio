@@ -27,6 +27,26 @@ class ConversionSummaryTests(unittest.TestCase):
         self.assertEqual(by_source['TextureOverride 11223344']['severity'], 'warning')
         self.assertEqual(summary['warningCount'], 2)
 
+    def test_only_applied_highlight_changes_appear_as_export_features(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'Cloth-conversion-report.json'
+            for count, status, expected in ((3, 'done', [3]), (0, 'done', []), (3, 'failed', [])):
+                path.write_text(json.dumps({'material_highlights': {'changed': count}}))
+                summary = build_conversion_summary(status=status, artifacts={'reports': tmp})
+                self.assertEqual([f['count'] for f in summary['features'] if f['id'] == 'cloth_highlights'], expected)
+
+    def test_partial_texture_rejection_reports_affected_group(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = {'texture_optimization': {'tier': 'smart', 'validation': 'DDS_ONLY', 'optimized': 2,
+                       'audit': {'rejectedGroups': [{'groupId': 'uvg_123', 'label': 'Costume',
+                                                     'reason': 'normal exceeded limit'}]}}}
+            (Path(tmp) / 'Suit-conversion-report.json').write_text(json.dumps(report))
+            summary = build_conversion_summary(status='done', artifacts={'reports': tmp})
+        self.assertEqual(next(f for f in summary['features'] if f['id'] == 'texture_opt')['tone'], 'warning')
+        diag = next(d for d in summary['diagnostics'] if d['source'] == 'uvg_123')
+        self.assertIn('Costume', diag['title'])
+        self.assertEqual(diag['detail'], 'normal exceeded limit')
+
     def test_blocked_and_skipped_masks_do_not_claim_geometry_changes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             report = {

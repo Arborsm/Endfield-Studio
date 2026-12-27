@@ -76,6 +76,7 @@ from studio.pipeline.blender.export.resource_ids import material_content_items  
 from studio.pipeline.blender.export.resource_ids import stable_material_ids  # noqa: E402
 from studio.core.export_manifest import write_export_partial  # noqa: E402
 from studio.pipeline.blender.export.outguard import check_output_dir  # noqa: E402
+from studio.pipeline.blender.export.highlights import resolve_clothing_highlights  # noqa: E402
 from studio.pipeline.blender.export.materials import material_assignment  # noqa: E402
 from studio.pipeline.blender.export.materials import material_slot_for_object  # noqa: E402
 from studio.pipeline.blender.export.materials import should_neutralize_inherited_hair_brow_mask  # noqa: E402
@@ -951,6 +952,7 @@ def main(argv: list[str] | None = None) -> int:
     ttl_material_token = ttl_material_token_arg(args, use_ttl_transparent)
     cutout_mode = 'auto'
     cutout_max_dim = 0
+    highlight_policy = 'auto'
     for i, arg in enumerate(args):
         if arg == '--report' and i + 1 < len(args):
             report_path = Path(args[i + 1]).resolve()
@@ -958,6 +960,10 @@ def main(argv: list[str] | None = None) -> int:
             lod_levels = [
                 int(x) for x in args[i + 1].split(',') if x.strip()
             ]
+        if arg == '--material-highlight-policy' and i + 1 < len(args):
+            highlight_policy = args[i + 1]
+            if highlight_policy not in ('auto', 'original', 'neutral', 'fabric'):
+                raise ValueError(f'Invalid material highlight policy: {highlight_policy}')
         if arg == '--cutout-mode' and i + 1 < len(args):
             raw_mode = str(args[i + 1]).strip().lower()
             if raw_mode in ('auto', 'pixel', 'geometry'):
@@ -1510,6 +1516,7 @@ def main(argv: list[str] | None = None) -> int:
     bindings: list[dict[str, Any]] = []
     bound: list[Any] = []
     material_reports: list[dict[str, Any]] = []
+    matched_uvs: set[str] = set()
     effect_diagnostics: list[dict[str, Any]] = []
     seen_effect_diagnostics: set[tuple[Any, ...]] = set()
     expected: PartTextures = {}
@@ -2052,6 +2059,8 @@ def main(argv: list[str] | None = None) -> int:
                 len(ef.data.polygons) == len(off.data.polygons)
                 and transfer_coverage >= 0.90
             )
+            if uv_layout_matches_official:
+                matched_uvs.add(ef.name)
             # `_HairBrowMask` is not a ordinary surface texture: it is a
             # visibility mask authored in the official hair mesh's UV space.
             # Carrying it onto topologically/UV-incompatible replacement hair
@@ -2701,6 +2710,17 @@ def main(argv: list[str] | None = None) -> int:
                 if var
             }),
         )
+
+    highlight_report = None
+    if use_efmi_materials and bound:
+        if highlight_policy == 'auto':
+            # Use the same Pillow BC decoder shipped with the official author tools.
+            from EFF_Blender import eiem_shared_resources
+            eiem_shared_resources.add_vendor_path(eiem_shared_resources.find_native_tools())
+        highlight_report = resolve_clothing_highlights(
+            bound, bindings, matched_uvs, derived_copies, highlight_policy, addon.material_editor.features,
+        )
+        print('MATERIAL_HIGHLIGHTS', highlight_policy, highlight_report['changed'])
 
     # Dynamic UV Cutout Mask Stage (runs AFTER color variants so every object
     # has its final `_BaseMap` and donor material):
@@ -4501,6 +4521,7 @@ def main(argv: list[str] | None = None) -> int:
         'studio_panel': studio_panel,
         'bindings': bindings,
         'material_assignments': material_reports,
+        'material_highlights': highlight_report,
         'effect_diagnostics': effect_diagnostics,
         'transcoded_dds': _TRANSCODED_REPORT,
         'texture_colorspace': texture_colorspace_report,

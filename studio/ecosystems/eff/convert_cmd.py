@@ -22,6 +22,37 @@ def resolve_convert_cli_command(ctx: Any) -> list[str]:
     return [sys.executable, str(ctx.resource_root / 'studio' / 'cli' / 'convert.py')]
 
 
+_TIER_ALIASES = {'lossless': 'strict', 'tight4k': '4k'}
+_TIERS = ('smart', 'strict', '4k', '2k', '1k', 'original')
+
+
+def _texture_tier(value: Any) -> str:
+    """Return the canonical six-tier id, accepting legacy lossless/tight4k ids."""
+    raw = str(value or '').strip().lower()
+    raw = _TIER_ALIASES.get(raw, raw)
+    return raw if raw in _TIERS else 'smart'
+
+
+def _texture_mip_policy(opts: dict[str, Any]) -> str:
+    """Return the mip policy, migrating the legacy ``textureGenerateMips`` boolean."""
+    raw = str(opts.get('textureMipPolicy') or '').strip().lower()
+    if raw in ('auto', 'keep', 'full'):
+        return raw
+    legacy = opts.get('textureGenerateMips')
+    if isinstance(legacy, bool):
+        return 'full' if legacy else 'keep'
+    return 'auto'
+
+
+_MATERIAL_HIGHLIGHT_POLICIES = ('auto', 'original', 'neutral', 'fabric')
+
+
+def _material_highlight_policy(opts: dict[str, Any]) -> str:
+    """Return the EFF material highlight policy; unknown values fall back to auto."""
+    raw = str(opts.get('materialHighlightPolicy') or '').strip().lower()
+    return raw if raw in _MATERIAL_HIGHLIGHT_POLICIES else 'auto'
+
+
 def build_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
     """Build the EFMI -> EFF conversion CLI command from structured options."""
     mod_dir = str(opts.get('modDir') or '').strip()
@@ -71,6 +102,9 @@ def build_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
     cutout_max_dim = opts.get('cutoutMaxDim')
     if isinstance(cutout_max_dim, int) and not isinstance(cutout_max_dim, bool) and cutout_max_dim != 0:
         cmd += ['--cutout-max-dim', str(cutout_max_dim)]
+    material_policy = _material_highlight_policy(opts)
+    if material_policy != 'auto':
+        cmd += ['--material-highlight-policy', material_policy]
     if opts.get('bakeShapes'):
         cmd.append('--bake-shapes')
     if opts.get('shapeProbe'):
@@ -129,11 +163,12 @@ def build_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
     max_tex = int(opts.get('maxTextureSize') or 0)
     if opts.get('optimizeTextures'):
         cmd.append('--optimize-textures')
-        tex_tier = str(opts.get('textureTier') or '4k').strip()
-        if tex_tier in ('lossless', '4k', '2k', '1k') and tex_tier != '4k':
+        tex_tier = _texture_tier(opts.get('textureTier'))
+        if tex_tier != 'smart':
             cmd += ['--texture-tier', tex_tier]
-        if opts.get('textureGenerateMips') is False:
-            cmd.append('--no-texture-mips')
+        mip_policy = _texture_mip_policy(opts)
+        if mip_policy != 'auto':
+            cmd += ['--texture-mips', mip_policy]
         if opts.get('textureCompressRgba') is False:
             cmd.append('--no-texture-compress')
     elif max_tex != 0:

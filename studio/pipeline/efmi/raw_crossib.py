@@ -11,7 +11,7 @@ from typing import Any
 from studio.pipeline.adapters.ini_lines import section_source
 from studio.pipeline.efmi.command_parser import BranchTracker
 from studio.pipeline.efmi.command_parser import PS_SLOT_TO_KIND
-from studio.pipeline.efmi.command_parser import _clear_color_kind, _consume_draw_handoffs
+from studio.pipeline.efmi.command_parser import _clear_color_kind, _conjunction_equalities, _consume_draw_handoffs
 from studio.pipeline.efmi.command_parser import _extract_ttl_alpha_expr
 from studio.pipeline.efmi.command_parser import _filter_user_conditions
 from studio.pipeline.efmi.command_parser import _is_cutout_resource
@@ -148,6 +148,29 @@ def collapse_instancing_pairs(draws):
             candidates.append((mode, len(result), plain))
             result.append(draw)
     return result
+
+
+_SMALL_INT_ASSIGN_RE = re.compile(
+    r'^(?:local\s+)?(\$[\\\w]+)\s*=\s*(-?\d+)\s*$', re.IGNORECASE
+)
+_SHADER_LAYOUT_RE = re.compile(r'\b(?:ps|vs)->(?:cb_size|srv_dimension|srv_stride)\s*\(', re.I)
+
+
+def _detected_integer_variables(section: IniSection) -> set[str]:
+    """Only a shader-layout probe, not a constant assignment, makes a classifier."""
+    detected = set()
+    probes = []
+    for raw in section.lines:
+        line = raw.partition(';')[0].strip().lower()
+        if line.startswith('if '):
+            probes.append(bool(_SHADER_LAYOUT_RE.search(line)))
+        elif line.startswith(('elif ', 'else if ')) and probes:
+            probes[-1] = bool(_SHADER_LAYOUT_RE.search(line))
+        elif line == 'endif' and probes:
+            probes.pop()
+        elif any(probes) and (assign := _SMALL_INT_ASSIGN_RE.fullmatch(line)):
+            detected.add(assign[1].casefold())
+    return detected
 
 
 def parse_raw_crossib_components(
@@ -350,7 +373,7 @@ def parse_raw_crossib_components(
             ):
                 return 'NormalMap'
             if (
-                'lightmap' in lowered
+                'lightmap' in lowered or lowered.endswith(('property', 'property.dds'))
                 or 'bc7_unorm' in lowered
                 or lowered.endswith(('_l', '_mor', '-mor', '_p.dds'))
             ):
@@ -392,6 +415,13 @@ def parse_raw_crossib_components(
             return float(rhs.partition(';')[0].strip())
         except ValueError:
             return None
+
+    detected_cache: dict[str, set[str]] = {}
+
+    def detected_variables(sec: IniSection) -> set[str]:
+        if sec.name not in detected_cache:
+            detected_cache[sec.name] = _detected_integer_variables(sec) - switch_domains_cf.keys()
+        return detected_cache[sec.name]
 
     for section in sections:
         raw_match = _raw_section_match(section)
@@ -477,10 +507,12 @@ def parse_raw_crossib_components(
             current_raw_tex: dict[str, str],
             pending_colors: dict[str, dict[str, str]],
             call_stack: set[str],
+            inherited_detected: frozenset[str] = frozenset(),
         ) -> None:
             if sec.name in call_stack or len(call_stack) > 8:
                 return
             call_stack.add(sec.name)
+            detected_cf = inherited_detected | detected_variables(sec)
 
             local_branches = BranchTracker()
             # Frame: [outer_conds, saved_tex, saved_res, arms, cur_delta, had_draw,
@@ -510,7 +542,7 @@ def parse_raw_crossib_components(
                         continue
                     if residual:
                         simplified.append(residual)
-                return default_condition_visible(simplified, defaults, dynamic_set)
+                return default_condition_visible(simplified, defaults, dynamic_set | detected_cf, detected_cf)
 
             def _full_conditions() -> list[str]:
                 return prefix_conditions + local_branches.conditions
@@ -745,8 +777,30 @@ def parse_raw_crossib_components(
                                 _restore_colors(saved_colors)
                             else:
                                 merged = dict(saved_tex)
+                                # A classifier dispatch supplies alternate bindings for
+                                # one material, not additional user-selectable variants.
+                                dispatch = detected_cf and arms and all(
+                                    (eq := _conjunction_equalities(c)) and eq.keys() <= detected_cf
+                                    for c, _ in (arms[:-1] if saw_else else arms)
+                                )
                                 applied = False
-                                for arm_cond, delta in arms:
+                                if dispatch:
+                                    bindings = {}
+                                    for _, delta in arms:
+                                        for kind, value in delta.items():
+                                            if value:
+                                                bindings.setdefault(kind, value)
+                                    merged.update(bindings)
+                                    applied = True
+                                    if frame_stack:
+                                        frame_stack[-1][4].update(bindings)
+                                    # A fixed draw (e.g. metal following tinted leather)
+                                    # also replaces the previous switch's material slots.
+                                    if not any(_is_user_switch_branch(c, switch_domains_cf, dynamic_cf)
+                                               for c in outer_c):
+                                        for kind in bindings:
+                                            _clear_color_kind(pending_colors, kind)
+                                for arm_cond, delta in (() if dispatch else arms):
                                     full_arm = [*outer_c, arm_cond]
                                     if is_non_lod0_branch(full_arm):
                                         continue
@@ -800,6 +854,10 @@ def parse_raw_crossib_components(
                                                 for k in touched
                                             },
                                         ))
+                                    # A fully rebound slot no longer depends on an earlier draw's switch.
+                                    if saw_else:
+                                        for kind in set.intersection(*(set(d) for _, d in all_arms)):
+                                            _clear_color_kind(pending_colors, kind)
                                     distinct_k: dict[str, set[str]] = {}
                                     for _, d in all_arms:
                                         for k, v in d.items():
@@ -810,6 +868,19 @@ def parse_raw_crossib_components(
                                         if len(vs) >= 2
                                     }
                                     if varying:
+                                        # The block may sit inside a geometry
+                                        # switch (`if $shoe == 1`), where the
+                                        # same colour arm means different
+                                        # textures per shoe; carry the outer
+                                        # user guards or the later block
+                                        # overwrites the earlier one.
+                                        outer_user = [
+                                            c
+                                            for c in _full_conditions()
+                                            if _is_user_switch_branch(
+                                                c, switch_domains_cf, dynamic_cf
+                                            )
+                                        ]
                                         for arm_cond, d in all_arms:
                                             nc = simplify_else_over_domain(
                                                 arm_cond, switch_domains_cf
@@ -820,8 +891,15 @@ def parse_raw_crossib_components(
                                                 if k in varying
                                             }
                                             if entry:
+                                                key_parts = [
+                                                    *outer_user,
+                                                    *([nc] if nc else []),
+                                                ]
                                                 pending_colors.setdefault(
-                                                    ConditionExpr(nc), {}
+                                                    ConditionExpr(
+                                                        ' && '.join(key_parts)
+                                                    ),
+                                                    {},
                                                 ).update(entry)
 
                             # Restore or split buffer bindings!
@@ -992,6 +1070,7 @@ def parse_raw_crossib_components(
                                 section_map, target_name
                             )
                             if target_sec is not None:
+                                detected_cf = detected_cf | detected_variables(target_sec)
                                 has_sub_draws = any(
                                     raw_draw_re.search(l.strip())
                                     or ttl_run_re.match(l.strip())
@@ -1012,6 +1091,7 @@ def parse_raw_crossib_components(
                                         current_raw_tex,
                                         pending_colors,
                                         call_stack,
+                                        frozenset(detected_cf),
                                     )
                                     continue
                             h_tex: dict[str, str] = {}

@@ -1,19 +1,7 @@
 """EFF Format 3 Mod Health Inspector & UV Atlas Repacker.
 
-Provides:
-1. ``inspect_package_optimization`` — unified VRAM/renderer/mesh health metrics,
-   shared-UV texture group discovery, exact triangle-raster occupancy, and
-   lossless / tight-4K packing estimates.
-2. ``optimize_package_textures`` — three optimization modes:
-   - ``lossless``: 1:1 pixel-exact UV island repacking (no scaling) via
-     topological UV-chart extraction + overlap-only clustering + bitmap contour
-     packing, with edge dilation and optional mipmap chain generation.
-   - ``tight4k``: bitmap contour packing + maximum uniform scale factor to fit
-     within ``max_dim x max_dim`` (default 4096x4096) with Lanczos resampling +
-     edge dilation.
-   - ``downscale``: direct hardware resize/compression via ``texture_optimizer``.
-3. ``revert_package_textures`` / ``clear_texture_backup`` — optional backup
-   management in ``.studio-tex-backup/`` + ``.studio-tex-opt.json``.
+Planning and writing share layout, graph and byte-cost decisions. Only immutable
+source textures are sampled; the live package changes after all staged checks.
 
 CRITICAL INVARIANTS (verified against EFF Format 3 & texconv):
 - texconv PNG y=0 maps directly to EFFMESH uv0.y=0.0 (NO 1-v flip!).
@@ -21,13 +9,12 @@ CRITICAL INVARIANTS (verified against EFF Format 3 & texconv):
 - Never rotate UV islands (preserves tangent-space normal maps & hair anisotropy).
 - Always remap all textures & all meshes (including LOD0..3) sharing a UV group
   atomically using the exact same island displacement mapping.
-- Skip groups with out-of-range repeating UVs (< -0.01 or > 1.01) or materials
-  using ``texture_scale.*`` / ``texture_offset.*`` (``wrapUnsafe: true``).
+- Never reinterpret a wrap, an unknown sampler or a second use as empty space.
 """
 from __future__ import annotations
 
+import base64
 import concurrent.futures
-import ctypes
 import hashlib
 import json
 import os
@@ -47,17 +34,32 @@ from studio import platform_compat as pc
 from studio.core.effmesh_io import unwrap_effmesh_bytes
 from studio.core.effres import EffresError, read_mesh_resource_meta
 from studio.core.texture_optimizer import (
-    DXGI_BC5_SNORM,
-    DXGI_BC5_UNORM,
-    DXGI_BC7_UNORM,
-    DXGI_BC7_UNORM_SRGB,
+    _encoded_srgb,
+    _mip_bytes,
+    _resize_target,
+    _target_codec,
+    _texconv_format,
+    normalize_mip_policy,
+    normalize_tier,
+    TIER_MAX_DIM,
+    plan_direct_textures,
     find_texconv,
-    optimize_eff_packages,
+    resolve_mip_plan,
+    source_template_streaming,
+    apply_direct_textures,
     parse_ini_texture_linear_map,
     read_dds_info,
     texconv_png_decode_format,
 )
 from studio.ecosystems.eff.exact_texture_opt import package_exact_textures
+from studio.ecosystems.eff.texture_graph import analyze_graph
+from studio.ecosystems.eff.texture_transaction import (
+    TextureTransaction, clear_transaction_backup, revert_transaction, TEX_BACKUP_DIR, TEX_OPT_META_FILE,
+)
+from studio.ecosystems.eff.atlas_bindings import bind_bins, can_split_materials
+from studio.ecosystems.eff.atlas_pixels import (
+    AtlasSampleError, move_blocks, overlay_raw, verify_pixels, validate_block_layout,
+)
 from studio.ecosystems.eff.package_budget import package_budget
 from studio.ecosystems.eff.lod_generator import (
     _encode_effmesh_v7,
@@ -67,21 +69,18 @@ from studio.ecosystems.eff.lod_generator import (
     _load_eff_authoring_runtime,
     _package_ini_path,
     _read_format3_mesh_snapshot,
+    _run_native_pack_job,
     resolve_official_source_for_package,
     validate_package_manifest,
 )
 from studio.paths import data_root as default_data_root
 from studio.paths import Work
 from studio.paths import resource_root as default_resource_root
-from studio.pipeline.efmi.vanilla_base import _Section, _read_ini
-
-TEX_BACKUP_DIR = '.studio-tex-backup'
-TEX_OPT_META_FILE = '.studio-tex-opt.json'
+from studio.pipeline.efmi.vanilla_base import _Section, _read_ini, _write_ini
 
 _RASTER_GRID = 512
-_UV_ANALYSIS_CACHE_VERSION = 1
-_SAFE_UV_MIN = -0.01
-_SAFE_UV_MAX = 1.01
+_UV_ANALYSIS_CACHE_VERSION = 4
+_CAPS = {tier: limit for tier, limit in TIER_MAX_DIM.items() if limit}
 
 
 def _read_tex_opt_meta(root: Path) -> dict[str, Any] | None:
@@ -106,13 +105,6 @@ def _dir_size_bytes(path: Path) -> int:
             except OSError:
                 pass
     return total
-
-
-def _backup_source_path(root: Path, rel: str) -> Path:
-    bpath = root / TEX_BACKUP_DIR / rel
-    if bpath.is_file():
-        return bpath
-    return root / rel
 
 
 def _stat_token(path: Path) -> dict[str, int]:
@@ -151,6 +143,7 @@ def _uv_group_signature(root: Path, ini_path: Path, grp: dict[str, Any]) -> dict
 
     return {
         'ini': _stat_token(ini_path),
+        'state': _stat_token(root / 'state.ini'),
         'textures': textures,
         'meshes': meshes,
     }
@@ -181,18 +174,6 @@ def _write_uv_analysis_cache(path: Path, doc: dict[str, Any]) -> None:
             pass
 
 
-def _save_backup_file(root: Path, rel: str) -> bool:
-    src = root / rel
-    if not src.is_file():
-        return False
-    dst = root / TEX_BACKUP_DIR / rel
-    if dst.is_file():
-        return False
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, dst)
-    return True
-
-
 def _parse_replace_lod_count(rsec: _Section) -> int:
     levels = {0}
     for line in rsec.lines:
@@ -206,39 +187,22 @@ def _parse_replace_lod_count(rsec: _Section) -> int:
     return len(levels)
 
 
-def _texconv_format_for_dds(
-    dds_path: Path,
-    rel_posix: str,
-    info: dict[str, Any],
-    linear_map: dict[str, bool],
-) -> str:
-    low = rel_posix.lower()
-    if info['is_bc5'] or info['dxgi'] in (DXGI_BC5_UNORM, DXGI_BC5_SNORM):
-        return 'BC5_UNORM'
-    if low in linear_map:
-        return 'BC7_UNORM' if linear_map[low] else 'BC7_UNORM_SRGB'
-    if info['is_srgb'] or info['dxgi'] == DXGI_BC7_UNORM_SRGB:
-        return 'BC7_UNORM_SRGB'
-    if info['dxgi'] == DXGI_BC7_UNORM:
-        return 'BC7_UNORM'
-    if re.search(
-        r'(?:normal|_n\.|_hn\.|lightmap|_p\.|_m\.|emissive|emission)',
-        dds_path.name,
-        re.IGNORECASE,
-    ):
-        return 'BC7_UNORM'
-    return 'BC7_UNORM_SRGB' if info['is_srgb'] else 'BC7_UNORM'
+def _inside(root: Path, rel: str) -> bool:
+    return bool(rel) and ':' not in rel and not any(p in ('', '.', '..') for p in rel.split('/')) and (root / rel).resolve() == root / rel
 
 
 def _discover_texture_groups(
     root: Path,
     sections: list[_Section],
     *,
-    use_backup: bool = False,
+    detailed: bool = False,
+    exact_rows: list[dict] | None = None,
+    allow_split: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], dict[str, Any]]:
     """Build texture inventory, Replace/Part/Mesh graph, and shared-UV groups."""
     sec_by_name = {s.name: s for s in sections}
 
+    graph = analyze_graph(root, sections, detailed=detailed, exact_rows=exact_rows)
     tex_by_id: dict[str, dict[str, Any]] = {}
     for sec in sections:
         if not sec.name.startswith('Texture'):
@@ -246,7 +210,9 @@ def _discover_texture_groups(
         dds_rel = _kv(sec, 'dds').replace('\\', '/')
         if not dds_rel:
             continue
-        dds_path = _backup_source_path(root, dds_rel) if use_backup else (root / dds_rel)
+        dds_path = root / dds_rel
+        if not _inside(root, dds_rel):
+            continue
         info = read_dds_info(dds_path) if dds_path.is_file() else None
         if not info:
             continue
@@ -256,7 +222,8 @@ def _discover_texture_groups(
             'path': dds_path,
             'info': info,
             'linear': _kv(sec, 'linear').lower() == 'true',
-            'wrap': _kv(sec, 'wrap'),
+            'wrap': _kv(sec, 'wrap') or '0',
+            'section': sec,
         }
 
     part_target: dict[str, tuple[str, str]] = {}
@@ -312,7 +279,7 @@ def _discover_texture_groups(
         if not mid or mid not in sec_by_name:
             continue
         mesh_rel = _kv(sec_by_name[mid], 'path').replace('\\', '/')
-        if not mesh_rel or not (root / mesh_rel).is_file():
+        if not _inside(root, mesh_rel) or not (root / mesh_rel).is_file():
             continue
         rec = mesh_records.setdefault(
             mesh_rel,
@@ -358,57 +325,35 @@ def _discover_texture_groups(
         for tid in aliases[1:]:
             _union(aliases[0], tid)
 
+    # Exclude a small map only with content proof. It remains referenced in all bins.
     for rec in mesh_records.values():
-        tids = sorted(rec['textureIds'])
-        if len(tids) <= 1:
-            continue
-        max_dim = max(max(tex_by_id[t]['info']['width'], tex_by_id[t]['info']['height']) for t in tids)
-        eligible = [
-            t
-            for t in tids
-            if not (max_dim >= 512 and max(tex_by_id[t]['info']['width'], tex_by_id[t]['info']['height']) <= 128)
-        ]
-        for t in eligible[1:]:
-            _union(eligible[0], t)
+        tids = sorted(t for t in rec['textureIds'] if tex_by_id[t]['rel'].casefold() not in graph['constant'])
+        rec['layoutIds'] = tids
+        for tid in tids[1:]:
+            _union(tids[0], tid)
 
-    raw_groups: dict[str, dict[str, Any]] = {}
+    raw_groups = {}
     for tid in tex_by_id:
-        r = _find(tid)
-        grp = raw_groups.setdefault(
-            r,
-            {
-                'rootId': r,
-                'textureIds': [],
-                'meshRels': set(),
-                'wrapUnsafe': False,
-            },
-        )
+        grp = raw_groups.setdefault(_find(tid), {'textureIds': [], 'meshRels': set(), 'reasons': set()})
         grp['textureIds'].append(tid)
-
+        rel = tex_by_id[tid]['rel'].casefold()
+        for kind in ('blocked', 'atlasBlocked'):
+            if rel in graph[kind]:
+                grp['reasons'].add(graph[kind][rel])
     for mesh_rel, rec in mesh_records.items():
-        tids = sorted(rec['textureIds'])
-        if not tids:
+        if not rec['layoutIds']:
             continue
-        max_dim = max(max(tex_by_id[t]['info']['width'], tex_by_id[t]['info']['height']) for t in tids)
-        eligible = [
-            t
-            for t in tids
-            if not (max_dim >= 512 and max(tex_by_id[t]['info']['width'], tex_by_id[t]['info']['height']) <= 128)
-        ]
-        target_list = eligible or tids
-        r = _find(target_list[0])
-        grp = raw_groups[r]
+        grp = raw_groups[_find(rec['layoutIds'][0])]
         grp['meshRels'].add(mesh_rel)
         if rec['wrapUnsafe']:
-            grp['wrapUnsafe'] = True
+            grp['reasons'].add('uv-transform')
+        if not rec['targetAsset'] or not rec['targetPath']:
+            grp['reasons'].add('missing-mesh')
+        if any(not _kv(sec_by_name[p], 'material') for p in rec['partIds']):
+            grp['reasons'].add('unresolved-slot')
 
     groups: list[dict[str, Any]] = []
-    for idx, (_r, grp) in enumerate(
-        sorted(
-            raw_groups.items(),
-            key=lambda kv: -sum(tex_by_id[t]['info']['size'] for t in kv[1]['textureIds']),
-        )
-    ):
+    for grp in sorted(raw_groups.values(), key=lambda g: -sum(tex_by_id[t]['info']['size'] for t in g['textureIds'])):
         tids = sorted(grp['textureIds'])
         seen_rels: set[str] = set()
         tex_items: list[dict[str, Any]] = []
@@ -425,12 +370,25 @@ def _discover_texture_groups(
         w = max(widths)
         h = max(heights)
         total_bytes = sum(t['info']['size'] for t in tex_items)
+        reasons = grp['reasons']
+        if any(not t['info']['eff_supported'] for t in tex_items):
+            reasons.add('unsupported-format')
+        ratios = set()
+        for tex in tex_items:
+            sw, sh = tex['info']['width'], tex['info']['height']
+            if min(sw, sh) <= 0 or w % sw or h % sh or w // sw != h // sh or (w // sw) & (w // sw - 1):
+                reasons.add('mixed-ratio')
+            else:
+                ratios.add(w // sw)
+        if has_shared_dds:
+            reasons.add('shared-dds')
+        if not grp['meshRels']:
+            reasons.add('missing-mesh')
 
         first_name = Path(tex_items[0]['rel']).stem
         label_m = re.match(r'^(.+?)_t_[0-9a-fA-F]+', first_name)
         label = label_m.group(1) if label_m else first_name
-        safe_lbl = re.sub(r"[^A-Za-z0-9_-]+", "_", label)[:48]
-        group_id = f'uvg_{idx}_{safe_lbl}'
+        group_id = 'uvg_' + hashlib.sha256('\0'.join(tids).encode()).hexdigest()[:16]
 
         groups.append(
             {
@@ -447,7 +405,12 @@ def _discover_texture_groups(
                 'totalMb': round(total_bytes / 1048576, 1),
                 'meshRels': sorted(grp['meshRels']),
                 'meshCount': len(grp['meshRels']),
-                'wrapUnsafe': grp['wrapUnsafe'] or has_shared_dds or not uniform_dims or not grp['meshRels'],
+                'wrapUnsafe': bool(reasons),
+                'skipReasons': sorted(reasons),
+                'alignment': 4 * max(ratios, default=1),
+                'protected': any(rel in graph['protected'] for rel in seen_rels),
+                'splittable': allow_split and can_split_materials(root, sections, [mesh_records[rel] for rel in grp['meshRels']]),
+                'repeat': any(t['wrap'] == '0' for t in tex_items),
             }
         )
 
@@ -457,6 +420,7 @@ def _discover_texture_groups(
         'hasRealLods': len(lod_levels) > 1,
         'lodLevels': sorted(lod_levels),
         'texById': tex_by_id,
+        'graph': graph,
     }
     return groups, mesh_records, summary
 
@@ -555,39 +519,32 @@ def _extract_uv_clusters_from_meshes(
     eiem_format: Any,
     *,
     grid_size: int = _RASTER_GRID,
-    use_backup: bool = True,
+    use_backup: bool = False,
     read_fallback: Callable[[Path], dict] | None = None,
 ) -> dict[str, Any]:
     """Extract topological UV charts across meshes and merge only genuinely overlapping charts."""
     chart_masks: list[tuple[int, int, int, int, np.ndarray]] = []
     uv_quant = 100000.0
     total_mesh_tris = 0
-    seen_uv_topologies: set[tuple[Any, ...]] = set()
+    seen_uv_topologies: dict[tuple[Any, ...], str] = {}
+    chart_vertices: dict[str, np.ndarray] = {}
+    chart_aliases: dict[str, str] = {}
+    border = False
 
     for rel in mesh_rels:
-        mpath = _backup_source_path(root, rel) if use_backup else (root / rel)
+        backup = root / TEX_BACKUP_DIR / rel
+        mpath = backup if use_backup and backup.is_file() else (root / rel)
         try:
             uv0, idx_raw = _read_mesh_uv0_indices(mpath)
         except (EffresError, OSError, ValueError, struct.error):
             m = read_fallback(mpath) if read_fallback else _read_format3_mesh_snapshot(eiem_format, mpath)
             uv0 = np.asarray(m['uvs'][0], dtype=np.float32).reshape(-1, 2)
             idx_raw = np.asarray(m['indices'], dtype=np.int64)
-        if len(uv0) == 0:
-            continue
-        umin_all = uv0.min(axis=0)
-        umax_all = uv0.max(axis=0)
-        if (
-            float(umin_all[0]) < _SAFE_UV_MIN
-            or float(umin_all[1]) < _SAFE_UV_MIN
-            or float(umax_all[0]) > _SAFE_UV_MAX
-            or float(umax_all[1]) > _SAFE_UV_MAX
-        ):
-            return {
-                'wrapUnsafe': True,
-                'uvOccupancyPct': 100.0,
-                'clusters': [],
-                'meshTris': total_mesh_tris,
-            }
+        if not len(uv0) or not idx_raw.size or not np.isfinite(uv0).all() or idx_raw.max() >= len(uv0):
+            return {'wrapUnsafe': True, 'uvOccupancyPct': None, 'clusters': [], 'meshTris': total_mesh_tris}
+        if uv0.min() < 0 or uv0.max() > 1:
+            return {'wrapUnsafe': True, 'uvOccupancyPct': None, 'clusters': [], 'meshTris': total_mesh_tris}
+        border |= bool(uv0.min() == 0 or uv0.max() == 1)
 
         idx = np.ascontiguousarray(idx_raw).reshape(-1, 3)
         total_mesh_tris += len(idx)
@@ -603,11 +560,14 @@ def _extract_uv_clusters_from_meshes(
             hashlib.blake2b(memoryview(idx_arr), digest_size=16).digest(),
         )
         if topo_key in seen_uv_topologies:
+            chart_aliases[rel] = seen_uv_topologies[topo_key]
             continue
-        seen_uv_topologies.add(topo_key)
+        seen_uv_topologies[topo_key] = rel
+        chart_vertices[rel] = np.full(len(uv0), -1, dtype=np.int32)
 
         uv_q = np.round(uv0 * uv_quant).astype(np.int64)
         _, inv = np.unique(uv_q, axis=0, return_inverse=True)
+        inv = inv.reshape(-1)
         n_u = int(inv.max()) + 1
         parent = list(range(n_u))
 
@@ -655,6 +615,7 @@ def _extract_uv_clusters_from_meshes(
                 )
             arr = np.asarray(im) > 0
             if arr.any():
+                chart_vertices[rel][t_sel] = len(chart_masks)
                 chart_masks.append((x0, y0, x1, y1, arr))
 
     if not chart_masks:
@@ -700,6 +661,17 @@ def _extract_uv_clusters_from_meshes(
             entry[3] = max(entry[3], y1)
             entry[4].append((x0, y0, x1, y1, arr))
 
+    # Preserve exact ownership rather than assigning missing vertices to a nearby island.
+    ids = {r: i for i, r in enumerate(clusters_map)}
+    chart_to_group = np.array([ids[_find_c(i)] for i in range(len(chart_masks))], dtype=np.int32)
+    owners = {rel: np.where(verts < 0, -1, chart_to_group[verts]) for rel, verts in chart_vertices.items()}
+    for alias, source in chart_aliases.items():
+        owners[alias] = owners[source]
+    mesh_sets = [set() for _ in ids]
+    for rel, verts in owners.items():
+        for cid in np.unique(verts):
+            if cid >= 0:
+                mesh_sets[cid].add(rel)
     clusters: list[dict[str, Any]] = []
     for cid, (cx0, cy0, cx1, cy1, parts) in enumerate(clusters_map.values()):
         mask = np.zeros((cy1 - cy0, cx1 - cx0), dtype=bool)
@@ -708,6 +680,7 @@ def _extract_uv_clusters_from_meshes(
         clusters.append(
             {
                 'id': cid,
+                'meshes': mesh_sets[cid],
                 'gx0': cx0,
                 'gy0': cy0,
                 'gx1': cx1,
@@ -723,6 +696,8 @@ def _extract_uv_clusters_from_meshes(
     return {
         'wrapUnsafe': False,
         'uvOccupancyPct': occupancy_pct,
+        'border': border,
+        'owners': owners,
         'clusters': clusters,
         'meshTris': total_mesh_tris,
     }
@@ -750,6 +725,7 @@ def pack_clusters_bitmap(
     *,
     cell_px: int = 32,
     margin_px: int = 8,
+    alignment: int = 1,
 ) -> list[dict[str, Any]] | None:
     """Pack UV clusters onto a ``dst_w x dst_h`` canvas using boolean contour bitmaps.
 
@@ -759,6 +735,8 @@ def pack_clusters_bitmap(
     """
     if not clusters:
         return []
+    cell_px = max(cell_px, alignment)
+    margin_px = ((margin_px + alignment - 1) // alignment) * alignment
     cw = max(1, dst_w // cell_px)
     ch = max(1, dst_h // cell_px)
     canvas_bits = [0] * ch
@@ -769,6 +747,9 @@ def pack_clusters_bitmap(
         src_y0 = int(round(cl['v0'] * src_h))
         src_x1 = int(round(cl['u1'] * src_w))
         src_y1 = int(round(cl['v1'] * src_h))
+        # Translation, not just destination origin, must preserve block phase.
+        if alignment > 1 and (src_x0 % alignment or src_y0 % alignment or src_x1 % alignment or src_y1 % alignment):
+            return None
         bw_px = max(1, int(np.ceil((src_x1 - src_x0) * scale)) + margin_px * 2)
         bh_px = max(1, int(np.ceil((src_y1 - src_y0) * scale)) + margin_px * 2)
         pw = max(1, int(np.ceil(bw_px / float(cell_px))))
@@ -913,106 +894,263 @@ def _cell_px_for_dim(tw: int, th: int) -> int:
     return 8
 
 
-def _plan_group_targets(
-    grp: dict[str, Any],
-    clusters_info: dict[str, Any],
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Compute ``losslessTarget`` and ``tight4kTarget`` for one UV group."""
-    if clusters_info.get('wrapUnsafe') or grp.get('wrapUnsafe') or not clusters_info.get('clusters'):
-        return None, None
+def _raster_step(w, h, align):
+    # Smallest integral grid step preserving block phase across all resolutions.
+    return next((n for n in (1, 2, 4, 8, 16, 32, 64, 128, 256, 512)
+                 if w * n % (_RASTER_GRID * align) == h * n % (_RASTER_GRID * align) == 0), None)
 
+
+def _prefer_direct_resize(grp, cap):
+    """Do not bake a scaled atlas across shared meshes when a native tail fits."""
+    if grp['meshCount'] < 2:
+        return False
+    for texture in grp['textures']:
+        info = texture['info']
+        w, h = info['width'], info['height']
+        if max(w, h) > cap and info['mips'] == info['full_mips']:
+            target = _resize_target(w, h, cap=cap, half_step=False)
+            level = info['mips'] - max(target).bit_length()
+            if level > 0 and (w >> level, h >> level) == target:
+                return True
+    return False
+
+
+def _layout_options(grp, cinfo, records, graph, *, max_side=4096):
+    """Enumerate layouts without changing a Mesh's material boundary or draw count."""
+    if cinfo['wrapUnsafe'] or not cinfo['clusters']:
+        return []
     w, h = grp['width'], grp['height']
-    clusters = clusters_info['clusters']
-    cur_mb = grp['totalMb']
-    cur_pixels = max(1, w * h)
+    align = grp['alignment']
+    textures = {t['id']: t for t in grp['textures']}
+    clusters = cinfo['clusters']
+    step = _raster_step(w, h, align)
+    if step is None:
+        return []
+    if step > 1:
+        clusters = [_pad_cluster(c, step) for c in clusters]
+    mesh_ids = {m: set(records[m]['layoutIds']) for m in grp['meshRels']}
+    if not all(mesh_ids.values()) or set().union(*mesh_ids.values()) != set(textures):
+        return []
+    by_mesh = defaultdict(set)
+    for c in clusters:
+        for m in c['meshes']:
+            by_mesh[m].add(c['id'])
+    if any(not by_mesh[m] for m in mesh_ids):
+        return []
+    candidates = []
+    dimensions = [(n, n) for n in (512, 1024, 2048, 4096) if n <= max_side]
+    rectangles = [(x, y) for x in (512, 1024, 2048, 4096, 8192) for y in (x // 2, x * 2)
+                  if 512 <= y <= 8192 and max(x, y) <= max(4096, max_side)]
+    sizes = sorted([d for d in dimensions + rectangles if d[0] <= w and d[1] <= h and d[0] * d[1] < w * h],
+                   key=lambda d: (d[0] * d[1], d[0] != d[1], d))
+    cache = {}
 
-    lossless_candidates = [
-        (4096, 4096),
-        (4096, 2048),
-        (2048, 4096),
-        (2048, 2048),
-        (2048, 1024),
-        (1024, 2048),
-        (1024, 1024),
-        (8192, 4096),
-        (4096, 8192),
-    ]
-    lossless_target: dict[str, Any] | None = None
-    valid_cands = [
-        (tw * th, tw, th, _cell_px_for_dim(tw, th))
-        for tw, th in lossless_candidates
-        if tw * th < cur_pixels and tw <= w and th <= h
-    ]
-    valid_cands.sort(key=lambda x: x[0])
-    content_area_px = _clusters_content_area_px(clusters, w, h)
-    for _area, tw, th, cell in valid_cands:
-        if content_area_px > float(tw * th):
-            continue
-        placed = pack_clusters_bitmap(clusters, w, h, tw, th, 1.0, cell_px=cell, margin_px=8)
-        if placed is not None:
-            est_mb = round(cur_mb * (tw * th) / float(cur_pixels), 1)
-            lossless_target = {
-                'width': tw,
-                'height': th,
-                'scale': 1.0,
-                'estMb': est_mb,
-                'savedMb': round(max(0.0, cur_mb - est_mb), 1),
-            }
+    def fit(meshes, targets):
+        selected = tuple(sorted(set().union(*(by_mesh[m] for m in meshes))))
+        shapes = [clusters[i] for i in selected]
+        area = _clusters_content_area_px(shapes, w, h)
+        for tw, th in targets:
+            if area > tw * th or tw % align or th % align:
+                continue
+            key = selected, tw, th
+            if key not in cache:
+                cache[key] = pack_clusters_bitmap(shapes, w, h, tw, th, 1.0,
+                    cell_px=_cell_px_for_dim(tw, th), margin_px=max(8, align), alignment=align)
+            if cache[key]:
+                return _bin(tw, th, meshes, cache[key], mesh_ids, graph)
+        return None
+
+    all_meshes = tuple(sorted(mesh_ids))
+    single = fit(all_meshes, sizes)
+    if single:
+        candidates.append([single])
+    if not grp['splittable'] or not dimensions:
+        return candidates
+
+    # Try cohesive bins first. If a family is too large, first-fit decreasing
+    # over connected Mesh units keeps shared LOD charts in the same layout.
+    families = defaultdict(list)
+    for m in all_meshes:
+        families[graph['visibility'].get(m), graph['family'].get(m)].append(m)
+    partitions = [list(families.values())]
+    if len(families) > 1:
+        partitions.append([all_meshes])
+    for partition in partitions:
+        result = []
+        for members in partition:
+            whole = fit(members, dimensions)
+            if whole:
+                result.append(whole)
+                continue
+            unique = defaultdict(list)
+            for m in members:
+                unique[tuple(sorted(by_mesh[m]))].append(m)
+            units = sorted(unique.values(), key=lambda u: -sum(clusters[i]['mask'].sum() for i in by_mesh[u[0]]))
+            packs = []
+            for unit in units:
+                for i, bucket in enumerate(packs):
+                    merged = fit(bucket['meshes'] + unit, dimensions[-1:])
+                    if merged:
+                        packs[i] = merged
+                        break
+                else:
+                    bucket = fit(unit, dimensions[-1:])
+                    if not bucket:
+                        break
+                    packs.append(bucket)
+            else:
+                result.extend(fit(b['meshes'], dimensions) or b for b in packs)
+                continue
             break
-
-    tight4k_target: dict[str, Any] | None = None
-    if max(w, h) > 4096:
-        if lossless_target and max(lossless_target['width'], lossless_target['height']) <= 4096:
-            tight4k_target = {
-                'width': lossless_target['width'],
-                'height': lossless_target['height'],
-                'scale': 1.0,
-                'retainedDensityPct': 100.0,
-                'estMb': lossless_target['estMb'],
-                'savedMb': lossless_target['savedMb'],
-            }
         else:
-            scale, placed = _find_max_pack_scale(clusters, w, h, 4096, 4096, cell_px=32, margin_px=8)
-            if placed is not None and scale > 0:
-                est_mb = round(cur_mb * (4096 * 4096) / float(cur_pixels), 1)
-                retained_pct = round(min(100.0, (scale ** 2) * 100.0), 1)
-                tight4k_target = {
-                    'width': 4096,
-                    'height': 4096,
-                    'scale': round(scale, 4),
-                    'retainedDensityPct': retained_pct,
-                    'estMb': est_mb,
-                    'savedMb': round(max(0.0, cur_mb - est_mb), 1),
-                }
+            if len(result) > 1:
+                candidates.append(result)
+    return candidates
 
-    return lossless_target, tight4k_target
+
+def _pad_cluster(cl, step):
+    x, y = cl['gx0'], cl['gy0']
+    x0, y0 = x - x % step, y - y % step
+    x1 = (cl['gx1'] + step - 1) // step * step
+    y1 = (cl['gy1'] + step - 1) // step * step
+    mask = np.zeros((y1 - y0, x1 - x0), dtype=bool)
+    mask[y-y0:cl['gy1']-y0, x-x0:cl['gx1']-x0] = cl['mask']
+    return dict(cl, gx0=x0, gy0=y0, gx1=x1, gy1=y1, mask=mask,
+                u0=x0 / _RASTER_GRID, v0=y0 / _RASTER_GRID, u1=x1 / _RASTER_GRID, v1=y1 / _RASTER_GRID)
+
+
+def _bin(tw, th, meshes, placements, mesh_ids, graph, scale=1.0):
+    active = set(meshes).intersection(graph['activeMeshes'])
+    return {'width': tw, 'height': th, 'meshes': list(meshes), 'placements': placements,
+            'ids': set().union(*(mesh_ids[m] for m in meshes)), 'scale': scale,
+            'active': set().union(*(mesh_ids[m] for m in active))}
+
+
+def _choose_layout(grp, options, *, cap=0):
+    # Minimize the expected default-state working set without increasing worst-case
+    # texture bytes. Charge a per-binding cost so ties favor fewer clones.
+    tex = {t['id']: t for t in grp['textures']}
+    area = grp['width'] * grp['height']
+    best, score = None, float('inf')
+    for bins in options:
+        if cap and any(max(b['width'], b['height']) > cap for b in bins):
+            continue
+        total = active = count = pixels = 0
+        for b in bins:
+            pixels += b['width'] * b['height'] * len(b['ids'])
+            for tid in b['ids']:
+                size = tex[tid]['info']['size'] * b['width'] * b['height'] / area
+                count += 1
+                total += size
+                if tid in b['active']:
+                    active += size
+        overhead = max(0, count - len(tex)) * 4096
+        if total + overhead >= grp['totalBytes'] or pixels > area * len(tex):
+            continue
+        cost = (total + active) / 2 + overhead
+        if cost < score:
+            score = cost
+            best = bins
+    return best
+
+
+def _public_layout(grp, bins):
+    if not bins:
+        return None
+    area = grp['width'] * grp['height']
+    sizes = {t['id']: t['info']['size'] for t in grp['textures']}
+    refs = {t['id']: t for t in grp['textures']}
+    estimated = sum(sum(sizes[tid] for tid in b['ids']) * b['width'] * b['height'] / area for b in bins)
+    public = []
+    for b in bins:
+        names = sorted(b['ids'])
+        ratios = [grp['width'] // refs[tid]['info']['width'] for tid in names]
+        public.append({'width': b['width'], 'height': b['height'], 'textureCount': len(names),
+                       'paths': [refs[tid]['rel'] for tid in names],
+                       'sizes': [f"{b['width'] // k}×{b['height'] // k}" for k in ratios]})
+    return {'bins': public,
+            'savedMb': round((grp['totalBytes'] - estimated) / 1048576, 2),
+            'estMb': round(estimated / 1048576, 2), 'scale': bins[0]['scale'],
+            'rawBlocks': all(b.get('raw', False) for b in bins)}
+
+
+def _plans(grp, cinfo, records, graph, *, tiers):
+    if cinfo['wrapUnsafe'] or not cinfo['clusters']:
+        return {}
+    if cinfo.get('border') and grp['repeat']:
+        # Moving a repeat seam into the interior changes its filter neighborhood.
+        return {}
+    options = _layout_options(grp, cinfo, records, graph, max_side=8192)
+    raw = [bins for bins in options if _block_safe(grp, bins)]
+    # Separate islands of one mesh can have nested AABBs. If a masked layout
+    # would overlap native compression blocks, try moving its entire bounds
+    # as one rigid piece. Keep the same bin and material memberships.
+    for bins in options:
+        if any(bins is r for r in raw):
+            continue
+        alternative = []
+        for bucket in bins:
+            shapes = [p['cluster'] for p in bucket['placements']]
+            x0 = min(c['gx0'] for c in shapes)
+            x1 = max(c['gx1'] for c in shapes)
+            y0 = min(c['gy0'] for c in shapes)
+            y1 = max(c['gy1'] for c in shapes)
+            rect = dict(id=shapes[0]['id'], members=[c['id'] for c in shapes],
+                        u0=x0/_RASTER_GRID, u1=x1/_RASTER_GRID, v0=y0/_RASTER_GRID, v1=y1/_RASTER_GRID,
+                        gx0=x0, gx1=x1, gy0=y0, gy1=y1, mask=np.ones((y1-y0, x1-x0), dtype=bool))
+            placed = pack_clusters_bitmap([rect], grp['width'], grp['height'], bucket['width'], bucket['height'],
+                                           1.0, cell_px=max(16, grp['alignment']), alignment=grp['alignment'])
+            if not placed:
+                break
+            alternative.append(dict(bucket, placements=placed))
+        else:
+            if _block_safe(grp, alternative):
+                raw.append(alternative)
+    for bins in raw:
+        for bucket in bins:
+            bucket['raw'] = True
+    # A less expensive decoded layout must not displace a proven block copy.
+    strict = _choose_layout(grp, raw)
+    choice = strict or _choose_layout(grp, options)
+    plans = {'smart': choice, 'strict': strict}
+    w, h = grp['width'], grp['height']
+    mesh_ids = {m: set(records[m]['layoutIds']) for m in grp['meshRels']}
+    for key in tiers:
+        if key not in _CAPS:
+            continue
+        cap = _CAPS[key]
+        if key == '4k' and grp['protected']:
+            plans[key] = choice
+            continue
+        candidate = _choose_layout(grp, raw, cap=cap) or _choose_layout(grp, options, cap=cap)
+        if (not candidate and w * h > cap * cap and not _prefer_direct_resize(grp, cap)
+                and (step := _raster_step(w, h, grp['alignment']))):
+            shapes = cinfo['clusters']
+            if step > 1:
+                shapes = [_pad_cluster(cl, step) for cl in shapes]
+            scale, placed = _find_max_pack_scale(shapes, w, h, cap, cap,
+                                                 cell_px=max(grp['alignment'], _cell_px_for_dim(cap, cap)),
+                                                 margin_px=max(8, grp['alignment']))
+            if placed and scale > cap / max(w, h):
+                candidate = [_bin(cap, cap, grp['meshRels'], placed, mesh_ids, graph, scale)]
+        plans[key] = candidate
+    return plans
 
 
 def _dilate_rgba(canvas: np.ndarray, alpha_mask: np.ndarray, iterations: int = 8) -> np.ndarray:
-    """Outward edge dilation on RGB+A canvas so mipmaps/bilinear filtering have no dark seams."""
+    """Outward edge dilation on RGB+A canvas; avoid an extra full-size int32 accumulator."""
     out = canvas.copy()
     filled = alpha_mask.copy()
-    h, w = filled.shape
     for _ in range(iterations):
         if filled.all():
             break
-        frontier = ~filled
-        accum = np.zeros((h, w, 4), dtype=np.int32)
-        counts = np.zeros((h, w), dtype=np.int32)
-        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            sy0, sy1 = max(0, -dy), h - max(0, dy)
-            sx0, sx1 = max(0, -dx), w - max(0, dx)
-            ty0, ty1 = max(0, dy), h - max(0, -dy)
-            tx0, tx1 = max(0, dx), w - max(0, -dx)
-            nbr_f = filled[sy0:sy1, sx0:sx1] & frontier[ty0:ty1, tx0:tx1]
-            if nbr_f.any():
-                accum[ty0:ty1, tx0:tx1][nbr_f] += out[sy0:sy1, sx0:sx1][nbr_f]
-                counts[ty0:ty1, tx0:tx1][nbr_f] += 1
-        upd = counts > 0
-        if not upd.any():
-            break
-        out[upd] = (accum[upd] // counts[upd, None]).astype(np.uint8)
-        filled |= upd
+        next_mask = filled.copy()
+        for a, b in ((slice(1, None), slice(None, -1)), (slice(None, -1), slice(1, None))):
+            np.copyto(out[a], out[b], where=(filled[b] & ~next_mask[a])[..., None])
+            next_mask[a] |= filled[b]
+            np.copyto(out[:, a], out[:, b], where=(filled[:, b] & ~next_mask[:, a])[..., None])
+            next_mask[:, a] |= filled[:, b]
+        filled = next_mask
     return out
 
 
@@ -1028,7 +1166,7 @@ def _remap_image_by_placements(
     dilation_px: int = 8,
 ) -> Image.Image:
     """Copy exact masked UV clusters from ``src_img`` into a new ``dst_w x dst_h`` RGBA image."""
-    rgba = src_img.convert('RGBA')
+    rgba = src_img if src_img.mode == 'RGBA' else src_img.convert('RGBA')
     src_arr = np.asarray(rgba, dtype=np.uint8)
     dst_arr = np.zeros((dst_h, dst_w, 4), dtype=np.uint8)
     dst_mask = np.zeros((dst_h, dst_w), dtype=bool)
@@ -1073,13 +1211,37 @@ def _remap_image_by_placements(
         if cw_c <= 0 or ch_c <= 0:
             continue
         sel = m_dil[:ch_c, :cw_c]
+        if (dst_mask[dy0:dy1, dx0:dx1] & sel).any():
+            raise AtlasSampleError('Overlapping atlas masks')
         dst_arr[dy0:dy1, dx0:dx1][sel] = scaled_crop[:ch_c, :cw_c][sel]
         dst_mask[dy0:dy1, dx0:dx1] |= sel
 
     if dilation_px > 0 and dst_mask.any():
         dst_arr = _dilate_rgba(dst_arr, dst_mask, iterations=dilation_px)
 
-    return Image.fromarray(dst_arr, mode='RGBA')
+    return Image.fromarray(dst_arr)
+
+
+def _placement_indices(uv0, indices, placements, owners):
+    if owners is not None:
+        lookup = np.full(max(1, int(owners.max()) + 1), -1, dtype=np.int32)
+        for i, pl in enumerate(placements):
+            cluster = pl['cluster']
+            for cid in cluster.get('members', (cluster['id'],)):
+                if cid < len(lookup):
+                    lookup[cid] = i
+        assigned = np.where(owners < 0, -1, lookup[owners])
+    else:
+        grid = np.full((_RASTER_GRID, _RASTER_GRID), -1, dtype=np.int32)
+        for i, pl in enumerate(placements):
+            cl = pl['cluster']
+            grid[cl['gy0']:cl['gy1'], cl['gx0']:cl['gx1']][cl['mask']] = i
+        gx, gy = np.clip((uv0 * _RASTER_GRID).astype(np.int32), 0, _RASTER_GRID - 1).T
+        assigned = grid[gy, gx]
+    triangles = assigned[indices.reshape(-1, 3)]
+    if (triangles < 0).any() or (triangles != triangles[:, :1]).any():
+        raise AtlasSampleError('Unmapped or split UV triangle')
+    return assigned
 
 
 def _remap_uv0_array(
@@ -1091,67 +1253,14 @@ def _remap_uv0_array(
     dst_w: int,
     dst_h: int,
     scale: float,
+    *, owners: np.ndarray | None = None,
 ) -> np.ndarray:
     """Remap ``uv0`` (Nx2 float32) according to cluster placements."""
     out = uv0.copy()
     if len(uv0) == 0 or not placements:
         return out
 
-    grid = _RASTER_GRID
-    cluster_owner = np.full((grid, grid), -1, dtype=np.int32)
-    for pidx, pl in enumerate(placements):
-        cl = pl['cluster']
-        gx0, gy0, gx1, gy1 = cl['gx0'], cl['gy0'], cl['gx1'], cl['gy1']
-        sub = cluster_owner[gy0:gy1, gx0:gx1]
-        sub[cl['mask']] = pidx
-
-    uv_c = np.clip(uv0, 0.0, 0.999999)
-    gx = np.clip((uv_c[:, 0] * grid).astype(np.int32), 0, grid - 1)
-    gy = np.clip((uv_c[:, 1] * grid).astype(np.int32), 0, grid - 1)
-    v_owner = cluster_owner[gy, gx]
-
-    miss = v_owner < 0
-    if miss.any():
-        miss_idx = np.nonzero(miss)[0]
-        for vi in miss_idx:
-            cx, cy = int(gx[vi]), int(gy[vi])
-            found = -1
-            for dy in (-1, 0, 1):
-                for dx in (-1, 0, 1):
-                    ny = min(grid - 1, max(0, cy + dy))
-                    nx = min(grid - 1, max(0, cx + dx))
-                    cand = int(cluster_owner[ny, nx])
-                    if cand >= 0:
-                        found = cand
-                        break
-                if found >= 0:
-                    break
-            if found < 0:
-                u_val, v_val = float(uv_c[vi, 0]), float(uv_c[vi, 1])
-                best_d = 1e9
-                for pidx, pl in enumerate(placements):
-                    cl = pl['cluster']
-                    cu = 0.5 * (cl['u0'] + cl['u1'])
-                    cv = 0.5 * (cl['v0'] + cl['v1'])
-                    d = (u_val - cu) ** 2 + (v_val - cv) ** 2
-                    if d < best_d:
-                        best_d = d
-                        found = pidx
-            v_owner[vi] = found
-
-    if len(indices) > 0:
-        tri = indices.reshape(-1, 3)
-        o0 = v_owner[tri[:, 0]]
-        o1 = v_owner[tri[:, 1]]
-        o2 = v_owner[tri[:, 2]]
-        mismatch = (o0 != o1) | (o1 != o2)
-        if mismatch.any():
-            for ti in np.nonzero(mismatch)[0]:
-                a, b, c = int(o0[ti]), int(o1[ti]), int(o2[ti])
-                maj = b if b == c else a
-                v_owner[tri[ti, 0]] = maj
-                v_owner[tri[ti, 1]] = maj
-                v_owner[tri[ti, 2]] = maj
+    v_owner = _placement_indices(uv0, indices, placements, owners)
 
     for pidx, pl in enumerate(placements):
         sel = v_owner == pidx
@@ -1171,13 +1280,37 @@ def _rewrite_meshes_format3(
     mesh_updates: list[dict[str, Any]],
     official_source: Path,
     runtime: dict[str, Any],
-) -> None:
+    data_root: Path | None = None,
+) -> str:
     """Re-encode modified ``.effres`` meshes in-place using ``EFF_AuthorAssets_ExportTypedW``."""
+    ini_path = _package_ini_path(root)
     if runtime.get('uses_wine'):
-        raise RuntimeError(
-            'UV atlas repacking is not available on this host: it needs the Windows-only '
-            'eff_author_assets.dll / eff_author_core.dll in-process. Run it on Windows.'
-        )
+        meshes = []
+        for item in mesh_updates:
+            author = item.pop('author')
+            raw = _encode_effmesh_v7(runtime['eiem_format'], author)
+            meshes.append({
+                **item, 'path': item['rel'], 'vertices': int(author['vertex_count']),
+                'indices': len(author['indices']), 'bonePaths': list(author.get('bone_paths') or []),
+                'shapeNames': [ch[0] for ch in author.get('blend_channels') or []],
+                'authorData': base64.b64encode(raw).decode('ascii'),
+            })
+        alias = root / 'mod.ini'
+        if alias != ini_path:
+            alias.write_bytes(ini_path.read_bytes())
+        try:
+            with tempfile.TemporaryDirectory(prefix='eff_atlas_native_') as td:
+                result = _run_native_pack_job({
+                    'addonDir': str(runtime['addon_dir']), 'toolsDir': str(runtime['tools_dir']),
+                    'sourcePackage': str(official_source), 'modRoot': str(root), 'modId': mod_id,
+                    'meshes': meshes,
+                }, Path(td), data_root=data_root)
+            if result['validationStatus'] != 0:
+                raise ValueError(result['validation'])
+            return result['validation'] or 'OK'
+        finally:
+            if alias != ini_path:
+                alias.unlink(missing_ok=True)
     eiem_format = runtime['eiem_format']
     np_mods = runtime['nativepack']
     author_core = np_mods['author_source'].AuthorCore(runtime['core_dll'])
@@ -1259,6 +1392,17 @@ def _rewrite_meshes_format3(
     finally:
         if temp_ini_alias is not None and temp_ini_alias.exists():
             temp_ini_alias.unlink(missing_ok=True)
+    valid, msg = validate_package_manifest(root, data_root=data_root)
+    if not valid or msg == 'validator unavailable in DLL':
+        raise RuntimeError(f'Manifest validation failed: {msg}')
+    return msg or 'OK'
+
+
+def _single_target(plan):
+    if not plan or len(plan['bins']) != 1:
+        return None
+    return {**plan['bins'][0], 'scale': plan['scale'], 'estMb': plan['estMb'], 'savedMb': plan['savedMb'],
+            'retainedDensityPct': round(100 * plan['scale'] ** 2, 1)}
 
 
 def inspect_package_optimization(
@@ -1269,6 +1413,8 @@ def inspect_package_optimization(
     resource_root: Path | None = None,
     include_uv_analysis: bool = True,
     refresh_uv_analysis: bool = False,
+    mip_policy: str = 'auto',
+    compress_rgba: bool = True,
 ) -> dict[str, Any]:
     """Inspect a Format 3 EFF mod directory for VRAM/renderer health and UV atlas packing potential.
 
@@ -1284,8 +1430,12 @@ def inspect_package_optimization(
     mod_sec = sec_by_name.get('Mod')
     mod_id = _kv(mod_sec, 'id') if mod_sec else root.name
 
-    groups, mesh_records, summary = _discover_texture_groups(root, sections)
+    exact_rows = package_exact_textures(root, ini_path)['textures'] if include_uv_analysis else None
+    groups, mesh_records, summary = _discover_texture_groups(
+        root, sections, detailed=include_uv_analysis, exact_rows=exact_rows,
+    )
     tex_by_id = summary['texById']
+    graph = summary['graph']
 
     unique_tex_by_rel: dict[str, dict[str, Any]] = {}
     for tinfo in tex_by_id.values():
@@ -1348,10 +1498,44 @@ def inspect_package_optimization(
         cache_doc = _read_uv_analysis_cache(cache_path)
         cache_groups = cache_doc.get('groups') if isinstance(cache_doc.get('groups'), dict) else {}
 
+    flags = {}
+    mip_policy = normalize_mip_policy(mip_policy)
+    if cache_doc and cache_doc.get('templates') and not refresh_uv_analysis:
+        record = cache_doc['templates']
+        if record['ini'] == _stat_token(ini_path) and record['manifest'] == _stat_token(Path(record['path'])):
+            flags = record['flags']
+    if include_uv_analysis and mip_policy == 'auto' and not flags and any(
+        t['info']['mips'] < t['info']['full_mips'] and _kv(t['section'], 'source.path') for t in unique_tex_by_rel.values()
+    ):
+        source, _ = resolve_official_source_for_package(root, sections, explicit_source=explicit_source,
+                                                        data_root=data_root, resource_root=resource_root)
+        if source:
+            try:
+                flags = _native_flags(_load_eff_authoring_runtime(data_root), source, sections, data_root)
+            except (FileNotFoundError, ImportError, RuntimeError, OSError):
+                # Read-only analysis is also available without the native authoring tools.
+                flags = {}
+            if flags:
+                manifest = source / 'source' / 'manifest.json'
+                cache_doc['templates'] = {'ini': _stat_token(ini_path), 'path': str(manifest),
+                                          'manifest': _stat_token(manifest), 'flags': flags}
+    streams = source_template_streaming(root, sections, template_flags=flags)
+    inventory = {t['rel']: t['info'] for t in unique_tex_by_rel.values()}
+    # Reuse exact reduction proofs on a quick scan only against the exact same
+    # INI and DDS signatures. Never cache or replay pixel outputs for writes.
+    proof_key = [_stat_token(ini_path), {p: _stat_token(t['path']) for p, t in unique_tex_by_rel.items()}]
+    if include_uv_analysis:
+        cache_doc['exact'] = {'key': proof_key, 'rows': exact_rows}
+        cache_dirty = True
+    elif cache_doc and (cache_doc.get('exact') or {}).get('key') == proof_key:
+        exact_rows = cache_doc['exact']['rows']
+        if any(row['constant'] for row in exact_rows):
+            groups, mesh_records, summary = _discover_texture_groups(root, sections, detailed=True, exact_rows=exact_rows)
+            graph = summary['graph']
     public_groups: list[dict[str, Any]] = []
     for grp in groups:
         max_dim = max(grp['width'], grp['height'])
-        eligible = not grp['wrapUnsafe'] and max_dim >= 2048
+        eligible = not grp['wrapUnsafe'] and max_dim >= 1024
         if include_uv_analysis and eligible:
             cache_key = _uv_group_cache_key(grp)
             signature = _uv_group_signature(root, ini_path, grp)
@@ -1369,11 +1553,16 @@ def inspect_package_optimization(
                 cinfo = _extract_uv_clusters_from_meshes(
                     root, grp['meshRels'], eiem_format, use_backup=False, read_fallback=read_fallback
                 )
-                lossless_target, tight4k_target = _plan_group_targets(grp, cinfo)
-                wrap_unsafe = bool(cinfo['wrapUnsafe'])
+                plans = _plans(grp, cinfo, mesh_records, graph, tiers=_CAPS)
+                public = {key: _public_layout(grp, bins) for key, bins in plans.items()}
+                lossless_target = _single_target(public.get('smart'))
+                tight4k_target = _single_target(public.get('4k'))
+                wrap_unsafe = bool(cinfo['wrapUnsafe'] or (cinfo.get('border') and grp['repeat']))
                 analysis = {
                     'uvOccupancyPct': None if wrap_unsafe else cinfo['uvOccupancyPct'],
                     'wrapUnsafe': wrap_unsafe,
+                    'smartTarget': public.get('smart'),
+                    'targets': public,
                     'losslessTarget': lossless_target,
                     'tight4kTarget': tight4k_target,
                     'analysisState': 'skipped' if wrap_unsafe else 'ready',
@@ -1410,6 +1599,17 @@ def inspect_package_optimization(
                 'analysisState': 'pending' if eligible else 'skipped',
             }
 
+        if analysis.get('targets'):
+            targets = {}
+            for tier, layout in analysis['targets'].items():
+                cost = _project_atlas(grp, layout, inventory, streams, tier, mip_policy, compress_rgba)
+                if cost:
+                    old, new, raw = cost
+                    targets[tier] = {**layout, 'estMb': round(new / 1048576, 2),
+                                     'rawBlocks': raw, 'savedMb': round((old - new) / 1048576, 2)}
+            analysis.update(targets=targets, smartTarget=targets.get('smart'),
+                            losslessTarget=_single_target(targets.get('smart')),
+                            tight4kTarget=_single_target(targets.get('4k')))
         public_groups.append(
             {
                 'groupId': grp['groupId'],
@@ -1420,6 +1620,9 @@ def inspect_package_optimization(
                 'height': grp['height'],
                 'totalMb': grp['totalMb'],
                 'meshCount': grp['meshCount'],
+                'skipReasons': grp['skipReasons'] or (['uv-wrap'] if analysis.get('wrapUnsafe') else
+                               ['no-fit'] if analysis['analysisState'] == 'ready' and not analysis.get('smartTarget') else []),
+                'alignment': grp['alignment'],
                 **analysis,
             }
         )
@@ -1436,10 +1639,11 @@ def inspect_package_optimization(
 
     risks: list[dict[str, str]] = []
     risk_level = 'ok'
-    if count_8k >= 4 or total_tex_mb >= 400:
+    working_mb = graph['budget']['currentBytes'] / 1048576
+    if working_mb >= 400:
         risk_level = 'high'
         risks.append({'code': 'high_vram', 'level': 'high'})
-    elif count_8k >= 1 or total_tex_mb >= 180:
+    elif working_mb >= 180:
         risk_level = 'warn'
         risks.append({'code': 'warn_vram', 'level': 'warn'})
 
@@ -1463,9 +1667,10 @@ def inspect_package_optimization(
         'packageDir': str(root),
         'modId': mod_id,
         'packageBudget': package_budget(root, detailed=include_uv_analysis),
-        **({'exactTextures': package_exact_textures(root, ini_path)['textures']} if include_uv_analysis else {}),
+        **({'exactTextures': exact_rows} if exact_rows is not None else {}),
         'health': {
             'totalTextureMb': total_tex_mb,
+            'textureBudget': graph['budget'],
             'textureCount': len(unique_tex_by_rel),
             'count8k': count_8k,
             'count4k': count_4k,
@@ -1477,6 +1682,7 @@ def inspect_package_optimization(
             'lodLevels': list(summary.get('lodLevels') or [0]),
             'hasAutoLod': (root / '.auto-lod.json').is_file(),
             'hasLodBackup': (root / '.auto-lod-backup.ini').is_file(),
+            'restoreLodFirst': _newer_lod(root, meta),
             'totalMeshMb': round(total_mesh_bytes / 1048576, 1),
             'totalMeshGpuMb': round(total_mesh_gpu_bytes / 1048576, 1),
             'lod0Triangles': lod0_tris,
@@ -1484,6 +1690,7 @@ def inspect_package_optimization(
             'risks': risks,
         },
         'textureGroups': public_groups,
+        'templateFlags': flags,
         'uvAnalysisMode': 'detailed' if include_uv_analysis else 'quick',
         'uvAnalysisElapsedMs': uv_analysis_elapsed if include_uv_analysis else 0.0,
         'uvAnalysisCacheHits': cache_hits,
@@ -1495,12 +1702,330 @@ def inspect_package_optimization(
     }
 
 
+def _texture_layout(grp, bucket, tex):
+    info = tex['info']
+    ratio = grp['width'] // info['width']
+    coords = ('srcX0', 'srcY0', 'srcX1', 'srcY1', 'dstX0', 'dstY0')
+    placements = bucket['placements']
+    if ratio != 1:
+        if any(p[key] % ratio for p in placements for key in coords):
+            raise ValueError('mixed-ratio')
+        placements = [dict(p, **{key: p[key] // ratio for key in coords}) for p in placements]
+    return placements, (info['width'], info['height']), (bucket['width'] // ratio, bucket['height'] // ratio)
+
+
+def _block_safe(grp, bins):
+    textures = {t['id']: t for t in grp['textures']}
+    try:
+        for bucket in bins:
+            for tid in bucket['ids']:
+                tex = textures[tid]
+                layout = _texture_layout(grp, bucket, tex)
+                if tex['info']['mips'] > max(layout[2]).bit_length() or not validate_block_layout(tex['path'], *layout):
+                    return False
+    except ValueError:
+        return False
+    return True
+
+
+def _encode_atlas(src, dst, layout, scale, samples, info, fmt, mips, texconv, overlay):
+    placements, source_size, target_size = layout
+    bc5 = info['is_bc5']
+    with tempfile.TemporaryDirectory(prefix='eff_atlas_') as td:
+        tmp = Path(td)
+        # ASCII basenames on both sides of texconv, including for non-ASCII package names.
+        def decode(path, stem):
+            local = tmp / (stem + '.dds')
+            shutil.copyfile(path, local)
+            args = ['-ft', 'png', '-f', texconv_png_decode_format(local), '-y', '-nologo', '-o', td, str(local)]
+            cp = pc.run_tool(texconv, args, capture=True)
+            if cp.returncode:
+                raise RuntimeError(f'texconv decode failed: {src.name}: {cp.stdout[-300:]}')
+            with Image.open(local.with_suffix('.png')) as image:
+                return image.convert('RGBA')
+
+        with decode(src, 'input') as before:
+            image = _remap_image_by_placements(before, placements, *source_size, *target_size, scale)
+            pre = verify_pixels(before, image, placements, source_size, target_size, scale, samples,
+                                encoded=False, overlay=overlay, bc5=bc5)
+            if not pre['ok']:
+                raise AtlasSampleError(f'UV sampling error before encoding: {src.name}: {pre}')
+        image.save(tmp / 'target.png')
+        args = ['-f', fmt, '-dx10', '-m', str(mips), '-y', '-nologo', '-o', td]
+        if fmt.endswith('_SRGB'):
+            args.append('-srgbi')
+        cp = pc.run_tool(texconv, [*args, str(tmp / 'target.png')], capture=True)
+        output = tmp / 'target.dds'
+        if cp.returncode or not output.is_file():
+            raise RuntimeError(f'texconv encode failed: {src.name}: {cp.stdout[-300:]}')
+        with image, decode(output, 'check') as actual:
+            post = verify_pixels(image, actual, placements, source_size, target_size, scale, samples,
+                                 encoded=True, bc5=bc5, fmt=fmt)
+            if not post['ok']:
+                raise AtlasSampleError(f'UV sampling error after encoding: {src.name}: {post}')
+        shutil.copyfile(output, dst)
+        return post['maxError']
+
+
+def _mesh_samples(uv, idx, assigned):
+    # One centroid per chart plus deterministic vertex/edge samples.
+    _, first = np.unique(assigned[idx[:, 0]], return_index=True)
+    tri = idx[np.union1d(first, np.arange(0, len(idx), max(1, len(idx) // 512)))]
+    points = uv[tri].astype(np.float64)
+    ids = assigned[tri[:, 0]]
+    return (np.column_stack((points.mean(axis=1), ids)), np.column_stack((points[:, 0], ids)),
+            np.column_stack(((points[:, 0] + points[:, 1]) / 2, ids)))
+
+
+def _direct_samples(root, group, owners):
+    points = []
+    for rel in group['meshRels']:
+        uv, idx = _read_mesh_uv0_indices(root / rel)
+        points.extend(_mesh_samples(uv, idx, owners[rel]))
+    samples = np.vstack(points)
+    samples[:, 2] = 0  # one whole canvas; normalized coordinates never move
+    return samples
+
+
+def _validate_shared_resize(item, local_source, encoded, texconv, samples, *, tail_savings):
+    """Compare the encoded whole-image resize against the same filter before BC compression."""
+    target = (item['targetWidth'], item['targetHeight'])
+    fmt = item['format']
+    with tempfile.TemporaryDirectory(prefix='eff_ref_') as td:
+        ref = Path(td) / 'image.dds'
+        pixel_format = 'R8G8B8A8_UNORM_SRGB' if fmt.endswith('_SRGB') else 'R8G8B8A8_UNORM'
+        args = ['-f', pixel_format, '-dx10', '-w', str(target[0]), '-h', str(target[1]),
+                '-m', '1', '-y', '-nologo', '-o', td, str(local_source)]
+        cp = pc.run_tool(texconv, args, capture=True)
+        if cp.returncode or not ref.is_file():
+            raise RuntimeError(f"Reference resize failed: {item['relPath']}: {cp.stdout[-300:]}")
+        placement = dict(srcX0=0, srcY0=0, srcX1=target[0], srcY1=target[1], dstX0=0, dstY0=0)
+        with Image.open(ref) as before, Image.open(encoded) as after:
+            check = verify_pixels(before, after, [placement], target, target, 1.0, samples,
+                                  encoded=True, bc5=item['targetCodec'] == 'bc5', fmt=fmt)
+        if check['ok'] or not tail_savings or item['codec'] != 'bc7' or item['mips'] != 1:
+            return check
+        # In a capped group already saving bytes via a native mip, a 2:1 resize
+        # from BC7 to RGBA8 costs exactly the original top level. Keep the actual
+        # pre-compression reference instead of accepting a bad BC7 approximation.
+        # Never discard stored levels, defeat explicit full or grow a single map.
+        if item['mipPolicy'] == 'full' or ref.stat().st_size > item['beforeBytes']:
+            return check
+        info = read_dds_info(ref)
+        expected = 29 if fmt.endswith('_SRGB') else 28
+        if (not info or not info['eff_supported'] or info['dxgi'] != expected or info['mips'] != 1
+                or (info['width'], info['height']) != target):
+            raise ValueError(f"Invalid uncompressed resize reference: {item['relPath']}")
+        ref.replace(encoded)
+        return {'ok': True, 'format': 'rgba8', 'maxError': 0.0, 'samples': check['samples'],
+                'rejectedEncoding': check, 'mipCount': 1}
+
+
+def _remap_meshes(root, grp, bucket, owners, records, sections, runtime):
+    samples = []
+    updates = []
+    placements = bucket['placements']
+    for rel in bucket['meshes']:
+        author = _read_format3_mesh_snapshot(runtime['eiem_format'], root / rel)
+        if author['coordinate'] != 'unity-y-up-left-handed':
+            raise ValueError('Unsupported mesh coordinate system')
+        uv = np.asarray(author['uvs'][0], dtype=np.float32).reshape(-1, 2)
+        idx = np.asarray(author['indices'], dtype=np.int64).reshape(-1, 3)
+        own = owners[rel]
+        mapped = _remap_uv0_array(uv, idx, placements, grp['width'], grp['height'],
+                                  bucket['width'], bucket['height'], bucket['scale'], owners=own)
+        if not np.isfinite(mapped).all() or mapped.min() < 0 or mapped.max() > 1:
+            raise AtlasSampleError('UV mapping out of bounds')
+        author['uvs'][0] = mapped.reshape(-1).tolist()
+        rec = records[rel]
+        part = author.get('part')
+        if part not in rec['partIds']:
+            part = rec['partIds'][0]
+        updates.append({'rel': rel, 'partId': part, 'meshId': rec['meshId'],
+                        'material': _kv(sections[part], 'material'), 'targetPath': rec['targetPath'],
+                        'targetAsset': rec['targetAsset'], 'author': author})
+        samples.extend(_mesh_samples(uv, idx, _placement_indices(uv, idx, placements, own)))
+    return updates, np.vstack(samples)
+
+
+def _write_layout(root, grp, bins, cinfo, records, sections, runtime, streams, mip_policy, tier, compress, data_root):
+    tex = {t['id']: t for t in grp['textures']}
+    updated = []
+    errors = []
+    created = []
+    raw_count = 0
+    texconv = None
+    with tempfile.TemporaryDirectory(prefix='eff_bin_', dir=root.parent) as td:
+        tmp = Path(td)
+        by_name = {s.name: s for s in sections}
+        linear = parse_ini_texture_linear_map(root)
+        for i, bucket in enumerate(bins):
+            meshes, samples = _remap_meshes(root, grp, bucket, cinfo['owners'], records, by_name, runtime)
+            updated.extend(meshes)
+            for tid in sorted(bucket['ids']):
+                item = tex[tid]
+                info, src = item['info'], item['path']
+                layout = _texture_layout(grp, bucket, item)
+                tw, th = layout[2]
+                idx = len(created)
+                dest = tmp / f'{idx}.dds'
+                overlay = tmp / f'{idx}.png'
+                mips, raw = _atlas_mips(info, tw, th, bucket.get('raw', False), mip_policy,
+                                        streams.get(item['rel'].casefold()))
+                if raw:
+                    move_blocks(src, dest, *layout, samples=samples)
+                    check = overlay_raw(src, dest, *layout, samples, overlay, bc5=info['is_bc5'])
+                    if not check['ok'] or check.get('sampleMismatches'):
+                        raise AtlasSampleError(f'Raw atlas sample mismatch: {src.name}')
+                    raw_count += 1
+                else:
+                    if tier == 'strict':
+                        raise ValueError('mip-alignment')
+                    if texconv is None:
+                        texconv = find_texconv(data_root or default_data_root())
+                    if not texconv:
+                        raise FileNotFoundError('texconv.exe not found')
+                    codec = _target_codec(info, compress)
+                    fmt, _ = _texconv_format(codec, _encoded_srgb(item['rel'].casefold(), info, linear, codec))
+                    errors.append(_encode_atlas(src, dest, layout, bucket['scale'], samples, info, fmt,
+                                                 mips, texconv, overlay))
+                result = read_dds_info(dest)
+                if not result or not result['eff_supported'] or (result['width'], result['height'], result['mips']) != (tw, th, mips):
+                    raise ValueError(f"Incorrect atlas size, format or mip count: {item['rel']}")
+                created.append((dest, i, tid, overlay))
+        # bind_bins writes material envelopes. Do not create even a single clone
+        # until *all* maps in all bins have passed. Subsequent errors are fatal.
+        paths = bind_bins(root, sections, bins, records, tex)
+        for mesh in updated:
+            mesh['material'] = _kv(by_name[mesh['partId']], 'material')
+        audit = root / '.studio-tex-audit'
+        audit.mkdir(exist_ok=True)
+        overlays = []
+        for i, (dest, bucket_index, tid, overlay) in enumerate(created):
+            target = root / paths[bucket_index][tid]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            dest.replace(target)
+            out = audit / f"{grp['groupId']}-{i}.png"
+            overlay.replace(out)
+            overlays.append(out.relative_to(root).as_posix())
+    return updated, [rel for bucket in paths for rel in bucket.values()], overlays, max(errors, default=0), raw_count
+
+
+def _native_flags(runtime, source, sections, data_root):
+    targets = sorted({(_kv(sec, 'source.path'), _kv(sec, 'source.asset')) for sec in sections
+                      if sec.name.startswith('Texture') and _kv(sec, 'dds') and _kv(sec, 'source.path')})
+    if not targets or not source or not runtime:
+        return {}
+    if runtime['uses_wine']:
+        with tempfile.TemporaryDirectory(prefix='eff_templates_') as td:
+            return _run_native_pack_job({
+                'toolsDir': str(runtime['tools_dir']), 'addonDir': str(runtime['addon_dir']),
+                'sourcePackage': str(source), 'textureTargets': targets,
+            }, Path(td), data_root=data_root)['flags']
+    from studio.pipeline.blender.lod_native_pack import texture_template_flags
+    module = runtime['nativepack']['author_source']
+    return texture_template_flags(module.AuthorSource(source, module.AuthorCore(runtime['core_dll'])), targets)
+
+
+def _atlas_mips(info, width, height, raw, policy, streams):
+    # Auto may fill a chain during a necessary encode, never initiate a lossy
+    # encode just to add levels. An explicit full request still takes precedence.
+    existing = info['mips']
+    if raw and policy != 'full':
+        return existing, True
+    count = resolve_mip_plan(width=width, height=height, existing_mips=existing,
+                             mip_policy=policy, source_streams=streams)['mipCount']
+    return count, raw and count == existing
+
+
+def _project_atlas(group, target, inventory, streams, tier, mip_policy, compress_rgba):
+    if not target:
+        return None
+    after = 0
+    raw = target['rawBlocks']
+    all_raw = raw
+    for b in target['bins']:
+        for path in b['paths']:
+            info = inventory.get(path)
+            if not info:
+                return None
+            ratio = group['width'] // info['width']
+            w, h = b['width'] // ratio, b['height'] // ratio
+            mips, original_blocks = _atlas_mips(info, w, h, raw, 'keep' if tier == 'strict' else mip_policy,
+                                                streams.get(path.casefold()))
+            all_raw &= original_blocks
+            codec = info['codec'] if original_blocks else _target_codec(info, compress_rgba)
+            after += (128 if original_blocks and not info['dxgi'] else 148) + _mip_bytes(w, h, mips, codec)
+    before = sum(inventory[p]['size'] for p in group['texturePaths'])
+    if after >= before:
+        return None
+    return before, after, all_raw
+
+
+def estimate_package_plan(root, inspection, *, mip_policy='auto', compress_rgba=True, data_root=None):
+    """Combine disjoint DDS targets once. Unanalyzed UV groups get no speculative atlas credit."""
+    root = Path(root).resolve()
+    _, sections, _ = _read_ini(_package_ini_path(root))
+    graph = analyze_graph(root, sections)
+    flags = inspection.get('templateFlags', {})
+    streams = source_template_streaming(root, sections, template_flags=flags)
+    groups = inspection['textureGroups']
+    inventory = {path: read_dds_info(root / path) for g in groups for path in g['texturePaths'] if _inside(root, path)}
+    exact = {r['path'].casefold(): int(r['eligibleBytes']) for r in inspection.get('exactTextures', [])
+             if r.get('eligibleBytes')}
+    estimates = {}
+    declared = {p.casefold() for p in inventory}
+    ignored = {p.relative_to(root).as_posix().casefold() for p in (root / 'textures').rglob('*.dds')
+               if p.relative_to(root).as_posix().casefold() not in declared}
+    for tier in TIER_MAX_DIM:
+        used = set(ignored)
+        before = after = candidates = 0
+        for group in groups:
+            target = (group.get('targets') or {}).get(tier)
+            projected = _project_atlas(group, target, inventory, streams, tier, mip_policy, compress_rgba)
+            if projected:
+                before += projected[0]
+                after += projected[1]
+                used.update(p.casefold() for p in group['texturePaths'])
+                candidates += len(group['texturePaths'])
+        if tier != 'original':
+            for path, info in inventory.items():
+                key = path.casefold()
+                if info and key not in used and key in exact:
+                    before += info['size']
+                    after += info['size'] - exact[key]
+                    used.add(key)
+                    candidates += 1
+        direct = plan_direct_textures(root, tier=tier, mip_policy=mip_policy, compress_rgba=compress_rgba,
+                                      skip_rel_paths=used, data_root=data_root, graph=graph, template_flags=flags)
+        for row in direct['textures']:
+            before += row['beforeBytes']
+            after += row['estAfterBytes']
+            candidates += 1
+        estimates[tier] = {'beforeMb': round(before / 1048576, 2), 'afterMb': round(after / 1048576, 2),
+                           'savedMb': round((before - after) / 1048576, 2), 'candidates': candidates}
+    return estimates
+
+
+def _newer_lod(root: Path, meta: dict | None) -> bool:
+    return bool(meta and meta.get('repackedMeshes') and (root / '.auto-lod-backup.ini').exists()
+                and meta.get('lodRevision') != _stat_token(root / '.auto-lod.json'))
+
+
+def _check_lod_order(root: Path) -> None:
+    # LOD generation following a UV rewrite uses the new layout as its source.
+    # Restoring the old DDS alone would silently invalidate those later meshes.
+    if _newer_lod(root, _read_tex_opt_meta(root)):
+        raise ValueError('Restore the newer Auto-LOD generation before changing or reverting this atlas')
+
+
 def optimize_package_textures(
     package_dir: Path | str,
     *,
-    mode: str = 'lossless',
+    mode: str = 'smart',
     max_dim: int = 4096,
-    generate_mips: bool = True,
+    mip_policy: str | None = None,
+    generate_mips: bool | None = None,
     compress_rgba: bool = True,
     backup: bool = True,
     group_ids: list[str] | None = None,
@@ -1509,361 +2034,223 @@ def optimize_package_textures(
     resource_root: Path | None = None,
     progress_cb: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """Optimize Format 3 textures by exact compaction, UV repacking or downscale."""
+    """Optimize one package. No live files are written until every gate passes."""
     t0 = time.perf_counter()
-    root = Path(package_dir).resolve()
-    res_root = resource_root or default_resource_root()
-    ini_path = _package_ini_path(root)
-    _, sections, _ = _read_ini(ini_path)
-    sec_by_name = {s.name: s for s in sections}
-    mod_sec = sec_by_name.get('Mod')
-    if mod_sec is None or _kv(mod_sec, 'format') != '3':
-        raise ValueError(f'Package {root.name} is not an EFF Format 3 mod')
-    mod_id = _kv(mod_sec, 'id') or root.name
+    root = Path(package_dir).absolute()
+    tier = mode if mode in ('exact', 'downscale') else normalize_tier(mode)
+    policy = normalize_mip_policy(mip_policy or ('auto' if generate_mips is None else 'full' if generate_mips else 'keep'))
+    if tier in ('strict', 'exact', 'original'):
+        policy = 'keep'
+    data_root = data_root or default_data_root()
+    resource_root = resource_root or default_resource_root()
+    reasons = set()
+    audit = {'verifiedGroups': 0, 'overlays': [], 'maxError': 0.0, 'blockCopies': 0}
+    result = {'packageDir': str(root), 'mode': tier, 'mipPolicy': policy, 'optimized': 0,
+              'repackedGroups': 0, 'repackedTextures': 0, 'repackedMeshes': 0,
+              'repackedTexturePaths': [], 'changedPaths': [], 'savedBytes': 0,
+              'beforeMb': 0.0, 'afterMb': 0.0, 'savedMb': 0.0, 'skipReasons': [],
+              'validation': 'NO_CHANGES_NEEDED', 'audit': audit}
 
-    def _emit(stage: str, message: str, percent: int) -> None:
-        if progress_cb is not None:
-            try:
-                progress_cb({'stage': stage, 'message': message, 'percent': percent})
-            except Exception:
-                pass
+    def emit(stage, message, percent):
+        if progress_cb:
+            progress_cb({'stage': stage, 'message': message, 'percent': percent})
 
-    if mode == 'exact':
-        _emit('textures', 'Checking exact DDS compaction…', 10)
-        selected_paths = None
-        if group_ids is not None:
-            groups, _, _ = _discover_texture_groups(root, sections)
-            selected = set(group_ids)
-            selected_paths = {rel.casefold() for group in groups if group['groupId'] in selected
-                              for rel in group['texturePaths']}
-        res = package_exact_textures(root, ini_path, apply=True,
-                                     backup_root=root / TEX_BACKUP_DIR if backup else None,
-                                     allowed_paths=selected_paths)
-        _emit('done', 'Exact DDS compaction completed', 100)
-        return {'packageDir': str(root), 'mode': mode, **res,
-                'savedMb': round(res['savedBytes'] / 1048576, 2),
-                'elapsedMs': round((time.perf_counter() - t0) * 1000, 1)}
-
-    if mode == 'downscale':
-        _emit('init', 'Running direct texture optimization...', 10)
-        if backup:
-            tex_dir = root / 'textures'
-            if tex_dir.is_dir():
-                for dds in tex_dir.rglob('*.dds'):
-                    if dds.is_file():
-                        _save_backup_file(root, dds.relative_to(root).as_posix())
-        # Restore both backed-up textures and meshes when switching from a prior
-        # UV-repack run to direct downscale so mesh UVs never drift out of sync
-        # with the original un-repacked texture layout.
-        backup_root = root / TEX_BACKUP_DIR
-        if backup_root.is_dir():
-            for sub_name in ('textures', 'meshes'):
-                sub_dir = backup_root / sub_name
-                if not sub_dir.is_dir():
+    if tier == 'original' or group_ids == []:
+        return result
+    _check_lod_order(root)
+    emit('init', 'Staging texture resources', 1)
+    # Partial selections must not roll back unrelated groups to an old generation.
+    keep_backup = backup or (root / TEX_BACKUP_DIR).is_dir()
+    with TextureTransaction(root, backup=keep_backup, restore_original=group_ids is None and tier != 'exact') as tx:
+        stage = tx.stage
+        ini = _package_ini_path(stage)
+        header, sections, crlf = _read_ini(ini)
+        index = {s.name: s for s in sections}
+        if 'Mod' not in index or _kv(index['Mod'], 'format') != '3':
+            raise ValueError(f'Package {root.name} is not an EFF Format 3 mod')
+        if len(index) != len(sections):
+            raise ValueError('Duplicate INI section in package')
+        mod_id = _kv(index['Mod'], 'id') or root.name
+        exact_rows = package_exact_textures(stage, ini)['textures'] if tier != 'downscale' else None
+        groups, records, summary = _discover_texture_groups(stage, sections, detailed=exact_rows is not None,
+                                                            exact_rows=exact_rows,
+                                                            allow_split=not (root / '.auto-lod-backup.ini').exists())
+        graph = summary['graph']
+        selected = set(group_ids) if group_ids is not None else None
+        if selected is not None and not selected.issubset(g['groupId'] for g in groups):
+            raise ValueError('Unknown or outdated UV group; refresh the texture analysis')
+        allowed = {p.casefold() for g in groups if selected is None or g['groupId'] in selected for p in g['texturePaths']}
+        tex_paths = {item['rel']: item['info'] for item in summary['texById'].values()}
+        excluded = {p.casefold() for p in tex_paths} - allowed
+        baseline = sum(t['size'] for t in tex_paths.values())
+        updates = []
+        repacked = set()
+        runtime = source = None
+        flags = {}
+        streams = {}
+        eligible = []
+        shared_resizes = {}
+        if tier not in ('downscale', 'exact'):
+            for g in groups:
+                if selected is not None and g['groupId'] not in selected:
                     continue
-                for src in sub_dir.rglob('*'):
-                    if src.is_file():
-                        rel = src.relative_to(backup_root)
-                        dst = root / rel
-                        dst.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(src, dst)
-
-        def _ds_prog(done: int, total: int, msg: str) -> None:
-            pct = 15 + int(80 * done / max(1, total))
-            _emit('optimize', msg, pct)
-
-        res = optimize_eff_packages(
-            res_root,
-            [root],
-            max_dim=int(max_dim),
-            compress_rgba=compress_rgba,
-            half_step=False,
-            backup=False,
-            generate_mips=generate_mips,
-            progress_cb=_ds_prog,
-        )
-        meta = {
-            'version': 1,
-            'mode': 'downscale',
-            'maxDim': int(max_dim),
-            'generateMips': bool(generate_mips),
-            'optimizedAt': time.strftime('%Y-%m-%d %H:%M:%S'),
-            **res,
-        }
-        (root / TEX_OPT_META_FILE).write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding='utf-8')
-        _emit('done', 'Texture downscale completed', 100)
-        return {
-            'packageDir': str(root),
-            'mode': 'downscale',
-            'elapsedMs': round((time.perf_counter() - t0) * 1000, 1),
-            **res,
-        }
-
-    if mode not in ('lossless', 'tight4k'):
-        raise ValueError(f'Unsupported mode: {mode}')
-
-    texconv = find_texconv(data_root or default_data_root())
-    if texconv is None:
-        raise RuntimeError('texconv.exe not found in EFF native tools')
-
-    official_source, actor = resolve_official_source_for_package(
-        root,
-        sections,
-        explicit_source=explicit_source,
-        data_root=data_root,
-        resource_root=res_root,
-    )
-    if official_source is None:
-        raise FileNotFoundError(
-            f'Official unpacked .eff source not found for actor "{actor or root.name}"'
-        )
-
-    runtime = _load_eff_authoring_runtime(data_root=data_root)
-    eiem_format = runtime['eiem_format']
-    has_existing_backup = (root / TEX_BACKUP_DIR).is_dir()
-    groups, mesh_records, _ = _discover_texture_groups(root, sections, use_backup=has_existing_backup)
-    linear_map = parse_ini_texture_linear_map(root)
-    selected_ids = set(group_ids) if group_ids else None
-    candidates = [
-        g
-        for g in groups
-        if not g['wrapUnsafe']
-        and max(g['width'], g['height']) >= 2048
-        and (selected_ids is None or g['groupId'] in selected_ids)
-    ]
-
-    _emit('analyze', f'Analyzing {len(candidates)} UV texture groups...', 10)
-
-    original_live_bytes: dict[str, bytes] = {}
-    newly_created_backups: list[Path] = []
-    before_bytes = 0
-    after_bytes = 0
-    repacked_groups = 0
-    repacked_textures = 0
-    repacked_meshes = 0
-
-    try:
-        mesh_updates: list[dict[str, Any]] = []
-        dds_jobs: list[tuple[str, Path, int, int, str, list[dict[str, Any]], int, int, float]] = []
-
-        for grp in candidates:
-            cinfo = _extract_uv_clusters_from_meshes(
-                root, grp['meshRels'], eiem_format, use_backup=has_existing_backup
-            )
-            if cinfo['wrapUnsafe'] or not cinfo['clusters']:
-                continue
-
-            lossless_target, _tight4k_target = _plan_group_targets(grp, cinfo)
-            w, h = grp['width'], grp['height']
-            clusters = cinfo['clusters']
-
-            if mode == 'lossless':
-                if not lossless_target:
+                reasons.update(g['skipReasons'])
+                if not g['wrapUnsafe'] and max(g['width'], g['height']) >= 1024:
+                    eligible.append(g)
+        needs_flags = policy == 'auto' and any(t['mips'] < t['full_mips'] for t in tex_paths.values())
+        if eligible or needs_flags:
+            source, _actor = resolve_official_source_for_package(
+                root, sections, explicit_source=explicit_source, data_root=data_root, resource_root=resource_root)
+            if source is not None:
+                try:
+                    runtime = _load_eff_authoring_runtime(data_root)
+                except (FileNotFoundError, ImportError):
+                    reasons.add('author-unavailable')
+            if runtime is None and eligible:
+                reasons.add('author-unavailable')
+            if needs_flags and runtime:
+                try:
+                    flags = _native_flags(runtime, source, sections, data_root)
+                except (OSError, RuntimeError):
+                    reasons.add('author-unavailable')
+                streams = source_template_streaming(stage, sections, template_flags=flags)
+        if runtime:
+            for n, group in enumerate(eligible):
+                emit('analyze', group['label'], 5 + 65 * n // len(eligible))
+                cinfo = _extract_uv_clusters_from_meshes(stage, group['meshRels'], runtime['eiem_format'], use_backup=False)
+                if cinfo['wrapUnsafe'] or (cinfo.get('border') and group['repeat']):
+                    reasons.add('uv-wrap')
                     continue
-                tw, th = lossless_target['width'], lossless_target['height']
-                scale = 1.0
-                cell = _cell_px_for_dim(tw, th)
-                placements = pack_clusters_bitmap(
-                    clusters, w, h, tw, th, scale, cell_px=cell, margin_px=8
-                )
-            else:
-                cap = int(max_dim) if max_dim > 0 else 4096
-                if max(w, h) <= cap and not (lossless_target and max(lossless_target['width'], lossless_target['height']) <= cap):
+                plans = _plans(group, cinfo, records, graph, tiers=[tier])
+                bins = plans.get(tier)
+                if not bins:
+                    if (tier in _CAPS and not (tier == '4k' and group['protected'])
+                            and _prefer_direct_resize(group, _CAPS[tier])):
+                        samples = _direct_samples(stage, group, cinfo['owners'])
+                        for path in group['texturePaths']:
+                            shared_resizes[path.casefold()] = (group, samples)
+                        continue
+                    if not group['splittable'] and group['meshCount'] > 1:
+                        reasons.add('shared-material')
+                    reasons.add('mip-alignment' if tier == 'strict' and plans.get('smart') else 'no-fit')
                     continue
-                if lossless_target and max(lossless_target['width'], lossless_target['height']) <= cap:
-                    tw, th = lossless_target['width'], lossless_target['height']
-                    scale = 1.0
-                    cell = _cell_px_for_dim(tw, th)
-                    placements = pack_clusters_bitmap(
-                        clusters, w, h, tw, th, scale, cell_px=cell, margin_px=8
-                    )
+                target = _public_layout(group, bins)
+                if not _project_atlas(group, target, tex_paths, streams, tier, policy, compress_rgba):
+                    reasons.add('no-savings')
+                    continue
+                try:
+                    new_meshes, paths, overlays, error, raw_count = _write_layout(
+                        stage, group, bins, cinfo, records, sections, runtime, streams, policy, tier, compress_rgba, data_root)
+                except AtlasSampleError as exc:
+                    # The rejected group still refers to its original DDS files.
+                    # Neither the exact nor the direct pass may rewrite them.
+                    excluded.update(p.casefold() for p in group['texturePaths'])
+                    reasons.add('unsafe-sampling')
+                    audit.setdefault('rejectedGroups', []).append({
+                        'groupId': group['groupId'], 'label': group['label'], 'reason': str(exc),
+                    })
+                    continue
+                updates.extend(new_meshes)
+                repacked.update(paths)
+                audit['overlays'].extend(overlays)
+                audit['maxError'] = max(audit['maxError'], error)
+                audit['blockCopies'] += raw_count
+                audit['verifiedGroups'] += 1
+        if repacked and any(s.name not in index for s in sections):
+            _write_ini(ini, header, sections, crlf)
+        result.update(repackedGroups=audit['verifiedGroups'], repackedTextures=len(repacked),
+                      repackedMeshes=len(updates), repackedTexturePaths=sorted(repacked))
+        excluded.update(p.casefold() for p in repacked)
+        if tier != 'downscale':
+            candidates = {row['path'].casefold() for row in exact_rows if row['eligibleBytes']}
+            candidates = (candidates & allowed) - excluded
+            if candidates:
+                emit('textures', 'Compacting identical DDS blocks', 73)
+                exact = package_exact_textures(stage, ini, apply=True, allowed_paths=candidates)
+                result['optimized'] = exact['optimized']
+                result['textures'] = exact['textures']
+                result['changedPaths'].extend(r['path'] for r in exact['textures'])
+                excluded.update(candidates)
+        if tier not in ('strict', 'exact'):
+            emit('textures', 'Applying texture and mip policy', 79)
+            # Only declared DDS inputs can have a proven sampling contract.
+            excluded.update(p.relative_to(stage).as_posix().casefold() for p in (stage / 'textures').rglob('*.dds')
+                            if p.relative_to(stage).as_posix().casefold() not in allowed)
+            plan = plan_direct_textures(stage, tier=None if tier == 'downscale' else tier,
+                max_dim=max_dim if tier == 'downscale' else None, mip_policy=policy, compress_rgba=compress_rgba,
+                skip_rel_paths=excluded, tool_root=data_root, template_flags=flags, graph=graph,
+                explicit_source=source, data_root=data_root, resource_root=resource_root)
+            tail_groups = set()
+            for item in plan['textures']:
+                path = item['relPath']
+                if item['sourceMip']:
+                    audit.setdefault('reusedMips', {})[path] = item['sourceMip']
+                    if shared := shared_resizes.get(path.casefold()):
+                        tail_groups.add(shared[0]['groupId'])
+
+            def validate_resize(item, src, dst, tool):
+                shared = shared_resizes.get(item['relPath'].casefold())
+                if shared:
+                    return _validate_shared_resize(item, src, dst, tool, shared[1],
+                                                   tail_savings=shared[0]['groupId'] in tail_groups)
+                return None
+
+            direct = apply_direct_textures(plan, validate_resize=validate_resize if shared_resizes else None)
+            for path, check in direct.get('resizeChecks', {}).items():
+                group, _ = shared_resizes[path.casefold()]
+                audit.setdefault('resizeChecks', {})[path] = check
+                if check['ok']:
+                    audit['maxError'] = max(audit['maxError'], check['maxError'])
                 else:
-                    tw, th = cap, cap
-                    cell = _cell_px_for_dim(tw, th)
-                    scale, placements = _find_max_pack_scale(
-                        clusters, w, h, tw, th, cell_px=cell, margin_px=8
-                    )
-
-            if not placements:
-                continue
-
-            repacked_groups += 1
-
-            for tinfo in grp['textures']:
-                rel = tinfo['rel']
-                live_p = root / rel
-                if rel not in original_live_bytes and live_p.is_file():
-                    original_live_bytes[rel] = live_p.read_bytes()
-                if backup:
-                    if _save_backup_file(root, rel):
-                        newly_created_backups.append(root / TEX_BACKUP_DIR / rel)
-                src_p = _backup_source_path(root, rel)
-                fmt = _texconv_format_for_dds(live_p, rel, tinfo['info'], linear_map)
-                before_bytes += live_p.stat().st_size if live_p.is_file() else 0
-                dds_jobs.append((rel, src_p, tw, th, fmt, placements, w, h, scale))
-
-            for mrel in grp['meshRels']:
-                live_mp = root / mrel
-                if mrel not in original_live_bytes and live_mp.is_file():
-                    original_live_bytes[mrel] = live_mp.read_bytes()
-                if backup:
-                    if _save_backup_file(root, mrel):
-                        newly_created_backups.append(root / TEX_BACKUP_DIR / mrel)
-                src_mp = _backup_source_path(root, mrel)
-                author = _read_format3_mesh_snapshot(eiem_format, src_mp)
-                uv0 = np.asarray(author['uvs'][0], dtype=np.float32).reshape(-1, 2)
-                idx_arr = np.asarray(author['indices'], dtype=np.int64)
-                new_uv0 = _remap_uv0_array(uv0, idx_arr, placements, w, h, tw, th, scale)
-                author['uvs'][0] = new_uv0.reshape(-1).tolist()
-
-                rec = mesh_records[mrel]
-                first_part = rec['partIds'][0]
-                first_mat = next(iter(rec['materials']), '')
-                mesh_updates.append(
-                    {
-                        'rel': mrel,
-                        'partId': first_part,
-                        'meshId': rec['meshId'],
-                        'material': first_mat,
-                        'targetPath': rec['targetPath'],
-                        'targetAsset': rec['targetAsset'],
-                        'author': author,
-                    }
-                )
-                repacked_meshes += 1
-
-        if not dds_jobs:
-            elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
-            return {
-                'packageDir': str(root),
-                'mode': mode,
-                'repackedGroups': 0,
-                'repackedTextures': 0,
-                'repackedMeshes': 0,
-                'repackedTexturePaths': [],
-                'beforeMb': 0.0,
-                'afterMb': 0.0,
-                'savedMb': 0.0,
-                'validation': 'NO_CHANGES_NEEDED',
-                'elapsedMs': elapsed_ms,
-            }
-
-        _emit('textures', f'Repacking & encoding {len(dds_jobs)} DDS textures...', 35)
-
-        def _process_one_dds(
-            job: tuple[str, Path, int, int, str, list[dict[str, Any]], int, int, float],
-        ) -> tuple[str, int]:
-            rel, src_p, tw, th, fmt, placements, sw, sh, scale = job
-            with tempfile.TemporaryDirectory(prefix='eff_atlas_', ignore_cleanup_errors=True) as td:
-                td_p = Path(td)
-                dec_dir = td_p / 'dec'
-                enc_dir = td_p / 'enc'
-                dec_dir.mkdir()
-                enc_dir.mkdir()
-                dec_fmt = texconv_png_decode_format(src_p)
-                cp1 = pc.run_tool(
-                    texconv,
-                    ['-ft', 'png', '-f', dec_fmt, '-y', '-nologo', '-o', str(dec_dir), str(src_p)],
-                    capture=True,
-                )
-                png_in = dec_dir / (src_p.stem + '.png')
-                if cp1.returncode != 0 or not png_in.is_file():
-                    raise RuntimeError(f"texconv decode failed for {rel}: {(cp1.stdout or '')[-200:]}")
-
-                with Image.open(png_in) as im:
-                    out_im = _remap_image_by_placements(
-                        im, placements, sw, sh, tw, th, scale, dilation_px=8
-                    )
-                repacked_png = td_p / (src_p.stem + '_repacked.png')
-                out_im.save(repacked_png, format='PNG')
-
-                mips_arg = '0' if generate_mips else '1'
-                enc_args = ['-f', fmt]
-                if fmt == 'BC7_UNORM_SRGB':
-                    enc_args.append('-srgbi')
-                enc_args.extend(['-dx10', '-m', mips_arg, '-y', '-nologo', '-o', str(enc_dir), str(repacked_png)])
-                cp2 = pc.run_tool(texconv, enc_args, capture=True)
-                out_dds = enc_dir / (repacked_png.stem + '.dds')
-                if cp2.returncode != 0 or not out_dds.is_file():
-                    raise RuntimeError(f"texconv encode failed for {rel}: {(cp2.stdout or '')[-200:]}")
-
-                dst_p = root / rel
-                dst_p.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(out_dds, dst_p)
-                return rel, dst_p.stat().st_size
-
-        workers = max(1, min(4, os.cpu_count() or 4, len(dds_jobs)))
-        done_cnt = 0
-        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-            futs = [ex.submit(_process_one_dds, j) for j in dds_jobs]
-            for fut in concurrent.futures.as_completed(futs):
-                _rel, new_sz = fut.result()
-                after_bytes += new_sz
-                repacked_textures += 1
-                done_cnt += 1
-                _emit('textures', f'Encoded {done_cnt}/{len(dds_jobs)} DDS...', 35 + int(45 * done_cnt / len(dds_jobs)))
-
-        _emit('meshes', f'Updating UVs in {len(mesh_updates)} .effres meshes...', 82)
-        _rewrite_meshes_format3(root, mod_id, mesh_updates, official_source, runtime)
-
-        _emit('validate', 'Validating Format 3 manifest...', 94)
-        valid, val_msg = validate_package_manifest(root, data_root=data_root)
-        if not valid:
-            raise RuntimeError(f'Manifest validation failed: {val_msg}')
-
-    except Exception:
-        for rel, data in original_live_bytes.items():
-            try:
-                p = root / rel
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(data)
-            except OSError:
-                pass
-        for bp in newly_created_backups:
-            try:
-                bp.unlink(missing_ok=True)
-            except OSError:
-                pass
-        broot = root / TEX_BACKUP_DIR
-        if broot.is_dir() and not any(broot.rglob('*')):
-            shutil.rmtree(broot, ignore_errors=True)
-        raise
-
-    before_mb = round(before_bytes / 1048576, 1)
-    after_mb = round(after_bytes / 1048576, 1)
-    saved_mb = round(max(0.0, before_bytes - after_bytes) / 1048576, 1)
-    elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
-
-    meta = {
-        'version': 1,
-        'mode': mode,
-        'maxDim': int(max_dim),
-        'generateMips': bool(generate_mips),
-        'optimizedAt': time.strftime('%Y-%m-%d %H:%M:%S'),
-        'repackedGroups': repacked_groups,
-        'repackedTextures': repacked_textures,
-        'repackedMeshes': repacked_meshes,
-        'beforeMb': before_mb,
-        'afterMb': after_mb,
-        'savedMb': saved_mb,
-        'validation': val_msg,
-    }
-    (root / TEX_OPT_META_FILE).write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding='utf-8')
-    _emit('done', f'Repacked {repacked_textures} textures, saved {saved_mb} MB', 100)
-
-    return {
-        'packageDir': str(root),
-        'mode': mode,
-        'repackedGroups': repacked_groups,
-        'repackedTextures': repacked_textures,
-        'repackedMeshes': repacked_meshes,
-        'repackedTexturePaths': sorted({rel for rel, *_ in dds_jobs}),
-        'beforeMb': before_mb,
-        'afterMb': after_mb,
-        'savedMb': saved_mb,
-        'validation': val_msg,
-        'elapsedMs': elapsed_ms,
-    }
+                    reasons.add('unsafe-sampling')
+                    audit.setdefault('rejectedGroups', []).append({
+                        'groupId': group['groupId'], 'label': path,
+                        'reason': f"Resize encoding exceeded sampling limits: {check}",
+                    })
+            if direct.get('failed'):
+                raise RuntimeError('; '.join(direct['errors']))
+            result['optimized'] += direct['optimized']
+            result['changedPaths'].extend(direct.get('changedPaths', []))
+            reasons.update(reason.removeprefix('blocked:') for reason in direct.get('skippedReasons', {}).values()
+                           if reason not in ('no-change', 'skipped-by-caller'))
+        result['skipReasons'] = sorted(reasons)
+        result['changedPaths'].extend(sorted(repacked))
+        result['maxDim'] = max_dim if tier == 'downscale' else TIER_MAX_DIM.get(tier, 0)
+        if updates:
+            emit('meshes', 'Writing and validating Format 3 atlas meshes', 91)
+            expected = {item['rel']: (np.asarray(item['author']['uvs'][0], dtype=np.float32).reshape(-1, 2),
+                                      np.asarray(item['author']['indices'], dtype=np.uint32).reshape(-1, 3))
+                        for item in updates}
+            result['validation'] = _rewrite_meshes_format3(stage, mod_id, updates, source, runtime, data_root)
+            for rel, (uv, indices) in expected.items():
+                written, tri = _read_mesh_uv0_indices(stage / rel)
+                if not np.array_equal(tri, indices) or not np.array_equal(uv, written):
+                    raise ValueError(f'Authored UV or topology mismatch: {rel}')
+        elif result['optimized']:
+            # No resource identities change on the exact or direct path.
+            result['validation'] = 'DDS_ONLY'
+        else:
+            emit('done', 'No safe texture changes', 100)
+            if audit.get('rejectedGroups'):
+                result['validation'] = 'NOT_APPLIED'
+            return result
+        after = sum((stage / p).stat().st_size for p in set(tex_paths) | repacked)
+        result.update(beforeMb=round(baseline / 1048576, 2), afterMb=round(after / 1048576, 2),
+                      savedBytes=baseline - after, savedMb=round((baseline - after) / 1048576, 2),
+                      elapsedMs=round((time.perf_counter() - t0) * 1000, 1))
+        meta = {k: v for k, v in result.items() if k not in ('textures', 'packageDir')}
+        if tier == 'exact' or selected is not None:
+            previous = _read_tex_opt_meta(root) or {}
+            meta['repackedMeshes'] = max(len(updates), int(previous.get('repackedMeshes', 0)))
+        meta.update(version=2, lodRevision=_stat_token(root / '.auto-lod.json'), maxDim=max_dim if tier == 'downscale' else TIER_MAX_DIM.get(tier, 0),
+                    optimizedAt=time.strftime('%Y-%m-%d %H:%M:%S'))
+        (stage / TEX_OPT_META_FILE).write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding='utf-8')
+        emit('validate', 'Installing verified texture resources', 98)
+        committed = tx.commit()
+        if committed.get('cleanupWarning'):
+            result['cleanupWarning'] = committed['cleanupWarning']
+    emit('done', 'Texture optimization completed', 100)
+    return result
 
 
 def revert_package_textures(package_dir: Path | str) -> dict[str, Any]:
@@ -1871,7 +2258,7 @@ def revert_package_textures(package_dir: Path | str) -> dict[str, Any]:
     root = Path(package_dir).resolve()
     bdir = root / TEX_BACKUP_DIR
     legacy_bdir = root / '.orig_textures_backup'
-    if not bdir.is_dir():
+    if not bdir.is_dir() and not (root / '.studio-tex-journal').is_dir():
         if legacy_bdir.is_dir():
             from studio.core.texture_optimizer import restore_texture_backups
 
@@ -1884,48 +2271,23 @@ def revert_package_textures(package_dir: Path | str) -> dict[str, Any]:
                 'validation': 'legacy backup restored',
             }
         raise FileNotFoundError(f'No texture backup found in {root}')
-    restored = 0
-    for src in bdir.rglob('*'):
-        if not src.is_file():
-            continue
-        rel = src.relative_to(bdir)
-        dst = root / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        restored += 1
-    shutil.rmtree(bdir, ignore_errors=True)
-    (root / TEX_OPT_META_FILE).unlink(missing_ok=True)
+    _check_lod_order(root)
+    restored = revert_transaction(root)
     if legacy_bdir.is_dir():
         from studio.core.texture_optimizer import restore_texture_backups
 
         legacy = restore_texture_backups([root])
         restored += int(legacy.get('restored_files') or 0)
-    valid, val_msg = True, 'skipped'
-    try:
-        valid, val_msg = validate_package_manifest(root)
-    except Exception:
-        pass
     return {
         'packageDir': str(root),
         'reverted': True,
         'restoredFiles': restored,
-        'valid': valid,
-        'validation': val_msg,
+        'valid': True,
+        'validation': 'Original files restored',
     }
-
 
 def clear_texture_backup(package_dir: Path | str) -> dict[str, Any]:
     """Delete ``.studio-tex-backup/`` to reclaim disk space while keeping optimized files."""
     root = Path(package_dir).resolve()
-    bdir = root / TEX_BACKUP_DIR
-    legacy_bdir = root / '.orig_textures_backup'
-    freed_bytes = _dir_size_bytes(bdir) + _dir_size_bytes(legacy_bdir)
-    if bdir.is_dir():
-        shutil.rmtree(bdir, ignore_errors=True)
-    if legacy_bdir.is_dir():
-        shutil.rmtree(legacy_bdir, ignore_errors=True)
-    return {
-        'packageDir': str(root),
-        'cleared': True,
-        'freedMb': round(freed_bytes / 1048576, 1),
-    }
+    freed_bytes = clear_transaction_backup(root)
+    return {'packageDir': str(root), 'cleared': True, 'freedMb': round(freed_bytes / 1048576, 1)}

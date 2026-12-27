@@ -47,6 +47,33 @@ mod 贴图常沿用官方命名，该表是分类器的第一优先级依据；`
    - `_EmissionMap`、脸部叠加图和真正的 `_BaseMap` 都可能是 `BC7-sRGB`。例如 `t=9750205d` 是一张 1024×1024 的高透明图集，不能当作漫反射。解析器对未命名 `BC7-sRGB` 做 32×32 RGBA 缩略采样：排除高透明叠加图（`trans_alpha > 65%` 且 `alpha_mean < 0.30`），极暗稀疏图（`rgb_mean_max < 0.03` 且 `nonzero < 12%`）归类为 `Emissive`，多候选按分辨率与非零覆盖率优选。
    - 支持主 INI 内 `[TextureOverride_IB_*]` `handling = skip`、`drawindexed = INDEX_COUNT` 共享原生透传段、`$color` 默认贴图、`$outfit_draw` 变量分发以及 `this = Resource*` / `this = ref Resource*` 替换。BC7 sRGB、BC7 线性和 BC5 线性官方纹理按 manifest 指向的压缩流及各级 D3D11 纹理描述符计算 CRC32C；冲突绑定和无法验证的替换保留诊断信息。
 
+### 手写衣柜 INI：检测型材质模式与逐 draw 贴图臂
+
+社区手写的整套衣柜（例如 `Endmin_Custos`）不写 EFMI 组件入口，而是在
+`[TextureOverride<名字>]`（只有 `hash` + `match_index_count`）里内联
+`ib`/`vb*` 与 `drawindexed`，并按「先侦测、后换装」的顺序绑定贴图：
+
+- 侦测 CommandList（`run = CommandListDetectBodyMaterial`）根据
+  `ps->cb_size(N)` / `ps->srv_dimension(N)` 写 `$material_mode = 1..6`，
+  原版布局不匹配时保持 `0`。
+- 之后每个部件用 `if $material_mode == 1 → ps-t16/17/18`、
+  `== 2 → ps-t0/1`、`== 3 → ps-t13` 等分支绑定同一组
+  Diffuse/Property/Normal 贴图。
+- 部件贴图外面再套用户开关（`$hosiery`/`$tone`/`$color`/`$shoe`）；
+  开关臂只属于紧随其后的那次 draw。
+
+`[Constants]` 里的 `$material_mode = 0` 只是侦测前的初值。解析器把这类
+在当前段或调用的命令列表中由着色器布局检测分支赋值的非开关变量视为计算态：
+模式分支不再按声明默认值判死，
+而是按语义槽合并各臂（同一槽取首个绑定，模式 1 的 Base/Normal/Property 优先，
+缺失的槽沿用其他臂），组件、`hash` 相同的远/近段以及被 `run =` 调入的
+`CustomShader*` 绘制段都会继承这个计算态。用户开关臂则按 draw 归属：
+记录新臂时清理同类旧臂，避免 `$hosiery` 的臂残留到后面的皮革/鞋部件，
+几何开关（`$shoe`）与颜色开关可以叠加为 `$shoe == 1 && $color == 0` 这样的组合臂。
+贴图语义仍走 `ps-tN` 槽位表与名字/官方后缀分类；社区命名
+`Resource...Property` 归入官方 `_P`（`LightMap → _MetallicGlossMap`），
+与 `Diffuse`/`Normal` 一样按名字直接判定，不依赖像素采样。
+
 语义槽到 EFF 材质槽的映射（`Diffuse → _BaseMap`、`NormalMap → _BumpMap`/`_SplitNormalMap`、`LightMap → _MetallicGlossMap`、`HighLightMap` 优先于 `LightMap` 等）只在 [材质和贴图](../conversion/materials.md)与[材质变体与裁切](../conversion/material-rules.md#材质变体与裁切)维护；本文只说明 mod 侧的贴图来源。
 
 导出的 `[Texture*] linear=` 跟随 DDS 自己声明的颜色空间（DX10 文件头；旧式 FourCC 文件头不声明，保持原值），见 [材质和贴图](../conversion/materials.md)。

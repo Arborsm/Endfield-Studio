@@ -259,9 +259,10 @@ already set:
   (`studio/pipeline/blender/lod_native_pack.py`), so the Windows portable
   Blender and the shared native tools must be installed. Loading the PE DLLs
   in the host process instead fails with `invalid ELF header`.
-* **UV atlas repacking** is not available on Linux: it rewrites meshes with the
-  same author DLLs in-process and reports `UV atlas repacking is not available
-  on this host`. Texture-only optimization and Auto-LOD are unaffected.
+* **UV atlas repacking** uses the same Windows Blender bridge for native mesh
+  export, source texture streaming flags and manifest validation. It needs a
+  matching official source and shared native tools. Keep the Smart or Strict
+  preset to avoid automatic downscaling when a repack cannot be performed.
 #### Native tools and offline packaging
 
 * The shared native-tools install is handled **on the host** by

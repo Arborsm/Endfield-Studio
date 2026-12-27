@@ -21,9 +21,27 @@ import { studioFileUrl } from '../../files/studioFileUrl';
 import { call } from '../../rpc/client';
 import type { CharacterEntry, LibraryTextureDiagnosticsEntry, LibraryTextureDiagnosticsResult } from '../../rpc/schema';
 import { useJobStore } from '../../stores/jobStore';
+import {
+  bytesToMb,
+  DEFAULT_TEXTURE_MIP_POLICY,
+  DEFAULT_TEXTURE_TIER,
+  isLossyTextureTier,
+  TEXTURE_MIP_POLICY_ORDER,
+  TEXTURE_TIER_ORDER,
+  textureMipPolicyHintKey,
+  textureMipPolicyLabelKey,
+  textureSkipReasonKey,
+  textureTierCapDim,
+  textureTierHintKey,
+  textureTierIsDisabled,
+  textureTierLabelKey,
+  type TextureMipPolicy,
+  type TextureTier,
+} from './texturePolicy';
+import { TexturePerfComparison } from './TexturePerfComparison';
 import './texdiag.css';
 
-type Tier = 'lossless' | '4k' | '2k' | '1k';
+type Tier = TextureTier;
 type LodPreset = 'quality' | 'balanced' | 'performance';
 type Scope = 'active' | 'all' | 'issues' | 'backup';
 type SortKey = 'vram' | 'saving' | 'name';
@@ -39,13 +57,6 @@ const GAME_BASE_GB: Record<string, number> = {
   '1080p': 4.9,
   '2k': 7.0,
   '4k': 9.8,
-};
-
-const TIER_LABELS: Record<Tier, string> = {
-  lossless: '无损重排',
-  '4k': '重排 · 4K',
-  '2k': '重排 · 2K',
-  '1k': '重排 · 1K',
 };
 
 function mbText(mb: number): string {
@@ -93,9 +104,11 @@ export function TextureDiagnosticsWorkbench({
   const [sortKey, setSortKey] = useState<SortKey>('vram');
   const [searchQuery, setSearchQuery] = useState('');
   const [optimizeTextures, setOptimizeTextures] = useState(true);
-  const [tier, setTier] = useState<Tier>('4k');
-  const [generateMips, setGenerateMips] = useState(true);
+  const [tier, setTier] = useState<Tier>(DEFAULT_TEXTURE_TIER);
+  const [mipPolicy, setMipPolicy] = useState<TextureMipPolicy>(DEFAULT_TEXTURE_MIP_POLICY);
   const [compressRgba, setCompressRgba] = useState(true);
+  const [lossyAcknowledged, setLossyAcknowledged] = useState(false);
+  const [perfOpen, setPerfOpen] = useState(false);
   const [generateLods, setGenerateLods] = useState(true);
   const [lodPreset, setLodPreset] = useState<LodPreset>('quality');
   const [lodProtectFace, setLodProtectFace] = useState(true);
@@ -130,7 +143,7 @@ export function TextureDiagnosticsWorkbench({
     const seq = ++scanSeqRef.current;
     setLoading(true);
     setError('');
-    call('library.textureDiagnostics', { force })
+    call('library.textureDiagnostics', { force, mipPolicy, compressRgba })
       .then((res) => {
         if (seq !== scanSeqRef.current) return;
         setData(res);
@@ -143,6 +156,21 @@ export function TextureDiagnosticsWorkbench({
       .finally(() => {
         if (seq === scanSeqRef.current) setLoading(false);
       });
+  }, [open, mipPolicy, compressRgba]);
+
+  const policyRef = useRef(`${mipPolicy}:${compressRgba ? 1 : 0}`);
+  useEffect(() => {
+    const key = `${mipPolicy}:${compressRgba ? 1 : 0}`;
+    if (policyRef.current === key) return;
+    policyRef.current = key;
+    if (open) scan(false);
+  }, [mipPolicy, compressRgba, open, data, scan]);
+
+  useEffect(() => {
+    if (!open) {
+      setLossyAcknowledged(false);
+      setPerfOpen(false);
+    }
   }, [open]);
 
   useEffect(() => {
@@ -262,16 +290,34 @@ export function TextureDiagnosticsWorkbench({
   const someVisibleSelected =
     !allVisibleSelected && filteredRows.some((row) => selected.has(rowKey(row)));
 
+  const activeRows = rows.filter((row) => row.active);
   const activeTextureMb = data?.summary.activeVramMb ?? 0;
   const baseGb = GAME_BASE_GB[resolution] ?? GAME_BASE_GB['1080p'];
   const capacityGb = Number(vramGb) || 12;
-  const activeModGb = activeTextureMb / 1024;
+  const activeDiskMb = activeRows.reduce((sum, row) => sum + Number(row.diskMb || 0), 0);
+  const sumBudget = (key: 'declaredBytes' | 'defaultBytes' | 'currentBytes' | 'worstBytes') =>
+    activeRows.reduce((sum, row) => sum + (row.textureBudget?.[key] ?? row.textureMb * 1048576), 0);
+  const activeBudget = activeRows.length
+    ? {
+        declaredBytes: sumBudget('declaredBytes'),
+        defaultBytes: sumBudget('defaultBytes'),
+        currentBytes: sumBudget('currentBytes'),
+        worstBytes: sumBudget('worstBytes'),
+        conservative: activeRows.some((row) => !row.textureBudget || row.textureBudget.conservative),
+      }
+    : null;
+  const defaultMb = activeBudget ? bytesToMb(activeBudget.defaultBytes) : activeTextureMb;
+  const currentMb = activeBudget ? bytesToMb(activeBudget.currentBytes) : activeTextureMb;
+  const worstMb = activeBudget ? bytesToMb(activeBudget.worstBytes) : activeTextureMb;
+  const meshMb = activeRows.reduce((sum, row) => sum + (row.meshGpuMb ?? 0), 0);
+  const screenMb = (activeBudget?.conservative ? worstMb : currentMb) + meshMb;
+  const activeModGb = screenMb / 1024;
   const usedGb = baseGb + activeModGb;
   const basePct = Math.min(100, (baseGb / capacityGb) * 100);
   const modPct = Math.max(0, Math.min(100 - basePct, (activeModGb / capacityGb) * 100));
-  const activeRows = rows.filter((row) => row.active);
-  const activeHas8k = activeRows.some((row) => row.count8k > 0);
-  const overallRisk: Risk = usedGb >= capacityGb * 0.95 || activeHas8k
+  // The screen is driven by the conservative worst-case bytes (when available),
+  // never by an 8K texture count alone.
+  const overallRisk: Risk = usedGb >= capacityGb * 0.97
     ? 'high'
     : usedGb >= capacityGb * 0.85
       ? 'warn'
@@ -279,12 +325,15 @@ export function TextureDiagnosticsWorkbench({
   const overallRiskLabel = overallRisk === 'high'
     ? (usedGb >= capacityGb
       ? tr('library.texdiag.riskFull', '显存顶满/超出')
-      : activeHas8k
-        ? tr('library.texdiag.riskHigh8k', '含 8K 贴图高风险')
-        : tr('library.texdiag.riskHigh', '高风险'))
+      : tr('library.texdiag.riskHigh', '高风险'))
     : overallRisk === 'warn'
       ? tr('library.texdiag.riskWarn', '偏紧')
       : tr('library.texdiag.riskOk', '充足');
+  const recommendedTier: TextureTier = usedGb >= capacityGb * 0.95
+    ? '2k'
+    : usedGb >= capacityGb * 0.85
+      ? '4k'
+      : 'smart';
   const job = jobId ? jobs[jobId] : undefined;
   const jobRunning = job?.status === 'running';
   const jobPct = typeof job?.progress?.percent === 'number' ? job.progress.percent : undefined;
@@ -326,16 +375,25 @@ export function TextureDiagnosticsWorkbench({
   };
 
   const startOptimize = async () => {
-    if (!selectedRows.length || (!optimizeTextures && !generateLods) || jobRunning) return;
+    const textureWritesEnabled = optimizeTextures && !textureTierIsDisabled(tier);
+    const needsLossyAck = textureWritesEnabled && isLossyTextureTier(tier);
+    if (
+      !selectedRows.length ||
+      (!textureWritesEnabled && !generateLods) ||
+      (needsLossyAck && !lossyAcknowledged) ||
+      jobRunning
+    ) {
+      return;
+    }
     setActionMessage('');
     try {
-      const cap = tier === '4k' ? 4096 : tier === '2k' ? 2048 : tier === '1k' ? 1024 : 4096;
+      const cap = textureTierCapDim(tier);
       const res = await call('library.optimizeTextures', {
         folders: selectedRows.map((row) => ({ folder: row.folder, inMods: row.inMods })),
-        optimizeTextures,
+        optimizeTextures: textureWritesEnabled,
         samplingTier: tier,
-        maxDim: cap,
-        generateMips,
+        mipPolicy,
+        ...(cap ? { maxDim: cap } : {}),
         backup,
         compressRgba,
         generateLods,
@@ -348,7 +406,7 @@ export function TextureDiagnosticsWorkbench({
         jobId: res.jobId,
         kind: 'texopt',
         label:
-          generateLods && !optimizeTextures
+          generateLods && !textureWritesEnabled
             ? tr('library.texdiag.lodBatchJob', '批量 LOD 生成')
             : tr('queue.texoptJob', '批量贴图优化'),
         status: 'running',
@@ -359,16 +417,18 @@ export function TextureDiagnosticsWorkbench({
     }
   };
 
+  const restoreRow = async (row: LibraryTextureDiagnosticsEntry) => {
+    const params = { packageDir: row.path };
+    if (row.hasLodBackup && row.restoreLodFirst) await call('eff.lod.revert', params);
+    if (row.hasTextureBackup) await call('eff.optimize.revertTextures', params);
+    if (row.hasLodBackup && !row.restoreLodFirst) await call('eff.lod.revert', params);
+  };
+
   const revertOne = async (row: LibraryTextureDiagnosticsEntry) => {
     if (actionBusy) return;
     setActionBusy('revert');
     try {
-      if (row.hasTextureBackup) {
-        await call('eff.optimize.revertTextures', { packageDir: row.path });
-      }
-      if (row.hasLodBackup) {
-        await call('eff.lod.revert', { packageDir: row.path });
-      }
+      await restoreRow(row);
       setActionMessage(tr('library.texdiag.revertOneDone', '已还原该模组的优化备份。'));
     } catch (err) {
       setActionMessage(err instanceof Error ? err.message : String(err));
@@ -391,12 +451,7 @@ export function TextureDiagnosticsWorkbench({
     for (const row of targets) {
       try {
         if (kind === 'revert') {
-          if (row.hasTextureBackup) {
-            await call('eff.optimize.revertTextures', { packageDir: row.path });
-          }
-          if (row.hasLodBackup) {
-            await call('eff.lod.revert', { packageDir: row.path });
-          }
+          await restoreRow(row);
         } else {
           await call('eff.optimize.clearBackup', { packageDir: row.path });
         }
@@ -450,6 +505,10 @@ export function TextureDiagnosticsWorkbench({
     { value: 'saving', label: tr('library.texdiag.sortSaving', '可节省') },
     { value: 'name', label: tr('library.texdiag.sortName', '名称') },
   ];
+  const batchTextureWrites = optimizeTextures && !textureTierIsDisabled(tier);
+  const canReencode = batchTextureWrites && tier !== 'strict';
+  const effectiveMips = canReencode ? mipPolicy : 'keep';
+  const batchBlockedByLossyAck = batchTextureWrites && isLossyTextureTier(tier) && !lossyAcknowledged;
 
   return (
     <div
@@ -495,6 +554,15 @@ export function TextureDiagnosticsWorkbench({
             </label>
             <Button
               size="small"
+              appearance={perfOpen ? 'primary' : 'secondary'}
+              data-testid="texdiag-perf-toggle"
+              aria-pressed={perfOpen}
+              onClick={() => setPerfOpen((open) => !open)}
+            >
+              {perfOpen ? tr('library.texdiag.perf.hide', '收起运行时报告对比') : tr('library.texdiag.perf.show', '打开运行时报告对比')}
+            </Button>
+            <Button
+              size="small"
               icon={<RefreshIcon size={13} />}
               disabled={loading}
               onClick={() => scan(true)}
@@ -517,6 +585,7 @@ export function TextureDiagnosticsWorkbench({
             <div className="texdiag-meter-head">
               <div className="texdiag-meter-title">
                 <strong>{tr('library.texdiag.sceneVram', '预计显存')}</strong>
+                <span>{tr('library.texdiag.estimatedLoad', '估算加载（非磁盘）')}</span>
               </div>
               <span className={`texdiag-meter-value texdiag-text-${overallRisk}`}>
                 {`${usedGb.toFixed(2)} / ${capacityGb.toFixed(0)} GB (${Math.round((usedGb / capacityGb) * 100)}%)`}
@@ -537,7 +606,21 @@ export function TextureDiagnosticsWorkbench({
                     .replace('{{res}}', resolution === '1080p' ? '1080P' : resolution.toUpperCase())
                     .replace('{{gb}}', baseGb.toFixed(1)),
                 )
-                .replace('{{mods}}', mbText(activeTextureMb))}
+                .replace('{{mods}}', mbText(screenMb))}
+            </div>
+            <div className="texdiag-meter-note">
+              {tr('library.texdiag.diskLoad', '磁盘 {{disk}} · 估算加载 {{load}}')
+                .replace('{{disk}}', mbText(activeDiskMb))
+                .replace('{{load}}', mbText(screenMb))}
+            </div>
+            <div className="texdiag-meter-note">
+              {tr('library.texdiag.budgetScreen', '默认 {{default}} · 当前 {{current}} · 最差 {{worst}}')
+                .replace('{{default}}', mbText(defaultMb))
+                .replace('{{current}}', mbText(currentMb))
+                .replace('{{worst}}', mbText(worstMb))}
+              {activeBudget?.conservative
+                ? ` ${tr('library.texdiag.budgetConservativeTag', '（按保守值评估）')}`
+                : ''}
             </div>
           </div>
 
@@ -579,7 +662,12 @@ export function TextureDiagnosticsWorkbench({
           </div>
         </section>
 
-        <main className="texdiag-main">
+        {perfOpen && (
+          <section className="texdiag-perf-pane">
+            <TexturePerfComparison />
+          </section>
+        )}
+        <main className="texdiag-main" hidden={perfOpen}>
           <section className="texdiag-list-pane">
             <div className="texdiag-list-toolbar">
               <div className="texdiag-list-left">
@@ -782,7 +870,28 @@ export function TextureDiagnosticsWorkbench({
                         <span>{tr('library.texdiag.renderers', '渲染器')} <b>{row.estimatedRenderers}</b></span>
                         <span>{tr('library.texdiag.disk', '磁盘')} <b>{mbText(row.diskMb)}</b></span>
                         <span>{tr('library.texdiag.backup', '备份')} <b>{mbText(row.textureBackupMb)}</b></span>
-                        {row.wrapUnsafeCount ? <span className="texdiag-warn-text">平铺/偏移 UV 只能安全缩放，不能无损重排。</span> : null}
+                        {row.textureBudget ? (
+                          <span>
+                            {tr('library.texdiag.budgetRow', '预算 默认 {{default}} / 当前 {{current}} / 最差 {{worst}}')
+                              .replace('{{default}}', mbText(bytesToMb(row.textureBudget.defaultBytes)))
+                              .replace('{{current}}', mbText(bytesToMb(row.textureBudget.currentBytes)))
+                              .replace('{{worst}}', mbText(bytesToMb(row.textureBudget.worstBytes)))}
+                            {row.textureBudget.conservative
+                              ? ` ${tr('library.texdiag.budgetConservativeTag', '（按保守值评估）')}`
+                              : ''}
+                          </span>
+                        ) : null}
+                        {row.skipReasons?.length ? (
+                          <span className="texdiag-skip-list">
+                            {tr('library.texdiag.skipTitle', '跳过项')}
+                            {' '}
+                            {row.skipReasons.map((code) => (
+                              <span key={code} className="texdiag-issue texdiag-issue-neutral">
+                                {t(textureSkipReasonKey(code), { defaultValue: code, code })}
+                              </span>
+                            ))}
+                          </span>
+                        ) : null}
                         {row.error ? <span className="texdiag-warn-text">{row.error}</span> : null}
                       </div>
                     ) : null}
@@ -803,49 +912,87 @@ export function TextureDiagnosticsWorkbench({
 
               <section className="texdiag-section" data-disabled={!optimizeTextures ? '1' : undefined}>
                 <div className="texdiag-section-head">
-                  <strong>{tr('library.texdiag.samplingTier', '贴图优化')}</strong>
+                  <strong>{tr('library.texdiag.samplingTier', '贴图策略')}</strong>
                   <div className="texdiag-section-right">
-                    <span className="texdiag-meta-tag">{tr(`library.texdiag.tier.${tier}`, TIER_LABELS[tier])}</span>
+                    <span className="texdiag-meta-tag">{tr(textureTierLabelKey(tier), tier)}</span>
                     <Switch checked={optimizeTextures} onChange={(_ev, d) => setOptimizeTextures(Boolean(d.checked))} />
                   </div>
                 </div>
-                <input
-                  className="texdiag-tier-range"
-                  type="range"
-                  min={0}
-                  max={3}
-                  step={1}
-                  disabled={!optimizeTextures}
-                  value={(Object.keys(TIER_LABELS) as Tier[]).indexOf(tier)}
-                  style={{
-                    background: `linear-gradient(to right, var(--studio-accent) 0 ${((Object.keys(TIER_LABELS) as Tier[]).indexOf(tier) / 3) * 100}%, color-mix(in srgb, var(--studio-text) 14%, transparent) ${((Object.keys(TIER_LABELS) as Tier[]).indexOf(tier) / 3) * 100}% 100%)`,
-                  }}
-                  onChange={(ev) => {
-                    setOptimizeTextures(true);
-                    setTier((Object.keys(TIER_LABELS) as Tier[])[Number(ev.target.value)] ?? '4k');
-                  }}
-                  aria-label={tr('library.texdiag.samplingTier', '贴图优化')}
-                  title={
-                    tier === 'lossless'
-                      ? tr('library.texdiag.tierLosslessHint', '只重排 UV，不降分辨率')
-                      : tr('library.texdiag.tier4kHint', '优先 UV 重排，不可重排时缩放到上限')
-                  }
-                />
-                <div className="texdiag-tier-stops">
-                  {(Object.keys(TIER_LABELS) as Tier[]).map((key) => (
+                <div className="studio-seg-group texdiag-tier-seg" role="group" aria-label={tr('library.texdiag.samplingTier', '贴图策略')}>
+                  {TEXTURE_TIER_ORDER.map((key) => (
                     <button
                       key={key}
                       type="button"
+                      title={tr(textureTierHintKey(key), key)}
                       aria-pressed={tier === key}
+                      data-testid={`texdiag-tier-${key}`}
+                      className={`studio-seg-btn ${tier === key && optimizeTextures ? 'studio-seg-btn-active' : ''}`}
                       onClick={() => {
                         setOptimizeTextures(true);
+                        if (key !== tier) setLossyAcknowledged(false);
                         setTier(key);
                       }}
                     >
-                      {key === 'lossless' ? tr('library.texdiag.tierLosslessShort', '无损') : key.toUpperCase()}
+                      {tr(textureTierLabelKey(key), key)}
                     </button>
                   ))}
                 </div>
+                <div className="texdiag-tier-hint">{tr(textureTierHintKey(tier), '')}</div>
+                {textureTierIsDisabled(tier) ? (
+                  <div className="texdiag-tier-hint">
+                    {tr('library.texdiag.originalHint', '保持原样：不重写任何贴图文件。')}
+                  </div>
+                ) : null}
+                {optimizeTextures && isLossyTextureTier(tier) ? (
+                  <>
+                    <div className="texdiag-warn-text">
+                      {t('library.texdiag.lossyWarning', {
+                        defaultValue: '此预设会把超过 {{cap}} 的贴图降采样；仅在明确接受画质取舍时使用。',
+                        cap: textureTierCapDim(tier) === 2048 ? '2K' : textureTierCapDim(tier) === 1024 ? '1K' : '4K',
+                      })}
+                    </div>
+                    <Checkbox
+                      className="texdiag-lossy-ack"
+                      data-testid="texdiag-lossy-ack"
+                      checked={lossyAcknowledged}
+                      label={tr('library.texdiag.lossyAck', '我了解此预设会降低分辨率')}
+                      onChange={(_ev, d) => setLossyAcknowledged(Boolean(d.checked))}
+                    />
+                  </>
+                ) : null}
+                <div className="texdiag-tier-hint">
+                  {tr('library.texdiag.recommendTier', '建议：{{tier}}（按保守预算）').replace(
+                    '{{tier}}',
+                    tr(textureTierLabelKey(recommendedTier), recommendedTier),
+                  )}
+                </div>
+              </section>
+
+              <section
+                className="texdiag-section"
+                data-disabled={!canReencode ? '1' : undefined}
+              >
+                <div className="texdiag-section-head">
+                  <strong>{tr('library.texdiag.mipPolicy', 'Mipmap 策略')}</strong>
+                  <span className="texdiag-meta-tag">{tr(textureMipPolicyLabelKey(effectiveMips), effectiveMips)}</span>
+                </div>
+                <div className="studio-seg-group texdiag-tier-seg" role="group" aria-label={tr('library.texdiag.mipPolicy', 'Mipmap 策略')}>
+                  {TEXTURE_MIP_POLICY_ORDER.map((policy) => (
+                    <button
+                      key={policy}
+                      type="button"
+                      title={tr(textureMipPolicyHintKey(policy), policy)}
+                      aria-pressed={effectiveMips === policy}
+                      disabled={!canReencode}
+                      data-testid={`texdiag-mip-${policy}`}
+                      className={`studio-seg-btn ${effectiveMips === policy ? 'studio-seg-btn-active' : ''}`}
+                      onClick={() => setMipPolicy(policy)}
+                    >
+                      {tr(textureMipPolicyLabelKey(policy), policy)}
+                    </button>
+                  ))}
+                </div>
+                <div className="texdiag-tier-hint">{tr(textureMipPolicyHintKey(effectiveMips), '')}</div>
               </section>
 
               <section className="texdiag-section" data-disabled={!generateLods ? '1' : undefined}>
@@ -902,13 +1049,9 @@ export function TextureDiagnosticsWorkbench({
               </section>
 
               <section className="texdiag-section texdiag-switch-list">
-                <div className="texdiag-switch-row" title={tr('library.texdiag.mipsHint', '补全 Mipmap 避免远景闪烁')}>
-                  <span>{tr('library.texdiag.generateMips', '补全 Mipmap')}</span>
-                  <Switch checked={generateMips} disabled={!optimizeTextures} onChange={(_ev, d) => setGenerateMips(Boolean(d.checked))} />
-                </div>
                 <div className="texdiag-switch-row" title={tr('library.texdiag.compressHint', '将未压缩 RGBA 转为 BC7/BC5')}>
                   <span>{tr('library.texdiag.compressBc', '压缩未压缩贴图')}</span>
-                  <Switch checked={compressRgba} disabled={!optimizeTextures} onChange={(_ev, d) => setCompressRgba(Boolean(d.checked))} />
+                  <Switch checked={canReencode && compressRgba} disabled={!canReencode} onChange={(_ev, d) => setCompressRgba(Boolean(d.checked))} />
                 </div>
                 <div className="texdiag-switch-row" title=".studio-tex-backup / .auto-lod-backup.ini">
                   <span>{tr('library.texdiag.keepBackup', '优化前备份')}</span>
@@ -923,13 +1066,14 @@ export function TextureDiagnosticsWorkbench({
                 </div>
                 <div>
                   <span>{tr('library.texdiag.after', '优化后')}</span>
-                  <strong className="texdiag-good-text">{mbText(Math.max(0, selectedCurrentMb - (optimizeTextures ? selectedSavedMb : 0)))}</strong>
+                  <strong className="texdiag-good-text">{mbText(Math.max(0, selectedCurrentMb - (batchTextureWrites ? selectedSavedMb : 0)))}</strong>
                 </div>
                 <div>
                   <span>{tr('library.texdiag.netSaved', '预计省')}</span>
-                  <strong className="texdiag-good-text">{mbText(optimizeTextures ? selectedSavedMb : 0)}</strong>
+                  <strong className="texdiag-good-text">{mbText(batchTextureWrites ? selectedSavedMb : 0)}</strong>
                 </div>
               </section>
+
             </div>
 
             <div className="texdiag-action-zone">
@@ -940,8 +1084,19 @@ export function TextureDiagnosticsWorkbench({
                 </div>
               ) : null}
               {actionMessage ? <div className="texdiag-action-message">{actionMessage}</div> : null}
-              <Button appearance="primary" size="large" disabled={!selectedRows.length || (!optimizeTextures && !generateLods) || jobRunning} onClick={() => void startOptimize()}>
-                {optimizeTextures && generateLods
+              <Button
+                appearance="primary"
+                size="large"
+                data-testid="texdiag-run"
+                disabled={
+                  !selectedRows.length ||
+                  (!batchTextureWrites && !generateLods) ||
+                  batchBlockedByLossyAck ||
+                  jobRunning
+                }
+                onClick={() => void startOptimize()}
+              >
+                {batchTextureWrites && generateLods
                   ? tr('library.texdiag.runBatchBoth', '开始优化（贴图 + LOD）')
                   : generateLods
                     ? tr('library.texdiag.runBatchLod', '开始生成 LOD1~3')

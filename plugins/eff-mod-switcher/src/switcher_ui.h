@@ -37,7 +37,8 @@ struct Picker {
 };
 
 enum PanelAction {
-  Appearance = 13, OriginalPanel, AllControls, SelectTab, Cycle, SetOption, Reset, Slider, SV, Hue
+  Appearance = 13, OriginalPanel, AllControls, SelectTab, Cycle, SetOption, Reset, Slider, SV, Hue,
+  ToggleMultiMod
 };
 
 struct PanelView {

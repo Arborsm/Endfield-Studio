@@ -23,7 +23,7 @@ _TEXTURE_EXTS = {'.effres', '.dds', '.png', '.jpg', '.jpeg', '.tga'}
 _TEXTURE_PREFIXES = {'cutout': 'cutout', 'ttl': 'ttl', 'glowmask': 'glow', 'layermix': 'layerMix'}
 _SKIP_DIRS = {
     '.orig_textures_backup', '.studio-tex-backup', '.studio-workshop-backup',
-    '.eff_cutout_cache', '.eff_glow_cache',
+    '.eff_cutout_cache', '.eff_glow_cache', '.studio-tex-audit',
 }
 _SKIP_FILES = {'.auto-lod-backup.ini', '.auto-lod.json', '.studio-tex-opt.json'}
 _SPARSE_RECORD_BYTES = 40  # <I9f: vertex index and position/normal/tangent deltas

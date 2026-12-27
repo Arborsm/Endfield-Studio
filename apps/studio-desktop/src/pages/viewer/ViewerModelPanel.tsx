@@ -12,6 +12,7 @@ import {
   TrashIcon,
 } from '../../components/Icons';
 import { PillToggle } from '../../components/StudioPrimitives';
+import { ViewerMaterialDiagnostics } from './ViewerMaterialDiagnostics';
 import { ViewerStudioPanel } from './ViewerStudioPanel';
 import type { PackageModel, TogglePreset } from './types';
 import { formatSwitchLabel, SectionTitle, SliderRow, ToggleRow } from './ViewerPanelPrimitives';
@@ -106,7 +107,7 @@ export function ViewerModelPanel({
   }, [model, switchGroups]);
   const hasSwitchesOrShapes =
     switchGroups.length > 0 || (model?.shapeControls?.length ?? 0) > 0 || uiControls.length > 0;
-  const [modelSubTab, setModelSubTab] = useState<'studio' | 'switches' | 'parts'>(() =>
+  const [modelSubTab, setModelSubTab] = useState<'studio' | 'switches' | 'parts' | 'materials'>(() =>
     hasSwitchesOrShapes ? 'switches' : 'parts',
   );
 
@@ -183,6 +184,18 @@ export function ViewerModelPanel({
         <button
           type="button"
           role="tab"
+          aria-label={t('viewer.materialDiag', '材质诊断')}
+          aria-pressed={modelSubTab === 'materials'}
+          aria-selected={modelSubTab === 'materials'}
+          data-model-subtab="materials"
+          onClick={() => setModelSubTab('materials')}
+        >
+          <span>{t('viewer.materialDiagShort', '材质')}</span>
+          <small>{Object.keys(model?.materialProps ?? {}).length}</small>
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-label={t('viewer.parts', '部件')}
           aria-pressed={modelSubTab === 'parts'}
           aria-selected={modelSubTab === 'parts'}
@@ -212,6 +225,8 @@ export function ViewerModelPanel({
           onSetVariable={onSetVariable}
           onSetVariables={onSetVariables}
         />
+      ) : modelSubTab === 'materials' ? (
+        <ViewerMaterialDiagnostics model={model} />
       ) : modelSubTab === 'switches' ? (
           <div className="wf-model-scroll">
             {switchGroups.length ? (
@@ -502,7 +517,7 @@ export function ViewerModelPanel({
           </div>
         </>
       )}
-      {modelSubTab !== 'parts' ? (
+      {modelSubTab !== 'parts' && modelSubTab !== 'materials' ? (
         <div className="wf-model-footer">
           <button type="button" className="wf-btn-ghost" onClick={onResetVariables} disabled={!model}>
             <RotateCcwIcon size={12} />

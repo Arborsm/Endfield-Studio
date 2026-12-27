@@ -508,7 +508,10 @@ def describe_efmi_for_viewer(ctx: Any, mod_dir: Path) -> dict[str, Any]:
             'valuePartCounts': {},
         })
 
-    material_props = extract_material_props(material_payloads)
+    material_props = extract_material_props(
+        material_payloads,
+        {key: info.get('textureBindings') or {} for key, info in materials.items()},
+    )
     has_animation = bool(skeletons) and any_skinned
 
     root_id = ctx.register_dynamic_root('viewer-efmi', cache_dir)

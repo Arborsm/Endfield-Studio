@@ -44,6 +44,7 @@ EXPECTED_METHODS = {
     'library.scan', 'library.activate', 'library.deactivate', 'library.archive',
     'library.delete', 'library.import', 'library.getSwitches', 'library.saveSwitches',
     'library.textureDiagnostics', 'library.optimizeTextures', 'library.drop', 'library.efmiBatch',
+    'texturePerf.import', 'texturePerf.compare',
     'library.profiles.list', 'library.profiles.save', 'library.profiles.apply', 'library.profiles.delete',
     'library.rename', 'library.trash.list', 'library.restore', 'library.purge',
     'library.ignore', 'library.unignore', 'library.groups.list', 'library.groups.save',
@@ -215,6 +216,41 @@ class ConvertCommandTest(unittest.TestCase):
         # the desktop switch would look saved but never reach the CLI.
         from studio.server.methods.queue import _EDITABLE_KEYS
         self.assertIn('forceOut', _EDITABLE_KEYS)
+
+    def test_material_highlight_policy_is_silent_at_default_and_forwards_overrides(self):
+        from studio.cli.convert import build_arg_parser
+        from studio.server.methods.efmi import build_convert_command
+        from studio.server.methods.queue import _EDITABLE_KEYS
+
+        base = build_convert_command(self._ctx(), {'modDir': 'x'})
+        self.assertNotIn('--material-highlight-policy', base)
+        self.assertEqual(
+            build_convert_command(
+                self._ctx(), {'modDir': 'x', 'materialHighlightPolicy': 'auto'}
+            ),
+            base,
+        )
+        for policy in ('original', 'neutral', 'fabric'):
+            cmd = build_convert_command(
+                self._ctx(), {'modDir': 'x', 'materialHighlightPolicy': policy}
+            )
+            self.assertEqual(
+                cmd[cmd.index('--material-highlight-policy') + 1], policy
+            )
+        self.assertIn('materialHighlightPolicy', _EDITABLE_KEYS)
+
+        parser = build_arg_parser()
+        defaults = parser.parse_args(['--mod', 'x'])
+        self.assertEqual(defaults.material_highlight_policy, 'auto')
+        for policy in ('original', 'neutral', 'fabric'):
+            parsed = parser.parse_args(
+                ['--mod', 'x', '--material-highlight-policy', policy]
+            )
+            self.assertEqual(parsed.material_highlight_policy, policy)
+        action = next(
+            item for item in parser._actions if item.dest == 'material_highlight_policy'
+        )
+        self.assertEqual(action.choices, ('auto', 'original', 'neutral', 'fabric'))
 
     def test_adapters_map_to_sorted_adapter_flags(self):
         from studio.server.methods.efmi import build_convert_command

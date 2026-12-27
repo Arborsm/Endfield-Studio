@@ -280,8 +280,17 @@ uniform float matShadowSaturation;
 uniform float matSpecular;
 uniform float specRampIridescence;
 uniform float matMetallic;
+uniform float matSmoothness;
 uniform float metallicOverride;
 uniform float smoothnessOverride;
+#ifdef CLEAR_COAT
+uniform sampler2D clearCoatMaskMap;
+uniform float useClearCoatMask;
+uniform float clearCoatSmoothness;
+uniform float clearCoatMetallic;
+uniform float clearCoatNormalMode;
+uniform vec3 clearCoatColor;
+#endif
 uniform vec3 sdfRimColor;
 #ifdef SILK_STOCKINGS
 uniform vec4 stockingColor;
@@ -607,7 +616,7 @@ void main() {
     float skin = roleSkin;
     float hair = roleHair;
     float eye = roleEye;
-    vec4 packedMap = useLightMap > 0.5 ? texture2D(lightMap, vUv) : vec4(matMetallic, 1.0, 1.0, 0.5);
+    vec4 packedMap = useLightMap > 0.5 ? texture2D(lightMap, vUv) : vec4(matMetallic, 1.0, 1.0, matSmoothness);
     if (metallicOverride >= 0.0) packedMap.r = clamp(metallicOverride, 0.0, 1.0);
     if (smoothnessOverride >= 0.0) packedMap.a = clamp(smoothnessOverride, 0.0, 1.0);
     float occlusion = roleEye > 0.5 ? 1.0 : getShadowMask();
@@ -719,6 +728,26 @@ void main() {
         }
         toon += highlightLight * specular * reflectance * efmiSpecular * matSpecular;
     }
+    #ifdef CLEAR_COAT
+        // Clear coat preview: a second, smoother specular lobe on top of the
+        // authored toon response. _ClearCoat is a strict gate upstream, and
+        // the mask is optional (official liino cloth relies on an unmasked coat).
+        float coatMask = useClearCoatMask > 0.5 ? texture2D(clearCoatMaskMap, vUv).r : 1.0;
+        float coatSmooth = clamp(clearCoatSmoothness, 0.0, 1.0);
+        float coatAlpha = max((1.0 - coatSmooth) * (1.0 - coatSmooth), 0.0025);
+        float coatAlphaSq = coatAlpha * coatAlpha;
+        vec3 coatHalf = normalize(l + v);
+        vec3 coatNormal = clearCoatNormalMode > 0.5 ? n : geometryNormal;
+        float coatView = clamp(dot(coatNormal, v), 0.0, 1.0);
+        float coatCos = clamp(dot(coatNormal, coatHalf), 0.0, 1.0);
+        float coatDistribution = coatCos * coatCos * (coatAlphaSq - 1.0) + 1.0;
+        coatDistribution *= coatDistribution;
+        coatDistribution = coatAlphaSq / max(coatDistribution, 1e-8);
+        float coatSpecular = min(20.0, coatDistribution * 0.25 / (coatView + coatAlpha + 0.0001));
+        float coatFresnel = 0.04 + 0.96 * pow(1.0 - coatView, 5.0);
+        vec3 coatTint = clearCoatColor * mix(vec3(1.0), albedo, clamp(clearCoatMetallic, 0.0, 1.0) * 0.5);
+        toon += highlightLight * coatSpecular * coatFresnel * coatTint * coatMask * efmiSpecular;
+    #endif
 
     vec3 radial = vWorldPos - vMeshOrigin;
     radial.y = 0.000061;
@@ -918,6 +947,13 @@ export interface EffToonMaterialOptions {
   lineMapScale?: [number, number];
   lineMapOffset?: [number, number];
   matcap?: THREE.Texture | null;
+  clearCoat?: boolean;
+  clearCoatMask?: THREE.Texture | null;
+  clearCoatSmoothness?: number;
+  clearCoatMetallic?: number;
+  clearCoatNormalMode?: number;
+  clearCoatColor?: [number, number, number, number];
+  smoothness?: number;
   alphaCutoff?: number;
   transparent?: boolean;
   depthWrite?: boolean;
@@ -1015,10 +1051,13 @@ export function createEffToonMaterial(opts: EffToonMaterialOptions): THREE.Shade
   const lmo = opts.lineMapOffset ?? [0.4, 0];
 
   const hair = opts.role === 'hair' || opts.role === 'hairt';
+  const coatEnabled = opts.clearCoat && !hair && opts.role !== 'eye';
   const secondary = unityColor4ToLinear(opts.anisotropyColor2 ?? [0, 0, 0, 1]);
+  const clearCoat = unityColor4ToLinear(opts.clearCoatColor ?? [1, 1, 1, 1]);
   const material = new THREE.ShaderMaterial({
     defines: {
       ...(opts.role === 'cloth' && opts.silkStockings ? { SILK_STOCKINGS: 1 } : {}),
+      ...(coatEnabled ? { CLEAR_COAT: 1 } : {}),
       ...(opts.normal ? { SURFACE_NORMAL: 1 } : {}),
       ...(hair ? { HAIR_SHINE: 1 } : {}),
       ...(hair && opts.splitNormal ? { SPLIT_HAIR_NORMAL: 1 } : {}),
@@ -1095,8 +1134,17 @@ export function createEffToonMaterial(opts: EffToonMaterialOptions): THREE.Shade
       matSpecular: { value: opts.specular ?? 1.0 },
       specRampIridescence: { value: opts.specRampIridescence ?? 0.0 },
       matMetallic: { value: opts.metallic ?? 0.0 },
+      matSmoothness: { value: opts.smoothness ?? 0.5 },
       metallicOverride: { value: -1.0 },
       smoothnessOverride: { value: -1.0 },
+      ...(coatEnabled ? {
+        clearCoatMaskMap: { value: opts.clearCoatMask ?? null },
+        useClearCoatMask: { value: opts.clearCoatMask ? 1 : 0 },
+        clearCoatSmoothness: { value: opts.clearCoatSmoothness ?? 0.5 },
+        clearCoatMetallic: { value: opts.clearCoatMetallic ?? 0.0 },
+        clearCoatNormalMode: { value: opts.clearCoatNormalMode ?? 0.0 },
+        clearCoatColor: { value: new THREE.Vector3(clearCoat[0], clearCoat[1], clearCoat[2]) },
+      } : {}),
       sdfRimColor: { value: new THREE.Vector3(sdfRim[0], sdfRim[1], sdfRim[2]) },
       eyeMatcapColor: { value: new THREE.Vector4(...(opts.eyeMatcapColor ?? [0, 0, 0, 1] as const)) },
       eyeMatcapScale: { value: opts.eyeMatcapScale ?? 1 },

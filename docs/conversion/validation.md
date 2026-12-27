@@ -14,7 +14,7 @@ studio/pipeline/blender/audits/verify_import.py             # 要求官方 EFF i
 studio/pipeline/blender/audits/import_geometry.py     # 要求坏顶点/坏权重/超长畸变边 (>0.85m) 均为 0
 ```
 
-同时检查导出的 `mod.ini` 不存在 `F9`/`F10`/`INSERT`/`HOME`/`END` 等全局热键冲突，并在源包有 `.dds` 但导出 0 贴图时发出告警。批量并行转换时应为每个 worker 隔离 `TEMP`/`TMP` 并确保同角色任务落在同一队列或先预热官方 `.blend` 缓存，避免并发读写共享缓存或解包锁。
+同时检查导出的 `mod.ini` 不存在 `F9`/`F10`/`INSERT`/`HOME`/`END` 等全局热键冲突。开启材质导出时，源模型明确绑定了现存 DDS、网格已导入却没有任何导出 DDS，审计失败。仅供菜单使用、未引用的贴图和纯网格包不触发此检查。批量并行转换时应为每个 worker 隔离 `TEMP`/`TMP` 并确保同角色任务落在同一队列或先预热官方 `.blend` 缓存，避免并发读写共享缓存或解包锁。
 
 单独复查时，在仓库根目录替换下列占位符运行。第一项必须载入已导入官方包并挂接骨架的转换场景；后两项从空场景启动。不要加 `--factory-startup`，否则会卸载 EFF 导入操作符。
 

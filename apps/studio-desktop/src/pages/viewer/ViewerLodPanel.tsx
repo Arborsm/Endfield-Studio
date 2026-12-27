@@ -16,10 +16,27 @@ import type {
   EffOptimizeClearBackupResult,
   EffOptimizeInspectResult,
   EffOptimizeRevertResult,
-  EffOptimizeTexturesParams,
+  EffOptimizeSmartTarget,
+  EffOptimizeTextureGroup,
   EffOptimizeTexturesResult,
   EffSourceGenerateResult,
+  TextureMipPolicy,
+  TextureOptimizeMode,
+  TextureTier,
 } from '../../rpc/schema';
+import {
+  isLossyTextureTier,
+  normalizeTextureTier,
+  TEXTURE_MIP_POLICY_ORDER,
+  TEXTURE_TIER_ORDER,
+  textureMipPolicyHintKey,
+  textureMipPolicyLabelKey,
+  textureSkipReasonKey,
+  textureTierCapDim,
+  textureTierHintKey,
+  textureTierIsDisabled,
+  textureTierLabelKey,
+} from '../library/texturePolicy';
 import type { EffSceneHandle, ScenePart } from '../../viewer/EffScene';
 import {
   applyIndicesToGeometry,
@@ -48,6 +65,15 @@ function fmtTris(n: number): string {
   if (n >= 100000) return `${(n / 1000).toFixed(1)}k`;
   if (n >= 10000) return `${(n / 1000).toFixed(1)}k`;
   return n.toLocaleString();
+}
+
+function groupTargetFor(
+  group: EffOptimizeTextureGroup,
+  tier: TextureTier | null,
+): EffOptimizeSmartTarget | null {
+  if (!tier || tier === 'original') return null;
+  if (group.targets) return group.targets[tier] ?? null;
+  return tier === 'smart' ? group.smartTarget ?? null : null;
 }
 
 function fmtBytes(bytes: number): string {
@@ -117,9 +143,9 @@ export function ViewerLodPanel({
   const [optDetailInspecting, setOptDetailInspecting] = useState(false);
   const [optQuickError, setOptQuickError] = useState<string | null>(null);
   const [optDetailError, setOptDetailError] = useState<string | null>(null);
-  const [texMode, setTexMode] = useState<EffOptimizeTexturesParams['mode']>('lossless');
+  const [texMode, setTexMode] = useState<TextureOptimizeMode>('smart');
+  const [texMipPolicy, setTexMipPolicy] = useState<TextureMipPolicy>('auto');
   const [texMaxDim, setTexMaxDim] = useState<4096 | 2048 | 1024>(4096);
-  const [generateMips, setGenerateMips] = useState(true);
   const [backupBeforeApply, setBackupBeforeApply] = useState(true);
   const [texApplying, setTexApplying] = useState(false);
   const [texReverting, setTexReverting] = useState(false);
@@ -278,6 +304,7 @@ export function ViewerLodPanel({
           packageDir: model.packageDir,
           includeUvAnalysis,
           refreshUvAnalysis,
+          mipPolicy: texMipPolicy,
         });
         if (includeUvAnalysis) {
           if (seq !== optDetailSeqRef.current) return;
@@ -307,7 +334,7 @@ export function ViewerLodPanel({
         }
       }
     },
-    [isFormat3Eff, model?.packageDir],
+    [isFormat3Eff, model?.packageDir, texMipPolicy],
   );
 
   const refreshInspect = useCallback(
@@ -358,7 +385,16 @@ export function ViewerLodPanel({
   }, [refreshLodInspect, refreshOptimizeInspect]);
 
   const optData = optDetailData ?? optQuickData;
-  const atlasMode = texMode === 'lossless' || texMode === 'tight4k';
+  const tierMode: TextureTier | null =
+    texMode === 'exact' || texMode === 'downscale' ? null : texMode;
+  const targetTier = tierMode === 'original' ? null : tierMode;
+  const atlasMode = tierMode !== null && !textureTierIsDisabled(tierMode);
+  const tierCapDim = tierMode === null ? undefined : textureTierCapDim(tierMode);
+  const gateSkipReasons = Array.from(
+    new Set(
+      (optData?.textureGroups ?? []).flatMap((group) => group.skipReasons ?? []),
+    ),
+  );
   const budget = optData?.packageBudget;
   const exactCandidates = optData?.exactTextures?.filter(
     (texture) => texture.mirrorX || texture.mirrorY || texture.eligibleBytes > 0,
@@ -367,15 +403,17 @@ export function ViewerLodPanel({
 
   useEffect(() => {
     if (!isFormat3Eff || subTab !== 'texture' || !model?.packageDir) return;
-    if (optDetailData?.uvAnalysisMode === 'detailed' || optDetailInspecting) return;
-    if (optDetailRequestedForRef.current === model.packageDir) return;
-    optDetailRequestedForRef.current = model.packageDir;
+    if (optDetailInspecting) return;
+    const detailKey = `${model.packageDir}|${texMipPolicy}`;
+    if (optDetailRequestedForRef.current === detailKey) return;
+    optDetailRequestedForRef.current = detailKey;
+    setOptDetailData(null);
     void refreshOptimizeInspect({ includeUvAnalysis: true });
   }, [
     isFormat3Eff,
     subTab,
     model?.packageDir,
-    optDetailData?.uvAnalysisMode,
+    texMipPolicy,
     optDetailInspecting,
     refreshOptimizeInspect,
   ]);
@@ -640,27 +678,65 @@ export function ViewerLodPanel({
       const res: EffOptimizeTexturesResult = await call('eff.optimize.textures', {
         packageDir: model.packageDir,
         mode: texMode,
-        maxDim: texMode === 'downscale' ? texMaxDim : 4096,
-        generateMips,
+        ...(texMode === 'downscale'
+          ? { maxDim: texMaxDim }
+          : tierCapDim
+            ? { maxDim: tierCapDim }
+            : {}),
+        mipPolicy: texMipPolicy,
         backup: backupBeforeApply,
       });
       const saved = res.savedMb ?? res.saved_mb ?? 0;
-      const texCnt = res.repackedTextures ?? res.optimized ?? 0;
+      const texCnt = (res.repackedTextures ?? 0) + (res.optimized ?? 0);
       const meshCnt = res.repackedMeshes ?? 0;
+      const skipText = res.skipReasons?.length
+        ? ` · ${t('lod.texSkippedMsg', {
+            defaultValue: 'Skipped: {{reasons}}',
+            reasons: res.skipReasons
+              .map((code) => t(textureSkipReasonKey(code), { defaultValue: code, code }))
+              .join(', '),
+          })}`
+        : '';
       if (texCnt === 0) {
         setStatusMsg({
           tone: 'info',
-          text: t('lod.texNoChanges', '当前模组贴图已是最优或无适用目标，未改动任何文件。'),
+          text: `${t('lod.texNoChanges', '当前模组贴图已是最优或无适用目标，未改动任何文件。')}${skipText}`,
         });
       } else {
+        const auditText = res.audit
+          ? t('lod.texAuditMsg', {
+              defaultValue: ' · 校验 {{groups}} 组，最大误差 {{error}}',
+              groups: res.audit.verifiedGroups,
+              error: res.audit.maxError.toFixed(4),
+            })
+          : '';
+        const overlayText = res.audit?.overlays?.length
+          ? t('lod.texOverlayMsg', {
+              defaultValue: ' · 叠加路径：{{paths}}',
+              paths: res.audit.overlays.join(', '),
+            })
+          : '';
+        const mipText = t('lod.texMipMsg', {
+          defaultValue: ' · Mipmap：{{policy}}',
+          policy: t(textureMipPolicyLabelKey(texMipPolicy), texMipPolicy),
+        });
+        const changedText = res.changedPaths?.length
+          ? t('lod.texChangedMsg', {
+              defaultValue: ' · {{count}} files changed',
+              count: res.changedPaths.length,
+            })
+          : '';
+        const backupText = backupBeforeApply
+          ? t('lod.texBackupKept', ' · Backup kept')
+          : '';
         setStatusMsg({
           tone: 'ok',
-          text: t('lod.texAppliedMsg', {
+          text: `${t('lod.texAppliedMsg', {
             defaultValue: '已完成优化：处理 {{textures}} 张贴图、{{meshes}} 个网格，节省 {{saved}} MB。',
             textures: texCnt,
             meshes: meshCnt,
             saved: saved.toFixed(1),
-          }),
+          })}${mipText}${changedText}${auditText}${overlayText}${backupText}${skipText}`,
         });
         onReloadPackage?.();
       }
@@ -812,6 +888,17 @@ export function ViewerLodPanel({
                   <span className="wf-opt-metric-val">{fmtTris(optData.health.lod0Triangles)}</span>
                 </div>
               </div>
+              {optData.health.textureBudget ? (
+                <div style={{ fontSize: 10.8, opacity: 0.78 }}>
+                  {t('lod.healthBudget', 'Budget default {{default}} / current {{current}} / worst {{worst}}')
+                    .replace('{{default}}', fmtBytes(optData.health.textureBudget.defaultBytes))
+                    .replace('{{current}}', fmtBytes(optData.health.textureBudget.currentBytes))
+                    .replace('{{worst}}', fmtBytes(optData.health.textureBudget.worstBytes))}
+                  {optData.health.textureBudget.conservative
+                    ? ` ${t('library.texdiag.budgetConservativeTag', '(screened by the conservative value)')}`
+                    : ''}
+                </div>
+              ) : null}
               {(optData.health.count8k > 0 || optData.health.mip1Count > 0) ? (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                   {optData.health.count8k > 0 ? (
@@ -1302,7 +1389,9 @@ export function ViewerLodPanel({
             <div className="wf-text-error" style={{ fontSize: 11, lineHeight: 1.45 }}>{optQuickError}</div>
           ) : optData && optData.textureGroups.length > 0 ? (
             <div className="wf-opt-group-list">
-              {optData.textureGroups.map((g) => (
+              {optData.textureGroups.map((g) => {
+                const groupTarget = groupTargetFor(g, targetTier);
+                return (
                 <div key={g.groupId} className="wf-opt-group-row">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                     <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -1330,42 +1419,43 @@ export function ViewerLodPanel({
                           mb: g.totalMb.toFixed(1),
                         })}
                   </div>
-                  {g.wrapUnsafe ? (
-                    <span className="wf-opt-badge wf-opt-badge-warn">
-                      {t('lod.texGroupWrapSkip', '含平铺/越界 UV，自动跳过')}
-                    </span>
-                  ) : g.analysisState === 'pending' ? (
+                  {targetTier !== null && g.analysisState === 'pending' ? (
                     <span className="wf-opt-badge">
                       {optDetailInspecting
                         ? t('lod.texGroupAnalyzing', 'UV 分析中…')
                         : t('lod.texGroupPending', '等待 UV 分析')}
                     </span>
-                  ) : g.losslessTarget ? (
+                  ) : groupTarget ? (
                     <span className="wf-opt-badge wf-opt-badge-good">
-                      {t('lod.texGroupLossless', {
-                        defaultValue: '可无损紧排至 {{w}}×{{h}} (省 {{saved}} MB)',
-                        w: g.losslessTarget.width,
-                        h: g.losslessTarget.height,
-                        saved: g.losslessTarget.savedMb.toFixed(1),
+                      {t('lod.texGroupSmart', {
+                        defaultValue: '智能装箱 {{bins}} · 预计 {{est}} MB (省 {{saved}} MB)',
+                        bins:
+                          groupTarget.bins
+                            .map((bin) => bin.sizes?.join(' / ') ?? `${bin.width}×${bin.height}`)
+                            .join(' + ') || '—',
+                        est: groupTarget.estMb.toFixed(1),
+                        saved: groupTarget.savedMb.toFixed(1),
                       })}
+                      {groupTarget.rawBlocks ? ` · ${t('lod.texGroupRawBlocks', '原始块直搬')}` : ''}
+                      {groupTarget.scale < 1 ? ` · ×${groupTarget.scale.toFixed(2)}` : ''}
                     </span>
-                  ) : g.tight4kTarget ? (
-                    <span className="wf-opt-badge">
-                      {t('lod.texGroupTight4k', {
-                        defaultValue: '紧排压 {{w}}×{{h}} · 保留 {{density}}% 像素密度 (省 {{saved}} MB)',
-                        w: g.tight4kTarget.width,
-                        h: g.tight4kTarget.height,
-                        density: g.tight4kTarget.retainedDensityPct.toFixed(0),
-                        saved: g.tight4kTarget.savedMb.toFixed(1),
-                      })}
-                    </span>
-                  ) : g.analysisState === 'ready' ? (
+                  ) : targetTier !== null && g.analysisState === 'ready' ? (
                     <span className="wf-opt-badge">
                       {t('lod.texGroupNoGain', '暂无可确认的紧排收益')}
                     </span>
                   ) : null}
+                  {g.skipReasons?.length ? (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                      {g.skipReasons.map((code) => (
+                        <span key={code} className="wf-opt-badge" data-testid="texture-skip-reason">
+                          {t(textureSkipReasonKey(code), { defaultValue: code, code })}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div style={{ fontSize: 11.5, opacity: 0.72 }}>
@@ -1394,8 +1484,8 @@ export function ViewerLodPanel({
               })}</div> : null}
             </details>
           ) : null}
-          {exactCandidates?.length ? (
-            <details className="wf-opt-group-row">
+          {texMode === 'exact' && exactCandidates?.length ? (
+            <details className="wf-opt-group-row" open>
               <summary>{t('lod.exactCandidates', { count: exactCandidates.length })}</summary>
               {exactCandidates.map((texture) => (
                 <div key={texture.path} title={texture.path} style={{ overflowWrap: 'anywhere' }}>
@@ -1408,45 +1498,112 @@ export function ViewerLodPanel({
             </details>
           ) : null}
 
+          {gateSkipReasons.length ? (
+            <div className="wf-opt-group-row">
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>
+                {t('lod.texSkipTitle', '本模组跳过项')}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {gateSkipReasons.map((code) => (
+                  <span key={code} className="wf-opt-badge">
+                    {t(textureSkipReasonKey(code), { defaultValue: code, code })}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {optDetailInspecting && !optDetailData ? (
+            <div style={{ fontSize: 11, opacity: 0.72 }}>
+              {t(
+                'lod.texProjectionPending',
+                '数值投影仍在校验中：当前仅展示缓存分析结果，待深度分析完成后才会给出预计体积。',
+              )}
+            </div>
+          ) : null}
+
           <div className="wf-divider" />
-          <SectionTitle>{t('lod.texModeTitle', '贴图优化模式')}</SectionTitle>
+          <SectionTitle>{t('lod.texModeTitle', '贴图策略')}</SectionTitle>
           <div className="wf-lod-mode-list">
-            {(
-              [
-                [
-                  'exact',
-                  t('lod.texModeExact', '精确贴图缩减'),
-                  t('lod.texModeExactHint', '仅缩减恒色或重复行列；不重采样、不改 UV'),
-                ],
-                [
-                  'lossless',
-                  t('lod.texModeLossless', '无损 UV 紧排（推荐）'),
-                  t('lod.texModeLosslessHint', '1:1 像素搬移填补 UV 空隙，零模糊'),
-                ],
-                [
-                  'tight4k',
-                  t('lod.texModeTight4k', '紧排压 4K'),
-                  t('lod.texModeTight4kHint', '先紧排再利用最大缩放塞入 4K，清晰度远高于直接缩图'),
-                ],
-                [
-                  'downscale',
-                  t('lod.texModeDownscale', '直接降分辨率'),
-                  t('lod.texModeDownscaleHint', '按上限直接硬件缩放并生成 Mipmap'),
-                ],
-              ] as const
-            ).map(([mId, mLabel, mHint]) => (
+            {TEXTURE_TIER_ORDER.map((tier) => (
               <button
-                key={mId}
+                key={tier}
                 type="button"
                 className="wf-lod-mode-option"
-                aria-pressed={texMode === mId}
-                onClick={() => setTexMode(mId)}
+                aria-pressed={texMode === tier}
+                data-testid={`texture-mode-${tier}`}
+                onClick={() => setTexMode(tier)}
               >
-                <span className="wf-lod-mode-title">{mLabel}</span>
-                <span className="wf-lod-mode-hint">{mHint}</span>
+                <span className="wf-lod-mode-title">
+                  {t(textureTierLabelKey(tier), tier)}
+                </span>
+                <span className="wf-lod-mode-hint">{t(textureTierHintKey(tier), '')}</span>
+              </button>
+            ))}
+            {(['exact', 'downscale'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                className="wf-lod-mode-option"
+                aria-pressed={texMode === mode}
+                data-testid={`texture-mode-${mode}`}
+                onClick={() => setTexMode(mode)}
+              >
+                <span className="wf-lod-mode-title">
+                  {mode === 'exact'
+                    ? t('lod.texModeExact', '精确贴图缩减（高级）')
+                    : t('lod.texModeDownscale', '直接降分辨率（高级）')}
+                </span>
+                <span className="wf-lod-mode-hint">
+                  {mode === 'exact'
+                    ? t('lod.texModeExactHint', '仅缩减恒色或重复行列；不重采样、不改 UV')
+                    : t('lod.texModeDownscaleHint', '按上限直接硬件缩放，会损失画质')}
+                </span>
               </button>
             ))}
           </div>
+
+          {isLossyTextureTier(normalizeTextureTier(texMode)) ? (
+            <div className="wf-text-warning" style={{ fontSize: 11, lineHeight: 1.4 }}>
+              {t('library.texdiag.lossyWarning', {
+                defaultValue: '此预设会把超过 {{cap}} 的贴图降采样；仅在明确接受画质取舍时使用。',
+                cap:
+                  textureTierCapDim(normalizeTextureTier(texMode)) === 2048
+                    ? '2K'
+                    : textureTierCapDim(normalizeTextureTier(texMode)) === 1024
+                      ? '1K'
+                      : '4K',
+              })}
+            </div>
+          ) : null}
+          {textureTierIsDisabled(normalizeTextureTier(texMode)) ? (
+            <div style={{ fontSize: 11, opacity: 0.72 }}>
+              {t('library.texdiag.originalHint', '保持原样：不重写任何贴图文件。')}
+            </div>
+          ) : null}
+          {optData && (texMode === 'downscale' || tierCapDim) ? (
+            <div style={{ fontSize: 11, opacity: 0.78 }}>
+              {t('lod.texDownscalePreview', {
+                defaultValue: '预计影响 {{groups}} 组超过 {{cap}} 的贴图（预览基于已缓存 DDS 头）。',
+                groups: optData.textureGroups.filter(
+                  (group) =>
+                    group.width > (texMode === 'downscale' ? texMaxDim : (tierCapDim ?? 4096)) ||
+                    group.height > (texMode === 'downscale' ? texMaxDim : (tierCapDim ?? 4096)),
+                ).length,
+                cap:
+                  texMode === 'downscale'
+                    ? texMaxDim === 4096
+                      ? '4K'
+                      : texMaxDim === 2048
+                        ? '2K'
+                        : '1K'
+                    : (tierCapDim ?? 4096) === 4096
+                      ? '4K'
+                      : (tierCapDim ?? 4096) === 2048
+                        ? '2K'
+                        : '1K',
+              })}
+            </div>
+          ) : null}
 
           {texMode === 'downscale' ? (
             <div>
@@ -1469,14 +1626,33 @@ export function ViewerLodPanel({
             </div>
           ) : null}
 
+          {texMode !== 'exact' && texMode !== 'strict' && texMode !== 'original' ? (
+            <div>
+              <div style={{ fontSize: 11.5, fontWeight: 600, marginBottom: 5 }}>
+                {t('library.texdiag.mipPolicy', 'Mipmap 策略')}
+              </div>
+              <div className="wf-lod-choice-grid">
+                {TEXTURE_MIP_POLICY_ORDER.map((policy) => (
+                  <button
+                    key={policy}
+                    type="button"
+                    className="wf-segment"
+                    aria-pressed={texMipPolicy === policy}
+                    data-testid={`texture-mip-${policy}`}
+                    title={t(textureMipPolicyHintKey(policy), '')}
+                    onClick={() => setTexMipPolicy(policy)}
+                  >
+                    {t(textureMipPolicyLabelKey(policy), policy)}
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: 11, opacity: 0.72, marginTop: 4 }}>
+                {t(textureMipPolicyHintKey(texMipPolicy), '')}
+              </div>
+            </div>
+          ) : null}
+
           <div className="wf-lod-switches">
-            {texMode !== 'exact' ? (
-              <ToggleRow
-                label={t('lod.texGenerateMips', '补全 Mipmap 链（消除远景闪烁）')}
-                checked={generateMips}
-                onChange={setGenerateMips}
-              />
-            ) : null}
             <ToggleRow
               label={t('lod.backupBeforeApply', '优化前备份原文件（支持一键还原）')}
               checked={backupBeforeApply}
@@ -1488,13 +1664,15 @@ export function ViewerLodPanel({
             <button
               type="button"
               className="wf-lod-primary-btn"
+              data-testid="texture-apply"
               disabled={
                 (atlasMode ? optBusy : optQuickInspecting) ||
                 texApplying ||
                 texReverting ||
                 !optData ||
                 Boolean(optQuickError) ||
-                (atlasMode && Boolean(optDetailError))
+                (atlasMode && Boolean(optDetailError)) ||
+                texMode === 'original'
               }
               onClick={() => void handleOptimizeTextures()}
             >

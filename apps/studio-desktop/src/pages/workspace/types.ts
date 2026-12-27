@@ -1,3 +1,9 @@
+import type {
+  MaterialHighlightPolicy,
+  TextureMipPolicy,
+  TextureTier,
+} from '../../rpc/schema';
+
 export interface SwitchInfo {
   label?: string;
   variable: string;
@@ -51,12 +57,13 @@ export interface ConvertOptions {
   switches?: boolean;
   colors?: boolean;
   ttl?: boolean;
+  materialHighlightPolicy?: MaterialHighlightPolicy;
   physics?: string;
   audit?: boolean;
   maxTextureSize?: number;
   optimizeTextures?: boolean;
-  textureTier?: 'lossless' | '4k' | '2k' | '1k';
-  textureGenerateMips?: boolean;
+  textureTier?: TextureTier;
+  textureMipPolicy?: TextureMipPolicy;
   textureCompressRgba?: boolean;
   autoLod?: boolean;
   autoLodPreset?: 'quality' | 'balanced' | 'performance';

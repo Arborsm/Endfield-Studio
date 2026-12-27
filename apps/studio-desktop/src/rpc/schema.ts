@@ -758,6 +758,7 @@ export interface QueueItemRecord {
   generateStudioPanel?: boolean;
   cutoutMode?: 'auto' | 'pixel' | 'geometry';
   cutoutMaxDim?: number;
+  materialHighlightPolicy?: MaterialHighlightPolicy;
   colors?: boolean;
   ttl?: boolean;
   ttlMaterialToken?: string;
@@ -779,8 +780,8 @@ export interface QueueItemRecord {
   audit?: boolean;
   maxTextureSize?: number;
   optimizeTextures?: boolean;
-  textureTier?: 'lossless' | '4k' | '2k' | '1k';
-  textureGenerateMips?: boolean;
+  textureTier?: TextureTier;
+  textureMipPolicy?: TextureMipPolicy;
   textureCompressRgba?: boolean;
   autoLod?: boolean;
   autoLodPreset?: 'quality' | 'balanced' | 'performance';
@@ -825,14 +826,15 @@ export interface QueueAddItemInput {
   generateStudioPanel?: boolean;
   cutoutMode?: 'auto' | 'pixel' | 'geometry';
   cutoutMaxDim?: number;
+  materialHighlightPolicy?: MaterialHighlightPolicy;
   colors?: boolean;
   ttl?: boolean;
   physics?: string;
   audit?: boolean;
   maxTextureSize?: number;
   optimizeTextures?: boolean;
-  textureTier?: 'lossless' | '4k' | '2k' | '1k';
-  textureGenerateMips?: boolean;
+  textureTier?: TextureTier;
+  textureMipPolicy?: TextureMipPolicy;
   textureCompressRgba?: boolean;
   autoLod?: boolean;
   autoLodPreset?: 'quality' | 'balanced' | 'performance';
@@ -853,14 +855,15 @@ export interface QueueIngestParams {
   generateStudioPanel?: boolean;
   cutoutMode?: 'auto' | 'pixel' | 'geometry';
   cutoutMaxDim?: number;
+  materialHighlightPolicy?: MaterialHighlightPolicy;
   colors?: boolean;
   ttl?: boolean;
   physics?: string;
   audit?: boolean;
   maxTextureSize?: number;
   optimizeTextures?: boolean;
-  textureTier?: 'lossless' | '4k' | '2k' | '1k';
-  textureGenerateMips?: boolean;
+  textureTier?: TextureTier;
+  textureMipPolicy?: TextureMipPolicy;
   textureCompressRgba?: boolean;
   autoLod?: boolean;
   autoLodPreset?: 'quality' | 'balanced' | 'performance';
@@ -963,6 +966,51 @@ export interface EffOptimizeRiskItem {
   level: 'warn' | 'high' | string;
 }
 
+/**
+ * Shared texture policy vocabulary.
+ * - smart: default fidelity; conservative repack/compression, no silent downscale
+ * - strict: bit-preserving; no pixel re-encode or resolution change
+ * - 4k: balanced UV repack with a 4096 cap
+ * - 2k: VRAM-oriented 2048 cap
+ * - 1k: extreme 1024 cap
+ * - original: none; leave texture files untouched
+ */
+export type TextureTier = 'smart' | 'strict' | '4k' | '2k' | '1k' | 'original';
+export type TextureMipPolicy = 'auto' | 'keep' | 'full';
+/**
+ * Inherited high-gloss cleanup for EFF clothing materials.
+ * - auto: only combinations confirmed to inherit highlights
+ * - original: keep the source look
+ * - neutral: drop inherited specular bands, iridescence and clearcoat, keep normal specular
+ * - fabric: additionally drop metallic and strong specular from plain cloth
+ */
+export type MaterialHighlightPolicy = 'auto' | 'original' | 'neutral' | 'fabric';
+export type TextureOptimizeMode = TextureTier | 'exact' | 'downscale';
+
+export interface TextureBudget {
+  declaredBytes: number;
+  defaultBytes: number;
+  currentBytes: number;
+  worstBytes: number;
+  /** True when `worstBytes` is the conservative screen to trust. */
+  conservative: boolean;
+}
+
+export interface EffOptimizeSmartTargetBin {
+  sizes?: string[];
+  width: number;
+  height: number;
+  textureCount: number;
+}
+
+export interface EffOptimizeSmartTarget {
+  bins: EffOptimizeSmartTargetBin[];
+  savedMb: number;
+  estMb: number;
+  scale: number;
+  rawBlocks: boolean;
+}
+
 export interface EffOptimizeHealth {
   totalTextureMb: number;
   textureCount: number;
@@ -977,6 +1025,7 @@ export interface EffOptimizeHealth {
   lod0Triangles: number;
   riskLevel: 'ok' | 'warn' | 'high';
   risks: EffOptimizeRiskItem[];
+  textureBudget?: TextureBudget;
 }
 
 export interface EffOptimizeLosslessTarget {
@@ -1010,6 +1059,11 @@ export interface EffOptimizeTextureGroup {
   losslessTarget: EffOptimizeLosslessTarget | null;
   tight4kTarget: EffOptimizeTight4kTarget | null;
   analysisState: 'pending' | 'ready' | 'skipped';
+  /** Machine reason codes; localize them with `library.texdiag.skip.<code>`. */
+  skipReasons?: string[];
+  smartTarget?: EffOptimizeSmartTarget | null;
+  /** Per-tier projection; `strict` is null unless a bit-preserving raw-block move applies. */
+  targets?: Partial<Record<'smart' | 'strict' | '4k' | '2k' | '1k', EffOptimizeSmartTarget | null>>;
 }
 
 export interface EffExactTexture {
@@ -1056,9 +1110,9 @@ export interface EffOptimizeInspectResult {
 
 export interface EffOptimizeTexturesParams {
   packageDir: string;
-  mode: 'exact' | 'lossless' | 'tight4k' | 'downscale';
+  mode: TextureOptimizeMode;
   maxDim?: number;
-  generateMips?: boolean;
+  mipPolicy?: TextureMipPolicy;
   compressRgba?: boolean;
   backup?: boolean;
   groupIds?: string[];
@@ -1082,6 +1136,17 @@ export interface EffOptimizeTexturesResult {
   saved_mb?: number;
   validation?: string;
   elapsedMs?: number;
+  /** Machine reason codes for textures/groups that were deliberately skipped. */
+  skipReasons?: string[];
+  changedPaths?: string[];
+  mipPolicy?: TextureMipPolicy;
+  audit?: EffOptimizeTextureAudit;
+}
+
+export interface EffOptimizeTextureAudit {
+  overlays: string[];
+  maxError: number;
+  verifiedGroups: number;
 }
 
 
@@ -1093,6 +1158,7 @@ export interface LibraryTextureEstimate {
 }
 
 export interface LibraryTextureDiagnosticsEntry {
+  restoreLodFirst?: boolean;
   folder: string;
   name: string;
   path: string;
@@ -1125,7 +1191,10 @@ export interface LibraryTextureDiagnosticsEntry {
   legacyBackupMb: number;
   optimizedMode: string | null;
   riskLevel: 'ok' | 'warn' | 'high';
-  estimates: Partial<Record<'lossless' | '4k' | '2k' | '1k', LibraryTextureEstimate>>;
+  estimates: Partial<Record<TextureTier, LibraryTextureEstimate>>;
+  /** Machine reason codes; localize them with `library.texdiag.skip.<code>`. */
+  skipReasons?: string[];
+  textureBudget?: TextureBudget;
   error: string | null;
 }
 
@@ -1150,7 +1219,319 @@ export interface LibraryTextureDiagnosticsResult {
     sharedLod0Count?: number;
     activeSharedLod0Count?: number;
     backupMb: number;
+    textureBudget?: TextureBudget;
   };
+}
+
+// Texture performance report comparison (imported EFF v2.0.41 JSON/TXT/log reports)
+export type TexturePerfFileKind = 'json' | 'text' | 'log';
+export type TexturePerfSeverity = 'info' | 'warn' | 'block';
+export interface TexturePerfWarning {
+  code: string;
+  severity: TexturePerfSeverity;
+  fields?: Record<string, string | number>;
+}
+export interface TexturePerfMetrics {
+  fps: number;
+  avgFrameMs: number;
+  p95FrameMs: number;
+  p99FrameMs: number;
+  p1LowFps: number;
+  maxFrameMs: number;
+  effAvgMs: number;
+  effPeakMs: number;
+  effSharePct: number;
+  ramWorkingSetMb: number;
+  ramPrivateMb: number;
+  vramAvailable: boolean;
+  vramUsedMb: number;
+  vramBudgetMb: number;
+  texStreamAvailable: boolean;
+  texStreamActive: boolean;
+  texCurrentMb: number;
+  texNonStreamMb: number;
+  texDesiredMb: number;
+  texTargetMb: number;
+  texBudgetMb: number;
+}
+export interface TexturePerfVerdict {
+  kind: number;
+  headlineZh: string;
+  headlineEn: string;
+  detailZh: string;
+  detailEn: string;
+}
+export interface TexturePerfBucket {
+  name: string;
+  avgMs: number;
+  peakMs: number;
+}
+export interface TexturePerfModRow {
+  id: string;
+  label: string;
+  activeInScene: boolean;
+  estimatedVramBytes: number;
+  maxTextureDim: number;
+  totalMeshVertices: number;
+  totalBlendShapes: number;
+  boundRenderers: number;
+  recentPrepMs: number;
+  recentHeaderMs: number;
+  recentMaterialMs: number;
+  recentTextureMs: number;
+}
+export interface TexturePerfDemandLoad {
+  bundleHash: number;
+  mods: string;
+  prepareMs: number;
+  headerReadMs: number;
+  materialBuildMs: number;
+  texturePrepMs: number;
+  openedHeaders: number;
+  materials: number;
+}
+export interface TexturePerfReport {
+  format: 'json' | 'text';
+  effVersion: string;
+  modsHidden: boolean;
+  inLoading: boolean;
+  verdict: TexturePerfVerdict;
+  metrics: TexturePerfMetrics;
+  buckets: TexturePerfBucket[];
+  mods: TexturePerfModRow[];
+  demandLoads: TexturePerfDemandLoad[];
+  extras: {
+    activeModVramEstMb?: number;
+    installedModVramEstMb?: number;
+    counters?: Record<string, number>;
+    hitchCount?: number;
+  };
+}
+export interface TexturePerfLogSession {
+  pid: number;
+  effVersion: string;
+  build: string;
+  firstTime: string;
+  lastTime: string;
+  lineCount: number;
+}
+export interface TexturePerfModDdsRoot {
+  root: string;
+  files: number;
+  encodedBytes: number;
+  originalBytes: number;
+  capUnmetFiles: number;
+  vramHints: Record<string, number>;
+}
+export interface TexturePerfModDdsStats {
+  roots: TexturePerfModDdsRoot[];
+  uniqueFiles: number;
+  rows: number;
+  duplicateRows: number;
+}
+export interface TexturePerfModDdsFallback {
+  pid: number;
+  time: string;
+  root: string;
+  file: string;
+  width: number;
+  height: number;
+  format: number;
+  action: string;
+  mips?: number;
+  encodedBytes?: number;
+  cap?: number;
+  reason?: string;
+}
+export interface TexturePerfDemandSwitchRow {
+  pid: number;
+  time: string;
+  bundle: string;
+  merged: number;
+  lazyParts: number;
+  outgoing: number;
+  eagerMaterialUses: number;
+}
+export interface TexturePerfDemandReclaim {
+  pid: number;
+  time: string;
+  scope: number;
+  key: string;
+  retired: number;
+  authoredInput: number;
+  preparedRoot: number;
+  activeProxy: number;
+  liveRoots: number;
+  graphInputsBefore: number;
+  graphInputsAfter: number;
+  evictedViews: number;
+  evictedViewBytes: number;
+  evictedDependencyNodes: number;
+  releasedMods: number;
+  catalogMeshes: number;
+  catalogTextures: number;
+  catalogMaterials: number;
+  catalogPhysics: number;
+  materialVariants: number;
+  logicalDependencies: number;
+}
+export interface TexturePerfNpcOverlay {
+  total: number;
+  counts: Record<string, number>;
+  lastApplied: {
+    pid: number;
+    time: string;
+    scope: string;
+    char: string;
+    targets: number;
+    parts: number;
+    skips: number;
+    matchedBones: number;
+    matchedBonesTotal: number;
+    matCustom: number;
+    matVanilla: number;
+    shapesBound: number;
+  } | null;
+  recentGaps: Array<{
+    pid: number;
+    time: string;
+    scope: string;
+    char: string;
+    reason: string;
+  }>;
+}
+export interface TexturePerfGameTextureMemory {
+  samples: number;
+  disabled: number;
+  peakCurrentBytes: number;
+  peakCurrentMb: number;
+  peakBudgetMb: number;
+  maxBudgetMb: number;
+  latestCurrentBytes: number;
+  latestCurrentMb: number;
+  latestBudgetMb: number;
+}
+export interface TexturePerfControlState {
+  gap: number;
+  error: number;
+  reject: number;
+  total: number;
+  byKind: Record<string, number>;
+}
+export interface TexturePerfLogSummary {
+  truncated: boolean;
+  sessions: TexturePerfLogSession[];
+  activePid: number | null;
+  frameWindows: Array<{
+    pid: number;
+    time: string;
+    frame: number;
+    modsHidden: boolean;
+    frames: number;
+    avgFps: number;
+    p95Ms: number;
+    p99Ms: number;
+    maxMs: number;
+    effMs: number;
+    buckets: Record<string, number>;
+  }>;
+  stagePerf: Array<{
+    pid: number;
+    time: string;
+    slots: number;
+    spawned: number;
+    clothChains: number;
+    clothBones: number;
+    syncMs: number;
+    poseMs: number;
+    clothMs: number;
+    pinMs: number;
+    gizmoMs: number;
+    totalMs: number;
+    maxMs: number;
+  }>;
+  sceneActors: Array<{
+    pid: number;
+    time: string;
+    squad: number;
+    visible: number;
+    actors: string[];
+  }>;
+  modDds: TexturePerfModDdsStats;
+  modDdsFallbacks: {
+    total: number;
+    rows: TexturePerfModDdsFallback[];
+  };
+  demandMaterialSwitches: {
+    total: number;
+    totalMerged: number;
+    totalLazyParts: number;
+    rows: TexturePerfDemandSwitchRow[];
+  };
+  demandLifetimeReclaim: {
+    count: number;
+    latest: TexturePerfDemandReclaim | null;
+  };
+  npcModOverlay: TexturePerfNpcOverlay;
+  gameTextureMemory: TexturePerfGameTextureMemory;
+  controlState: TexturePerfControlState;
+  caveats: TexturePerfWarning[];
+}
+export interface TexturePerfFileInfo {
+  kind: TexturePerfFileKind;
+  fileName: string;
+  bytes: number;
+  modifiedMs: number;
+}
+export interface TexturePerfImportResult {
+  file: TexturePerfFileInfo;
+  report: TexturePerfReport | null;
+  log: TexturePerfLogSummary | null;
+  warnings: TexturePerfWarning[];
+}
+export type TexturePerfMetricKey =
+  | 'fps'
+  | 'avgFrameMs'
+  | 'p95FrameMs'
+  | 'p99FrameMs'
+  | 'p1LowFps'
+  | 'maxFrameMs'
+  | 'effAvgMs'
+  | 'effPeakMs'
+  | 'effSharePct'
+  | 'ramWorkingSetMb'
+  | 'ramPrivateMb'
+  | 'vramUsedMb'
+  | 'vramBudgetMb'
+  | 'texCurrentMb'
+  | 'texNonStreamMb'
+  | 'texDesiredMb'
+  | 'texTargetMb'
+  | 'texBudgetMb';
+export interface TexturePerfMetricDelta {
+  key: TexturePerfMetricKey;
+  baseline: number | null;
+  optimized: number | null;
+  delta: number | null;
+  deltaPct: number | null;
+  direction: 'higher-better' | 'lower-better' | 'neutral';
+}
+export interface TexturePerfComparisonContext {
+  scene: string;
+  party: string;
+  view: string;
+  variable: string;
+  confirmedSingleVariable: boolean;
+}
+export interface TexturePerfComparison {
+  comparable: boolean;
+  context: TexturePerfComparisonContext;
+  baseline: TexturePerfFileInfo;
+  optimized: TexturePerfFileInfo;
+  baselineReport: TexturePerfReport | null;
+  optimizedReport: TexturePerfReport | null;
+  metrics: TexturePerfMetricDelta[];
+  warnings: TexturePerfWarning[];
 }
 
 export interface EffOptimizeRevertResult {
@@ -1649,6 +2030,8 @@ export interface RpcMethodMap {
       sourcePackage?: string;
       includeUvAnalysis?: boolean;
       refreshUvAnalysis?: boolean;
+      mipPolicy?: TextureMipPolicy;
+      compressRgba?: boolean;
     },
     EffOptimizeInspectResult
   >;
@@ -1757,7 +2140,7 @@ export interface RpcMethodMap {
     { ok?: boolean }
   >;
   'library.textureDiagnostics': RpcEndpoint<
-    { force?: boolean } | void,
+    { force?: boolean; mipPolicy?: TextureMipPolicy; compressRgba?: boolean } | void,
     LibraryTextureDiagnosticsResult
   >;
   'library.optimizeTextures': RpcEndpoint<
@@ -1767,8 +2150,8 @@ export interface RpcMethodMap {
       backup?: boolean;
       compressRgba?: boolean;
       halfStep?: boolean;
-      generateMips?: boolean;
-      samplingTier?: 'lossless' | '4k' | '2k' | '1k';
+      mipPolicy?: TextureMipPolicy;
+      samplingTier?: TextureTier;
       optimizeTextures?: boolean;
       generateLods?: boolean;
       lodPreset?: 'quality' | 'balanced' | 'performance';
@@ -1776,6 +2159,15 @@ export interface RpcMethodMap {
       lodProtectHair?: boolean;
     },
     { jobId: string; modCount: number }
+  >;
+  'texturePerf.import': RpcEndpoint<{ path: string }, TexturePerfImportResult>;
+  'texturePerf.compare': RpcEndpoint<
+    {
+      baselinePath: string;
+      optimizedPath: string;
+      context: TexturePerfComparisonContext;
+    },
+    TexturePerfComparison
   >;
   'library.drop': RpcEndpoint<
     { paths: string[] },

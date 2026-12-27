@@ -21,7 +21,7 @@ namespace {
 using FnGetAsyncKeyState = SHORT(WINAPI*)(int);
 
 std::atomic<bool> g_hookInstalled{false};
-std::atomic<bool> g_blockModHotkeys{true};  // Default ON per user request
+std::atomic<bool> g_blockModHotkeys{false};
 FnGetAsyncKeyState g_origGetAsyncKeyState = nullptr;
 void** g_iatSlot = nullptr;
 

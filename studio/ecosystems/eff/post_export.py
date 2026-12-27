@@ -53,12 +53,104 @@ def bake_diffuse_variants(mod: Path, work: Path) -> Path | None:
     return diffuse_manifest
 
 
+_MATERIAL_BINDING = re.compile(
+    r'^\s*(?:ps-t(?:\d+|\[[^]]+\])|this|Resource\\(?:EFMITTL|RabbitFX)\\[\w.-]+)\s*=\s*'
+    r'(?:(?:ref|res|reference|copy)\s+)?(Resource[\\\w.-]+)\s*$', re.I,
+)
+
+
+def _resolve_declared_file(root: Path, relative: str) -> Path | None:
+    """Resolve an INI-declared ``relative`` path on a possibly differently-cased tree."""
+    path = Path(relative.replace('\\', '/'))
+    if path.is_absolute():
+        return None
+    parts = [part for part in path.parts if part not in ('', '.')]
+    if not parts or '..' in parts:
+        return None
+    current = root
+    for part in parts:
+        candidate = current / part
+        if not candidate.exists():
+            try:
+                matches = [
+                    entry for entry in current.iterdir()
+                    if entry.name.casefold() == part.casefold()
+                ]
+            except OSError:
+                return None
+            if len(matches) != 1:
+                return None
+            candidate = matches[0]
+        current = candidate
+    return current if current.is_file() else None
+
+
+def _model_texture_sources(mod: Path) -> list[str]:
+    """Return declared .dds files an EFMI model pass binds, ignoring UI and unused ones.
+
+    Only passes outside the Present phase count: menu/UI command lists and
+    preview images never become exported material textures.  A texture that
+    the INI declares but no non-Resource section mentions is unused, and one
+    that is missing from the package cannot have been exported.
+    """
+    from studio.pipeline.efmi.pass_graph import build_pass_graph
+    from studio.pipeline.efmi.parser import parse_mod
+
+    parsed = parse_mod(mod)
+    declared: dict[str, str] = {}
+    for name, resource in parsed.resources.items():
+        filename = resource.normalized_filename
+        if filename and filename.casefold().endswith('.dds'):
+            declared[name.casefold()] = filename
+    if not declared:
+        return []
+    model_sections = {
+        (Path(node.ini_file).as_posix().casefold(), node.section.casefold())
+        for node in build_pass_graph(mod).nodes
+        if node.phase != 2
+    }
+    root = mod.resolve()
+    bound: dict[str, str] = {}
+    for section in parsed.all_sections or parsed.sections:
+        if section.name.casefold().startswith('resource'):
+            continue
+        rel = ''
+        if section.source_ini is not None:
+            try:
+                rel = section.source_ini.resolve().relative_to(root).as_posix()
+            except (OSError, ValueError):
+                rel = section.source_ini.name
+        if (rel.casefold(), section.name.casefold()) not in model_sections:
+            continue
+        for raw in section.lines:
+            binding = _MATERIAL_BINDING.match(raw.partition(';')[0])
+            if binding and (filename := declared.get(binding[1].casefold())):
+                bound.setdefault(filename.casefold(), filename)
+    return [
+        filename for filename in bound.values()
+        if _resolve_declared_file(mod, filename) is not None
+    ]
+
+
+def _count_exported_dds(out: Path) -> int:
+    """Count .dds files under ``out/textures``, matching the extension case-insensitively."""
+    textures = out / 'textures'
+    if not textures.is_dir():
+        return 0
+    return sum(
+        1 for path in textures.rglob('*')
+        if path.is_file() and path.suffix.casefold() == '.dds'
+    )
+
+
 def validate_export_audits(
     mod: Path,
     out: Path,
     bone_rep: Path,
     import_rep: Path,
     geom_rep: Path,
+    *,
+    materials_enabled: bool = True,
 ) -> None:
     """Validate post-export Blender audit reports, hotkeys, and exported textures."""
     emit_progress(
@@ -69,7 +161,6 @@ def validate_export_audits(
     )
 
     audit_errors: list[str] = []
-    audit_warnings: list[str] = []
     bdata = json.loads(bone_rep.read_text(encoding='utf-8'))
     bc = bdata.get('counts') or {}
     if int(bc.get('mismatched_groups', 0)) > 0:
@@ -110,22 +201,26 @@ def validate_export_audits(
             k = s.split('=', 1)[1].strip().upper()
             if k in reserved_keys:
                 audit_errors.append(f'reserved global key overlap in {cur_sec}: {k}')
-    src_dds = list(mod.rglob('*.dds'))
-    exp_dds = list((out / 'textures').glob('*.dds')) if (out / 'textures').is_dir() else []
-    if src_dds and not exp_dds:
-        audit_warnings.append(
-            f'source has {len(src_dds)} .dds textures but exported 0 textures'
-        )
+    exp_dds = _count_exported_dds(out)
+    imported_meshes = int(
+        (idata.get('counts') or {}).get('meshes') or len(idata.get('objects') or [])
+    )
+    if materials_enabled and imported_meshes > 0 and not exp_dds:
+        bound = _model_texture_sources(mod)
+        if bound:
+            audit_errors.append(
+                f'exported 0 .dds textures for {imported_meshes} imported mesh(es) but '
+                f'the EFMI source binds {len(bound)} model texture(s) '
+                f'(e.g. {bound[0]})'
+            )
     print(
         f'[audit] bones_checked={bc.get("checked_groups", 0)} '
         f'bone_mismatches={bc.get("mismatched_groups", 0)} '
         f'import={idata.get("import_result")} '
         f'geom_objs={len(gdata.get("objects") or [])} '
-        f'exp_dds={len(exp_dds)} errors={len(audit_errors)} warnings={len(audit_warnings)}',
+        f'exp_dds={exp_dds} errors={len(audit_errors)} warnings=0',
         flush=True,
     )
-    for w in audit_warnings:
-        print(f'[audit] WARNING: {w}', flush=True)
     if audit_errors:
         for e in audit_errors:
             print(f'[audit] FAIL: {e}', file=sys.stderr, flush=True)
@@ -301,7 +396,11 @@ def summarize_export_health(pkg_dir: Path, logs_dir: Path | None = None) -> dict
         has_physics = bool(
             re.search(r'^\[ResourcePhysics[^\]]*\]', ini_txt, re.MULTILINE | re.IGNORECASE)
         )
-    mesh_files: set[Path] = {p.resolve() for p in pkg_dir.rglob('*.mesh') if p.is_file()}
+    ignored = {'ui', '.studio-tex-audit', '.studio-tex-backup', '.studio-tex-journal', '.orig_textures_backup'}
+    mesh_files: set[Path] = {
+        p.resolve() for p in pkg_dir.rglob('*.mesh')
+        if p.relative_to(pkg_dir).parts[0] not in ignored and p.is_file()
+    }
     meshes_subdir = pkg_dir / 'meshes'
     if meshes_subdir.is_dir():
         mesh_files.update(
@@ -313,7 +412,7 @@ def summarize_export_health(pkg_dir: Path, logs_dir: Path | None = None) -> dict
         for p in pkg_dir.rglob('*')
         if p.is_file()
         and p.suffix.lower() in ('.dds', '.png')
-        and not p.is_relative_to(pkg_dir / 'ui')
+        and p.relative_to(pkg_dir).parts[0] not in ignored
         and not p.stem.lower().startswith('preview')
     )
     has_preview = any(

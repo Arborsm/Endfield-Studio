@@ -43,9 +43,6 @@ def package_exact_textures(
 ) -> dict:
     """Inspect declared DDS files; rewrite only independently safe material inputs."""
     _, sections, _ = _read_ini(ini_path)
-    # Match the native parser's whitespace tolerance, including `aniso = 8`.
-    for section in sections:
-        section.lines = [re.sub(r'\s+=', '=', line, count=1) for line in section.lines]
     mod = next((section for section in sections if section.name == 'Mod'), None)
     if mod is None or _kv(mod, 'format') != '3':
         return {'textures': [], 'optimized': 0, 'savedBytes': 0}

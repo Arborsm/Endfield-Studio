@@ -33,6 +33,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import types
 from pathlib import Path
@@ -545,8 +546,15 @@ def validate_package_manifest(
     """Validate a Format 3 mod directory using ``EFF_AuthorAssets_ValidateManifestW``."""
     root = Path(package_dir).resolve()
     ini_path = _package_ini_path(root)
-    ini_bytes = ini_path.read_bytes()
     runtime = _load_eff_authoring_runtime(data_root=data_root)
+    if runtime['uses_wine']:
+        with tempfile.TemporaryDirectory(prefix='eff_validate_') as td:
+            result = _run_native_pack_job({
+                'toolsDir': str(runtime['tools_dir']), 'modRoot': str(root),
+                'validateOnly': True, 'iniName': ini_path.name,
+            }, Path(td), data_root=data_root)
+        return result['validationStatus'] == 0, result['validation']
+    ini_bytes = ini_path.read_bytes()
     lib = _load_assets_dll(runtime['assets_dll'])
     if not hasattr(lib, 'EFF_AuthorAssets_ValidateManifestW'):
         return True, 'validator unavailable in DLL'

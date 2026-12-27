@@ -37,6 +37,16 @@ EFFMESH `bindposes` 是行向量布局的逆绑定矩阵，按列主序重解释
 2. **核对材质开关**：发光严格受 `_UseEmission` 控制，即使 `_EmissionMap` 指向白色贴图也不发光（否则脸部发白）。发片和布料贴花可能同时设置 `_AlphaClip=0`、`_EnableAlphaTest=1`。眼影使用乘色混合。[材质绑定](../apps/studio-desktop/src/viewer/materials.ts) · [着色器](../apps/studio-desktop/src/viewer/effToonMaterial.ts)
 3. **核对贴图**：Ramp、SDF、阴影 LUT 不在模组包里，位于 `inputs/eff-character-sources/<chr>/textures/`。脸部 SDF 的前向、右向随头骨更新；头发用 `_LineMap` 和 `_SpecRampMap` 生成双带高光；虹膜反射读取 `_MatcapTex`。这些材质可独立于全局曝光排查。
 
+### 材质诊断面板
+
+「模型」页签的「材质」子页按部件或按材质列出当前包中每种材质实际启用的六类效果：虹彩高光、清漆、彩色 Specular Ramp、丝袜、MatCap 和原版发光贴图。状态分为「启用」「未启用」「无法确定」，来源分为「源继承」「自定义」「来源未知」；搜索框可过滤部件名或材质名。
+
+- 只看门控：`_SpecRampIridescentMode`、`_ClearCoat`、`_UseSpecRampMap`、`_SilkStockings`、`_UseMatcap`、`_UseEmission` 任一显式为 0，即使贴图仍在也显示为未启用。官方脸部材质常指向白色 `_EmissionMap` 而 `_UseEmission=0`，此类情况不会当作发光。
+- 门控缺失或只有关键字证据时显示「无法确定」，不要据此判断启用；旧字段 `_Pantyhose` 仅作为线索显示，预览仍以 `_SilkStockings` 为准。
+- 角色通道也会影响结果：MatCap 只在虹膜网格读取，丝袜只在布料分支读取，虹彩与清漆只进入表面/布料高光分支；其余材质会标注「仅…读取」。
+- 清漆预览是附加的近似高光层，受 `_ClearCoat` 严格门控，`_ClearCoatMask` 可选；关闭时不改变原有的 `_Specular`、Ramp 和发光结果。
+- `_UseMetallicGlossMap=0` 时不再采样打包的金属度/光滑度贴图，改用材质内的 `_Metallic`、`_Smoothness`（或 `_Glossiness`）标量；`_UseMetallicGlossMap=1` 时仍以贴图为准。
+
 `_UseGrayAsAlpha=1` 的眼影、眼白阴影和发影叠层使用 `MultiplyBlending` 并开启 `premultipliedAlpha`。
 
 ### Ardelia 渲染对照
@@ -57,6 +67,7 @@ EFFMESH `bindposes` 是行向量布局的逆绑定矩阵，按列主序重解释
 | 功能 | 入口 / 操作 |
 | --- | --- |
 | 打开文件夹、切换包 | 顶栏左上；底部「模型」页签的包列表显示来源计数、角色名、包名、体积和激活状态 |
+| 贴图瘦身 | 在 LOD 面板运行详细分析后选择[贴图策略](conversion/export.md#贴图策略与验收)。精确缩减只动恒色或重复行列，直接降分辨率可能丢失细节。 |
 | 相机缩放 | 在画布上滚动滚轮；透视模式更新相机距离，正交模式更新缩放倍率，增量按帧衰减（[缩放实现](../apps/studio-desktop/src/viewer/studioCamera.ts)） |
 | 自动旋转、正交切换 | 「相机」面板；两种投影下都可旋转，停止时保持当前角度 |
 | 锁定镜头、重置视角 | 底栏快捷按钮；重置带短过渡 |
@@ -68,6 +79,7 @@ EFFMESH `bindposes` 是行向量布局的逆绑定矩阵，按列主序重解释
 | 网格线框、轮廓光、阴影 | 底栏快捷按钮，各自开关；轮廓光强度与阴影亮度在「着色」页签调整 |
 | 性能统计、对比原版、设为封面 | 顶栏 |
 | 部件与变量、材质参数、环境光、摄影 | 底部「模型」「着色」页签与「相机」面板中的独立分区 |
+| 材质诊断 | 「模型」→「材质」；可按部件/材质分组，查看六类效果的门控状态与来源 |
 
 布局：宽屏可同时打开左侧动画面板与右侧工具面板；视口窄于 900 像素时只显示最近操作的一侧。页面与面板实现见 [ViewerPage.tsx](../apps/studio-desktop/src/pages/viewer/ViewerPage.tsx)、[ViewerConsoleDock.tsx](../apps/studio-desktop/src/pages/viewer/ViewerConsoleDock.tsx) 与 [ViewerStagePanels.tsx](../apps/studio-desktop/src/pages/viewer/ViewerStagePanels.tsx)。
 

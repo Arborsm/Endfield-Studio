@@ -82,6 +82,48 @@ bool RecordBinding(const char* id, const char* name, const char* root) {
 
 EffControlApi::Exports TestExports() { return {true, Record, RecordBinding}; }
 
+void RunMultiModTests(const fs::path& plugin) {
+  std::printf("== Per-character multi-mod selection ==\n");
+  MakeMod(plugin, L"mods", L"base", "actor_zhuangfy_body", true);
+  MakeMod(plugin, L"mod_library", L"addon", "actor_zhuangfy_body", false);
+  MakeMod(plugin, L"mods", L"chen1", "actor_chen_body", true);
+  MakeMod(plugin, L"mod_library", L"chen2", "actor_chen_body", false);
+  const auto live = [&](const wchar_t* folder) {
+    return Exists(plugin / L"mods" / folder / L"mod.ini");
+  };
+  SwitcherCore::Manager mgr;
+  mgr.Init(plugin);
+  mgr.ToggleMultiMod("zhuangfangyi");
+  CHECK(mgr.SelectMod("zhuangfangyi", L"addon") && live(L"base") && live(L"addon"),
+        "adding a mod keeps the previous one live");
+  CHECK(mgr.SelectMod("chen", L"chen2") && !live(L"chen1") && live(L"chen2"),
+        "other characters still switch exclusively");
+  SwitcherCore::Manager restarted;
+  restarted.Init(plugin);
+  restarted.Refresh();
+  CHECK(live(L"base") && live(L"addon"), "multi-mod survives restart and refresh");
+  CHECK(restarted.SelectMod("zhuangfangyi", L"base") && !live(L"base") && live(L"addon"),
+        "clicking an active card disables only that mod");
+  CHECK(restarted.SelectMod("zhuangfangyi", L"base") && restarted.ToggleGlobalSuspend() &&
+            !live(L"base") && !live(L"addon") && restarted.ToggleGlobalSuspend() &&
+            live(L"base") && live(L"addon"), "suspend and restore preserve both mods");
+  CHECK(restarted.DisableCharacter("zhuangfangyi") && !live(L"base") && !live(L"addon") &&
+            live(L"chen2"), "restore official skin disables only this character's mods");
+  restarted.SelectMod("zhuangfangyi", L"base");
+  restarted.SelectMod("zhuangfangyi", L"addon");
+  restarted.ToggleMultiMod("zhuangfangyi");
+  CHECK(!live(L"base") && live(L"addon"), "switching off immediately keeps the last selection");
+  restarted.Refresh();
+  CHECK(restarted.SelectMod("zhuangfangyi", L"base") && live(L"base") && !live(L"addon"),
+        "exclusive mode persists after refresh");
+  restarted.ToggleMultiMod("zhuangfangyi");
+  restarted.SelectMod("zhuangfangyi", L"addon");
+  restarted.ToggleGlobalSuspend();
+  restarted.ToggleMultiMod("zhuangfangyi");
+  CHECK(restarted.ToggleGlobalSuspend() && !live(L"base") && live(L"addon") && live(L"chen2"),
+        "switching off during suspend restores only the last selection for that character");
+}
+
 void RunControlTests(const fs::path& plugin) {
   std::printf("== Typed parameters, direct writes and cycle fallback ==\n");
   const std::wstring folder = L"test_调色";
@@ -453,8 +495,8 @@ int wmain() {
 
     SwitcherCore::Manager mgr3;
     mgr3.Init(pluginDir);
-    CHECK(mgr3.blockModHotkeys == true, "blockModHotkeys defaults to ON");
-    CHECK(EffHotkeyBridge::GetBlockModHotkeys() == true, "EffHotkeyBridge mirrors default ON");
+    CHECK(!mgr3.blockModHotkeys && !EffHotkeyBridge::GetBlockModHotkeys(),
+          "native mod hotkeys are allowed without saved preferences");
 
     const SwitcherCore::ModEntry* found = nullptr;
     for (const auto& g : mgr3.groups) {
@@ -501,12 +543,21 @@ int wmain() {
     }
     CHECK(afterVal == 0, "InvokeModSwitch cycled $sw_ears 1 -> 0");
 
-    // Toggle blockModHotkeys OFF and verify persistence across re-init
+    WriteFile(mgr3.stateFile, "block_hotkeys=1\r\nmulti=akekuri\r\n");
+    mgr3.Refresh();
+    CHECK(!mgr3.blockModHotkeys && !EffHotkeyBridge::GetBlockModHotkeys() &&
+              mgr3.multiModCharacters.count("akekuri"),
+          "upgrade resets only legacy hotkey blocking, not the multi-mod preference");
     mgr3.ToggleBlockModHotkeys();
-    CHECK(mgr3.blockModHotkeys == false, "ToggleBlockModHotkeys flipped to OFF");
+    CHECK(EffHotkeyBridge::GetBlockModHotkeys(), "blocking can be enabled explicitly");
     SwitcherCore::Manager mgr4;
     mgr4.Init(pluginDir);
-    CHECK(mgr4.blockModHotkeys == false, "block_hotkeys=0 persisted across Manager::Init");
+    CHECK(mgr4.blockModHotkeys && EffHotkeyBridge::GetBlockModHotkeys(),
+          "re-enabling blocking after the reset survives restart");
+    mgr4.ToggleBlockModHotkeys();
+    mgr3.Refresh();
+    CHECK(!mgr3.blockModHotkeys && !EffHotkeyBridge::GetBlockModHotkeys(),
+          "disabling blocking restores native hotkeys on refresh");
 
     auto chord = EffHotkeyBridge::ParseKeyChord("CTRL+SHIFT+F4");
     CHECK(chord.vk == VK_F4 && chord.mods == (MOD_CONTROL | MOD_SHIFT),
@@ -645,6 +696,7 @@ int wmain() {
           "variant avatar fallback resolves ult/boss to base character icon");
   }
 
+  RunMultiModTests(sandbox / L"multi_plugin");
   RunExclusionTests(sandbox / L"exclusion_plugin");
   RunControlTests(sandbox / L"control_plugin");
   RunPanelTests();
