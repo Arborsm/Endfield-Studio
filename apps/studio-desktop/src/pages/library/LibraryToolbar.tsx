@@ -279,6 +279,7 @@ export function LibraryToolbar({
   onToggleSelectMode,
   selectedCount,
   onGenerateSelectedCovers,
+  onAssignSelectedGroups,
   onClearSelected,
 }: {
   showCharRail: boolean;
@@ -304,6 +305,7 @@ export function LibraryToolbar({
   onToggleSelectMode?: () => void;
   selectedCount?: number;
   onGenerateSelectedCovers?: () => void;
+  onAssignSelectedGroups?: () => void;
   onClearSelected?: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -484,6 +486,15 @@ export function LibraryToolbar({
           </button>
           {selectMode && (selectedCount ?? 0) > 0 ? (
             <>
+              {onAssignSelectedGroups ? (
+                <button
+                  type="button"
+                  className="lib-head-btn is-primary"
+                  onClick={onAssignSelectedGroups}
+                >
+                  {t('library.assignGroupBatch', '批量分组')} ({selectedCount})
+                </button>
+              ) : null}
               {onGenerateSelectedCovers ? (
                 <button
                   type="button"

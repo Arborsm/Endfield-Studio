@@ -26,6 +26,7 @@ import {
   type StatusFilter,
 } from './libraryTypes';
 import { withModInfo, modInfoStore, infoKey, modLogicalKey, type ModInfo } from './libraryModInfo';
+import { remapConflictsForDisplay } from './libraryConflicts';
 
 const LIBRARY_SCAN_CACHE = new Map<string, NormalizedLibraryScan>();
 
@@ -257,6 +258,14 @@ export function useLibraryController(ecosystem: EcosystemId) {
     [groupNameByKey, charOverrides, charDisplayById, ungroupedSet, otherDisplay, t],
   );
 
+  // The backend conflict list is keyed by the raw char_display. Custom group
+  // membership (and character-assignment overrides) changes the effective
+  // group shown in the library, so remap conflicts to the effective labels.
+  const conflicts = useMemo(
+    () => remapConflictsForDisplay(scan?.conflicts, entries, displayCharOf, otherDisplay),
+    [scan?.conflicts, entries, displayCharOf, otherDisplay],
+  );
+
   const charStats = useMemo(() => {
     const map = new Map<string, { count: number; hasActive: boolean; charId: string }>();
     for (const e of entries) {
@@ -440,7 +449,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
                 inMods: item.inActiveDir,
               });
       if (res?.scan && Array.isArray(res.scan.entries)) {
-        setScan(normalizeEffScan(res.scan));
+        setScan(normalizeEffScan(res.scan as EffLibraryScanResult));
       }
       if (method === 'library.delete' && item.info) await forgetInfo(item.info);
     } catch (err) {
@@ -502,18 +511,30 @@ export function useLibraryController(ecosystem: EcosystemId) {
     }
     const target = deleteTarget;
     setDeleteTarget(null);
-    if (ecosystem === 'eff') {
+    if (ecosystem === 'eff' || ecosystem === 'efmi') {
       setPendingIds((p) => ({ ...p, [target.id]: true }));
       setError('');
       try {
-        const res = await call('library.delete', {
-          folder: target.id,
-          inMods: target.inActiveDir,
-          confirm: true,
-          permanent,
-        });
+        const res =
+          ecosystem === 'efmi'
+            ? await call('library.delete', {
+                ecosystem: 'efmi',
+                modId: target.id,
+                confirm: true,
+                permanent,
+              })
+            : await call('library.delete', {
+                folder: target.id,
+                inMods: target.inActiveDir,
+                confirm: true,
+                permanent,
+              });
         if (res.scan && Array.isArray(res.scan.entries)) {
-          setScan(normalizeEffScan(res.scan));
+          setScan(
+            ecosystem === 'efmi'
+              ? normalizeEcoScan(res.scan as EcosystemLibraryScanResult)
+              : normalizeEffScan(res.scan as EffLibraryScanResult),
+          );
         }
         if (permanent && target.info) {
           await forgetInfo(target.info);
@@ -610,15 +631,19 @@ export function useLibraryController(ecosystem: EcosystemId) {
   };
 
   const handleIgnoreItem = async (item: LibraryItem) => {
-    if (ecosystem !== 'eff') {
+    if (ecosystem !== 'eff' && ecosystem !== 'efmi') {
       return;
     }
     setPendingIds((p) => ({ ...p, [item.id]: true }));
     setError('');
     try {
-      const res = await call('library.ignore', { folder: item.id });
+      const res = await call('library.ignore', { folder: item.id, ecosystem });
       if (res.scan && Array.isArray(res.scan.entries)) {
-        setScan(normalizeEffScan(res.scan));
+        setScan(
+          ecosystem === 'efmi'
+            ? normalizeEcoScan(res.scan as EcosystemLibraryScanResult)
+            : normalizeEffScan(res.scan as EffLibraryScanResult),
+        );
       } else {
         refresh(true);
       }
@@ -637,9 +662,13 @@ export function useLibraryController(ecosystem: EcosystemId) {
   const handleAddIgnorePattern = async (pattern: string) => {
     setError('');
     try {
-      const res = await call('library.ignore', { pattern });
+      const res = await call('library.ignore', { pattern, ecosystem });
       if (res.scan && Array.isArray(res.scan.entries)) {
-        setScan(normalizeEffScan(res.scan));
+        setScan(
+          ecosystem === 'efmi'
+            ? normalizeEcoScan(res.scan as EcosystemLibraryScanResult)
+            : normalizeEffScan(res.scan as EffLibraryScanResult),
+        );
       } else {
         refresh(true);
       }
@@ -652,9 +681,13 @@ export function useLibraryController(ecosystem: EcosystemId) {
   const handleRemoveIgnorePattern = async (pattern: string) => {
     setError('');
     try {
-      const res = await call('library.unignore', { pattern });
+      const res = await call('library.unignore', { pattern, ecosystem });
       if (res.scan && Array.isArray(res.scan.entries)) {
-        setScan(normalizeEffScan(res.scan));
+        setScan(
+          ecosystem === 'efmi'
+            ? normalizeEcoScan(res.scan as EcosystemLibraryScanResult)
+            : normalizeEffScan(res.scan as EffLibraryScanResult),
+        );
       } else {
         refresh(true);
       }
@@ -697,13 +730,13 @@ export function useLibraryController(ecosystem: EcosystemId) {
   };
 
   const refreshTrash = useCallback(async () => {
-    if (ecosystem !== 'eff') {
+    if (ecosystem !== 'eff' && ecosystem !== 'efmi') {
       setTrashItems([]);
       return;
     }
     setTrashBusy(true);
     try {
-      const res = await call('library.trash.list', {});
+      const res = await call('library.trash.list', { ecosystem });
       setTrashItems(res.items ?? []);
     } catch (err) {
       setError(String(err));
@@ -716,9 +749,13 @@ export function useLibraryController(ecosystem: EcosystemId) {
     setTrashBusy(true);
     setError('');
     try {
-      const res = await call('library.restore', { id });
+      const res = await call('library.restore', { id, ecosystem });
       if (res.scan && Array.isArray(res.scan.entries)) {
-        setScan(normalizeEffScan(res.scan));
+        setScan(
+          ecosystem === 'efmi'
+            ? normalizeEcoScan(res.scan as EcosystemLibraryScanResult)
+            : normalizeEffScan(res.scan as EffLibraryScanResult),
+        );
       }
       await refreshTrash();
       setNotice(t('library.restoredNotice', '已从回收站恢复'));
@@ -733,9 +770,13 @@ export function useLibraryController(ecosystem: EcosystemId) {
     setTrashBusy(true);
     setError('');
     try {
-      const res = await call('library.purge', id ? { id } : {});
+      const res = await call('library.purge', { ...(id ? { id } : {}), ecosystem });
       if (res.scan && Array.isArray(res.scan.entries)) {
-        setScan(normalizeEffScan(res.scan));
+        setScan(
+          ecosystem === 'efmi'
+            ? normalizeEcoScan(res.scan as EcosystemLibraryScanResult)
+            : normalizeEffScan(res.scan as EffLibraryScanResult),
+        );
       }
       await refreshTrash();
       setNotice(t('library.purgedNotice', '已从回收站彻底删除'));
@@ -796,6 +837,16 @@ export function useLibraryController(ecosystem: EcosystemId) {
   const selectGroup = (groupId: string) => {
     setCharFilter('');
     setGroupFilter((cur) => (cur === groupId ? '' : groupId));
+  };
+
+  const selectConflictChar = (display: string) => {
+    const group = groups.find((g) => g.name === display);
+    if (group) {
+      setCharFilter('');
+      setGroupFilter(group.id);
+    } else {
+      selectChar(display);
+    }
   };
 
   const setCoverBatchRequest = useAppStore((s) => s.setCoverBatchRequest);
@@ -945,6 +996,8 @@ export function useLibraryController(ecosystem: EcosystemId) {
     hasActiveFilters,
     resetFilters,
     displayCharOf,
+    conflicts,
+    selectConflictChar,
     refresh,
     runEffAction,
     handleToggleItem,

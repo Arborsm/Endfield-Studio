@@ -39,9 +39,13 @@ from studio.core.mod_library.prefs import (
 from studio.core.mod_library.rename import rename_eff_mod, validate_folder_name
 from studio.core.mod_library.trash import (
     list_eff_trash,
+    list_efmi_trash,
     purge_eff_trash,
+    purge_efmi_trash,
     restore_eff_mod,
+    restore_efmi_mod,
     trash_eff_mod,
+    trash_efmi_mod,
 )
 from studio.core.mod_library.scanner import (
     MANAGED_MARKER,
@@ -99,6 +103,7 @@ __all__ = [
     'import_eff_source',
     'is_folder_ignored',
     'list_eff_trash',
+    'list_efmi_trash',
     'list_ignored_folders',
     'list_library_groups',
     'load_eff_mod_switches',
@@ -106,9 +111,11 @@ __all__ = [
     'looks_like_efmi_character_mod',
     'match_char_from_ini',
     'purge_eff_trash',
+    'purge_efmi_trash',
     'remove_ignored_folder',
     'rename_eff_mod',
     'restore_eff_mod',
+    'restore_efmi_mod',
     'safe_extract_archive',
     'save_eff_mod_switches',
     'save_library_groups',
@@ -117,6 +124,7 @@ __all__ = [
     'set_folder_inis_live',
     'set_ignored_folders',
     'trash_eff_mod',
+    'trash_efmi_mod',
     'unique_dest',
     'validate_eff_key_expr',
     'validate_folder_name',

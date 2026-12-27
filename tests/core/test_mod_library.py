@@ -459,3 +459,133 @@ class LibraryRenameAndGroupsTests(unittest.TestCase):
             self.assertTrue(restored.get('restored_to_library'))
             self.assertFalse(restored['in_mods'])
             self.assertTrue((pdir_a / 'mod_library' / 'mixedcase' / 'mod.ini.off').is_file())
+class EfmiLibraryManagementTests(unittest.TestCase):
+    @staticmethod
+    def _make_ctx(base: Path, mods: Path):
+        import io
+
+        from studio.server.context import ServerContext
+
+        ctx = ServerContext(Path(__file__).resolve().parents[1], base / 'data', io.BytesIO())
+        ctx.settings = lambda: {'efmi_mods_dir': str(mods)}  # type: ignore[method-assign]
+        return ctx
+
+    @staticmethod
+    def _make_efmi_mod(mods: Path, name: str) -> Path:
+        folder = mods / name
+        folder.mkdir(parents=True)
+        (folder / 'mod.ini').write_text(
+            '[TextureOverride_Component0]\nhash = deadbeef\n'
+            '[CommandList_Draw_0]\ndrawindexed = 3, 0, 0\nvb0 = ResourceVB0\nib = ResourceIB\n',
+            encoding='utf-8',
+        )
+        return folder
+
+    def test_efmi_ignore_list_filters_scan_and_blocks_mutations(self):
+        from studio.core.mod_library.prefs import add_ignored_folder, remove_ignored_folder
+        from studio.ecosystems.efmi.library import (
+            delete_efmi_mod,
+            scan_efmi_library,
+            set_efmi_mod_enabled,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            mods = base / 'EFMI' / 'Mods'
+            self._make_efmi_mod(mods, 'GoodMod')
+            self._make_efmi_mod(mods, 'BadMod')
+            ctx = self._make_ctx(base, mods)
+
+            scan0 = scan_efmi_library(ctx)
+            self.assertEqual({e['name'] for e in scan0['entries']}, {'GoodMod', 'BadMod'})
+            self.assertEqual(scan0['ignored_folders'], [])
+
+            add_ignored_folder(ctx.data_root, mods, 'BadMod')
+            scan1 = scan_efmi_library(ctx)
+            self.assertEqual([e['name'] for e in scan1['entries']], ['GoodMod'])
+            self.assertEqual(scan1['ignored_folders'], ['BadMod'])
+
+            with self.assertRaises(ValueError):
+                set_efmi_mod_enabled(ctx, 'BadMod', False)
+            with self.assertRaises(ValueError):
+                delete_efmi_mod(ctx, 'BadMod')
+            self.assertTrue((mods / 'BadMod').is_dir())
+
+            # The DISABLED prefix must not defeat the ignore match.
+            (mods / 'BadMod').rename(mods / 'DISABLED BadMod')
+            scan2 = scan_efmi_library(ctx)
+            self.assertEqual([e['name'] for e in scan2['entries']], ['GoodMod'])
+            with self.assertRaises(ValueError):
+                set_efmi_mod_enabled(ctx, 'DISABLED BadMod', True)
+
+            remove_ignored_folder(ctx.data_root, mods, 'BadMod')
+            scan3 = scan_efmi_library(ctx)
+            self.assertEqual({e['name'] for e in scan3['entries']}, {'GoodMod', 'BadMod'})
+
+    def test_efmi_delete_uses_trash_and_restore_purge_roundtrip(self):
+        from studio.core.mod_library.trash import list_efmi_trash
+        from studio.server.methods import build_registry
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            mods = base / 'EFMI' / 'Mods'
+            mod = self._make_efmi_mod(mods, 'TrashMe')
+            ctx = self._make_ctx(base, mods)
+            registry = build_registry()
+
+            res = registry['library.delete'](
+                ctx, {'ecosystem': 'efmi', 'modId': 'TrashMe', 'confirm': True}
+            )
+            self.assertIsNotNone(res['trashed'])
+            self.assertFalse(mod.exists())
+            entry_dir = base / 'data' / 'trash' / 'library' / 'efmi' / res['trashed']['id']
+            self.assertTrue((entry_dir / 'TrashMe' / 'mod.ini').is_file())
+
+            items = registry['library.trash.list'](ctx, {'ecosystem': 'efmi'})['items']
+            self.assertEqual([i['id'] for i in items], [res['trashed']['id']])
+            self.assertTrue(items[0]['available'])
+            self.assertEqual(registry['library.trash.list'](ctx, {}), {'items': []})
+
+            restored = registry['library.restore'](
+                ctx, {'ecosystem': 'efmi', 'id': res['trashed']['id']}
+            )
+            self.assertEqual(restored['restored']['restored_path'], str(mod.resolve()))
+            self.assertTrue((mod / 'mod.ini').is_file())
+            self.assertEqual(list_efmi_trash(ctx.data_root), [])
+
+            # Conflict: a folder reappeared at the original location.
+            res2 = registry['library.delete'](
+                ctx, {'ecosystem': 'efmi', 'modId': 'TrashMe', 'confirm': True}
+            )
+            self._make_efmi_mod(mods, 'TrashMe')
+            from studio.server.rpc import JsonRpcError
+
+            with self.assertRaises(JsonRpcError):
+                registry['library.restore'](ctx, {'ecosystem': 'efmi', 'id': res2['trashed']['id']})
+            purged = registry['library.purge'](
+                ctx, {'ecosystem': 'efmi', 'id': res2['trashed']['id']}
+            )
+            self.assertEqual(purged['purged'], [res2['trashed']['id']])
+            self.assertEqual(list_efmi_trash(ctx.data_root), [])
+
+    def test_efmi_import_accepts_archive_via_ecosystem_rpc(self):
+        from studio.server.methods import build_registry
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            mods = base / 'EFMI' / 'Mods'
+            mods.mkdir(parents=True)
+            ctx = self._make_ctx(base, mods)
+            archive = base / 'DemoMod.zip'
+            with zipfile.ZipFile(archive, 'w') as zf:
+                zf.writestr(
+                    'DemoMod/mod.ini',
+                    '[TextureOverride_Component0]\nhash = deadbeef\n'
+                    '[CommandList_Draw_0]\ndrawindexed = 3, 0, 0\n'
+                    'vb0 = ResourceVB0\nib = ResourceIB\n',
+                )
+            res = build_registry()['ecosystem.mods.import'](
+                ctx, {'ecosystem': 'efmi', 'sourcePath': str(archive)}
+            )
+            self.assertEqual(len(res['imported']), 1)
+            self.assertTrue((mods / 'DemoMod' / 'mod.ini').is_file())

@@ -146,7 +146,7 @@ export function normalizeEcoScan(raw: EcosystemLibraryScanResult): NormalizedLib
     libraryCount: raw.library_count ?? 0,
     conflictChars: raw.conflict_chars ?? [],
     conflicts: raw.conflicts,
-    ignoredFolders: [],
+    ignoredFolders: raw.ignored_folders ?? [],
   };
 }
 

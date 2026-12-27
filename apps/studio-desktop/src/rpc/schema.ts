@@ -242,6 +242,7 @@ export interface EffSwitchData {
 export type EcosystemLibraryScanResult = EcosystemScanResult & {
   conflicts?: LibraryConflicts;
   raw?: EffLibraryScanResult;
+  ignored_folders?: string[];
 };
 
 export interface EcosystemDropOutcome {
@@ -1678,8 +1679,15 @@ export interface RpcMethodMap {
     { scan?: EffLibraryScanResult }
   >;
   'library.delete': RpcEndpoint<
-    { folder: string; inMods?: boolean; confirm?: boolean; permanent?: boolean },
-    { scan?: EffLibraryScanResult; trashed?: LibraryTrashItem | null }
+    {
+      folder?: string;
+      inMods?: boolean;
+      confirm?: boolean;
+      permanent?: boolean;
+      ecosystem?: EcosystemId;
+      modId?: string;
+    },
+    { scan?: EffLibraryScanResult | EcosystemLibraryScanResult; trashed?: LibraryTrashItem | null }
   >;
   'library.rename': RpcEndpoint<
     { folder: string; inMods?: boolean; newName: string },
@@ -1692,22 +1700,25 @@ export interface RpcMethodMap {
       scan?: EffLibraryScanResult;
     }
   >;
-  'library.trash.list': RpcEndpoint<void | Record<string, never>, { items: LibraryTrashItem[] }>;
+  'library.trash.list': RpcEndpoint<
+    { ecosystem?: EcosystemId } | void | Record<string, never>,
+    { items: LibraryTrashItem[] }
+  >;
   'library.restore': RpcEndpoint<
-    { id: string },
-    { restored?: LibraryTrashItem; scan?: EffLibraryScanResult }
+    { id: string; ecosystem?: EcosystemId },
+    { restored?: LibraryTrashItem; scan?: EffLibraryScanResult | EcosystemLibraryScanResult }
   >;
   'library.purge': RpcEndpoint<
-    { id?: string } | void,
-    { purged: string[]; scan?: EffLibraryScanResult }
+    { id?: string; ecosystem?: EcosystemId } | void,
+    { purged: string[]; scan?: EffLibraryScanResult | EcosystemLibraryScanResult }
   >;
   'library.ignore': RpcEndpoint<
-    { folder?: string; pattern?: string },
-    { ignored_folders: string[]; scan?: EffLibraryScanResult }
+    { folder?: string; pattern?: string; ecosystem?: EcosystemId },
+    { ignored_folders: string[]; scan?: EffLibraryScanResult | EcosystemLibraryScanResult }
   >;
   'library.unignore': RpcEndpoint<
-    { folder?: string; pattern?: string },
-    { ignored_folders: string[]; scan?: EffLibraryScanResult }
+    { folder?: string; pattern?: string; ecosystem?: EcosystemId },
+    { ignored_folders: string[]; scan?: EffLibraryScanResult | EcosystemLibraryScanResult }
   >;
   'library.groups.list': RpcEndpoint<
     void | Record<string, never>,
@@ -1755,7 +1766,10 @@ export interface RpcMethodMap {
     { paths: string[] },
     { outcomes: Array<{ kind: string; imported?: string[]; path?: string }> }
   >;
-  'library.efmiBatch': RpcEndpoint<{ installDir?: string } | void, { added: QueueItemRecord[] }>;
+  'library.efmiBatch': RpcEndpoint<
+    { installDir?: string; dir?: string; names?: string[] } | void,
+    { added: QueueItemRecord[] }
+  >;
   'library.profiles.list': RpcEndpoint<
     { ecosystem: EcosystemId },
     { profiles: ModProfileRecord[] }

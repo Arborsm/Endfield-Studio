@@ -36,9 +36,13 @@ from studio.core.mod_library.rename import rename_eff_mod
 from studio.core.mod_library.scanner import scan_eff_library as scan_raw_eff_library
 from studio.core.mod_library.trash import (
     list_eff_trash,
+    list_efmi_trash,
     purge_eff_trash,
+    purge_efmi_trash,
     restore_eff_mod,
+    restore_efmi_mod,
     trash_eff_mod,
+    trash_efmi_mod,
 )
 from studio.core.mod_library.service import (
     LIBRARY_MUTATION_LOCK,
@@ -94,6 +98,36 @@ def _changed(ctx: ServerContext) -> dict:
     except Exception:  # noqa: BLE001 - Broad catch: notification refresh must not fail mutation
         ctx.notify('mods.changed', {})
         return {}
+
+
+def _ecosystem_param(params: dict | None) -> str:
+    """Return the library ecosystem addressed by a params dict (defaults to EFF)."""
+    if isinstance(params, dict):
+        eco = str(params.get('ecosystem') or '').strip().lower()
+        if eco:
+            return eco
+    return 'eff'
+
+
+def _efmi_mods_root(ctx: ServerContext) -> Path:
+    from studio.ecosystems.efmi.runtime import resolve_efmi_mods_dir
+
+    root = resolve_efmi_mods_dir(ctx)
+    if root is None or not root.is_dir():
+        raise invalid_params('EFMI Mods directory is not configured')
+    return root
+
+
+def _efmi_scan_changed(ctx: ServerContext) -> dict:
+    """Rescan the EFMI library and broadcast the ecosystem-scoped change event."""
+    from studio.ecosystems.registry import get_adapter
+
+    try:
+        snap = get_adapter('efmi').scan_mods(ctx, force=True)
+    except Exception:  # noqa: BLE001 - notification refresh must not fail mutation
+        snap = {}
+    ctx.notify('ecosystem.mods.changed', {'ecosystem': 'efmi', 'scan': snap})
+    return snap
 
 
 def _folder_path(
@@ -208,6 +242,45 @@ def register(registry: dict) -> None:
             raise invalid_params('library.delete expects an object')
         if params.get('confirm') is not True:
             raise invalid_params('library.delete requires "confirm": true')
+        if _ecosystem_param(params) == 'efmi':
+            from studio.ecosystems.efmi.library import delete_efmi_mod
+
+            mod_id = str(params.get('modId') or params.get('folder') or '').strip()
+            if not mod_id:
+                raise invalid_params('library.delete requires "modId" for EFMI')
+            with LIBRARY_MUTATION_LOCK:
+                mods_root = _efmi_mods_root(ctx)
+                if params.get('permanent') is True:
+                    try:
+                        delete_efmi_mod(ctx, mod_id)
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        raise invalid_params(str(exc)) from exc
+                    trashed = None
+                else:
+                    entry = None
+                    try:
+                        from studio.ecosystems.registry import get_adapter
+
+                        cur = get_adapter('efmi').scan_mods(ctx, force=False)
+                        entry = next(
+                            (e for e in cur.get('entries') or [] if e.get('id') == mod_id),
+                            None,
+                        )
+                    except Exception:  # noqa: BLE001 - metadata is best effort
+                        entry = None
+                    try:
+                        trashed = trash_efmi_mod(
+                            ctx.data_root,
+                            mods_root,
+                            mod_id,
+                            char_id=str((entry or {}).get('char_id') or ''),
+                            char_display=str((entry or {}).get('char_display') or ''),
+                            size_mb=float((entry or {}).get('size_mb') or 0.0),
+                        )
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        raise invalid_params(str(exc)) from exc
+            snap = _efmi_scan_changed(ctx)
+            return {'deleted': mod_id, 'trashed': trashed, 'scan': snap}
         with LIBRARY_MUTATION_LOCK:
             plugin, path = _folder_path(ctx, params)
             in_mods = bool(params.get('inMods', True))
@@ -266,6 +339,8 @@ def register(registry: dict) -> None:
         return {**result, 'scan': snap}
 
     def library_trash_list(ctx: ServerContext, params):
+        if _ecosystem_param(params) == 'efmi':
+            return {'items': list_efmi_trash(ctx.data_root)}
         plugin: Path | None = None
         try:
             plugin = _plugin_dir(ctx, params if isinstance(params, dict) else None)
@@ -276,6 +351,15 @@ def register(registry: dict) -> None:
     def library_restore(ctx: ServerContext, params):
         if not isinstance(params, dict) or not str(params.get('id') or '').strip():
             raise invalid_params('library.restore requires "id"')
+        if _ecosystem_param(params) == 'efmi':
+            with LIBRARY_MUTATION_LOCK:
+                mods_root = _efmi_mods_root(ctx)
+                try:
+                    restored = restore_efmi_mod(ctx.data_root, mods_root, str(params['id']))
+                except (OSError, RuntimeError, ValueError) as exc:
+                    raise invalid_params(str(exc)) from exc
+            snap = _efmi_scan_changed(ctx)
+            return {'restored': restored, 'scan': snap}
         with LIBRARY_MUTATION_LOCK:
             plugin = _plugin_dir(ctx, params)
             try:
@@ -292,6 +376,15 @@ def register(registry: dict) -> None:
 
     def library_purge(ctx: ServerContext, params):
         tid = str(params.get('id') or '').strip() if isinstance(params, dict) else ''
+        eco = _ecosystem_param(params)
+        if eco == 'efmi':
+            with LIBRARY_MUTATION_LOCK:
+                try:
+                    purged = purge_efmi_trash(ctx.data_root, tid or None)
+                except (OSError, ValueError) as exc:
+                    raise invalid_params(str(exc)) from exc
+            snap = _efmi_scan_changed(ctx)
+            return {'purged': purged, 'scan': snap}
         with LIBRARY_MUTATION_LOCK:
             try:
                 purged = purge_eff_trash(ctx.data_root, tid or None)
@@ -306,6 +399,27 @@ def register(registry: dict) -> None:
         pattern = str(params.get('pattern') or params.get('folder') or '').strip()
         if not pattern:
             raise invalid_params('library.ignore requires "pattern" or "folder"')
+        if _ecosystem_param(params) == 'efmi':
+            from studio.core.characters import clean_efmi_folder_name
+
+            mods_root = _efmi_mods_root(ctx)
+            folder = str(params.get('folder') or '').strip()
+            if folder and not any(ch in folder for ch in '*?'):
+                candidate = (mods_root / folder.replace('\\', '/')).resolve()
+                try:
+                    candidate.relative_to(mods_root)
+                except ValueError as exc:
+                    raise invalid_params('folder escapes the EFMI Mods directory') from exc
+                if not candidate.is_dir():
+                    raise invalid_params(f'mod folder not found: {folder}')
+                top = folder.replace('\\', '/').strip('/').split('/', 1)[0]
+                pattern = clean_efmi_folder_name(top) or top
+            try:
+                ignored = add_ignored_folder(ctx.data_root, mods_root, pattern)
+            except ValueError as exc:
+                raise invalid_params(str(exc)) from exc
+            snap = _efmi_scan_changed(ctx)
+            return {'ignored_folders': ignored, 'scan': snap}
         plugin = _plugin_dir(ctx, params)
         folder = str(params.get('folder') or '').strip()
         if folder and not any(ch in folder for ch in '*?'):
@@ -323,6 +437,11 @@ def register(registry: dict) -> None:
         pattern = str(params.get('pattern') or params.get('folder') or '').strip()
         if not pattern:
             raise invalid_params('library.unignore requires "pattern" or "folder"')
+        if _ecosystem_param(params) == 'efmi':
+            mods_root = _efmi_mods_root(ctx)
+            ignored = remove_ignored_folder(ctx.data_root, mods_root, pattern)
+            snap = _efmi_scan_changed(ctx)
+            return {'ignored_folders': ignored, 'scan': snap}
         plugin = _plugin_dir(ctx, params)
         ignored = remove_ignored_folder(ctx.data_root, plugin, pattern)
         snap = _changed(ctx)
@@ -770,7 +889,18 @@ def register(registry: dict) -> None:
             or ctx.settings().get('efmi_mods_dir')
             or str(ctx.data_root / 'inputs' / 'efmi-mods')
         )
-        mods = scan_efmi_mods_dir(Path(str(base)))
+        base_path = Path(str(base)).resolve()
+        mods = scan_efmi_mods_dir(base_path)
+        from studio.ecosystems.efmi.library import is_efmi_folder_ignored
+
+        def _is_ignored(mod: dict) -> bool:
+            try:
+                rel = Path(str(mod['path'])).resolve().relative_to(base_path).as_posix()
+            except ValueError:
+                return False
+            return is_efmi_folder_ignored(ctx.data_root, base_path, rel)
+
+        mods = [m for m in mods if not _is_ignored(m)]
         names = params.get('names')
         if isinstance(names, list) and names:
             mods = [m for m in mods if m.get('name') in names]
