@@ -43,7 +43,7 @@
 - **应用内 Pydantic AI 诊断助手（`studio/ai/{secrets,catalog,providers,context,assistant}.py` + `studio/server/methods/ai.py`）**：
   - **系统原生凭据库（`keyring`）**：所有提供方 API Key 均写入宿主系统原生凭据管理器（Windows Credential Manager / Linux Secret Service / macOS Keychain；无 keyring 守护进程的无头环境回退到 `0600` 本地隔离保险库并自动迁移旧版明文键），支持 `$ENV_VAR` 引用，绝不写入 `gui-settings.json`、`ai-providers.json` 或导出包；
   - **统一模型目录与角色路由**：融合内置 `genai-prices`（47+ 提供方离线基线，含上下文窗口与单价）、一键同步 `models.dev`（`https://models.dev/api.json`）、任意兼容端点 `/models` 远端拉取、一键导入 `~/.omp/agent/models.yml` 与本地环境变量，支持 `default`/`fast` 角色分配、`reasoningEffort`（`off`/`low`/`medium`/`high`）与自定义网关/Headers；
-  - 仅暴露 5 个只读/校验工具，配合 `@agent.output_validator` 在校验失败时自动触发 `ModelRetry` 自修正，绝不执行任意代码或自动修改文件；
+  - **中转站与工具调用**：在「设置 → AI 助手 → 高级设置」选择 OpenAI Chat Completions 或 OpenAI Responses。Base URL 填服务根地址（如 `https://example.com/v1`），不追加具体接口。仅支持 Chat Completions 的中转站无需更换协议。可按提供方设置「允许工具调用」，也可在诊断窗口临时调整。推理与工具不兼容时，助手自动使用无工具模式，直接分析诊断摘要，保留本地补丁校验和纠错，不再按需读取 INI 或执行沙盒试转。若希望同时使用推理和工具，需选择支持 Responses 的服务及模型；
   - 桌面端在「设置 → AI 助手」提供双栏多提供方模型与凭据工作台（`@lobehub/icons-static-svg` 品牌图标），并在队列导出总结与工作区的「AI 诊断与补充解析」抽屉内置模型/推理强度快捷切换、逐条勾选补丁卡片与一键保存重转。
   - 回归测试：`tests/pipeline/adapters/test_supplement_and_multistage_adapters.py`、`tests/ai/test_ai_assistant.py`。
 

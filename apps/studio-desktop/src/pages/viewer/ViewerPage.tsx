@@ -376,8 +376,6 @@ export function ViewerPage() {
         <ViewerHeaderBar
           showHud={stage.showHud}
           onToggleHud={() => stage.setShowHud((prev) => !prev)}
-          darkGlass={stage.darkGlass}
-          pillCls={stage.pillCls}
           studioLight={stage.activeBackdrop.studioLight}
           isEn={isEn}
           onToggleLanguage={() => void toggleLanguage().then(catalog.refreshPackages)}
@@ -480,7 +478,6 @@ export function ViewerPage() {
               onPotential={playback.setPotential}
               hasPotential={playback.hasPotential}
               activeTab={activeTab}
-              darkGlass={stage.darkGlass}
               model={pkg.model}
               parts={pkg.parts}
               sceneHandle={sceneHandle}
@@ -575,7 +572,6 @@ export function ViewerPage() {
           showHud={stage.showHud}
           hasModel={Boolean(pkg.model)}
           loading={pkg.loading}
-          pillCls={stage.pillCls}
           isEn={isEn}
           compact={compact}
           pickerOpen={pickerOpen}
@@ -648,7 +644,6 @@ export function ViewerPage() {
           model={pkg.model}
           pickerOpen={pickerOpen}
           onClosePicker={closePicker}
-          pillCls={stage.pillCls}
           error={pkg.error}
           onPickFolder={() => void catalog.pickFolder()}
           onRefreshPackages={catalog.refreshPackages}

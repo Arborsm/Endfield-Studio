@@ -91,6 +91,10 @@ def register(registry: dict) -> None:
                 entry['name'] = str(params['name']).strip() or pid
             if 'protocol' in params and params['protocol']:
                 entry['protocol'] = str(params['protocol']).strip()
+            if 'toolsEnabled' in params:
+                if not isinstance(params['toolsEnabled'], bool):
+                    raise invalid_params('toolsEnabled must be a boolean')
+                entry['toolsEnabled'] = params['toolsEnabled']
             if 'baseUrl' in params:
                 entry['baseUrl'] = str(params['baseUrl'] or '').strip()
             if 'defaultModel' in params:

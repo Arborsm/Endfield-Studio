@@ -48,6 +48,7 @@
     "deps.errors.switcher_delete_busy": "Cannot delete eff_mod_switcher.dll because the file is in use. Close the running Endfield game before uninstalling.",
     "deps.errors.switcher_dll_missing": "Bundled eff_mod_switcher.dll was not found; build the plugin or use a complete release package",
     "deps.errors.switcher_overwrite_busy": "Cannot overwrite eff_mod_switcher.dll because the file is in use. Close the running Endfield game before installing or updating.",
+    "deps.errors.verification_failed": "Post-install verification failed: {detail}",
     "deps.errors.wine_prefix_invalid": "Invalid Wine prefix (drive_c missing): {prefix}",
     "deps.errors.write_file_busy": "Cannot write {path} because the file is in use. Close Endfield before installing or updating EFF.",
     "deps.hint.addon_missing": "Not installed (can download the latest version in one click)",

@@ -144,14 +144,16 @@ class JobManager:
         cwd: str | Path | None = None,
         env_extra: dict[str, str] | None = None,
         label: str = '',
+        on_exit: Callable[[bool], None] | None = None,
     ) -> Job:
+        """Run on_exit(success) before publishing a terminal state; verification may reject success."""
         job_id = f'job-{next(self._counter)}'
         job = Job(job_id, kind, label or (Path(str(cmd[0])).name if cmd else kind), [str(c) for c in cmd])
         with self._lock:
             self._jobs[job_id] = job
 
         thread = threading.Thread(
-            target=self._run, args=(job, [str(c) for c in cmd], cwd, env_extra),
+            target=self._run, args=(job, job.cmd, cwd, env_extra, on_exit),
             name=f'{job_id}-runner', daemon=True,
         )
         thread.start()
@@ -226,7 +228,7 @@ class JobManager:
         if lines:
             self._notify('job.log', {'jobId': job.id, 'lines': lines})
 
-    def _run(self, job: Job, cmd: list[str], cwd, env_extra) -> None:
+    def _run(self, job: Job, cmd: list[str], cwd, env_extra, on_exit: Callable[[bool], None] | None) -> None:
         started = time.perf_counter()
         flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if subprocess.os.name == 'nt' else 0
         pending_lines: list[str] = []
@@ -307,19 +309,27 @@ class JobManager:
                     with job.lock:
                         job.artifacts[key] = value
                 push_line(line)
-            code = proc.wait()
-            job.exit_code = -1 if job.cancel_requested else code
-            job.status = 'cancelled' if job.cancel_requested else ('done' if code == 0 else 'error')
-            if code != 0 and not job.cancel_requested:
+            proc.stdout.close()
+            job.exit_code = proc.wait()
+            if job.exit_code != 0 and not job.cancel_requested:
                 err_line = _pick_job_error_line(job.log_ring)
-                job.error = f'exit code {code}' + ((': ' + err_line[:200]) if err_line else '')
-        except Exception as exc:  # noqa: BLE001 - Broad catch: job worker isolation boundary
-            job.exit_code = -1 if job.cancel_requested else 1
-            job.status = 'cancelled' if job.cancel_requested else 'error'
+                job.error = f'exit code {job.exit_code}' + ((': ' + err_line[:200]) if err_line else '')
+        except Exception as exc:  # noqa: BLE001 - job worker isolation boundary
+            job.exit_code = 1
             job.error = str(exc)
         finally:
+            if on_exit is not None:
+                try:
+                    on_exit(job.exit_code == 0 and not job.cancel_requested)
+                except Exception as exc:  # noqa: BLE001 - a failed postcondition must still emit job.done
+                    job.exit_code = job.exit_code or 1
+                    job.error = job.error or str(exc)
+                    push_line(job.error)
             flush_remaining()
+            if job.cancel_requested:
+                job.exit_code = -1
             job.finished = time.time()
+            job.status = 'cancelled' if job.cancel_requested else ('done' if job.exit_code == 0 else 'error')
             summary = job.summary()
             summary['durationSec'] = round(time.perf_counter() - started, 3)
             self._notify('job.done', summary)

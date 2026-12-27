@@ -293,6 +293,7 @@ export type AiThinkingLevel =
   | 'max';
 
 export interface AiModelThinkingSpec {
+  toolsRequireReasoningOff?: boolean;
   mode: 'none' | 'always_on' | 'toggle' | 'effort';
   options: AiThinkingLevel[];
   default: AiThinkingLevel;
@@ -320,6 +321,7 @@ export interface AiModelRecord {
 }
 
 export interface AiCatalogProvider {
+  toolsEnabled?: boolean;
   id: string;
   name: string;
   protocol: string;
@@ -472,6 +474,7 @@ export interface AiDiagnoseLimits {
 }
 
 export interface AiContextBudget {
+  toolsEnabled?: boolean;
   contextWindow?: number;
   maxOutput?: number;
   historyBudgetTokens?: number;
@@ -1403,6 +1406,7 @@ export interface RpcMethodMap {
   'ai.saveProvider': RpcEndpoint<
     {
       id: string;
+      toolsEnabled?: boolean;
       name?: string;
       protocol?: string;
       baseUrl?: string;
@@ -1515,6 +1519,7 @@ export interface RpcMethodMap {
       language?: string;
       llm?: {
         provider?: string;
+        toolsEnabled?: boolean;
         apiKey?: string;
         baseUrl?: string;
         model?: string;
@@ -1554,7 +1559,7 @@ export interface RpcMethodMap {
   >;
 
   // Dependencies
-  'deps.list': RpcEndpoint<void, { deps: Record<string, DepProbeEntry> }>;
+  'deps.list': RpcEndpoint<{ force?: boolean } | void, { deps: Record<string, DepProbeEntry>; missing: string[] }>;
   'deps.install': RpcEndpoint<
     { component: string; components?: string[]; indexFile?: string; winePrefix?: string },
     { jobId?: string }

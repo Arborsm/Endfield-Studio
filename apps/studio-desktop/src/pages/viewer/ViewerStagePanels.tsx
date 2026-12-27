@@ -8,7 +8,6 @@ import { BACKDROP_PRESETS } from './types';
 import { SectionTitle, SliderRow, ToggleRow } from './ViewerPanelPrimitives';
 
 export interface ViewerShadingPanelProps {
-  darkGlass: boolean;
   shading: EffShadingConfig;
   showGroundShadow: boolean;
   onToggleGroundShadow: (enabled: boolean) => void;
@@ -18,7 +17,6 @@ export interface ViewerShadingPanelProps {
 }
 
 export function ViewerShadingPanel({
-  darkGlass,
   shading,
   showGroundShadow,
   onToggleGroundShadow,
@@ -35,79 +33,66 @@ export function ViewerShadingPanel({
         label={t('viewer.shading.toon', '卡通着色')}
         checked={shading.toonEnabled}
         onChange={(val) => onChangeShading({ toonEnabled: val })}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.toneMapping', '色调映射 (Filmic)')}
         checked={shading.toneMapping}
         onChange={(val) => onChangeShading({ toneMapping: val })}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.saturationLift', '饱和度提升')}
         checked={shading.saturationLift}
         onChange={(val) => onChangeShading({ saturationLift: val })}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.outline', '描边')}
         checked={shading.outlineEnabled}
         onChange={(val) => onChangeShading({ outlineEnabled: val })}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.ramp', '光照贴图 Ramp')}
         checked={shading.useRamp}
         onChange={(val) => onChangeShading({ useRamp: val })}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.lightMap', 'PBR 光照遮罩')}
         checked={shading.useLightMap}
         onChange={(val) => onChangeShading({ useLightMap: val })}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.normalMap', '表面细节法线')}
         checked={shading.useNormalMap}
         onChange={(val) => onChangeShading({ useNormalMap: val })}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.hairHighlight', '头发高光')}
         checked={shading.useHairHighlight}
         onChange={(val) => onChangeShading({ useHairHighlight: val })}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.eyeThroughHair', '眼睛透过头发')}
         checked={shading.eyeThroughHair}
         onChange={(val) => onChangeShading({ eyeThroughHair: val })}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.sdf', '面部 SDF 阴影')}
         checked={shading.useSdf}
         onChange={(val) => onChangeShading({ useSdf: val })}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.specular', '表面高光')}
         checked={shading.specularEnabled}
         onChange={(val) => onChangeShading({ specularEnabled: val })}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.emission', '自发光')}
         checked={shading.useEmission}
         onChange={(val) => onChangeShading({ useEmission: val })}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.wireframe', '网格线框')}
         checked={shading.wireframe}
         onChange={(val) => onChangeShading({ wireframe: val })}
-        darkGlass={darkGlass}
       />
 
       <SectionTitle>{t('viewer.shading.sectionLighting', '光照')}</SectionTitle>
@@ -115,19 +100,16 @@ export function ViewerShadingPanel({
         label={t('viewer.shading.rim', '轮廓光')}
         checked={shading.rimEnabled}
         onChange={(val) => onChangeShading({ rimEnabled: val })}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.lockLight', '固定光源')}
         checked={shading.lockLight}
         onChange={(val) => onChangeShading({ lockLight: val })}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.groundShadow', '地面阴影')}
         checked={showGroundShadow}
         onChange={onToggleGroundShadow}
-        darkGlass={darkGlass}
       />
 
       <SectionTitle>{t('viewer.shading.texResolution', '贴图清晰度')}</SectionTitle>
@@ -140,6 +122,7 @@ export function ViewerShadingPanel({
           <Button
             key={opt.val}
             size="small"
+            aria-pressed={shading.maxTextureSize === opt.val}
             appearance={shading.maxTextureSize === opt.val ? 'primary' : 'secondary'}
             onClick={() => onChangeMaxTexSize(opt.val)}
           >
@@ -243,14 +226,12 @@ export function ViewerShadingPanel({
 }
 
 export interface ViewerLightingPanelProps {
-  darkGlass: boolean;
   actor?: string;
   shading: EffShadingConfig;
   onChangeShading: (patch: Partial<EffShadingConfig>) => void;
 }
 
 export function ViewerLightingPanel({
-  darkGlass,
   actor,
   shading,
   onChangeShading,
@@ -268,7 +249,6 @@ export function ViewerLightingPanel({
         label={t('viewer.shading.lockLight', '固定光源')}
         checked={shading.lockLight}
         onChange={(val) => onChangeShading({ lockLight: val })}
-        darkGlass={darkGlass}
       />
       <SliderRow
         label={t('viewer.lighting.yaw', '水平角度 (Yaw)')}
@@ -370,7 +350,6 @@ export function ViewerLightingPanel({
 }
 
 export interface ViewerBackdropPanelProps {
-  darkGlass: boolean;
   backdropId: string;
   customBg: string;
   showFloorRings: boolean;
@@ -384,7 +363,6 @@ export interface ViewerBackdropPanelProps {
 }
 
 export function ViewerBackdropPanel({
-  darkGlass,
   backdropId,
   customBg,
   showFloorRings,
@@ -416,7 +394,7 @@ export function ViewerBackdropPanel({
                 height: 16,
                 borderRadius: 4,
                 background: preset.css,
-                border: '1px solid var(--wf-edge-strong)',
+                border: '1px solid var(--studio-border-strong)',
                 flexShrink: 0,
               }}
             />
@@ -453,26 +431,22 @@ export function ViewerBackdropPanel({
         label={t('viewer.backdrop.floorRings', '摄影棚地面圆环')}
         checked={showFloorRings}
         onChange={onToggleFloorRings}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.shading.groundShadow', '地面阴影')}
         checked={showGroundShadow}
         onChange={onToggleGroundShadow}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.backdrop.grid', '空间网格')}
         checked={showGrid}
         onChange={onToggleGrid}
-        darkGlass={darkGlass}
       />
     </>
   );
 }
 
 export interface ViewerCameraPanelProps {
-  darkGlass: boolean;
   fov: number;
   onChangeFov: (fov: number) => void;
   turntable: boolean;
@@ -499,7 +473,6 @@ const CAMERA_PRESETS: Array<[CameraPreset, string, string]> = [
 ];
 
 export function ViewerCameraPanel({
-  darkGlass,
   fov,
   onChangeFov,
   turntable,
@@ -537,7 +510,6 @@ export function ViewerCameraPanel({
         label={t('viewer.camera.turntable', '自动旋转展示')}
         checked={turntable}
         onChange={onToggleTurntable}
-        darkGlass={darkGlass}
       />
       {turntable ? (
         <SliderRow
@@ -553,13 +525,11 @@ export function ViewerCameraPanel({
         label={t('viewer.freezeView')}
         checked={cameraFrozen}
         onChange={onCameraFreeze}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.dock.lockCamera', '锁定镜头')}
         checked={cameraLocked}
         onChange={onToggleCameraLock}
-        darkGlass={darkGlass}
       />
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 4 }}>
         <Button size="small" icon={<RotateCcwIcon size={13} />} onClick={onFitView}>

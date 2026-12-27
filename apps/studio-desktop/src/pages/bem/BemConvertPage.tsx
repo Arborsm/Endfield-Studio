@@ -232,7 +232,7 @@ export function BemConvertPage() {
                     textAlign: 'left',
                     padding: '7px 9px',
                     borderRadius: 7,
-                    border: active ? '1px solid #A78BFA88' : '1px solid transparent',
+                    border: active ? '1px solid var(--studio-accent)' : '1px solid transparent',
                     background: active ? 'var(--studio-accent-soft)' : 'transparent',
                     color: 'var(--studio-text)',
                     fontSize: 12,

@@ -672,6 +672,7 @@ export function AiAssistantSettingsCard() {
     silent?: boolean;
     name?: string;
     protocol?: string;
+    toolsEnabled?: boolean;
     headers?: Record<string, string>;
     baseUrlOverride?: string;
   }) => {
@@ -683,6 +684,7 @@ export function AiAssistantSettingsCard() {
         id: selectedProvider.id,
         name: opts?.name,
         protocol: opts?.protocol ?? selectedProvider.protocol,
+        toolsEnabled: opts?.toolsEnabled,
         baseUrl: opts?.baseUrlOverride !== undefined ? opts.baseUrlOverride : draftBaseUrl.trim(),
         headers: opts?.headers ?? selectedProvider.headers,
         apiKey: clearKey ? undefined : draftApiKey.trim() || undefined,
@@ -735,6 +737,7 @@ export function AiAssistantSettingsCard() {
     name: string;
     baseUrl: string;
     protocol: string;
+    toolsEnabled: boolean;
   }) => {
     const slug = payload.id.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
     if (!slug || !payload.baseUrl.trim()) return;
@@ -744,6 +747,7 @@ export function AiAssistantSettingsCard() {
         id: slug,
         name: payload.name.trim() || slug,
         protocol: payload.protocol,
+        toolsEnabled: payload.toolsEnabled,
         baseUrl: payload.baseUrl.trim(),
         requiresApiKey: false,
         isCustom: true,

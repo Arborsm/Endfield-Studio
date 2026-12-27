@@ -29,7 +29,6 @@ export {
 
 export interface ViewerPanelsProps {
   activeTab: ViewerTab;
-  darkGlass: boolean;
   model: PackageModel | null;
   parts: ScenePart[];
   sceneHandle: React.RefObject<EffSceneHandle | null>;
@@ -122,7 +121,7 @@ const TAB_TITLE_KEYS: Record<ViewerTab, string> = {
 };
 
 export function ViewerPanels(props: ViewerPanelsProps) {
-  const { activeTab, darkGlass, onClose } = props;
+  const { activeTab, onClose } = props;
   const { t, i18n } = useTranslation();
   const dragRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
@@ -155,7 +154,7 @@ export function ViewerPanels(props: ViewerPanelsProps) {
           }
           : undefined
       }
-      className={`${darkGlass ? 'wf-glass-dark' : 'wf-glass'} wf-panel wf-panel-${activeTab === 'animation' ? 'left' : 'right'}`}
+      className={`wf-glass wf-panel wf-panel-${activeTab === 'animation' ? 'left' : 'right'}`}
     >
       <div
         className="wf-panel-title"
@@ -210,7 +209,7 @@ export function ViewerPanels(props: ViewerPanelsProps) {
           touchAction: 'none',
           userSelect: 'none',
           cursor: 'grab',
-          borderBottom: '1px solid rgba(128,140,160,0.18)',
+          borderBottom: '1px solid var(--studio-border)',
           flexShrink: 0,
         }}
       >
@@ -237,7 +236,6 @@ export function ViewerPanels(props: ViewerPanelsProps) {
       >
         {activeTab === 'shading' ? (
           <ViewerShadingPanel
-            darkGlass={darkGlass}
             shading={props.shading}
             showGroundShadow={props.showGroundShadow}
             onToggleGroundShadow={props.onToggleGroundShadow}
@@ -249,7 +247,6 @@ export function ViewerPanels(props: ViewerPanelsProps) {
 
         {activeTab === 'lighting' ? (
           <ViewerLightingPanel
-            darkGlass={darkGlass}
             actor={props.model?.actor}
             shading={props.shading}
             onChangeShading={props.onChangeShading}
@@ -258,7 +255,6 @@ export function ViewerPanels(props: ViewerPanelsProps) {
 
         {activeTab === 'model' ? (
           <ViewerModelPanel
-            darkGlass={darkGlass}
             model={props.model}
             variables={props.variables}
             partVisibility={props.partVisibility}
@@ -281,7 +277,6 @@ export function ViewerPanels(props: ViewerPanelsProps) {
 
         {activeTab === 'lod' ? (
           <ViewerLodPanel
-            darkGlass={darkGlass}
             model={props.model}
             parts={props.parts}
             sceneHandle={props.sceneHandle}
@@ -293,7 +288,6 @@ export function ViewerPanels(props: ViewerPanelsProps) {
 
         {activeTab === 'animation' ? (
           <ViewerAnimationPanel
-            darkGlass={darkGlass}
             actor={props.model?.actor}
             clips={props.clips}
             featuredGroups={props.featuredGroups}
@@ -316,7 +310,6 @@ export function ViewerPanels(props: ViewerPanelsProps) {
 
         {activeTab === 'expression' ? (
           <ViewerExpressionPanel
-            darkGlass={darkGlass}
             faceEmotionNames={props.faceEmotionNames}
             selectedExpression={props.selectedExpression}
             onSelectExpression={props.onSelectExpression}
@@ -333,7 +326,6 @@ export function ViewerPanels(props: ViewerPanelsProps) {
 
         {activeTab === 'backdrop' ? (
           <ViewerBackdropPanel
-            darkGlass={darkGlass}
             backdropId={props.backdropId}
             customBg={props.customBg}
             showFloorRings={props.showFloorRings}
@@ -349,7 +341,6 @@ export function ViewerPanels(props: ViewerPanelsProps) {
 
         {activeTab === 'camera' ? (
           <ViewerCameraPanel
-            darkGlass={darkGlass}
             fov={props.fov}
             onChangeFov={props.onChangeFov}
             turntable={props.turntable}

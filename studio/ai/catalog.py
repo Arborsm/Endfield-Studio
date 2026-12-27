@@ -518,29 +518,39 @@ def resolve_model_thinking_spec(
         except Exception:
             pass
 
-    # 4. OpenAI o-series / GPT-5 family
-    if pid == 'openai' or any(tail.startswith(p) for p in ('o1', 'o3', 'o4', 'gpt-5', 'gpt-4')):
+    # Use the same provider profile as the SDK, including Chat-only restrictions.
+    if pid == 'openai' or tail.startswith(('o1', 'o3', 'o4', 'gpt-')):
         try:
-            from pydantic_ai.profiles.openai import openai_model_profile
+            from pydantic_ai.providers.openai import OpenAIProvider
 
-            prof = openai_model_profile(tail)
+            prof = OpenAIProvider.model_profile(tail)
             if prof and _pget(prof, 'supports_thinking', False):
-                efforts = set(_pget(prof, 'openai_reasoning_efforts', ()) or ())
-                opts = []
-                if _pget(prof, 'openai_supports_reasoning_effort_none', False) or not _pget(prof, 'thinking_always_enabled', False):
-                    opts.append('off')
-                if _pget(prof, 'openai_supports_minimal_reasoning_effort', False):
-                    efforts.add('minimal')
-                for level in _EFFORT_ORDER:
-                    if level in efforts and level not in opts:
-                        opts.append(level)
+                responses = proto == 'openai-responses'
+                pinned = _pget(prof, 'openai_reasoning_efforts', None)
+                if pinned is None:
+                    efforts = {'low', 'medium', 'high'}
+                    if _pget(prof, 'openai_supports_reasoning_effort_none'):
+                        efforts.add('none')
+                    if _pget(prof, 'openai_supports_minimal_reasoning_effort'):
+                        efforts.add('minimal')
+                else:
+                    efforts = set(pinned)
+                if 'none' in efforts:
+                    efforts.add('off')
+                api = 'responses' if responses else 'chat'
+                if not _pget(prof, f'openai_{api}_supports_max_reasoning_effort'):
+                    efforts.discard('max')
+                opts = [level for level in _EFFORT_ORDER if level in efforts]
                 if not opts:
-                    opts = ['low', 'medium', 'high']
+                    return {'mode': 'always_on', 'options': ['on'], 'default': 'on', 'wire': 'always_on'}
                 return {
                     'mode': 'effort',
                     'options': opts,
                     'default': 'medium' if 'medium' in opts else opts[0],
                     'wire': 'pydantic_thinking',
+                    'toolsRequireReasoningOff': not responses and bool(
+                        _pget(prof, 'openai_chat_function_tools_require_reasoning_off')
+                    ),
                 }
             return {'mode': 'none', 'options': [], 'default': '', 'wire': 'none'}
         except Exception:
@@ -941,6 +951,7 @@ def load_ai_registry_state(
             'id': pid,
             'name': str(user_override.get('name') or base_spec.get('name') or pid),
             'protocol': protocol,
+            'toolsEnabled': user_override.get('toolsEnabled', True) is not False,
             'baseUrl': base_url,
             'defaultBaseUrl': str(base_spec.get('baseUrl') or ''),
             'envVar': env_var,
@@ -1031,10 +1042,10 @@ def resolve_model_limits(
     proto = str(protocol or '').strip().lower()
 
     spec = resolve_model_thinking_spec(pid, proto, mid)
-    thinking_active = (
-        spec['mode'] != 'none'
-        and str(reasoning_effort or spec.get('default') or '').strip().lower() not in ('', 'off', 'none')
-    )
+    effort = str(reasoning_effort or '').strip().lower()
+    if effort not in spec['options']:
+        effort = spec['default']
+    thinking_active = spec['mode'] != 'none' and effort != 'off'
 
     ctx_win: int | None = None
     max_out: int | None = None
@@ -1123,6 +1134,7 @@ def resolve_model_limits(
         'maxOutput': max_out,
         'effectiveMaxOutput': effective_max_output,
         'thinkingActive': thinking_active,
+        'toolsBlockedByReasoning': thinking_active and bool(spec.get('toolsRequireReasoningOff')),
         'historyBudgetTokens': history_budget_tokens,
         'perRequestInputLimit': per_request_input_limit,
         'totalTokensLimit': total_tokens_limit,
@@ -1281,6 +1293,8 @@ def _normalize_omp_protocol(api: str) -> str:
         return 'anthropic-messages'
     if 'google' in low or 'gemini' in low:
         return 'google-generative-ai'
+    if low == 'openai-responses':
+        return 'openai-responses'
     return 'openai-completions'
 
 

@@ -381,6 +381,129 @@ modelRoles:
         s_grok = resolve_model_thinking_spec('xai', 'openai-completions', 'grok-3-mini')
         self.assertEqual(s_grok['options'], ['low', 'high'])
 
+    def test_relay_protocol_and_tool_preferences_survive_provider_edits(self):
+        from studio.ai.catalog import import_from_omp, resolve_model_limits
+        from studio.ai.providers import build_pydantic_model
+        from pydantic_ai.models.openai import OpenAIResponsesModel
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ctx = ServerContext(root, root, io.BytesIO())
+            registry = build_registry()
+            save = registry['ai.saveProvider']
+            model = 'gpt-6.3-astra'
+            save(ctx, {'id': 'test-relay', 'protocol': 'openai-completions', 'toolsEnabled': False,
+                       'baseUrl': 'https://relay.invalid/v1', 'defaultModel': model,
+                       'requiresApiKey': False, 'customModels': [{'id': model}]})
+            state = save(ctx, {'id': 'test-relay', 'name': 'Test relay'})['catalog']
+            entry = next(p for p in state['providers'] if p['id'] == 'test-relay')
+            self.assertFalse(entry['toolsEnabled'])
+            thinking = entry['models'][0]['thinking']
+            self.assertTrue(thinking['toolsRequireReasoningOff'])
+            self.assertNotIn('off', thinking['options'])
+            override = {'provider': 'test-relay', 'apiKey': 'test-only'}
+            self.assertFalse(config_from_settings({}, override, data_root=root).tools_enabled)
+            self.assertTrue(config_from_settings({}, {**override, 'toolsEnabled': True}, data_root=root).tools_enabled)
+            self.assertFalse(config_from_settings({}, override, data_root=root).tools_enabled)
+            for effort, blocked in [('high', True), ('off', False)]:
+                limits = resolve_model_limits('test-relay', 'gpt-5.4', 'openai-completions',
+                                              reasoning_effort=effort, data_root=root)
+                self.assertEqual(limits['toolsBlockedByReasoning'], blocked)
+            omp = root / 'omp'
+            omp.mkdir()
+            (omp / 'models.yml').write_text(
+                'providers:\n  test-relay:\n    api: openai-responses\n    baseUrl: https://relay.invalid/v1\n',
+                encoding='utf-8',
+            )
+            import_from_omp(omp, data_root=root)
+            cfg = config_from_settings({}, override, data_root=root)
+            self.assertEqual(cfg.protocol, 'openai-responses')
+            self.assertIsInstance(build_pydantic_model(cfg, data_root=root), OpenAIResponsesModel)
+            self.assertFalse(resolve_model_limits('test-relay', model, cfg.protocol, data_root=root)['toolsBlockedByReasoning'])
+
+    def test_chat_relay_always_reasoning_uses_json_and_validates_without_tools(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+
+        requests = []
+
+        class Relay(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                requests.append((self.path, payload))
+                proposal = {'summary': 'OK', 'supplement': {}}
+                if len(requests) == 1:
+                    proposal['supplement'] = {'material_decisions': [
+                        {'component': 2, 'source_index': 0, 'material_props': {'linear._BaseMap': 1}},
+                    ]}
+                chunk = {
+                    'id': 'chatcmpl-test', 'object': 'chat.completion.chunk', 'created': 1,
+                    'model': payload['model'], 'choices': [{'index': 0, 'finish_reason': 'stop',
+                        'delta': {'role': 'assistant', 'content': json.dumps(proposal)}}],
+                }
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream')
+                self.end_headers()
+                self.wfile.write(f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n'.encode())
+
+        with tempfile.TemporaryDirectory() as td, HTTPServer(('127.0.0.1', 0), Relay) as relay:
+            mod = Path(td) / 'sample'
+            _create_sample_mod(mod)
+            cfg = LlmConfig(provider='test-relay', model='gpt-6.3-astra', api_key='test-only',
+                            base_url=f'http://127.0.0.1:{relay.server_port}/v1', protocol='openai-completions',
+                            reasoning_effort='high', tools_enabled=True)
+            thread = Thread(target=relay.serve_forever, daemon=True)
+            thread.start()
+            try:
+                result = diagnose_mod(mod, cfg)
+            finally:
+                relay.shutdown()
+                thread.join()
+            self.assertEqual(result['summary'], 'OK')
+            self.assertTrue(result['validation']['valid'])
+            self.assertIn('validation_retry', [event['kind'] for event in result['trace']])
+            self.assertEqual(result['contextBudget']['maxTrialConversions'], 0)
+            self.assertEqual(len(requests), 2)
+            for path, body in requests:
+                self.assertEqual(path, '/v1/chat/completions')
+                self.assertEqual(body['reasoning_effort'], 'high')
+                self.assertNotIn('tools', body)
+                self.assertNotIn('tool_choice', body)
+                messages = json.dumps(body['messages'])
+                self.assertIn('$unmapped_var', messages)
+                self.assertNotIn('ALWAYS call', messages)
+
+    def test_disabling_tools_mid_session_keeps_proposal_not_tool_history(self):
+        from pydantic_ai.messages import TextPart, ToolReturnPart
+
+        def with_tools(messages, info):
+            self.assertIn('get_conversion_context', {t.name for t in info.function_tools})
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {'summary': 'Prior finding'})])
+
+        def without_tools(messages, info):
+            self.assertFalse(info.function_tools)
+            self.assertFalse(info.output_tools)
+            self.assertFalse(any(isinstance(p, (ToolCallPart, ToolReturnPart)) for m in messages for p in m.parts))
+            self.assertIn('Prior finding', str(messages))
+            self.assertIn('$unmapped_var', str(messages))
+            return ModelResponse(parts=[TextPart('{"summary":"Follow-up"}')])
+
+        with tempfile.TemporaryDirectory() as td:
+            mod = Path(td) / 'sample'
+            _create_sample_mod(mod)
+            cfg = LlmConfig(provider='custom', protocol='openai-responses', model='gpt-6.3-astra',
+                            api_key='test-only', tools_enabled=True)
+            first = diagnose_mod(mod, cfg, model_override=FunctionModel(with_tools))
+            cfg.tools_enabled = False
+            second = diagnose_mod(mod, cfg, model_override=FunctionModel(without_tools),
+                                  session_id=first['sessionId'], followup_question='Check the switch')
+            self.assertEqual(second['turnCount'], 2)
+            self.assertEqual(second['summary'], 'Follow-up')
+            self.assertTrue(second['validation']['valid'])
+
     def test_diagnose_mod_streams_thinking_deltas_and_returns_thinking_text(self):
         from pydantic_ai.models.function import DeltaThinkingPart, DeltaToolCall
 

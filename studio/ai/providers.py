@@ -105,6 +105,7 @@ class LlmConfig:
     max_retries: int = 3
     requires_api_key: bool | None = None
     auth_mode: str = ''  # '' | 'api_key' | 'deepseek-account'
+    tools_enabled: bool | None = None  # None inherits the provider preference.
 
     def resolved(self, *, data_root: Path | None = None) -> 'LlmConfig':
         pid = str(self.provider or 'deepseek').strip().lower()
@@ -193,6 +194,9 @@ class LlmConfig:
             max_retries=max(1, min(6, int(self.max_retries))),
             requires_api_key=req_key,
             auth_mode=eff_auth_mode,
+            tools_enabled=(
+                self.tools_enabled if self.tools_enabled is not None else (entry or {}).get('toolsEnabled', True)
+            ),
         )
 
 
@@ -264,6 +268,7 @@ def config_from_settings(
         temperature=temp,
         max_retries=max_retries,
         auth_mode=auth_mode,
+        tools_enabled=ov.get('toolsEnabled') if isinstance(ov.get('toolsEnabled'), bool) else None,
     ).resolved(data_root=data_root)
 
 
@@ -353,7 +358,7 @@ def build_model_settings(
             settings['thinking'] = False
         else:
             settings['thinking'] = effort
-            if str(config.protocol or '').lower() in ('anthropic', 'anthropic-messages', 'openai', 'openai-completions'):
+            if str(config.protocol or '').lower() in ('anthropic', 'anthropic-messages', 'openai', 'openai-completions', 'openai-responses'):
                 settings.pop('temperature', None)
         return settings
 
@@ -434,7 +439,7 @@ def build_pydantic_model(config: LlmConfig, *, data_root: Path | None = None) ->
             kwargs['http_client'] = http_client
         return GoogleModel(cfg.model, provider=GoogleProvider(**kwargs))
 
-    from pydantic_ai.models.openai import OpenAIChatModel
+    from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
     from pydantic_ai.providers.openai import OpenAIProvider
 
     if not cfg.base_url:
@@ -445,7 +450,8 @@ def build_pydantic_model(config: LlmConfig, *, data_root: Path | None = None) ->
     }
     if http_client is not None:
         kwargs['http_client'] = http_client
-    return OpenAIChatModel(cfg.model, provider=OpenAIProvider(**kwargs))
+    model_class = OpenAIResponsesModel if proto == 'openai-responses' else OpenAIChatModel
+    return model_class(cfg.model, provider=OpenAIProvider(**kwargs))
 
 
 def test_connection(

@@ -2,13 +2,14 @@
  * State, probing, update checks, installer jobs, cache actions, and setting
  * mutations for the Dependencies & Preferences page.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { EcosystemId, EcosystemStatusSnapshot } from '../../ecosystems/types';
 import { applyLanguage, toBackendLanguage } from '../../i18n';
-import { call } from '../../rpc/client';
+import { call, onNotification } from '../../rpc/client';
 import type {
+  BackendJobSummary,
   CacheSummary,
   DepProbeEntry,
   ModuleUpdateInfo,
@@ -80,48 +81,63 @@ export function useDepsController() {
     [refreshCache],
   );
 
-  const probe = useCallback(() => {
-    call('deps.list')
-      .then((result) => setDeps(result.deps))
-      .catch(() => setDeps(null));
-    call('ecosystem.status')
-      .then((snap) => setRuntimes(snap))
-      .catch(() => setRuntimes(null));
-  }, []);
-
+  const probeSequence = useRef(0);
+  const wineSequence = useRef(0);
+  const updateSequence = useRef(0);
   const refreshWine = useCallback(() => {
+    const request = ++wineSequence.current;
     call('deps.wineStatus')
-      .then((result) => setWine(result.wine))
-      .catch(() => setWine(null));
+      .then((result) => { if (request === wineSequence.current) setWine(result.wine); })
+      .catch(() => { if (request === wineSequence.current) setWine(null); });
   }, []);
 
   const checkUpdates = useCallback(
-    (force: boolean) => {
+    async (force: boolean, simulateUpdate = false) => {
+      const request = ++updateSequence.current;
       setCheckingUpdates(true);
-      setSelfUpdateJobId(null);
-      call('app.checkUpdates', { force })
-        .then((result) => setUpdateReport(result))
-        .catch(() => undefined)
-        .finally(() => setCheckingUpdates(false));
+      try {
+        const result = await call('app.checkUpdates', { force, simulateUpdate });
+        if (request !== updateSequence.current) return;
+        setUpdateReport(result);
+        if (simulateUpdate) {
+          setDropToast({
+            tone: 'info',
+            message: t('deps.simUpdateActive', '已进入更新流程模拟模式（不会覆盖本地程序）'),
+            ts: Date.now(),
+          });
+        }
+      } catch (err) {
+        if (request === updateSequence.current && (force || simulateUpdate)) {
+          setDropToast({ tone: 'error', message: String(err), ts: Date.now() });
+        }
+      } finally {
+        if (request === updateSequence.current) setCheckingUpdates(false);
+      }
     },
-    [setUpdateReport],
+    [setDropToast, setUpdateReport, t],
   );
 
-  const simulateUpdates = useCallback(() => {
-    setCheckingUpdates(true);
-    setSelfUpdateJobId(null);
-    call('app.checkUpdates', { simulateUpdate: true })
-      .then((result) => {
-        setUpdateReport(result);
-        setDropToast({
-          tone: 'info',
-          message: t('deps.simUpdateActive', '已进入更新流程模拟模式（不会覆盖本地程序）'),
-          ts: Date.now(),
-        });
-      })
-      .catch((err) => setDropToast({ tone: 'error', message: String(err), ts: Date.now() }))
-      .finally(() => setCheckingUpdates(false));
-  }, [setDropToast, setUpdateReport, t]);
+  const probe = useCallback(async (force = true, refreshUpdates = true) => {
+    const request = ++probeSequence.current;
+    const updates = ++updateSequence.current;
+    setCheckingUpdates(false);
+    refreshWine();
+    call('ecosystem.status')
+      .then((snap) => { if (request === probeSequence.current) setRuntimes(snap); })
+      .catch(() => { if (request === probeSequence.current) setRuntimes(null); });
+    try {
+      const result = await call('deps.list', { force });
+      if (request !== probeSequence.current) return;
+      setDeps(result.deps);
+      // Reuse this local snapshot and the remote release cache. Only an explicit
+      // update check should force another round of GitHub requests.
+      if (refreshUpdates && updates === updateSequence.current) void checkUpdates(false);
+    } catch (err) {
+      if (request === probeSequence.current) {
+        setDropToast({ tone: 'error', message: String(err), ts: Date.now() });
+      }
+    }
+  }, [checkUpdates, refreshWine, setDropToast]);
 
   const selfUpdateJob = selfUpdateJobId ? jobs[selfUpdateJobId] : undefined;
 
@@ -187,14 +203,28 @@ export function useDepsController() {
   }, [selfUpdateJobId]);
 
   useEffect(() => {
-    probe();
-    if (!updateReport) {
-      checkUpdates(false);
-    }
-    refreshWine();
+    void probe(false, !useAppStore.getState().updateReport);
     refreshCache();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [probe, refreshWine, refreshCache]);
+    const unsubscribe = onNotification('job.done', (payload) => {
+      const job = payload as BackendJobSummary;
+      if (job?.kind !== 'deps' || !job.jobId) return;
+      setInstallJobs((current) => Object.fromEntries(
+        Object.entries(current).filter(([, id]) => id !== job.jobId),
+      ));
+      if (job.status === 'error' && job.error) {
+        setDropToast({ tone: 'error', message: job.error, ts: Date.now() });
+      }
+      // A successful installer has already forced a disk probe before job.done.
+      // Errors, cancellations and uninstalls also invalidate the previous snapshot.
+      void probe(false);
+    });
+    return () => {
+      unsubscribe();
+      ++probeSequence.current;
+      ++wineSequence.current;
+      ++updateSequence.current;
+    };
+  }, [probe, refreshCache, setDropToast]);
 
   const updatesByKey: Record<string, ModuleUpdateInfo> = {};
   for (const m of updateReport?.modules ?? []) {
@@ -205,35 +235,16 @@ export function useDepsController() {
     (m) => m.has_update && isUpdateModuleRelevant(m.key, settings),
   ).length;
 
-  const terminalSignature = Object.entries(installJobs)
-    .map(([key, jobId]) => `${key}:${jobs[jobId]?.status ?? 'running'}`)
-    .join('|');
-
-  useEffect(() => {
-    const anyTerminal = Object.values(installJobs).some((jobId) => {
-      const status = jobs[jobId]?.status;
-      return status === 'done' || status === 'error' || status === 'cancelled';
+  const trackInstall = (keys: string[], jobId: string) => {
+    // A fast CLI can finish before the deps.install RPC response arrives.
+    const job = useJobStore.getState().jobs[jobId];
+    if (job && job.status !== 'running') return;
+    setInstallJobs((current) => {
+      const next = { ...current };
+      for (const key of keys) next[key] = jobId;
+      return next;
     });
-    if (!anyTerminal) {
-      return undefined;
-    }
-    const timer = setTimeout(() => {
-      probe();
-      refreshWine();
-      checkUpdates(true);
-      setInstallJobs((current) => {
-        const next = { ...current };
-        for (const [key, jobId] of Object.entries(next)) {
-          const status = jobs[jobId]?.status;
-          if (status === 'done' || status === 'error' || status === 'cancelled') {
-            delete next[key];
-          }
-        }
-        return next;
-      });
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [terminalSignature, installJobs, jobs, probe, refreshWine, checkUpdates]);
+  };
 
   const runAction = async (cardKey: string, action: string, extra?: { winePrefix?: string }) => {
     try {
@@ -254,12 +265,9 @@ export function useDepsController() {
         indexFile,
         winePrefix: extra?.winePrefix,
       });
-      const startedJobId = result.jobId;
-      if (startedJobId) {
-        setInstallJobs((current) => ({ ...current, [cardKey]: startedJobId }));
-      }
+      if (result.jobId) trackInstall([cardKey], result.jobId);
     } catch (error) {
-      console.error('dep action failed to start', error);
+      setDropToast({ tone: 'error', message: String(error), ts: Date.now() });
     }
   };
 
@@ -279,18 +287,9 @@ export function useDepsController() {
         component: 'all',
         components: actions,
       });
-      const startedJobId = res.jobId;
-      if (startedJobId) {
-        setInstallJobs((current) => {
-          const next = { ...current };
-          for (const c of missingCards) {
-            next[c.key] = startedJobId;
-          }
-          return next;
-        });
-      }
+      if (res.jobId) trackInstall(missingCards.map((card) => card.key), res.jobId);
     } catch (error) {
-      console.error('install-all failed to start', error);
+      setDropToast({ tone: 'error', message: String(error), ts: Date.now() });
     }
   };
 
@@ -349,11 +348,9 @@ export function useDepsController() {
         language: toBackendLanguage(patch.language),
       }).catch(() => undefined);
     }
-    if ('wine_prefix' in patch || 'wine_binary' in patch) {
-      refreshWine();
-    }
-    if (Object.keys(patch).some((k) => k.endsWith('_dir') || k.endsWith('_path'))) {
-      probe();
+    if ('wine_prefix' in patch || 'wine_binary' in patch ||
+        Object.keys(patch).some((k) => k.endsWith('_dir') || k.endsWith('_path'))) {
+      void probe();
     }
   };
 
@@ -364,8 +361,7 @@ export function useDepsController() {
       () => undefined,
     );
     setEditingKey(null);
-    refreshWine();
-    probe();
+    void probe();
   };
 
   const browseWinePrefix = async () => {
@@ -423,7 +419,6 @@ export function useDepsController() {
     refreshCache,
     clearCache,
     checkUpdates,
-    simulateUpdates,
     startSelfUpdate,
     cancelSelfUpdate,
     runAction,

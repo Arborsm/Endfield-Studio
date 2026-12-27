@@ -37,6 +37,7 @@ export async function bootstrapRpc(): Promise<void> {
   booted = true;
   const app = useAppStore.getState;
   const jobs = useJobStore.getState;
+  let depsRevision = 0;
 
   onAnyNotification((method, params) => {
     const p = isRecord(params) ? params : {};
@@ -87,6 +88,12 @@ export async function bootstrapRpc(): Promise<void> {
       case 'job.done': {
         if (typeof p.jobId === 'string') {
           const status = normalizeJobStatus(p.status, 'done');
+          // The settings page may be unmounted during installation. Never carry
+          // a pre-install update badge into the next visit.
+          if (p.kind === 'deps') {
+            ++depsRevision;
+            app().setUpdateReport(null);
+          }
           jobs().upsertJob({
             jobId: p.jobId,
             kind: typeof p.kind === 'string' ? p.kind : undefined,
@@ -182,6 +189,7 @@ export async function bootstrapRpc(): Promise<void> {
     void call('job.status')
       .then((res) => {
         for (const summary of res.jobs ?? []) {
+          if (jobs().jobs[summary.jobId]) continue; // Live events supersede the startup snapshot.
           jobs().upsertJob({
             jobId: summary.jobId,
             kind: summary.kind,
@@ -203,9 +211,10 @@ export async function bootstrapRpc(): Promise<void> {
       })
       .catch(() => undefined);
     // Silent startup update check (15-min disk cache; non-blocking)
+    const startupRevision = depsRevision;
     void call('app.checkUpdates', { force: false })
       .then((report) => {
-        if (report && Array.isArray(report.modules)) {
+        if (startupRevision === depsRevision && !app().updateReport && Array.isArray(report?.modules)) {
           app().setUpdateReport(report);
         }
       })

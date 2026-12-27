@@ -461,7 +461,7 @@ export function DepsPage() {
                   if (ctl.updateReport?.simulated) {
                     ctl.checkUpdates(false);
                   } else {
-                    ctl.simulateUpdates();
+                    void ctl.checkUpdates(false, true);
                   }
                   return;
                 }
@@ -480,7 +480,7 @@ export function DepsPage() {
                 {t('deps.exitSimUpdate', '退出模拟')}
               </Button>
             ) : null}
-            <Button size="small" icon={<RefreshIcon size={13} />} onClick={ctl.probe}>
+            <Button size="small" icon={<RefreshIcon size={13} />} onClick={() => void ctl.probe()}>
               {t('deps.probe')}
             </Button>
             {ctl.activeCards.some((c) => c.installAllAction) ? (

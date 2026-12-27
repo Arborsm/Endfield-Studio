@@ -59,18 +59,8 @@ def register(registry: dict) -> None:
         simulate = bool((params or {}).get('simulateUpdate')) if isinstance(params, dict) else False
         settings = ctx.settings()
         try:
-            from studio.server.methods.env import probe_env_cached
-            env_info = probe_env_cached(
-                ctx,
-                explicit_game=settings.get('game_dir') or None,
-                explicit_blender=settings.get('blender_path') or None,
-                explicit_animestudio=settings.get('animestudio_path') or None,
-                explicit_addon=settings.get('eff_addon_path') or None,
-                explicit_xxmi=settings.get('xxmi_launcher_path') or None,
-                explicit_bem_dir=settings.get('bem_dir') or None,
-                explicit_be_launcher=settings.get('be_launcher_path') or None,
-                force=force and not simulate,
-            )
+            from studio.server.methods.env import probe_configured_env
+            env_info = probe_configured_env(ctx, settings, force=force and not simulate)
         except (OSError, ValueError, RuntimeError):
             env_info = {}
         from studio.core.update_checker import build_simulated_update_report, check_all_updates

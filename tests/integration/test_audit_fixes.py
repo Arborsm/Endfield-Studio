@@ -71,7 +71,7 @@ class AuditFixTests(unittest.TestCase):
             spawned: list[tuple[str, str, list[str]]] = []
             jobs_by_id: dict[str, _FakeJob] = {}
 
-            def fake_start(kind, cmd, *, cwd=None, env_extra=None, label=''):
+            def fake_start(kind, cmd, *, cwd=None, env_extra=None, label='', on_exit=None):
                 jid = f'job-{len(spawned) + 1}'
                 job = _FakeJob(jid, status='running')
                 jobs_by_id[jid] = job
@@ -120,7 +120,7 @@ class AuditFixTests(unittest.TestCase):
             spawned: list[tuple[str, str, list[str]]] = []
             jobs_by_id: dict[str, _FakeJob] = {}
 
-            def fake_start(kind, cmd, *, cwd=None, env_extra=None, label=''):
+            def fake_start(kind, cmd, *, cwd=None, env_extra=None, label='', on_exit=None):
                 jid = f'job-{len(spawned) + 1}'
                 job = _FakeJob(jid, status='running')
                 jobs_by_id[jid] = job

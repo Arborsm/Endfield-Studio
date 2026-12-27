@@ -149,7 +149,7 @@ async function mountViewer(model: PackageModel) {
     if (!pkg.model) return null;
     material = pkg.parts[0]?.materials?.[0] as ShaderMaterial;
     return createElement(ViewerModelPanel, {
-      darkGlass: false, model: pkg.model, partVisibility: pkg.partVisibility, variables: pkg.variables,
+      model: pkg.model, partVisibility: pkg.partVisibility, variables: pkg.variables,
       onSetVariable: pkg.setVariableValue, onSetVariables: pkg.setVariableValues,
       onPreviewVariable: pkg.previewVariable, onResetVariables: pkg.resetVariables,
       onSaveStateIni: pkg.saveStateIni, savingStateIni: pkg.savingStateIni,

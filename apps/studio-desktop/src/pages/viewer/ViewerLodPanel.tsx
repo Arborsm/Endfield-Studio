@@ -74,7 +74,6 @@ function categoryLabel(cat: PartCategory, isEn: boolean): string {
 }
 
 export interface ViewerLodPanelProps {
-  darkGlass: boolean;
   model: PackageModel | null;
   parts: ScenePart[];
   sceneHandle: React.RefObject<EffSceneHandle | null>;
@@ -84,7 +83,6 @@ export interface ViewerLodPanelProps {
 }
 
 export function ViewerLodPanel({
-  darkGlass,
   model,
   parts,
   sceneHandle,
@@ -975,7 +973,6 @@ export function ViewerLodPanel({
           label={t('lod.wireframe', '线框叠加')}
           checked={wireframe}
           onChange={setWireframe}
-          darkGlass={darkGlass}
         />
         <ToggleRow
           label={t('lod.simDistance', '模拟游戏视距')}
@@ -986,7 +983,6 @@ export function ViewerLodPanel({
               sceneHandle.current?.fitView();
             }
           }}
-          darkGlass={darkGlass}
         />
       </div>
 
@@ -1062,19 +1058,16 @@ export function ViewerLodPanel({
           label={t('lod.protectFace', '保护脸部 / 眼部拓扑')}
           checked={protectFace}
           onChange={setProtectFace}
-          darkGlass={darkGlass}
         />
         <ToggleRow
           label={t('lod.protectHair', '头发温和减面 (+20%)')}
           checked={protectHair}
           onChange={setProtectHair}
-          darkGlass={darkGlass}
         />
         <ToggleRow
           label={t('lod.lockBorder', '锁定开放边界防裂口')}
           checked={lockBorder}
           onChange={setLockBorder}
-          darkGlass={darkGlass}
         />
       </div>
         </>
@@ -1210,7 +1203,6 @@ export function ViewerLodPanel({
               label={t('lod.backupBeforeApply', '优化前备份原文件（支持一键还原）')}
               checked={backupBeforeApply}
               onChange={setBackupBeforeApply}
-              darkGlass={darkGlass}
             />
 
             <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
@@ -1483,14 +1475,12 @@ export function ViewerLodPanel({
                 label={t('lod.texGenerateMips', '补全 Mipmap 链（消除远景闪烁）')}
                 checked={generateMips}
                 onChange={setGenerateMips}
-                darkGlass={darkGlass}
               />
             ) : null}
             <ToggleRow
               label={t('lod.backupBeforeApply', '优化前备份原文件（支持一键还原）')}
               checked={backupBeforeApply}
               onChange={setBackupBeforeApply}
-              darkGlass={darkGlass}
             />
           </div>
 

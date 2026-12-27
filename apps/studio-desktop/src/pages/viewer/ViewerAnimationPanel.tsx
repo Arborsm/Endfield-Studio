@@ -6,7 +6,6 @@ import type { FeaturedClipGroup } from './types';
 import { clipBucket, ToggleRow } from './ViewerPanelPrimitives';
 
 export interface ViewerAnimationPanelProps {
-  darkGlass: boolean;
   actor?: string;
   clips: ClipInfo[];
   featuredGroups: FeaturedClipGroup[];
@@ -27,7 +26,6 @@ export interface ViewerAnimationPanelProps {
 }
 
 export function ViewerAnimationPanel({
-  darkGlass,
   actor,
   clips,
   featuredGroups,
@@ -95,14 +93,12 @@ export function ViewerAnimationPanel({
         label={t('viewer.cameraTracks')}
         checked={useCameraTracks}
         onChange={onCameraTracks}
-        darkGlass={darkGlass}
       />
       {hasPotential ? (
         <ToggleRow
           label={t('viewer.potential')}
           checked={potential}
           onChange={onPotential}
-          darkGlass={darkGlass}
         />
       ) : null}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4, marginTop: 2 }}>
@@ -251,6 +247,7 @@ export function ViewerAnimationPanel({
               <Button
                 key={cat.id}
                 size="small"
+                aria-pressed={clipCategory === cat.id}
                 appearance={clipCategory === cat.id ? 'primary' : 'subtle'}
                 onClick={() => setClipCategory(cat.id)}
               >
@@ -301,13 +298,8 @@ export function ViewerAnimationPanel({
                     title={clip.name}
                   >
                     <span
-                      style={{
-                        width: 6,
-                        height: 6,
-                        borderRadius: '50%',
-                        background: clip.downloaded ? '#10B981' : '#94A3B8',
-                        flexShrink: 0,
-                      }}
+                      className="wf-cache-dot"
+                      data-cached={clip.downloaded}
                       title={t(clip.downloaded ? 'viewer.cached' : 'viewer.onDemand')}
                     />
                     <span
@@ -347,7 +339,6 @@ export function ViewerAnimationPanel({
         label={t('viewer.anim.autoPlayDefault')}
         checked={autoPlayDefaultClip}
         onChange={onToggleAutoPlayDefaultClip}
-        darkGlass={darkGlass}
       />
       <div className="wf-motion-footer">
         <small>

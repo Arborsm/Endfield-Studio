@@ -37,8 +37,6 @@ const VOICE_LANGUAGES: Record<string, string> = {
 export interface ViewerHeaderBarProps {
   showHud: boolean;
   onToggleHud: () => void;
-  darkGlass: boolean;
-  pillCls: string;
   studioLight: boolean;
   isEn: boolean;
   onToggleLanguage: () => void;
@@ -138,8 +136,6 @@ function renderSettingSwitch(
 export function ViewerHeaderBar({
   showHud,
   onToggleHud,
-  darkGlass,
-  pillCls,
   studioLight,
   isEn,
   onToggleLanguage,
@@ -236,7 +232,7 @@ export function ViewerHeaderBar({
         <div className="wf-head-left">
           <button
             type="button"
-            className={`${pillCls} wf-top-action`}
+            className="wf-glass wf-top-action"
             onClick={onNavigateHome}
             title={t('nav.home')}
           >
@@ -246,7 +242,7 @@ export function ViewerHeaderBar({
             <>
               <button
                 type="button"
-                className={`${pillCls} wf-top-action`}
+                className="wf-glass wf-top-action"
                 onClick={onPickFolder}
                 title={t('viewer.pickFolder')}
               >
@@ -254,7 +250,7 @@ export function ViewerHeaderBar({
               </button>
               <button
                 type="button"
-                className={`${pillCls} wf-package-name`}
+                className="wf-glass wf-package-name"
                 title={`${model.charDisplay ? `${model.charDisplay} · ` : ''}${t('viewer.switchPkg')} · ${model.packageDir}`}
                 aria-expanded={pickerOpen}
                 onClick={onTogglePicker}
@@ -263,7 +259,7 @@ export function ViewerHeaderBar({
                 <strong>{model.id}</strong>
               </button>
               <nav
-                className={`${pillCls} wf-inspector-bar`}
+                className="wf-glass wf-inspector-bar"
                 aria-label={extras('查看器工具', 'Viewer tools')}
               >
                 {inspectors.map(([tab, label, Icon]) => (
@@ -287,7 +283,6 @@ export function ViewerHeaderBar({
           ) : null}
           {model && showPerf ? (
             <ViewerPerfHud
-              pillCls={pillCls}
               firstRenderMs={firstRenderMs}
               report={statsReport}
             />
@@ -295,7 +290,7 @@ export function ViewerHeaderBar({
         </div>
       ) : null}
 
-      <div className={`wf-quick ${darkGlass ? 'wf-dark' : ''}`}>
+      <div className="wf-quick">
         <button
           type="button"
           className="wf-icon-btn"
@@ -347,7 +342,6 @@ export function ViewerHeaderBar({
             className="wf-icon-btn wf-labeled"
             aria-pressed={Boolean(compareSource)}
             onClick={onToggleCompareOriginal}
-            style={compareSource ? { color: '#2563EB', fontWeight: 600 } : undefined}
             title={
               compareSource
                 ? t('viewer.backToMod', '返回模组')
@@ -404,7 +398,7 @@ export function ViewerHeaderBar({
         </button>
 
         {settingsOpen ? (
-          <section className={`${pillCls} wf-settings`} aria-label={t('viewer.settings')}>
+          <section className="wf-glass wf-settings" aria-label={t('viewer.settings')}>
             <h3>{t('viewer.dock.shading')}</h3>
             {shadingSetting('toonEnabled', t('viewer.dock.shading'))}
             {shadingSetting('outlineEnabled', extras('描边', 'Outlines'))}

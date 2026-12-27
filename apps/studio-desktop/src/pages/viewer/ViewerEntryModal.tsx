@@ -15,7 +15,6 @@ export interface ViewerEntryModalProps {
   model: PackageModel | null;
   pickerOpen: boolean;
   onClosePicker: () => void;
-  pillCls: string;
   error: string;
   onPickFolder: () => void;
   onRefreshPackages: () => void;
@@ -41,7 +40,6 @@ export function ViewerEntryModal({
   model,
   pickerOpen,
   onClosePicker,
-  pillCls,
   error,
   onPickFolder,
   onRefreshPackages,
@@ -93,9 +91,9 @@ export function ViewerEntryModal({
           style={{
             position: 'absolute',
             inset: 12,
-            borderRadius: 16,
-            border: '2.5px dashed #2563EB',
-            backgroundColor: 'rgba(37, 99, 235, 0.12)',
+            borderRadius: 'var(--studio-r-card)',
+            border: '2.5px dashed var(--studio-accent)',
+            backgroundColor: 'var(--studio-accent-soft)',
             zIndex: 50,
             pointerEvents: 'none',
           }}
@@ -114,7 +112,7 @@ export function ViewerEntryModal({
             zIndex: 30,
           }}
         >
-          <div className={`${pillCls} wf-load-card`}>
+          <div className="wf-glass wf-load-card">
             <div className="wf-load-head">
               <Spinner size="tiny" />
               <span className="wf-load-title" title={loadingTargetName}>
@@ -144,7 +142,7 @@ export function ViewerEntryModal({
       ) : null}
 
       {error && model ? (
-        <div role="alert" className={`${pillCls} wf-load-error`}>
+        <div role="alert" className="wf-glass wf-load-error">
           {error}
         </div>
       ) : null}
@@ -159,7 +157,7 @@ export function ViewerEntryModal({
             }
           }}
         >
-          <div className={`${pillCls} wf-entry-modal`}>
+          <div className="wf-glass wf-entry-modal">
             <div className="wf-entry-header">
               <div className="wf-entry-title-group">
                 <div className="wf-entry-title-row">
@@ -217,7 +215,7 @@ export function ViewerEntryModal({
             </div>
 
             {!model && error ? (
-              <Text size={200} style={{ color: '#EF4444' }}>
+              <Text size={200} style={{ color: 'var(--pill-err-fg)' }}>
                 {error.slice(0, 200)}
               </Text>
             ) : null}

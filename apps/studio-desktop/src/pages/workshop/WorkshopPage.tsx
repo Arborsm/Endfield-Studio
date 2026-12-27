@@ -1563,11 +1563,11 @@ export function WorkshopPage() {
           <button
             type="button"
             className="ws-cam-btn ws-dock-icon-btn"
-            onClick={() => stage.selectBackdrop(stage.darkGlass ? 'studio-light' : 'studio-dark')}
-            title={stage.darkGlass ? t('workshop.stage.toLight', '切换亮棚预览') : t('workshop.stage.toDark', '切换暗夜预览（检验发光与边缘光）')}
+            onClick={() => stage.selectBackdrop(stage.activeBackdrop.studioLight ? 'studio-dark' : 'studio-light')}
+            title={!stage.activeBackdrop.studioLight ? t('workshop.stage.toLight', '切换亮棚预览') : t('workshop.stage.toDark', '切换暗夜预览（检验发光与边缘光）')}
           >
-            {stage.darkGlass ? <SunIcon size={13} /> : <MoonIcon size={13} />}
-            <span>{stage.darkGlass ? t('workshop.stage.light', '亮棚') : t('workshop.stage.dark', '暗夜')}</span>
+            {!stage.activeBackdrop.studioLight ? <SunIcon size={13} /> : <MoonIcon size={13} />}
+            <span>{!stage.activeBackdrop.studioLight ? t('workshop.stage.light', '亮棚') : t('workshop.stage.dark', '暗夜')}</span>
           </button>
           <label className="ws-dock-light-yaw" title={t('workshop.stage.lightYaw', '旋转主光源方向')}>
             <span>{t('workshop.stage.lightShort', '光向')}</span>
@@ -1605,7 +1605,6 @@ export function WorkshopPage() {
           model={pkg.model}
           pickerOpen={pickerOpen}
           onClosePicker={closePicker}
-          pillCls={stage.pillCls}
           error={pkg.error}
           onPickFolder={() => void browsePackageFolder()}
           onRefreshPackages={catalog.refreshPackages}

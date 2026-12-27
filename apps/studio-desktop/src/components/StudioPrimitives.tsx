@@ -55,7 +55,7 @@ export function StudioCard({
 
 const PILL_STYLES: Record<PillTone, { bg: string; fg: string; bd: string; fw: number }> = {
   success: { bg: 'var(--pill-ok-bg)', fg: 'var(--pill-ok-fg)', bd: 'var(--pill-ok-bd)', fw: 600 },
-  accent: { bg: '#F2C200', fg: '#111827', bd: '#D9AD00', fw: 600 },
+  accent: { bg: 'var(--studio-accent)', fg: 'var(--studio-accent-ink)', bd: 'var(--studio-accent)', fw: 600 },
   warning: {
     bg: 'var(--pill-warn-bg)',
     fg: 'var(--pill-warn-fg)',
@@ -249,21 +249,12 @@ export function PageHeader({
 export function PillToggle({
   checked,
   onChange,
-  dark = false,
   label,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
-  dark?: boolean;
   label?: string;
 }) {
-  const bg = checked
-    ? dark
-      ? '#3B82F6'
-      : '#111827'
-    : dark
-      ? 'rgba(255,255,255,0.16)'
-      : 'rgba(15,23,42,0.18)';
   return (
     <button
       type="button"
@@ -271,13 +262,9 @@ export function PillToggle({
       aria-checked={checked}
       aria-label={label}
       className="wf-switch"
-      style={{ backgroundColor: bg }}
       onClick={() => onChange(!checked)}
     >
-      <span
-        className="wf-switch-knob"
-        style={{ transform: checked ? 'translateX(15px)' : 'translateX(0px)' }}
-      />
+      <span className="wf-switch-knob" />
     </button>
   );
 }

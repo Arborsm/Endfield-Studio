@@ -6,16 +6,20 @@ import threading
 import time
 from typing import Any
 
+from studio.deps.native_tools import invalidate_toolchain_cache
 from studio.deps.resolver import DependencyResolver
 from studio.server.context import ServerContext
 
 _PROBE_TTL_SECONDS = 4.0
 _PROBE_LOCK = threading.Lock()
 _PROBE_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+_PROBE_GENERATION = 0
 
 
 def invalidate_probe_cache() -> None:
+    global _PROBE_GENERATION
     with _PROBE_LOCK:
+        _PROBE_GENERATION += 1
         _PROBE_CACHE.clear()
 
 
@@ -49,11 +53,13 @@ def probe_env_cached(
             if cached is not None and (now - cached[0]) < _PROBE_TTL_SECONDS:
                 return copy.deepcopy(cached[1])
     with ctx.lock_for('env.probe'):
-        now = time.monotonic()
-        if not force:
-            with _PROBE_LOCK:
+        if force:
+            invalidate_toolchain_cache()
+        with _PROBE_LOCK:
+            generation = _PROBE_GENERATION
+            if not force:
                 cached = _PROBE_CACHE.get(key)
-                if cached is not None and (now - cached[0]) < _PROBE_TTL_SECONDS:
+                if cached is not None and time.monotonic() - cached[0] < _PROBE_TTL_SECONDS:
                     return copy.deepcopy(cached[1])
         resolver = DependencyResolver(
             ctx.data_root,
@@ -72,8 +78,25 @@ def probe_env_cached(
             explicit_be_launcher=explicit_be_launcher,
         )
         with _PROBE_LOCK:
-            _PROBE_CACHE[key] = (time.monotonic(), copy.deepcopy(info))
+            # A probe started before a completed install must not repopulate its stale entry.
+            if generation == _PROBE_GENERATION:
+                _PROBE_CACHE[key] = (time.monotonic(), copy.deepcopy(info))
         return info
+
+
+def probe_configured_env(ctx: ServerContext, settings: dict, *, force: bool) -> dict[str, Any]:
+    """Use one path selection for dependency cards, post-install checks and updates."""
+    return probe_env_cached(
+        ctx,
+        explicit_game=settings.get('game_dir') or None,
+        explicit_blender=settings.get('blender_path') or None,
+        explicit_animestudio=settings.get('animestudio_path') or None,
+        explicit_addon=settings.get('eff_addon_path') or None,
+        explicit_xxmi=settings.get('xxmi_launcher_path') or None,
+        explicit_bem_dir=settings.get('bem_dir') or None,
+        explicit_be_launcher=settings.get('be_launcher_path') or None,
+        force=force,
+    )
 
 
 def register(registry: dict) -> None:
@@ -81,17 +104,13 @@ def register(registry: dict) -> None:
     def env_probe(ctx: ServerContext, params):
         params = params if isinstance(params, dict) else {}
         settings = ctx.settings()
-        info = probe_env_cached(
-            ctx,
-            explicit_game=params.get('game') or settings.get('game_dir') or None,
-            explicit_blender=params.get('blender') or settings.get('blender_path') or None,
-            explicit_animestudio=params.get('animestudio') or settings.get('animestudio_path') or None,
-            explicit_addon=params.get('eff_addon') or settings.get('eff_addon_path') or None,
-            explicit_xxmi=params.get('xxmi') or settings.get('xxmi_launcher_path') or None,
-            explicit_bem_dir=params.get('bem_dir') or settings.get('bem_dir') or None,
-            explicit_be_launcher=params.get('be_launcher') or settings.get('be_launcher_path') or None,
-            force=bool(params.get('force')),
-        )
-        return {'env': info}
+        for param, key in (
+            ('game', 'game_dir'), ('blender', 'blender_path'), ('animestudio', 'animestudio_path'),
+            ('eff_addon', 'eff_addon_path'), ('xxmi', 'xxmi_launcher_path'),
+            ('bem_dir', 'bem_dir'), ('be_launcher', 'be_launcher_path'),
+        ):
+            if params.get(param):
+                settings[key] = params[param]
+        return {'env': probe_configured_env(ctx, settings, force=bool(params.get('force')))}
 
     registry['env.probe'] = env_probe

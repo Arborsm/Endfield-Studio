@@ -237,9 +237,9 @@
 }
 
 .ws-rail-btn[data-active='1'] {
-  background: #F2C200;
-  border-color: #D9AD00;
-  color: #111827;
+  background: var(--studio-accent);
+  border-color: var(--studio-accent);
+  color: var(--studio-accent-ink);
 }
 
 .ws-rail-divider {
@@ -349,8 +349,8 @@
 }
 
 .ws-history-row[data-current='1'] .ws-history-dot {
-  background: #F2C200;
-  box-shadow: 0 0 0 3px rgba(242, 194, 0, 0.28);
+  background: var(--studio-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--studio-accent) 28%, transparent);
 }
 
 /* Bottom Centered Camera + Selection Dock */
@@ -527,9 +527,9 @@
 }
 
 .ws-insp-tab[data-active='1'] {
-  background: #F2C200;
-  border-color: #D9AD00;
-  color: #111827;
+  background: var(--studio-accent);
+  border-color: var(--studio-accent);
+  color: var(--studio-accent-ink);
 }
 
 .ws-inspector-body {
@@ -722,9 +722,9 @@
 }
 
 .ws-help-btn:hover {
-  background: #F2C200;
-  border-color: #D9AD00;
-  color: #111827;
+  background: var(--studio-accent);
+  border-color: var(--studio-accent);
+  color: var(--studio-accent-ink);
 }
 
 .ws-help-popover {
@@ -815,8 +815,8 @@
 }
 
 .ws-inline-pick-btn:hover {
-  background: #F2C200;
-  color: #111827;
+  background: var(--studio-accent);
+  color: var(--studio-accent-ink);
 }
 
 /* Interactive Hotkey Recorder */
@@ -833,9 +833,9 @@
 }
 
 .ws-hotkey-wrap[data-recording='1'] {
-  border-color: #D9AD00;
-  box-shadow: 0 0 0 2px rgba(242, 194, 0, 0.35);
-  background: color-mix(in srgb, #F2C200 16%, var(--studio-card-bg));
+  border-color: var(--studio-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--studio-accent) 35%, transparent);
+  background: color-mix(in srgb, var(--studio-accent) 16%, var(--studio-card-bg));
 }
 
 .ws-hotkey-btn {
@@ -910,8 +910,8 @@
 .ws-grad-pin[data-selected='1'] {
   width: 18px;
   height: 18px;
-  border-color: #111827;
-  box-shadow: 0 0 0 2px #F2C200, 0 2px 6px rgba(0, 0, 0, 0.45);
+  border-color: var(--studio-accent-ink);
+  box-shadow: 0 0 0 2px var(--studio-accent), 0 2px 6px rgba(0, 0, 0, 0.45);
   z-index: 2;
 }
 
@@ -1087,9 +1087,9 @@
 }
 
 .ws-switch-val-btn[data-active='1'] {
-  background: #F2C200;
-  border-color: #D9AD00;
-  color: #111827;
+  background: var(--studio-accent);
+  border-color: var(--studio-accent);
+  color: var(--studio-accent-ink);
 }
 
 /* Ultra-Slim Floating 3D Brush Viewport HUD Pill (strictly inside free canvas!) */
@@ -1225,8 +1225,8 @@
 }
 
 .ws-brush-hud-chip[data-active='1'] {
-  background: color-mix(in srgb, #F2C200 22%, var(--studio-card-bg));
-  border-color: #D9AD00;
+  background: color-mix(in srgb, var(--studio-accent) 22%, var(--studio-card-bg));
+  border-color: var(--studio-accent);
   color: var(--studio-text);
 }
 
@@ -1332,8 +1332,8 @@
 
 .ws-brush-ch-card[data-active='1'] {
   background: var(--studio-card-bg);
-  border-color: #D9AD00;
-  box-shadow: 0 0 0 1px color-mix(in srgb, #F2C200 45%, transparent);
+  border-color: var(--studio-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--studio-accent) 45%, transparent);
 }
 
 .ws-brush-ch-text {
@@ -1386,8 +1386,8 @@
 }
 
 .ws-brush-mirror-btn[data-active='1'] {
-  background: color-mix(in srgb, #F2C200 20%, var(--studio-card-bg));
-  border-color: #D9AD00;
+  background: color-mix(in srgb, var(--studio-accent) 20%, var(--studio-card-bg));
+  border-color: var(--studio-accent);
   color: var(--studio-text);
 }
 
@@ -1601,6 +1601,6 @@
 
 .ws-dock-light-yaw input[type='range'] {
   width: 68px;
-  accent-color: #F2C200;
+  accent-color: var(--studio-accent);
   cursor: pointer;
 }

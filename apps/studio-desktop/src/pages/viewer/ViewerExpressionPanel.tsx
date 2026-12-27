@@ -6,7 +6,6 @@ import { FEATURED_EXPRESSIONS } from '../../viewer/faceRig';
 import { SectionTitle, SliderRow, ToggleRow } from './ViewerPanelPrimitives';
 
 export interface ViewerExpressionPanelProps {
-  darkGlass: boolean;
   faceEmotionNames: string[];
   selectedExpression: string | null;
   onSelectExpression: (name: string | null) => void;
@@ -21,7 +20,6 @@ export interface ViewerExpressionPanelProps {
 }
 
 export function ViewerExpressionPanel({
-  darkGlass,
   faceEmotionNames,
   selectedExpression,
   onSelectExpression,
@@ -163,13 +161,11 @@ export function ViewerExpressionPanel({
         label={t('viewer.expr.autoBlink', '自动眨眼')}
         checked={autoBlink}
         onChange={onToggleAutoBlink}
-        darkGlass={darkGlass}
       />
       <ToggleRow
         label={t('viewer.expr.followClip', '跟随动画表情')}
         checked={followClipFace}
         onChange={onToggleFollowClipFace}
-        darkGlass={darkGlass}
       />
 
       {morphNames.length > 0 ? (

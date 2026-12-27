@@ -23,7 +23,6 @@ export interface ToggleRowProps {
   label: string;
   checked: boolean;
   onChange: (next: boolean) => void;
-  darkGlass: boolean;
   disabled?: boolean;
 }
 
@@ -31,7 +30,6 @@ export function ToggleRow({
   label,
   checked,
   onChange,
-  darkGlass,
   disabled,
 }: ToggleRowProps) {
   return (
@@ -48,7 +46,7 @@ export function ToggleRow({
       }}
     >
       <span style={{ fontSize: 12.5, fontWeight: 500 }}>{label}</span>
-      <PillToggle checked={checked} onChange={onChange} dark={darkGlass} label={label} />
+      <PillToggle checked={checked} onChange={onChange} label={label} />
     </div>
   );
 }

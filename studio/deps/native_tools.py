@@ -76,6 +76,13 @@ _SCAN_ENTRY_LIMIT = 200
 #: Reuse the scan result for this many seconds (deps probes run per page load).
 _SCAN_TTL = 60.0
 _SCAN_CACHE: tuple[float, list[tuple[str, Path]]] | None = None
+_SCAN_LOCK = threading.Lock()
+
+
+def invalidate_toolchain_cache() -> None:
+    global _SCAN_CACHE
+    with _SCAN_LOCK:
+        _SCAN_CACHE = None
 
 
 def is_nativepack_dir(path: Path | str | None) -> bool:
@@ -206,18 +213,20 @@ def legacy_toolchains(roots: Iterable[Path] | Path | str | None = None) -> list[
     ``nativepack`` directories are returned.
     """
     global _SCAN_CACHE
-    if roots is None and os.environ.get(LOCAL_TOOLS_ONLY_ENV) == '1':
+    if roots is not None:
+        return _scan_toolchains([Path(roots)] if isinstance(roots, (str, os.PathLike)) else roots)
+    if os.environ.get(LOCAL_TOOLS_ONLY_ENV) == '1':
         return []
-    if roots is None and _SCAN_CACHE is not None and time.monotonic() - _SCAN_CACHE[0] < _SCAN_TTL:
+    with _SCAN_LOCK:
+        if _SCAN_CACHE is None or time.monotonic() - _SCAN_CACHE[0] >= _SCAN_TTL:
+            results = _scan_toolchains(_data_roots())
+            _SCAN_CACHE = (time.monotonic(), results)
         return list(_SCAN_CACHE[1])
-    if roots is None:
-        scan_roots = _data_roots()
-    elif isinstance(roots, (str, os.PathLike)):
-        scan_roots = [Path(roots)]
-    else:
-        scan_roots = list(roots)
+
+
+def _scan_toolchains(roots: Iterable[Path]) -> list[tuple[str, Path]]:
     found: list[tuple[float, str, Path]] = []
-    for root in scan_roots:
+    for root in roots:
         tools = installed_tools(Path(root) / 'dependencies' / 'eff-resources')
         if tools is None:
             continue
@@ -227,10 +236,7 @@ def legacy_toolchains(roots: Iterable[Path] | Path | str | None = None) -> list[
             stamp = 0.0
         found.append((stamp, str(Path(root)), tools))
     found.sort(key=lambda item: item[0], reverse=True)
-    results = [(label, tools) for _stamp, label, tools in found]
-    if roots is None:
-        _SCAN_CACHE = (time.monotonic(), list(results))
-    return results
+    return [(label, tools) for _stamp, label, tools in found]
 
 
 def latest_manifest(timeout: float = 20.0) -> dict[str, Any] | None:

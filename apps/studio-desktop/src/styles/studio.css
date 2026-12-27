@@ -12,6 +12,8 @@
   --studio-text: #f1f5f9;
   --studio-text-muted: #8e96a4;
   --studio-accent: #2563eb;
+  --studio-accent-ink: #fff;
+  --studio-accent-hover: #1d4ed8;
   --studio-accent-soft: rgba(37, 99, 235, 0.16);
   --studio-gold: #f2c200;
   --studio-gold-hover: #fad02c;
@@ -56,6 +58,8 @@
   --studio-text: #111827;
   --studio-text-muted: #525866;
   --studio-accent: #2563eb;
+  --studio-accent-ink: #fff;
+  --studio-accent-hover: #1d4ed8;
   --studio-accent-soft: rgba(37, 99, 235, 0.11);
   --studio-gold: #f2c200;
   --studio-gold-hover: #fad02c;
@@ -246,30 +250,18 @@ body,
   background: var(--studio-scroll-thumb-hover);
 }
 
-/* ---- Warfarin Studio Viewer frosted surfaces & controls ---- */
-
-.wf-glass {
-  background: rgba(255, 255, 255, 0.88);
-  color: #111827;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.1), 0 1px 3px rgba(15, 23, 42, 0.06);
-  backdrop-filter: blur(14px) saturate(1.2);
+input[type='range'], input[type='checkbox'], input[type='radio'] {
+  accent-color: var(--studio-accent);
 }
 
-.wf-glass-dark {
-  background: rgba(22, 26, 35, 0.82);
-  color: #f1f5f9;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.25);
-  backdrop-filter: blur(14px) saturate(1.2);
-}
+/* ---- Viewer and shared controls ---- */
 
 .wf-range {
   -webkit-appearance: none;
   appearance: none;
   height: 4px;
   border-radius: 999px;
-  background: rgba(128, 140, 160, 0.28);
+  background: var(--studio-border-strong);
   outline: none;
   cursor: pointer;
 }
@@ -280,16 +272,11 @@ body,
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  background: #111827;
-  border: 2px solid #ffffff;
+  background: var(--studio-accent);
+  border: 2px solid var(--studio-card-bg);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
   cursor: pointer;
   transition: transform 0.12s ease;
-}
-
-.wf-glass-dark .wf-range::-webkit-slider-thumb {
-  background: #f8fafc;
-  border-color: #1e293b;
 }
 
 .wf-range::-webkit-slider-thumb:hover {
@@ -303,14 +290,10 @@ body,
   width: 18px;
   height: 92px;
   cursor: pointer;
-  accent-color: #111827;
-}
-
-.wf-glass-dark .wf-vslider {
-  accent-color: #3b82f6;
 }
 
 .wf-switch {
+  background: color-mix(in srgb, var(--studio-text) 22%, transparent);
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -324,20 +307,34 @@ body,
   transition: background-color 0.16s ease;
 }
 
+.wf-switch[aria-checked=true] {
+  background: var(--studio-accent);
+}
+
+.wf-switch[aria-checked=true] .wf-switch-knob {
+  background: var(--studio-accent-ink);
+  transform: translateX(15px);
+}
+
 .wf-switch-knob {
   width: 15px;
   height: 15px;
   border-radius: 50%;
-  background: #ffffff;
+  background: var(--studio-card-bg);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
   transition: transform 0.16s ease;
+}
+
+.wf-switch:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 2px;
 }
 
 .wf-dock-btn {
   border: none;
   background: transparent;
   color: inherit;
-  border-radius: 9px;
+  border-radius: var(--studio-r-ctl);
   padding: 5px 10px;
   min-width: 52px;
   display: inline-flex;
@@ -354,7 +351,7 @@ body,
 }
 
 .wf-dock-btn:hover {
-  background: rgba(128, 140, 160, 0.14);
+  background: var(--studio-card-hover);
 }
 
 .wf-dock-btn:active {
@@ -367,7 +364,7 @@ body,
   color: inherit;
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: var(--studio-r-ctl);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -376,7 +373,7 @@ body,
 }
 
 .wf-icon-btn:hover {
-  background: rgba(128, 140, 160, 0.16);
+  background: var(--studio-card-hover);
 }
 
 .studio-titlebar {
@@ -2381,7 +2378,7 @@ body,
 .studio-rail-btn-active {
   background: var(--studio-accent-soft);
   color: var(--studio-text);
-  border-color: rgba(37, 99, 235, 0.25);
+  border-color: color-mix(in srgb, var(--studio-accent) 25%, transparent);
   font-weight: 600;
 }
 

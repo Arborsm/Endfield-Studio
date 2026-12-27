@@ -524,7 +524,7 @@
 .lib-toggle-btn:hover:not(:disabled) {
   background: var(--studio-accent);
   border-color: var(--studio-accent);
-  color: #ffffff;
+  color: var(--studio-accent-ink);
 }
 
 .lib-toggle-btn[data-active='true'] {
@@ -876,6 +876,7 @@
 }
 
 .lib-cover-check[data-checked='true'] {
+  color: var(--studio-accent-ink);
   background: var(--studio-accent, #10b981);
   border-color: var(--studio-accent, #10b981);
 }

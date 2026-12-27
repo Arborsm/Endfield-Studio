@@ -5,8 +5,11 @@ import sys
 import threading
 from pathlib import Path
 
-from studio.deps import wine as wine_status_module
+from studio.deps import native_tools, wine as wine_status_module
+from studio.i18n import tr
+from studio.paths import resolve_deps_dir
 from studio.server.context import ServerContext
+from studio.server.methods.env import invalidate_probe_cache, probe_configured_env
 from studio.server.rpc import invalid_params
 
 # Component id / action name -> deps CLI action. Supports both short names and full CLI actions.
@@ -46,6 +49,7 @@ INSTALL_ACTIONS = {
 }
 
 # Resource lock groups: actions touching the same directory/archive share a single-flight key.
+# The first key is the component the action actually installs, not a prerequisite.
 # Note that install-shared-tools depends on blender + addon, so it shares their resource locks
 # to prevent racing against an in-flight Blender or EFF_Blender download/extraction.
 ACTION_RESOURCES: dict[str, tuple[str, ...]] = {
@@ -116,23 +120,39 @@ def _find_or_reserve_inflight(
         return job.id, False
 
 
+def _verify_installed(ctx: ServerContext, steps: list[str], settings: dict) -> None:
+    targets: set[str] = set()
+    for step in steps:
+        key = ACTION_RESOURCES[step][0]
+        if step.startswith('uninstall-'):
+            targets.discard(key)
+        else:
+            targets.add(key)
+    failures = []
+    if targets & {'wine_dotnet', 'host_dotnet'}:
+        status = wine_status_module.wine_status(settings.get('wine_prefix'), deps_dir=resolve_deps_dir(ctx.data_root))
+        if 'wine_dotnet' in targets and not status['dotnet10DesktopVersion']:
+            failures.append(f'Wine .NET Desktop 10: {status["prefix"]}')
+        if 'host_dotnet' in targets and not status['hostDotnet10']:
+            failures.append(f'.NET 10: {status["hostDotnetRoot"]}')
+        targets.difference_update(('wine_dotnet', 'host_dotnet'))
+    if targets:
+        # Both caches were invalidated at exit. A concurrent probe started after
+        # that boundary can provide the same fresh result without a second scan.
+        snapshot = probe_configured_env(ctx, settings, force=False)
+        for key in sorted(targets):
+            entry = snapshot.get(key) or {}
+            if not entry.get('ok'):
+                failures.append(f'{entry.get("name") or key}: {entry.get("hint") or entry.get("path") or key}')
+    if failures:
+        raise RuntimeError(tr('deps.errors.verification_failed', detail='; '.join(failures)))
+
+
 def register(registry: dict) -> None:
 
     def deps_list(ctx: ServerContext, params):
-        from studio.server.methods.env import probe_env_cached
-        settings = ctx.settings()
-        force = bool((params or {}).get('force')) if isinstance(params, dict) else False
-        info = probe_env_cached(
-            ctx,
-            explicit_game=settings.get('game_dir') or None,
-            explicit_blender=settings.get('blender_path') or None,
-            explicit_animestudio=settings.get('animestudio_path') or None,
-            explicit_addon=settings.get('eff_addon_path') or None,
-            explicit_xxmi=settings.get('xxmi_launcher_path') or None,
-            explicit_bem_dir=settings.get('bem_dir') or None,
-            explicit_be_launcher=settings.get('be_launcher_path') or None,
-            force=force,
-        )
+        force = isinstance(params, dict) and bool(params.get('force'))
+        info = probe_configured_env(ctx, ctx.settings(), force=force)
         missing = [key for key, value in info.items() if isinstance(value, dict) and not value.get('ok', True)]
         return {'deps': info, 'missing': missing}
 
@@ -158,7 +178,7 @@ def register(registry: dict) -> None:
             job_id, dedup = _find_or_reserve_inflight(
                 ctx,
                 resources,
-                lambda: _start_cli_job(ctx, 'install-all', params, extra_args=['--components', ','.join(steps)]),
+                lambda: _start_cli_job(ctx, 'install-all', params, steps=steps),
             )
             return {'jobId': job_id, 'jobIds': [job_id], 'deduplicated': dedup}
 
@@ -179,7 +199,6 @@ def register(registry: dict) -> None:
 
     def deps_wine_status(ctx: ServerContext, params):
         """Report the effective Wine prefix, Wine .NET runtimes, and host .NET 10."""
-        from studio.paths import resolve_deps_dir
         prefix = None
         if isinstance(params, dict):
             prefix = params.get('prefix') or None
@@ -199,13 +218,13 @@ def register(registry: dict) -> None:
     registry['deps.wineStatus'] = deps_wine_status
 
 
-def _start_cli_job(ctx: ServerContext, action: str, params: dict, *, extra_args: list[str] | None = None):
+def _start_cli_job(ctx: ServerContext, action: str, params: dict, *, steps: list[str] | None = None):
     settings = ctx.settings()
     cmd = _deps_cli_command(ctx, action)
     cmd.append('--yes')
     cmd += ['--data-root', str(ctx.data_root)]
-    if extra_args:
-        cmd.extend(extra_args)
+    if steps:
+        cmd += ['--components', ','.join(steps)]
     game = params.get('game') or settings.get('game_dir')
     blender = params.get('blender') or settings.get('blender_path')
     index_file = params.get('indexFile') or params.get('index_file')
@@ -224,4 +243,15 @@ def _start_cli_job(ctx: ServerContext, action: str, params: dict, *, extra_args:
     wine_prefix = params.get('winePrefix') or params.get('wine_prefix') or settings.get('wine_prefix')
     if wine_prefix and action == 'install-wine-dotnet':
         cmd += ['--wine-prefix', str(wine_prefix)]
-    return ctx.jobs.start('deps', cmd, cwd=ctx.resource_root, label=action)
+
+    def finish(success: bool) -> None:
+        # Even cancellation or a later failed step can leave a changed installation.
+        native_tools.invalidate_toolchain_cache()
+        invalidate_probe_cache()
+        if success:
+            _verify_installed(ctx, steps or [action], {
+                **settings, 'game_dir': game, 'blender_path': blender, 'eff_addon_path': eff_addon,
+                'animestudio_path': animestudio, 'wine_prefix': wine_prefix,
+            })
+
+    return ctx.jobs.start('deps', cmd, cwd=ctx.resource_root, label=action, on_exit=finish)

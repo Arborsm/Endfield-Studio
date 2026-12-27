@@ -155,9 +155,6 @@ export function useViewerStageSettings(
     return { css: preset.css, studioLight: preset.studioLight };
   }, [backdropId, customBg]);
 
-  const darkGlass = !activeBackdrop.studioLight;
-  const pillCls = darkGlass ? 'wf-glass-dark' : 'wf-glass';
-
   useEffect(() => {
     sceneHandle.current?.setShadingConfig(shading);
   }, [sceneHandle, shading]);
@@ -359,8 +356,6 @@ export function useViewerStageSettings(
     setShowGrid,
     selectBackdrop,
     activeBackdrop,
-    darkGlass,
-    pillCls,
     shading,
     shadingRef,
     applyActorLighting,

@@ -48,6 +48,7 @@
     "deps.errors.switcher_delete_busy": "无法删除 eff_mod_switcher.dll（文件被占用）。请先关闭正在运行的终末地游戏后再卸载。",
     "deps.errors.switcher_dll_missing": "未找到内置 eff_mod_switcher.dll，请先编译插件或使用完整发行包",
     "deps.errors.switcher_overwrite_busy": "无法覆盖 eff_mod_switcher.dll（文件被占用）。请先关闭正在运行的终末地游戏后再安装或更新。",
+    "deps.errors.verification_failed": "安装后复检未通过：{detail}",
     "deps.errors.wine_prefix_invalid": "Wine 前缀无效（缺少 drive_c）：{prefix}",
     "deps.errors.write_file_busy": "无法写入 {path}（文件被占用）。请先关闭终末地游戏后再安装或更新 EFF。",
     "deps.hint.addon_missing": "未安装（可一键下载最新版）",

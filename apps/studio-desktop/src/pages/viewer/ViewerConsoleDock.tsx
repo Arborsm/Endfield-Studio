@@ -36,7 +36,6 @@ export interface ViewerConsoleDockProps {
   showHud: boolean;
   hasModel: boolean;
   loading: boolean;
-  pillCls: string;
   isEn: boolean;
   compact: boolean;
   pickerOpen: boolean;
@@ -115,7 +114,6 @@ export function ViewerConsoleDock({
   showHud,
   hasModel,
   loading,
-  pillCls,
   isEn,
   compact,
   pickerOpen,
@@ -198,7 +196,7 @@ export function ViewerConsoleDock({
       {showHud && hasModel && !loading ? (
         <div className="wf-console">
           {voiceOpen ? (
-            <section className={`${pillCls} wf-background-tray wf-voice-tray`}>
+            <section className="wf-glass wf-background-tray wf-voice-tray">
               <h3>{extras('游戏语音', 'Game voice')}</h3>
               <div
                 className="wf-language-options"
@@ -222,7 +220,7 @@ export function ViewerConsoleDock({
           ) : null}
 
           {backdropOpen ? (
-            <section className={`${pillCls} wf-background-tray`}>
+            <section className="wf-glass wf-background-tray">
               <h3>{t('viewer.dock.backdrop')}</h3>
               <BackdropChoices
                 id={backdropId}
@@ -247,7 +245,7 @@ export function ViewerConsoleDock({
           ) : null}
 
           {clips.length > 0 && showPlayback ? (
-            <div className={`${pillCls} wf-playback`} aria-label={t('viewer.timeline')}>
+            <div className="wf-glass wf-playback" aria-label={t('viewer.timeline')}>
               <button
                 type="button"
                 className="wf-icon-btn"
@@ -328,7 +326,7 @@ export function ViewerConsoleDock({
                 type="button"
                 className="wf-icon-btn"
                 onClick={onToggleLoop}
-                style={{ color: playback.loop ? '#2563EB' : undefined }}
+                aria-pressed={playback.loop}
                 title="Loop"
               >
                 <RepeatIcon size={13} />
@@ -366,7 +364,7 @@ export function ViewerConsoleDock({
             </div>
           ) : null}
 
-          <div className={`${pillCls} wf-dock`}>
+          <div className="wf-glass wf-dock">
             {dockTabs.map(({ id, labelKey, fb, Icon }) => {
               const active =
                 id === 'packages'
@@ -385,11 +383,6 @@ export function ViewerConsoleDock({
                   className="wf-dock-btn"
                   aria-expanded={active}
                   onClick={() => onDockTabClick(id)}
-                  style={{
-                    backgroundColor: active ? 'rgba(37, 99, 235, 0.14)' : undefined,
-                    color: active ? '#2563EB' : undefined,
-                    fontWeight: active ? 600 : 500,
-                  }}
                 >
                   <Icon size={16} />
                   <span>{t(labelKey, fb)}</span>
@@ -439,7 +432,7 @@ export function ViewerConsoleDock({
               style={{
                 width: 1,
                 height: 28,
-                backgroundColor: 'rgba(128,140,160,0.24)',
+                backgroundColor: 'var(--studio-border-strong)',
                 margin: '0 4px',
               }}
             />
@@ -450,10 +443,6 @@ export function ViewerConsoleDock({
               aria-pressed={cameraLocked}
               title={t(cameraLocked ? 'viewer.panLocked' : 'viewer.panFree')}
               onClick={onToggleCameraLock}
-              style={{
-                backgroundColor: cameraLocked ? 'rgba(37, 99, 235, 0.14)' : undefined,
-                color: cameraLocked ? '#2563EB' : undefined,
-              }}
             >
               {cameraLocked ? <LockIcon size={16} /> : <UnlockIcon size={16} />}
               <span>{t('viewer.dock.lockCamera', '锁定镜头')}</span>
@@ -468,13 +457,13 @@ export function ViewerConsoleDock({
 
       {showHud && hasModel ? (
         <div className="wf-faders" hidden={!showFaders}>
-          <div className={pillCls} style={{ borderRadius: 11, padding: 4, display: 'flex', gap: 4 }}>
+          <div className="wf-glass" style={{ borderRadius: 'var(--studio-r-panel)', padding: 4, display: 'flex', gap: 4 }}>
             <button
               type="button"
               className="wf-icon-btn"
               onClick={() => onPatchShading({ lockLight: !shading.lockLight })}
               title={t('viewer.shading.lockLight', '固定光源')}
-              style={{ color: shading.lockLight ? '#2563EB' : undefined }}
+              aria-pressed={shading.lockLight}
             >
               <BulbIcon size={15} />
             </button>
@@ -500,9 +489,9 @@ export function ViewerConsoleDock({
 
           <div style={{ display: 'flex', gap: 8 }}>
             <div
-              className={pillCls}
+              className="wf-glass"
               style={{
-                borderRadius: 12,
+                borderRadius: 'var(--studio-r-panel)',
                 padding: '8px 6px',
                 display: 'flex',
                 flexDirection: 'column',
@@ -527,9 +516,9 @@ export function ViewerConsoleDock({
             </div>
 
             <div
-              className={pillCls}
+              className="wf-glass"
               style={{
-                borderRadius: 12,
+                borderRadius: 'var(--studio-r-panel)',
                 padding: '8px 6px',
                 display: 'flex',
                 flexDirection: 'column',

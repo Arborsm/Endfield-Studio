@@ -265,6 +265,7 @@ export function AiDiagnoseDrawer({
   const [selectedProviderId, setSelectedProviderId] = useState('');
   const [selectedModelId, setSelectedModelId] = useState('');
   const [reasoningEffort, setReasoningEffort] = useState<AiThinkingLevel>('');
+  const [toolsOverride, setToolsOverride] = useState<boolean>();
   const [limitsOpen, setLimitsOpen] = useState(false);
   const [diagnoseLimits, setDiagnoseLimits] = useState<Required<AiDiagnoseLimits>>({
     ...DEFAULT_AI_DIAGNOSE_LIMITS,
@@ -355,6 +356,7 @@ export function AiDiagnoseDrawer({
     setErrorText('');
     setGaps(null);
     setModDirMissing(false);
+    setToolsOverride(undefined);
     void call('ai.catalog')
       .then((cat) => {
         setCatalog(cat);
@@ -613,6 +615,7 @@ export function AiDiagnoseDrawer({
                     provider: selectedProviderId,
                     model: selectedModelId || undefined,
                     reasoningEffort: resolvedDrawerEffort || undefined,
+                    toolsEnabled,
                   }
                 : undefined,
             }),
@@ -701,6 +704,8 @@ export function AiDiagnoseDrawer({
   const resolvedDrawerEffort: AiThinkingLevel = activeThinking.options.includes(reasoningEffort)
     ? reasoningEffort
     : activeThinking.default;
+  const toolsBlocked = Boolean(activeThinking.toolsRequireReasoningOff && resolvedDrawerEffort !== 'off');
+  const toolsEnabled = !toolsBlocked && (toolsOverride ?? activeProviderEntry?.toolsEnabled ?? true);
   const hasProviderKey = Boolean(activeProviderEntry?.configured);
   const activeCliEntry = useMemo(
     () => externalClis.find((c) => c.id === selectedCliId),
@@ -960,7 +965,7 @@ export function AiDiagnoseDrawer({
                       {limitsOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
                       <span>
                         {t('ai.drawer.limitsBtn', '上限与复核 · 试转×{{trials}} · {{req}}', {
-                          trials: diagnoseLimits.maxTrialConversions,
+                          trials: toolsEnabled ? diagnoseLimits.maxTrialConversions : 0,
                           req:
                             diagnoseLimits.maxRequests === 0
                               ? t('ai.drawer.unlimitedShort', '不限轮')
@@ -1029,8 +1034,9 @@ export function AiDiagnoseDrawer({
                           <button
                             key={cnt}
                             type="button"
+                            disabled={!toolsEnabled}
                             className={
-                              diagnoseLimits.maxTrialConversions === cnt
+                              (toolsEnabled ? diagnoseLimits.maxTrialConversions : 0) === cnt
                                 ? 'studio-seg-btn studio-seg-btn-active'
                                 : 'studio-seg-btn'
                             }
@@ -1111,6 +1117,7 @@ export function AiDiagnoseDrawer({
                             type="number"
                             min={0}
                             step={item.step}
+                            disabled={item.key === 'maxToolCalls' && !toolsEnabled}
                             style={LIMITS_INPUT_STYLE}
                             value={diagnoseLimits[item.key]}
                             onChange={(e) => {
@@ -1143,6 +1150,7 @@ export function AiDiagnoseDrawer({
                         value={selectedProviderId}
                         onChange={(nextId) => {
                           setSelectedProviderId(nextId);
+                          setToolsOverride(undefined);
                           const p = catalog.providers.find((x) => x.id === nextId);
                           if (p) {
                             const nextMid = p.defaultModel || p.models[0]?.id || '';
@@ -1201,6 +1209,19 @@ export function AiDiagnoseDrawer({
                           </button>
                         ))}
                       </div>
+                    ) : null}
+                    <Checkbox
+                      label={t('ai.settings.toolsEnabled', '允许工具调用')}
+                      checked={toolsEnabled}
+                      disabled={toolsBlocked || running}
+                      onChange={(_, data) => setToolsOverride(data.checked === true)}
+                    />
+                    {!toolsEnabled ? (
+                      <Text size={100} style={{ flexBasis: '100%', color: 'var(--studio-text-muted)' }}>
+                        {toolsBlocked
+                          ? t('ai.drawer.toolsBlocked', '此模型在 Chat Completions 推理时不支持工具，已改用无工具诊断。若中转站支持，可切换到 Responses。')
+                          : t('ai.settings.toolsHint', '中转站不支持工具时可关闭。助手将直接分析诊断摘要，保留本地校验，不执行沙盒试转。')}
+                      </Text>
                     ) : null}
                   </div>
                 ) : null}

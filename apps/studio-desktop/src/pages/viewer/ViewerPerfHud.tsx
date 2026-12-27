@@ -2,12 +2,11 @@ import { type MutableRefObject, useEffect, useState } from 'react';
 import type { PerfStats } from '../../viewer/EffScene';
 
 export interface ViewerPerfHudProps {
-  pillCls: string;
   firstRenderMs: number | null;
   report: MutableRefObject<((value: PerfStats) => void) | null>;
 }
 
-export function ViewerPerfHud({ pillCls, firstRenderMs, report }: ViewerPerfHudProps) {
+export function ViewerPerfHud({ firstRenderMs, report }: ViewerPerfHudProps) {
   const [perfStats, setPerfStats] = useState<PerfStats | null>(null);
 
   useEffect(() => {
@@ -23,7 +22,7 @@ export function ViewerPerfHud({ pillCls, firstRenderMs, report }: ViewerPerfHudP
 
   return (
     <div
-      className={`${pillCls} wf-perf`}
+      className="wf-glass wf-perf"
       style={{
         borderRadius: 8,
         padding: '9px 12px',

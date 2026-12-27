@@ -17,7 +17,6 @@ import type { PackageModel, TogglePreset } from './types';
 import { formatSwitchLabel, SectionTitle, SliderRow, ToggleRow } from './ViewerPanelPrimitives';
 
 export interface ViewerModelPanelProps {
-  darkGlass: boolean;
   model: PackageModel | null;
   variables: Record<string, number>;
   partVisibility: Record<string, boolean>;
@@ -38,7 +37,6 @@ export interface ViewerModelPanelProps {
 }
 
 export function ViewerModelPanel({
-  darkGlass,
   model,
   variables,
   partVisibility,
@@ -299,7 +297,7 @@ export function ViewerModelPanel({
                   padding: '14px 4px',
                   textAlign: 'center',
                   fontSize: 12,
-                  color: 'var(--wf-muted)',
+                  color: 'var(--studio-text-muted)',
                 }}
               >
                 {t('viewer.noSwitches', '无按键开关')}
@@ -334,7 +332,6 @@ export function ViewerModelPanel({
                 <ToggleRow
                   key={ctrl.section}
                   label={label}
-                  darkGlass={darkGlass}
                   checked={value !== 0}
                   onChange={(next) => onSetVariable(ctrl.variable, Number(next))}
                 />
@@ -492,7 +489,6 @@ export function ViewerModelPanel({
                             <PillToggle
                               checked={partVisibility[part.name] !== false}
                               onChange={(vis) => onTogglePart(part.name, vis)}
-                              dark={darkGlass}
                               label={part.displayName}
                             />
                           </div>

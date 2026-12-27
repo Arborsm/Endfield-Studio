@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogBody,
   DialogContent,
@@ -236,11 +237,35 @@ export function AiAdvancedParamsModal({
   );
 }
 
+const protocolOptions = [
+  { value: 'openai-completions', label: 'OpenAI Chat Completions' },
+  { value: 'openai-responses', label: 'OpenAI Responses' },
+  { value: 'anthropic-messages', label: 'Anthropic Messages' },
+  { value: 'google-generative-ai', label: 'Google Gemini' },
+  { value: 'deepseek', label: 'DeepSeek Native' },
+];
+
+function ProviderTools({ enabled, onChange }: { enabled: boolean; onChange: (value: boolean) => void }) {
+  const { t } = useTranslation();
+  return (
+    <div style={{ display: 'grid', gap: 2 }}>
+      <Checkbox
+        checked={enabled}
+        onChange={(_, data) => onChange(data.checked === true)}
+        label={t('ai.settings.toolsEnabled', '允许工具调用')}
+      />
+      <Text size={100} style={{ color: 'var(--studio-text-muted)' }}>
+        {t('ai.settings.toolsHint', '中转站不支持工具时可关闭。助手将直接分析诊断摘要，保留本地校验，不执行沙盒试转。')}
+      </Text>
+    </div>
+  );
+}
+
 export interface AiCustomProviderModalProps {
   open: boolean;
   onClose: () => void;
   saving: boolean;
-  onCreate: (payload: { id: string; name: string; baseUrl: string; protocol: string }) => Promise<void>;
+  onCreate: (payload: { id: string; name: string; baseUrl: string; protocol: string; toolsEnabled: boolean }) => Promise<void>;
 }
 
 export function AiCustomProviderModal({ open, onClose, saving, onCreate }: AiCustomProviderModalProps) {
@@ -249,6 +274,7 @@ export function AiCustomProviderModal({ open, onClose, saving, onCreate }: AiCus
   const [name, setName] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [protocol, setProtocol] = useState('openai-completions');
+  const [toolsEnabled, setToolsEnabled] = useState(true);
 
   useEffect(() => {
     if (open) {
@@ -256,6 +282,7 @@ export function AiCustomProviderModal({ open, onClose, saving, onCreate }: AiCus
       setName('');
       setBaseUrl('');
       setProtocol('openai-completions');
+      setToolsEnabled(true);
     }
   }, [open]);
 
@@ -290,14 +317,10 @@ export function AiCustomProviderModal({ open, onClose, saving, onCreate }: AiCus
               <StudioSelect
                 value={protocol}
                 onChange={setProtocol}
-                options={[
-                  { value: 'openai-completions', label: 'OpenAI Completions' },
-                  { value: 'anthropic-messages', label: 'Anthropic Messages' },
-                  { value: 'google-generative-ai', label: 'Google Gemini' },
-                  { value: 'deepseek', label: 'DeepSeek Native' },
-                ]}
+                options={protocolOptions}
               />
             </div>
+            <ProviderTools enabled={toolsEnabled} onChange={setToolsEnabled} />
           </DialogContent>
 
           <div style={footerStyle}>
@@ -308,7 +331,7 @@ export function AiCustomProviderModal({ open, onClose, saving, onCreate }: AiCus
               size="small"
               appearance="primary"
               disabled={saving || !id.trim() || !baseUrl.trim()}
-              onClick={() => void onCreate({ id, name, baseUrl, protocol })}
+              onClick={() => void onCreate({ id, name, baseUrl, protocol, toolsEnabled })}
             >
               {t('ai.settings.createProvider', '创建提供方')}
             </Button>
@@ -324,7 +347,7 @@ export interface AiProviderAdvancedModalProps {
   onClose: () => void;
   provider: AiCatalogProvider | undefined;
   saving: boolean;
-  onSave: (payload: { name?: string; protocol: string; headers: Record<string, string> }) => Promise<void>;
+  onSave: (payload: { name?: string; protocol: string; toolsEnabled: boolean; headers: Record<string, string> }) => Promise<void>;
   onDelete: () => Promise<void>;
 }
 
@@ -339,12 +362,14 @@ export function AiProviderAdvancedModal({
   const { t } = useTranslation();
   const [name, setName] = useState('');
   const [protocol, setProtocol] = useState('openai-completions');
+  const [toolsEnabled, setToolsEnabled] = useState(true);
   const [headersText, setHeadersText] = useState('');
 
   useEffect(() => {
     if (open && provider) {
       setName(provider.name);
       setProtocol(provider.protocol);
+      setToolsEnabled(provider.toolsEnabled ?? true);
       setHeadersText(
         Object.entries(provider.headers || {})
           .map(([k, v]) => `${k}: ${v}`)
@@ -391,14 +416,10 @@ export function AiProviderAdvancedModal({
               <StudioSelect
                 value={protocol}
                 onChange={setProtocol}
-                options={[
-                  { value: 'deepseek', label: 'DeepSeek Native' },
-                  { value: 'openai-completions', label: 'OpenAI Completions' },
-                  { value: 'anthropic-messages', label: 'Anthropic Messages' },
-                  { value: 'google-generative-ai', label: 'Google Gemini' },
-                ]}
+                options={protocolOptions}
               />
             </div>
+            <ProviderTools enabled={toolsEnabled} onChange={setToolsEnabled} />
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               <Text size={200} weight="semibold">{t('ai.settings.customHeaders', '自定义 Headers (Key: Value)')}</Text>
@@ -448,6 +469,7 @@ export function AiProviderAdvancedModal({
                   void onSave({
                     name: provider.isCustom ? name.trim() || provider.id : undefined,
                     protocol,
+                    toolsEnabled,
                     headers: parseHeaders(),
                   })
                 }
