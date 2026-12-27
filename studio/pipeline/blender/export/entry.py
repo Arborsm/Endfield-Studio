@@ -39,7 +39,6 @@ from studio.pipeline.blender.export.bones import object_bone_source_catalog  # n
 from studio.pipeline.blender.export.bones import official_slot_donor  # noqa: E402
 from studio.pipeline.blender.export.conditions import Box  # noqa: E402
 from studio.pipeline.blender.export.conditions import FALSE  # noqa: E402
-from studio.pipeline.blender.export.conditions import _is_efmi_framework_guard_var  # noqa: E402
 from studio.pipeline.blender.export.conditions import _is_static_component_wrapper  # noqa: E402
 from studio.pipeline.blender.export.conditions import and_condition_boxes  # noqa: E402
 from studio.pipeline.blender.export.conditions import combine_conditions  # noqa: E402
@@ -117,6 +116,7 @@ from studio.pipeline.blender.export.transfer import repair_degenerate_triangles 
 from studio.pipeline.blender.export.transfer import sanitize_vertex_groups  # noqa: E402
 from studio.pipeline.blender.runtime import ensure_eff_addon  # noqa: E402
 from studio.pipeline.efmi.draw_plan import expand_condition  # noqa: E402
+from studio.pipeline.efmi.draw_plan import synthesize_persist_switch_domains  # noqa: E402
 
 _EMISSIVE_PROPS = frozenset({'_EmissionMap', '_EmissiveTex', '_EmissionTex'})
 _DONOR_SNAPSHOT_PREFIXES = (
@@ -253,72 +253,6 @@ def object_condition_text(
     return expand_condition(
         str(obj.get('efmi_conditions', '') or ''), alias_sources or {}
     )
-
-
-def synthesize_persist_switch_domains(
-    condition_texts: Iterable[str],
-    persist_variables: Iterable[str],
-    switch_domains: Mapping[str, Any],
-    float_switch_domains: Mapping[str, Any],
-    dynamic_variables: Iterable[str],
-    key_swaps: Mapping[str, Any],
-    efmi_defaults: Mapping[str, Any],
-) -> list[str]:
-    """Give every unbound persist variable its switch domain; return the new ones.
-
-    Persist variables without any ``[Key*]`` binding are still user-facing
-    toggles: GUI menus write them through namespaced click handlers, and
-    authors also ship them as manual-edit options.  When a visibility condition
-    references such a variable, its switch domain is synthesized from the
-    compared integer values so the geometry survives as a switchable variant
-    instead of being dropped as permanently hidden.  Framework guard
-    variables, runtime-computed state, and machine-generated per-draw plumbing
-    (``$draw_component_<n>_<hash>``) are excluded.  ``switch_domains`` and
-    ``key_swaps`` are updated in place.
-    """
-    synthesized_persist: list[str] = []
-    combined_conditions = '\n'.join(condition_texts)
-    for var in sorted(persist_variables):
-        if (
-            var in switch_domains
-            or var in float_switch_domains
-            or var in dynamic_variables
-            or _is_efmi_framework_guard_var(var, key_swaps)
-            or re.fullmatch(
-                r'\$draw_(?:component_|c)\d+_(?:component_\d+_)?[0-9a-f]{8}(?:_\d{3})?',
-                var.lower(),
-            )
-        ):
-            continue
-        if not re.search(re.escape(var) + r'(?![\w\\])', combined_conditions):
-            continue
-        values: set[int] = set()
-        for match in re.finditer(
-            re.escape(var) + r'\s*==\s*(-?\d+)', combined_conditions
-        ):
-            values.add(int(match.group(1)))
-        for match in re.finditer(
-            re.escape(var) + r'\s*!=\s*(-?\d+)', combined_conditions
-        ):
-            values.add(int(match.group(1)))
-        if re.search(re.escape(var) + r'(?![\w\\])\s*(?:&&|\|\||$)', combined_conditions, re.M):
-            values.add(1)
-        default_raw = efmi_defaults.get(var)
-        if isinstance(default_raw, (int, float)) and math.isfinite(float(default_raw)):
-            values.add(int(round(float(default_raw))))
-        if len(values) < 2:
-            values.update((0, 1))
-        domain = sorted(values)
-        switch_domains[var] = domain
-        key_swaps[var] = {
-            'section': '',
-            'key': '',
-            'type': 'cycle',
-            'condition': '',
-            'values': domain,
-        }
-        synthesized_persist.append(var)
-    return synthesized_persist
 
 
 def _assignment_to_box(assignment: list[tuple[str, Any]] | None) -> Box:
@@ -1209,33 +1143,6 @@ def main(argv: list[str] | None = None) -> int:
             key_swaps[driver] = {'values': [0, 1]}
         dynamic_variables = {v for v in dynamic_variables if driver_key(v) not in endpoint_controls}
 
-    # Namespace tail aliases: GUI click cycles are recorded under the fully
-    # namespaced variable (`$\gujun\luoxischoolmizugi\swapkey3`) while draw
-    # conditions inside the namespaced mod INI use the local tail (`$swapkey3`).
-    # Both names denote the same 3Dmigoto variable, so register the tail form
-    # when exactly one namespaced variable claims it.
-    def _namespace_tail(var: str) -> str:
-        text = str(var)
-        if '\\' not in text:
-            return ''
-        tail = text.rsplit('\\', 1)[-1].strip()
-        return '$' + tail if tail else ''
-
-    tail_sources: dict[str, list[str]] = {}
-    for svar in list(key_swaps):
-        tail = _namespace_tail(svar)
-        if tail:
-            tail_sources.setdefault(tail, []).append(svar)
-    for tail, sources in sorted(tail_sources.items()):
-        if tail in key_swaps or len(sources) != 1:
-            continue
-        source = sources[0]
-        key_swaps[tail] = dict(key_swaps[source])
-        if source in switch_domains:
-            switch_domains[tail] = list(switch_domains[source])
-        if source in float_switch_domains:
-            float_switch_domains[tail] = list(float_switch_domains[source])
-
     # Persist variables without a `[Key*]` binding still get a switch domain
     # (see ``synthesize_persist_switch_domains``); the conditions it scans are
     # alias-expanded, like the ones the solver is given below.
@@ -1260,6 +1167,7 @@ def main(argv: list[str] | None = None) -> int:
         dynamic_variables,
         key_swaps,
         efmi_defaults,
+        legacy_names='efmi_switch_aliases_json' not in scene,
     )
     if synthesized_persist:
         print(
@@ -3699,6 +3607,16 @@ def main(argv: list[str] | None = None) -> int:
             f'objects={len(created_objs)}',
             cond_expr,
         )
+
+    # A saved profile can still use the pre-normalization spelling. A direct
+    # setting always wins over one addressed through a unique alias.
+    aliases = _parse_json_scene_prop(scene, 'efmi_switch_aliases_json', {})
+    if isinstance(switch_overrides, dict) and aliases:
+        explicit = {name.casefold() for name in switch_overrides}
+        for name, settings in list(switch_overrides.items()):
+            owner = aliases.get(name.casefold())
+            if owner and owner.casefold() not in explicit:
+                switch_overrides[owner] = settings
 
     switch_objects = bound + cond_passthrough_objects
     switch_info = (

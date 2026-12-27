@@ -17,6 +17,8 @@ from pathlib import Path
 import re
 from typing import Any
 
+from studio.pipeline.efmi.switch_names import switch_aliases_for
+
 __all__ = [
     'ALLOWED_EFFMAT_PREFIXES',
     'SUPPLEMENT_SCHEMA_VERSION',
@@ -98,34 +100,22 @@ def _canonicalize_var_name(name: str, parsed: Any) -> str:
     var = _norm_var(name)
     if not var or parsed is None:
         return var
-    vcf = var.casefold()
-    leaf_cf = _var_leaf(var).casefold()
+    hit = switch_aliases_for(parsed).get(var.casefold())
+    if hit:
+        return hit
 
-    tiers = (
+    pools = (
         list((getattr(parsed, 'key_swaps', None) or {}).keys())
         + list((getattr(parsed, 'float_key_swaps', None) or {}).keys()),
         list((getattr(parsed, 'toggle_aliases', None) or {}).keys())
         + list((getattr(parsed, 'defaults', None) or {}).keys())
         + list(getattr(parsed, 'persist_variables', None) or ()),
     )
-    for pool in tiers:
-        if not pool:
-            continue
+    vcf = var.casefold()
+    for pool in pools:
         for candidate in pool:
             if str(candidate).casefold() == vcf:
                 return str(candidate)
-        if '\\' in var:
-            for candidate in pool:
-                if str(candidate).casefold() == leaf_cf:
-                    return str(candidate)
-        leaf_matches = [
-            str(candidate)
-            for candidate in pool
-            if _var_leaf(str(candidate)).casefold() == leaf_cf
-        ]
-        unique_leaf_matches = list(dict.fromkeys(leaf_matches))
-        if len(unique_leaf_matches) == 1:
-            return unique_leaf_matches[0]
     return var
 
 
@@ -2003,9 +1993,7 @@ def validate_supplement(
     before_sw = set(before_plan.switch_domains.keys())
     after_sw = set(after_plan.switch_domains.keys())
     added_switches: list[dict[str, Any]] = []
-    base_key_swaps_leaf_cf = {
-        _var_leaf(k).casefold(): k for k in (base_parsed.key_swaps or {})
-    }
+    base_switch_aliases = switch_aliases_for(base_parsed)
     for svar in sorted(after_sw - before_sw):
         meta = patched.key_swaps.get(svar) or {}
         key_str = str(meta.get('key') or '').strip()
@@ -2018,8 +2006,12 @@ def validate_supplement(
             'fallback_hotkey': not bool(key_str),
         })
         if not key_str and svar not in (base_parsed.key_swaps or {}):
-            leaf_match = base_key_swaps_leaf_cf.get(_var_leaf(svar).casefold())
-            if leaf_match and leaf_match.casefold() != svar.casefold():
+            leaf_match = base_switch_aliases.get(svar.casefold())
+            if (
+                leaf_match
+                and leaf_match.casefold() != svar.casefold()
+                and leaf_match in (base_parsed.key_swaps or {})
+            ):
                 msg = (
                     f'Switch {svar!r} has no INI [Key*] binding and appears to be a '
                     f'namespace variant of existing switch {leaf_match!r}; it will '

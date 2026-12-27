@@ -670,10 +670,6 @@ def _switch_arm_bindings(
             dom_lists: list[list[int]] = []
             for cv in comp_vars:
                 dl = switch_domains_cf.get(cv.casefold())
-                if dl is None and '\\' in cv:
-                    dl = switch_domains_cf.get(
-                        ('$' + cv.rsplit('\\', 1)[-1]).casefold()
-                    )
                 if not dl:
                     dom_lists = []
                     break
@@ -927,10 +923,9 @@ def _is_user_switch_branch(
     has_switch = False
     for var in vars_in:
         low = var.casefold()
-        leaf_cf = ('$' + var.rsplit('\\', 1)[-1]).casefold() if '\\' in var else low
         if is_runtime_scope_variable(var) or low in dynamic_cf:
             continue
-        if low in switch_domains_cf or leaf_cf in switch_domains_cf:
+        if low in switch_domains_cf:
             has_switch = True
         else:
             return False
@@ -1607,10 +1602,6 @@ def collect_component_draws(
         vals = [int(x) for x in (v.get('values') or ()) if isinstance(x, (int, float))]
         if vals:
             switch_domains_cf[k.casefold()] = vals
-            if '\\' in k:
-                switch_domains_cf.setdefault(
-                    ('$' + k.rsplit('\\', 1)[-1]).casefold(), vals
-                )
     dynamic_cf = {str(v).casefold() for v in (dynamic_variables or ())}
     dynamic_set = set(dynamic_variables or ())
     protected_cf = set(switch_domains_cf) | dynamic_cf

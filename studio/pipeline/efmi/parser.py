@@ -48,7 +48,6 @@ from studio.pipeline.efmi.model import ParsedMod
 from studio.pipeline.efmi.time_variables import scan_time_variables
 from studio.pipeline.efmi.model import ResourceDef
 from studio.pipeline.efmi.panel_cycles import panel_cycle_domains
-from studio.pipeline.efmi.panel_cycles import panel_float_domains
 from studio.pipeline.efmi.panel_cycles import panel_row_labels_and_couplings
 from studio.pipeline.efmi.postprocess import apply_ib_skip_components
 from studio.pipeline.efmi.postprocess import collapse_uav_only_material_variants
@@ -63,6 +62,7 @@ from studio.pipeline.efmi.resources import collect_resources
 from studio.pipeline.efmi.resources import read_structured  # noqa: F401
 from studio.pipeline.efmi.resources import resolve_present_resource_aliases
 from studio.pipeline.efmi.resources import resource_path  # noqa: F401
+from studio.pipeline.efmi.switch_names import bind_switch_names
 from studio.pipeline.efmi.summary import parsed_mod_summary  # noqa: F401
 from studio.pipeline.efmi.summary import write_summary  # noqa: F401
 from studio.pipeline.efmi.texture_hash import extract_conditional_texture_overrides
@@ -296,11 +296,6 @@ def _canonical_switch_key(
     for k in key_swaps:
         if k.casefold() == low:
             return k
-    if '\\' in name:
-        leaf_cf = ('$' + name.rsplit('\\', 1)[-1]).casefold()
-        for k in key_swaps:
-            if k.casefold() == leaf_cf:
-                return k
     return None
 
 def _clean_row_label(raw_label: str) -> str:
@@ -348,7 +343,7 @@ def _canonicalize_lockstep_switches(
                 if raw_k.startswith('$'):
                     canon = _canonical_switch_key(raw_k, key_swaps)
                     if canon:
-                        write_sites[canon].append(('key', key_str, cond_str))
+                        write_sites[canon].append(('key', sec.namespace.casefold(), key_str, cond_str))
             for raw in sec.lines:
                 line = raw.partition(';')[0].strip()
                 m_run = re.fullmatch(r'run\s*=\s*(\S+)', line, re.I)
@@ -395,7 +390,7 @@ def _canonicalize_lockstep_switches(
             outer_guards = tuple(
                 c for c in tracker.conditions if not self_var_re.search(c)
             )
-            site = ('cmd', sec.name.casefold(), outer_guards)
+            site = ('cmd', sec.namespace.casefold(), sec.name.casefold(), outer_guards)
             if site not in write_sites[canon]:
                 write_sites[canon].append(site)
 
@@ -408,7 +403,9 @@ def _canonicalize_lockstep_switches(
         if not vals:
             continue
         def_val = defaults.get(var, vals[0])
-        sig = (sites, vals, def_val)
+        # Equal shortcuts in different namespaces are collisions, not evidence
+        # that the author intended a single lockstep switch.
+        sig = (var.rpartition('\\')[0].casefold(), sites, vals, def_val)
         groups_by_sig.setdefault(sig, []).append(var)
 
     remap: dict[str, str] = {}
@@ -437,10 +434,6 @@ def _canonicalize_lockstep_switches(
                 return remap[tok]
             for old_v, new_v in remap.items():
                 if tok.casefold() == old_v.casefold():
-                    return new_v
-                if '\\' in tok and (
-                    '$' + tok.rsplit('\\', 1)[-1]
-                ).casefold() == old_v.casefold():
                     return new_v
             return tok
 
@@ -540,6 +533,9 @@ def parse_mod(
         backup_constant_sections + ext_ns_sections + all_sections
     )
 
+    # Resolve owners before any dictionary can merge same-named local switches.
+    switch_aliases = bind_switch_names(ext_ns_sections + all_sections, pre_kv)
+
     primary_names = {section.name for section in sections}
     draw_sections = sections + [
         s for s in secondary_sections if s.name not in primary_names
@@ -573,16 +569,22 @@ def parse_mod(
                 if dst.stride is None:
                     dst.stride = src.stride
 
-    persist_variables = collect_persist_variables(pre_kv, controller_sections)
+    persist_variables = {
+        switch_aliases.get(name.casefold(), name)
+        for name in collect_persist_variables(pre_kv, controller_sections)
+    }
     key_swaps = collect_key_swaps(controller_sections)
     # Author bindings are commonly shipped commented out (RabbitFX panel owns the
     # live controls in EFMI); EFF has no panel, so reuse the commented domains so
     # the variant draws stay reachable instead of being dropped as unreachable.
+    ns = pre_kv.get('namespace', '').strip('\\')
     for variable, entry in collect_commented_key_swaps(ini_path).items():
-        key_swaps.setdefault(variable, entry)
-    float_key_swaps = collect_float_key_swaps(controller_sections)
-    for fvar, fvals in panel_float_domains(controller_sections).items():
-        float_key_swaps.setdefault(fvar, fvals)
+        full = f'$\\{ns}\\{variable[1:]}' if ns and '\\' not in variable else variable
+        key_swaps.setdefault(switch_aliases.get(full.casefold(), variable), entry)
+    float_key_swaps = {
+        switch_aliases.get(name.casefold(), name): values
+        for name, values in collect_float_key_swaps(controller_sections).items()
+    }
 
     defaults, toggle_aliases = collect_defaults_and_toggle_aliases(
         pre_kv, controller_sections
@@ -604,7 +606,10 @@ def parse_mod(
             },
         )
 
-    raw_panel_domains = panel_cycle_domains(controller_sections)
+    raw_panel_domains = {
+        switch_aliases.get(name.casefold(), name): limits
+        for name, limits in panel_cycle_domains(controller_sections).items()
+    }
     panel_domains_cf = {
         name.casefold(): (name, limits)
         for name, limits in raw_panel_domains.items()
@@ -984,10 +989,6 @@ def parse_mod(
         if _canonical_switch_key(name, key_swaps) is not None:
             continue
         match_dom = panel_domains_cf.get(name.casefold())
-        if match_dom is None and '\\' in name:
-            match_dom = panel_domains_cf.get(
-                ('$' + name.rsplit('\\', 1)[-1]).casefold()
-            )
         if match_dom is not None:
             _orig_name, (first, last) = match_dom
             key_swaps.setdefault(
@@ -1058,6 +1059,7 @@ def parse_mod(
         backup_ini_sections=backup_ini_sections,
         dynamic_variables=dynamic_variables,
         persist_variables=persist_variables,
+        switch_aliases=switch_aliases,
         time_variables=scan_time_variables(all_sections),
         float_key_swaps=float_key_swaps,
         conditional_texture_overrides=conditional_texture_overrides,
@@ -1087,5 +1089,13 @@ def parse_mod(
         )
         if parse_adapter_records:
             print('PARSE_ADAPTERS', parse_adapter_records)
+    # Inspect, BEM and the viewer consume the same declared cycles as Blender.
+    # Extend before they evaluate complements, not only during key allocation.
+    from studio.pipeline.efmi.draw_plan import collect_switch_domains, switch_conditions
+
+    if parsed.key_swaps:
+        for name, domain in collect_switch_domains(parsed, switch_conditions(parsed)).items():
+            if name in parsed.key_swaps and name not in parsed.float_key_swaps:
+                parsed.key_swaps[name]['values'] = domain
     assign_inverse_atlas_uv(parsed)
     return parsed

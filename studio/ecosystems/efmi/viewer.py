@@ -228,7 +228,7 @@ def describe_efmi_for_viewer(ctx: Any, mod_dir: Path) -> dict[str, Any]:
     parts: dict[str, dict[str, Any]] = {}
     part_groups_list: list[dict[str, Any]] = []
     var_values_seen: dict[str, set[int]] = {}
-    var_eq_re = re.compile(r'\$([A-Za-z0-9_]+)\s*==\s*(-?\d+)')
+    var_eq_re = re.compile(r'\$([\\\w]+)\s*==\s*(-?\d+)(?![\w.])')
 
     loaded_bufs_cache: dict[tuple[str, str, str, str], dict[str, Any] | None] = {}
     skin_cache: dict[tuple[int, str, str, str, str], tuple[np.ndarray, np.ndarray, np.ndarray, list[str]] | None] = {}
@@ -487,12 +487,16 @@ def describe_efmi_for_viewer(ctx: Any, mod_dir: Path) -> dict[str, Any]:
     constants: dict[str, dict[str, Any]] = {}
     for k, v in (parsed.defaults or {}).items():
         var = k if k.startswith('$') else f'${k}'
-        constants[var] = {'value': int(v), 'persist': True}
+        constants[var] = {'value': v, 'persist': True}
 
     switch_groups: list[dict[str, Any]] = []
-    for var in sorted(set(var_values_seen) | set(parsed.key_swaps or {})):
-        meta = (parsed.key_swaps or {}).get(var) or {}
-        vals, default_val = switch_states(var, meta.get('values') or [], var_values_seen.get(var, ()), parsed.defaults)
+    for var in sorted(set(var_values_seen) | parsed.key_swaps.keys() | parsed.float_key_swaps.keys()):
+        meta = parsed.key_swaps.get(var) or {}
+        if var in parsed.float_key_swaps:
+            vals = list(parsed.float_key_swaps[var])
+            default_val = min(vals, key=lambda value: abs(value - parsed.defaults.get(var, vals[0])))
+        else:
+            vals, default_val = switch_states(var, meta.get('values') or [], var_values_seen.get(var, ()), parsed.defaults)
         if len(vals) <= 1:
             continue
         constants.setdefault(var, {'value': default_val, 'persist': True})

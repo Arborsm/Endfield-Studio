@@ -37,6 +37,7 @@ from studio.pipeline.blender.export.conditions import _is_efmi_framework_guard_v
 from studio.pipeline.blender.export.conditions import _parse_boolean_ast
 from studio.pipeline.blender.export.conditions import combine_conditions
 from studio.pipeline.efmi.model import ParsedMod
+from studio.pipeline.efmi.switch_names import variable_tail
 from studio.pipeline.efmi.time_variables import parsed_time_variables
 from studio.pipeline.efmi.visibility import is_runtime_scope_variable
 
@@ -206,78 +207,101 @@ def _number(value: Any) -> int | float | None:
     return int(number) if number.is_integer() else number
 
 
+_COMPARISON = re.compile(r'(\$[\\\w]+)\s*(?:==|!=)\s*(-?\d+)(?![\w.])')
+
+
+def synthesize_persist_switch_domains(
+    condition_texts: Iterable[str],
+    persist_variables: Iterable[str],
+    switch_domains: dict[str, list[int]],
+    float_switch_domains: dict[str, Any],
+    dynamic_variables: Iterable[str],
+    key_swaps: dict[str, dict[str, Any]],
+    efmi_defaults: Mapping[str, Any],
+    *, legacy_names: bool = True,
+) -> list[str]:
+    """Complete finite domains before solving, in the same order for plan and export.
+
+    New scenes already carry scoped names. Only older snapshots lack section
+    ownership: there a short/full pair is usable if no other namespace claims it.
+    """
+    text = '\n'.join(condition_texts)
+    referenced = set(_VAR_RE.findall(text))
+    persist = set(persist_variables)
+    dynamic = {name.casefold() for name in dynamic_variables}
+    observed: dict[str, set[int]] = {}
+    for var, value in _COMPARISON.findall(text):
+        observed.setdefault(var, set()).add(int(value))
+    if legacy_names:
+        owners: dict[str, set[str]] = {}
+        for name in persist | referenced | key_swaps.keys() | float_switch_domains.keys() | switch_domains.keys():
+            if '\\' in name:
+                owners.setdefault(variable_tail(name).casefold(), set()).add(name.casefold())
+        known = {name.casefold(): name for name in key_swaps}
+        for name in sorted(referenced - switch_domains.keys()):
+            tail = variable_tail(name).casefold()
+            candidates = owners.get(tail, set())
+            if len(candidates) != 1:
+                continue
+            source = known.get(tail if '\\' in name else next(iter(candidates)))
+            if not source or source not in switch_domains or name in key_swaps:
+                continue
+            if '\\' in name and (name not in persist or not key_swaps[source].get('key')
+                                   or source in float_switch_domains):
+                continue
+            key_swaps[name] = dict(key_swaps[source])
+            switch_domains[name] = list(switch_domains[source])
+            if source in float_switch_domains:
+                float_switch_domains[name] = float_switch_domains[source]
+
+    synthesized: list[str] = []
+    for var in sorted(referenced & (persist | switch_domains.keys())):
+        if (var in float_switch_domains or var.casefold() in dynamic
+                or _is_efmi_framework_guard_var(var, key_swaps) or _DRAW_FLAG_RE.fullmatch(var)):
+            continue
+        cycle = switch_domains.get(var, [])
+        values = observed.get(var, set())
+        if len(cycle) >= 2 and values.issubset(cycle):
+            continue
+        default = _number(efmi_defaults.get(var))
+        if isinstance(default, int) and not cycle:
+            values.add(default)
+        if len(values.union(cycle)) < 2:
+            values.update((0, 1))
+        domain = list(dict.fromkeys(cycle)) + sorted(values.difference(cycle))
+        if not cycle:
+            synthesized.append(var)
+        switch_domains[var] = domain
+        meta = key_swaps.get(var) or {'section': '', 'key': '', 'type': 'cycle', 'condition': ''}
+        key_swaps[var] = {**meta, 'values': domain}
+    return synthesized
+
+
 def collect_switch_domains(
     parsed: ParsedMod,
     conditions: Iterable[str] = (),
 ) -> dict[str, list[int | float]]:
-    """Return the user-switch domains, in stable order.
-
-    Three sources, in precedence order:
-
-    * ``ParsedMod.key_swaps`` — ``[Key*]`` cycles, panel cycles and the
-      ``$draw_*`` foldings the parser already resolved;
-    * ``ParsedMod.float_key_swaps`` — enumerated by their real values so an
-      ``$opacity == 0.7`` condition compares exactly;
-    * persisted ``[Constants]`` variables that the given (alias-expanded)
-      conditions compare against but that no ``[Key*]`` section binds.  The
-      exporter synthesises a domain for these from the compared values
-      (``entry.py``, "Persist variables without any ``[Key*]`` binding"); the
-      plan applies the same rule so both enumerate the same states.
-
-    Domains with fewer than two values carry no state and are dropped.
-    """
-    domains: dict[str, list[int | float]] = {}
-    for variable, meta in (parsed.key_swaps or {}).items():
-        values = [
-            value
-            for value in (
-                _number(v) for v in ((meta or {}).get('values') or ())
-            )
-            if value is not None
-        ]
-        if len(values) >= 2:
-            domains[variable] = values
-    for variable, raw in (parsed.float_key_swaps or {}).items():
-        floats = [value for value in (_number(v) for v in raw or ()) if value is not None]
-        if len(floats) >= 2:
-            domains.setdefault(variable, floats)
-
-    # A switch no draw is gated by cannot change the plan: enumerating it would
-    # only duplicate every state once more (and can push the product past the
-    # cap for nothing).  Keep the domains of switches the conditions mention.
-    combined = '\n'.join(conditions)
-    referenced = {
-        variable for condition in conditions for variable in _VAR_RE.findall(condition)
-    }
-    domains = {
-        variable: values
-        for variable, values in domains.items()
-        if variable in referenced
-    }
-    dynamic = {str(name).casefold() for name in (parsed.dynamic_variables or ())}
-    for variable in sorted(parsed.persist_variables or ()):
-        if (
-            variable in domains
-            or variable.casefold() in dynamic
-            or _is_efmi_framework_guard_var(variable, parsed.key_swaps)
-            or _DRAW_FLAG_RE.fullmatch(variable)
-        ):
+    """Enumerate only referenced switches, keeping float values (not their export indices)."""
+    texts = list(conditions)
+    referenced = set(_VAR_RE.findall('\n'.join(texts)))
+    key_swaps = dict(parsed.key_swaps or {})
+    domains = {}
+    floats = dict(parsed.float_key_swaps or {})
+    for var, meta in key_swaps.items():
+        if var not in referenced or var in floats:
             continue
-        if not re.search(re.escape(variable) + r'(?![\w\\])', combined):
-            continue
-        values: set[int] = {
-            int(match.group(1))
-            for match in re.finditer(
-                re.escape(variable) + r'\s*(?:==|!=)\s*(-?\d+)', combined
-            )
-        }
-        declared = _number((parsed.defaults or {}).get(variable))
-        if isinstance(declared, int):
-            values.add(declared)
-        if len(values) < 2:
-            values.update((0, 1))
-        domains[variable] = sorted(values)
-    return domains
+        values = [n for v in meta.get('values', ()) if (n := _number(v)) is not None]
+        if any(isinstance(n, float) for n in values):
+            floats[var] = values
+        elif values:
+            domains[var] = values
+    synthesize_persist_switch_domains(
+        texts, parsed.persist_variables or (), domains, floats,
+        parsed.dynamic_variables or (), key_swaps, parsed.defaults or {},
+        legacy_names=False,
+    )
+    domains.update({var: list(values) for var, values in floats.items() if len(values) >= 2})
+    return {var: values for var, values in domains.items() if var in referenced and len(values) >= 2}
 
 
 def alias_reach_conditions(
@@ -411,12 +435,28 @@ def _draw_conditions(parsed: ParsedMod) -> list[str]:
         for draw in comp.draws:
             for condition in draw.conditions:
                 found.append(str(condition))
+            found.extend(str(condition) for condition in draw.color_bindings)
             for cutout_conditions, _resource in draw.cutout_refs:
                 for condition in cutout_conditions:
                     found.append(str(condition))
         for condition in comp.color_bindings:
             found.append(str(condition))
+    for override in parsed.conditional_texture_overrides:
+        found.extend(override.get('conditions') or ())
+    for override in parsed.native_ib_overrides:
+        found.extend(override.conditions)
     return found
+
+
+def switch_conditions(parsed: ParsedMod, sources: Mapping[str, str] | None = None) -> list[str]:
+    """Collect visible state tests and the indirect controls those tests reach."""
+    if sources is None:
+        sources = expand_toggle_aliases(parsed)
+    expanded = [_expand(condition, sources) for condition in _draw_conditions(parsed)]
+    if parsed.toggle_aliases:
+        variables = {v for text in expanded for v in _VAR_RE.findall(text)}
+        expanded.extend(alias_reach_conditions(parsed.toggle_aliases, variables))
+    return expanded
 
 
 def _state_key(values: Mapping[str, int | float]) -> str:
@@ -618,19 +658,9 @@ def build_draw_plan(
         if _number(value) is not None
     }
     sources = expand_toggle_aliases(parsed)
-    expanded = [_expand(condition, sources) for condition in _draw_conditions(parsed)]
-    referenced: set[str] = set()
-    for condition in expanded:
-        referenced.update(_VAR_RE.findall(condition))
-    # The solver reads ``parsed.toggle_aliases`` itself, so a condition on an
-    # alias the text expansion above does not cover (the parser's derived
-    # flags, ``$v101 = ($v086 == 1)`` written in an obfuscated per-frame
-    # CommandList) is solved over the alias's own switches.  Those switches
-    # must be enumerated too, or every state the alias tells apart collapses
-    # into the switch's default and the plan shows the draw unconditionally.
-    domains = collect_switch_domains(
-        parsed, expanded + alias_reach_conditions(parsed.toggle_aliases, referenced)
-    )
+    expanded = switch_conditions(parsed, sources)
+    referenced = {v for text in expanded for v in _VAR_RE.findall(text)}
+    domains = collect_switch_domains(parsed, expanded)
     states, total = enumerate_states(domains, defaults, max_states)
     state_keys = [_state_key(state) for state in states]
     # The default state is every variable at its declared default, snapped to
@@ -646,15 +676,19 @@ def build_draw_plan(
         default_key = state_keys[0]
 
     float_domains: dict[str, list[float]] = {}
-    for variable, values in (parsed.float_key_swaps or {}).items():
-        floats = [float(value) for value in values or ()]
-        if len(floats) >= 2:
-            float_domains[variable] = floats
+    for variable, values in domains.items():
+        if variable in parsed.float_key_swaps or any(isinstance(v, float) and not v.is_integer() for v in values):
+            float_domains[variable] = [float(v) for v in values]
     solver_domains: dict[str, list[int]] = {
-        variable: [value for value in values if isinstance(value, int)]
+        variable: list(range(len(values))) if variable in float_domains else [int(value) for value in values]
         for variable, values in domains.items()
-        if all(isinstance(value, int) for value in values)
     }
+    # The solver returns integer collection indices, but public states and
+    # comparisons retain the author's exact scalar values.
+    for name, values in float_domains.items():
+        indices = {value: index for index, value in enumerate(values)}
+        for state in states:
+            state[name] = indices[state[name]]
     dynamic = set(parsed.dynamic_variables or ())
     persist = set(parsed.persist_variables or ())
     time_variables = parsed_time_variables(parsed)

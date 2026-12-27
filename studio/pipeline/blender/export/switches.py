@@ -13,8 +13,11 @@ except ImportError:  # pragma: no cover - imported outside Blender
 
 from studio.core.effkeys import allocate_switch_key
 from studio.core.effkeys import allocate_switch_label
+from studio.core.effkeys import declared_switch_keys
 from studio.core.effkeys import switch_control_id
 from studio.core.effkeys import switch_order
+from studio.pipeline.efmi.switch_names import unique_switch_names
+from studio.pipeline.efmi.switch_names import variable_tail
 from studio.pipeline.efmi.switch_states import intersect_switch_conditions
 from studio.pipeline.efmi.switch_states import switch_states
 
@@ -26,6 +29,27 @@ _GENERIC_MESH_RE = re.compile(
     r'^(?:component\d*|[0-9a-f]{6,10}(?:-\d+)*|draw\d*|mesh\d*|part\d*)$',
     re.IGNORECASE,
 )
+
+
+def _switch_lookup(names: Iterable[str]):
+    """Resolve a referenced switch name to its declared identity.
+
+    Exact names win, then a short name resolves to its unique fully-qualified
+    declaration.  A fully-qualified reference never falls back to a different
+    scope's declaration: only a literal short declaration may be reached by
+    tail, so ``$\\A\\style`` and ``$\\B\\style`` cannot borrow from each other.
+    """
+    lookup = unique_switch_names(names)
+    qualified = {variable_tail(name) for name in lookup if '\\' in name}
+
+    def resolve(name: str) -> str:
+        folded = name.casefold()
+        if folded in lookup:
+            return lookup[folded]
+        tail = variable_tail(folded)
+        return lookup.get(tail, '') if tail not in qualified else ''
+
+    return resolve
 
 
 def _infer_mesh_switch_label(states_by_value: dict[int, list[Any]]) -> str:
@@ -120,55 +144,47 @@ def create_efmi_switch_collections(
 
     used_keys: set[str] = set()
     switch_info: list[dict[str, Any]] = []
-    overrides_cf = (
-        {
-            str(k).casefold(): v
-            for k, v in switch_overrides.items()
-            if isinstance(v, dict)
-        }
-        if isinstance(switch_overrides, dict)
-        else {}
-    )
-    key_swaps_cf = {str(k).casefold(): v for k, v in key_swaps.items()}
-    key_swaps_by_tail: dict[str, list[dict[str, Any]]] = {}
-    for k, v in key_swaps.items():
-        if isinstance(v, dict):
-            key_swaps_by_tail.setdefault(_var_tail(str(k)).casefold(), []).append(v)
+    resolve_name = _switch_lookup(key_swaps)
+    overrides_cf: dict[str, dict[str, Any]] = {}
+    override_by_name: dict[str, dict[str, Any]] = {}
+    if isinstance(switch_overrides, dict):
+        for raw_name in sorted(
+            switch_overrides,
+            key=lambda name: (str(name).casefold(), str(name)),
+        ):
+            value = switch_overrides[raw_name]
+            if not isinstance(value, dict):
+                continue
+            overrides_cf.setdefault(str(raw_name).casefold(), value)
+            target = resolve_name(str(raw_name))
+            if not target:
+                continue
+            target_cf = target.casefold()
+            is_exact = str(raw_name).casefold() == target_cf
+            if target_cf in override_by_name and not is_exact:
+                continue
+            override_by_name[target_cf] = value
 
-    def _lookup_key_swap_info(var: str) -> dict[str, Any]:
-        direct = key_swaps.get(var)
-        if isinstance(direct, dict):
-            return direct
-        ci = key_swaps_cf.get(var.casefold())
-        if isinstance(ci, dict):
-            return ci
-        tail_key = _var_tail(var).casefold()
-        ci_tail = key_swaps_cf.get(tail_key)
-        if isinstance(ci_tail, dict):
-            return ci_tail
-        tail_matches = key_swaps_by_tail.get(tail_key) or ()
-        if len(tail_matches) == 1:
-            return tail_matches[0]
-        return {}
+    entries: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    for variable in by_variable:
+        resolved = resolve_name(variable) or variable
+        info = key_swaps.get(resolved)
+        override = overrides_cf.get(variable.casefold(), override_by_name.get(resolved.casefold(), {}))
+        entries[variable] = (info if isinstance(info, dict) else {}, override)
+
+    reserved_keys = declared_switch_keys(
+        (
+            str(override.get('key') or info.get('key', '') or '')
+            for info, override in entries.values()
+        ),
+        validate_key,
+    )
 
     for variable in sorted(by_variable, key=switch_order):
         states_by_value = by_variable[variable]
-        info = _lookup_key_swap_info(variable)
+        info, override = entries[variable]
         values, default = switch_states(
             variable, info.get('values', []), states_by_value, efmi_defaults
-        )
-        raw_override = (
-            switch_overrides.get(variable)
-            if isinstance(switch_overrides, dict)
-            else None
-        )
-        override = (
-            raw_override
-            if isinstance(raw_override, dict)
-            else overrides_cf.get(
-                variable.casefold(),
-                overrides_cf.get(_var_tail(variable).casefold(), {}),
-            )
         )
         if 'default' in override and override['default'] is not None:
             try:
@@ -178,7 +194,10 @@ def create_efmi_switch_collections(
             if override_default is not None and override_default in values:
                 default = override_default
         key = allocate_switch_key(
-            override.get('key') or info.get('key', ''), used_keys, validate_key
+            override.get('key') or info.get('key', ''),
+            used_keys,
+            validate_key,
+            reserved_keys,
         )
         raw_label = str(
             override.get('label')
@@ -233,14 +252,6 @@ def create_efmi_switch_collections(
     return switch_info
 
 
-def _var_tail(var: str) -> str:
-    text = str(var or '').strip()
-    if '\\' not in text:
-        return text
-    leaf = text.rsplit('\\', 1)[-1].strip()
-    return ('$' + leaf) if leaf else text
-
-
 def collect_unmapped_switches(
     key_swaps: Mapping[str, Any],
     switch_variables: Iterable[str],
@@ -258,44 +269,29 @@ def collect_unmapped_switches(
        ``Key`` and at least 2 cycle values) that produced no EFF switch at all
        (for instance when an intermediate variable chain was not resolved),
        excluding runtime/GUI helpers, variables consumed by shape/endpoint
-       controls, and tail-alias duplicates of already-mapped switches.
+       controls, and unique-tail aliases of already-mapped switches.
     """
     from studio.pipeline.blender.export.conditions import _is_runtime_guard_var
 
-    mapped_cf = {str(v).casefold() for v in switch_variables if v}
-    mapped_tails_cf = {_var_tail(str(v)).casefold() for v in switch_variables if v}
-    consumed_cf = {str(v).casefold() for v in consumed_variables if v}
-    consumed_tails_cf = {_var_tail(str(v)).casefold() for v in consumed_variables if v}
-    used_cf = {str(v).casefold() for v in used_switch_variables if v}
+    resolve_name = _switch_lookup(key_swaps)
 
-    mapped_sections_cf: set[str] = set()
-    for var, meta in key_swaps.items():
-        if str(var).casefold() in mapped_cf and isinstance(meta, dict):
-            sec = str(meta.get('section') or '').strip()
-            if sec:
-                mapped_sections_cf.add(sec.casefold())
+    def _identity(name: str) -> str:
+        text = str(name or '').strip()
+        return (resolve_name(text) or text).casefold()
+
+    mapped_cf = {_identity(str(v)) for v in switch_variables if v}
+    consumed_cf = {_identity(str(v)) for v in consumed_variables if v}
+    used_cf = {_identity(str(v)) for v in used_switch_variables if v}
 
     unmapped: list[str] = []
     for variable, meta in key_swaps.items():
         var_str = str(variable)
         vcf = var_str.casefold()
-        tail_cf = _var_tail(var_str).casefold()
+        # Each declaration is its own switch identity: a same-tailed switch in
+        # another scope (even with an identical section name) never suppresses
+        # or borrows this diagnostic.
         if vcf in mapped_cf or vcf in consumed_cf:
             continue
-        if '\\' in var_str and (tail_cf in mapped_cf or tail_cf in consumed_cf):
-            continue
-        if '\\' not in var_str and vcf in mapped_tails_cf:
-            continue
-        if tail_cf in mapped_tails_cf and isinstance(meta, dict):
-            sec = str(meta.get('section') or '').strip()
-            if sec and sec.casefold() in mapped_sections_cf:
-                continue
-        if tail_cf in consumed_tails_cf:
-            continue
-        if isinstance(meta, dict):
-            sec = str(meta.get('section') or '').strip()
-            if sec and sec.casefold() in mapped_sections_cf:
-                continue
 
         if vcf in used_cf:
             unmapped.append(var_str)

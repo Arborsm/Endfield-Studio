@@ -351,14 +351,7 @@ _PASS_STATE_VARS = frozenset({
 
 
 def _resolve_var(name: str, variables: dict[str, str]) -> str | None:
-    low = name.casefold()
-    if low in variables:
-        return variables[low]
-    if '\\' in low:
-        leaf = '$' + low.rsplit('\\', 1)[-1]
-        if leaf in variables:
-            return variables[leaf]
-    return None
+    return variables.get(name.casefold())
 
 
 def _frame_is_non_switch_pass_guard(frame, variables) -> bool:

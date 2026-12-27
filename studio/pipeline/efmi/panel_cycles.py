@@ -584,10 +584,6 @@ def panel_float_domains(
                 deduped = tuple(dict.fromkeys(arm_vals))
                 if len(deduped) >= 3:
                     results.setdefault(var_name, deduped)
-                    if '\\' in var_name:
-                        results.setdefault(
-                            '$' + var_name.rsplit('\\', 1)[-1], deduped
-                        )
                 idx = pos + 1
             else:
                 idx += 1
