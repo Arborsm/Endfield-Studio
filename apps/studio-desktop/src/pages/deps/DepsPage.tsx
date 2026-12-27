@@ -14,6 +14,7 @@ import { MarkdownView } from '../../components/MarkdownView';
 import { StatusPill, StudioCard } from '../../components/StudioPrimitives';
 import { ECOSYSTEM_SPECS } from '../../ecosystems/registry';
 import type { EcosystemId } from '../../ecosystems/types';
+import { call } from '../../rpc/client';
 import {
   getEnabledEcosystems,
   isEcosystemEnabled,
@@ -24,6 +25,7 @@ import { LogsPage } from '../logs/LogsPage';
 import { AiAssistantSettingsCard } from './AiAssistantSettingsCard';
 import { AppearanceTab } from './AppearanceTab';
 import { ChangelogModal } from './ChangelogModal';
+import { buildSimulatedPostUpdatePrompt } from './postUpdateChangelog';
 import { DepComponentCard, EcoRuntimePathsCard } from './DepComponentCard';
 import {
   ECO_DEP_CARDS,
@@ -99,6 +101,8 @@ export function DepsPage() {
   const { t } = useTranslation();
   const ctl = useDepsController();
   const appInfo = useAppStore((s) => s.info);
+  const setPostUpdatePrompt = useAppStore((s) => s.setPostUpdatePrompt);
+  const setDropToast = useAppStore((s) => s.setDropToast);
   const search = useSearch({ strict: false }) as { tab?: string };
 
   const initialTab: SettingsSubTab =
@@ -108,6 +112,27 @@ export function DepsPage() {
   const [subTab, setSubTab] = useState<SettingsSubTab>(initialTab);
   const [showNotes, setShowNotes] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
+
+  const openPostUpdatePreview = async () => {
+    try {
+      const res = await call('app.changelog');
+      const prompt = buildSimulatedPostUpdatePrompt(
+        res.sections ?? [],
+        res.currentVersion || appInfo?.version || '',
+      );
+      if (prompt) {
+        setPostUpdatePrompt(prompt);
+      } else {
+        setDropToast({
+          tone: 'warning',
+          message: t('deps.changelogEmpty', '未找到本地更新日志。'),
+          ts: Date.now(),
+        });
+      }
+    } catch (err) {
+      setDropToast({ tone: 'error', message: String(err), ts: Date.now() });
+    }
+  };
 
   useEffect(() => {
     if (
@@ -414,7 +439,14 @@ export function DepsPage() {
               size="small"
               appearance="subtle"
               icon={<HistoryIcon size={13} />}
-              onClick={() => setChangelogOpen(true)}
+              title={t('deps.changelogBtnTip', '查看更新日志（按住 Shift 点击可测试更新后弹窗）')}
+              onClick={(e) => {
+                if (e.shiftKey) {
+                  void openPostUpdatePreview();
+                  return;
+                }
+                setChangelogOpen(true);
+              }}
             >
               {t('deps.changelogBtn', '更新日志')}
             </Button>
@@ -604,7 +636,14 @@ export function DepsPage() {
                     size="small"
                     appearance="subtle"
                     icon={<HistoryIcon size={12} />}
-                    onClick={() => setChangelogOpen(true)}
+                    title={t('deps.changelogBtnTip', '查看更新日志（按住 Shift 点击可测试更新后弹窗）')}
+                    onClick={(e) => {
+                      if (e.shiftKey) {
+                        void openPostUpdatePreview();
+                        return;
+                      }
+                      setChangelogOpen(true);
+                    }}
                   >
                     {t('deps.changelogBtn', '更新日志')}
                   </Button>

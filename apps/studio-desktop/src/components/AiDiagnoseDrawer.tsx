@@ -24,6 +24,7 @@ import type {
   AiActionableGaps,
   AiCatalogState,
   AiDiagnosisResult,
+  AiExternalCliInfo,
   AiThinkingLevel,
   SupplementItemCard,
   SupplementValidationResult,
@@ -221,6 +222,12 @@ export function AiDiagnoseDrawer({
   const [effectiveModDir, setEffectiveModDir] = useState(modDir);
   const [modDirMissing, setModDirMissing] = useState(false);
   const [catalog, setCatalog] = useState<AiCatalogState | null>(null);
+  const [diagnoseMode, setDiagnoseMode] = useState<'api' | 'cli'>('api');
+  const [externalClis, setExternalClis] = useState<AiExternalCliInfo[]>([]);
+  const [selectedCliId, setSelectedCliId] = useState('claude');
+  const [externalCliModel, setExternalCliModel] = useState('');
+  const [customCliCommand, setCustomCliCommand] = useState('');
+  const [probingClis, setProbingClis] = useState(false);
   const [selectedProviderId, setSelectedProviderId] = useState('');
   const [selectedModelId, setSelectedModelId] = useState('');
   const [reasoningEffort, setReasoningEffort] = useState<AiThinkingLevel>('');
@@ -318,6 +325,23 @@ export function AiDiagnoseDrawer({
         setSelectedProviderId((cur) => cur || defP);
         setSelectedModelId((cur) => cur || defM);
         setReasoningEffort(cat.roles?.default?.effort || cat.reasoningEffort || '');
+      })
+      .catch(() => undefined);
+    void call('ai.externalClis')
+      .then((res) => {
+        const list = res.clis ?? [];
+        setExternalClis(list);
+        if (res.saved?.mode === 'cli' || res.saved?.mode === 'api') {
+          setDiagnoseMode(res.saved.mode);
+        }
+        if (res.saved?.cliId) {
+          setSelectedCliId(res.saved.cliId);
+        } else {
+          const firstDetected = list.find((c) => c.id !== 'custom' && c.detected);
+          if (firstDetected) setSelectedCliId(firstDetected.id);
+        }
+        if (res.saved?.model) setExternalCliModel(res.saved.model);
+        if (res.saved?.customCommand) setCustomCliCommand(res.saved.customCommand);
       })
       .catch(() => undefined);
     void call('ai.collectContext', {
@@ -481,10 +505,26 @@ export function AiDiagnoseDrawer({
     setThinkingText('');
     setActiveToolName('');
     setStreamOpen(true);
-    setStreamTab(activeThinking.mode !== 'none' && resolvedDrawerEffort !== 'off' ? 'thinking' : 'logs');
+    setStreamTab(
+      diagnoseMode === 'cli' || (activeThinking.mode !== 'none' && resolvedDrawerEffort !== 'off')
+        ? 'thinking'
+        : 'logs',
+    );
     stickThinkingRef.current = true;
     stickLogRef.current = true;
     try {
+      void call('settings.set', {
+        patch: {
+          ai_diagnose_mode: diagnoseMode,
+          ...(diagnoseMode === 'cli'
+            ? {
+                ai_external_cli_id: selectedCliId,
+                ai_external_cli_model: externalCliModel.trim(),
+                ai_external_cli_command: customCliCommand.trim(),
+              }
+            : {}),
+        },
+      }).catch(() => undefined);
       const res = await call('ai.diagnose', {
         modDir: effectiveModDir,
         character: character || undefined,
@@ -494,17 +534,40 @@ export function AiDiagnoseDrawer({
         sessionId: isFollowup ? proposal?.sessionId : undefined,
         followupQuestion: isFollowup ? cleanFollowup : undefined,
         language: i18n.language || 'zh',
-        llm: selectedProviderId
+        ...(diagnoseMode === 'cli'
           ? {
-              provider: selectedProviderId,
-              model: selectedModelId || undefined,
-              reasoningEffort: resolvedDrawerEffort || undefined,
+              externalCli: {
+                id: selectedCliId,
+                model: externalCliModel.trim() || undefined,
+                customCommand:
+                  selectedCliId === 'custom' ? customCliCommand.trim() || undefined : undefined,
+              },
             }
-          : undefined,
+          : {
+              llm: selectedProviderId
+                ? {
+                    provider: selectedProviderId,
+                    model: selectedModelId || undefined,
+                    reasoningEffort: resolvedDrawerEffort || undefined,
+                  }
+                : undefined,
+            }),
       });
       setJobId(res.jobId);
     } catch (err) {
       setErrorText(String(err));
+    }
+  };
+
+  const refreshExternalClis = async () => {
+    setProbingClis(true);
+    try {
+      const res = await call('ai.externalClis');
+      setExternalClis(res.clis ?? []);
+    } catch {
+      // Ignore probe error.
+    } finally {
+      setProbingClis(false);
     }
   };
 
@@ -575,6 +638,18 @@ export function AiDiagnoseDrawer({
     ? reasoningEffort
     : activeThinking.default;
   const hasProviderKey = Boolean(activeProviderEntry?.configured);
+  const activeCliEntry = useMemo(
+    () => externalClis.find((c) => c.id === selectedCliId),
+    [externalClis, selectedCliId],
+  );
+  const detectedCliCount = useMemo(
+    () => externalClis.filter((c) => c.id !== 'custom' && c.detected).length,
+    [externalClis],
+  );
+  const cliReady =
+    selectedCliId === 'custom'
+      ? Boolean(customCliCommand.trim())
+      : Boolean(activeCliEntry?.detected);
 
   return (
     <Dialog open={open} onOpenChange={(_e, d) => !d.open && onClose()}>
@@ -757,10 +832,51 @@ export function AiDiagnoseDrawer({
               </div>
             </StudioCard>
 
-            {/* Model Picker + Symptom Prompt + Run Controls */}
+            {/* Model Picker + External CLI Switcher + Symptom Prompt + Run Controls */}
             <StudioCard padding="12px 14px">
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {catalog ? (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div className="studio-seg-group">
+                    <button
+                      type="button"
+                      className={
+                        diagnoseMode === 'api'
+                          ? 'studio-seg-btn studio-seg-btn-active'
+                          : 'studio-seg-btn'
+                      }
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={() => setDiagnoseMode('api')}
+                    >
+                      {t('ai.drawer.modeApi', '内置模型 API')}
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        diagnoseMode === 'cli'
+                          ? 'studio-seg-btn studio-seg-btn-active'
+                          : 'studio-seg-btn'
+                      }
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={() => setDiagnoseMode('cli')}
+                    >
+                      {t('ai.drawer.modeExternalCli', '外部 AI CLI')}
+                      {detectedCliCount > 0 ? ` (${detectedCliCount})` : ''}
+                    </button>
+                  </div>
+                  {diagnoseMode === 'cli' ? (
+                    <Button
+                      size="small"
+                      appearance="subtle"
+                      icon={probingClis ? <Spinner size="extra-small" /> : <RefreshIcon size={12} />}
+                      disabled={probingClis}
+                      onClick={() => void refreshExternalClis()}
+                    >
+                      {t('ai.drawer.cliRefresh', '重新检测')}
+                    </Button>
+                  ) : null}
+                </div>
+
+                {diagnoseMode === 'api' && catalog ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     {activeProviderEntry ? (
                       <AiProviderIcon icon={activeProviderEntry.icon} name={activeProviderEntry.name} size={18} />
@@ -832,6 +948,73 @@ export function AiDiagnoseDrawer({
                   </div>
                 ) : null}
 
+                {diagnoseMode === 'cli' ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <div style={{ minWidth: 180, flex: '0 1 220px' }}>
+                        <StudioSelect
+                          value={selectedCliId}
+                          onChange={(nextId) => setSelectedCliId(nextId)}
+                          options={externalClis.map((c) => ({
+                            value: c.id,
+                            label:
+                              c.id === 'custom'
+                                ? c.name
+                                : `${c.name}${c.detected ? ' ✓' : ` (${t('ai.drawer.cliNotFound', '未检测到')})`}`,
+                          }))}
+                        />
+                      </div>
+                      {selectedCliId === 'custom' ? (
+                        <Input
+                          style={{ flex: 1, minWidth: 220 }}
+                          value={customCliCommand}
+                          placeholder={t(
+                            'ai.drawer.cliCustomPlaceholder',
+                            '例如：claude -p --model sonnet 或 my-agent --prompt {prompt_file}',
+                          )}
+                          onChange={(_e, d) => setCustomCliCommand(d.value)}
+                        />
+                      ) : activeCliEntry?.supportsModel ? (
+                        <Input
+                          style={{ flex: 1, minWidth: 180 }}
+                          value={externalCliModel}
+                          placeholder={t(
+                            'ai.drawer.cliModelPlaceholder',
+                            '模型名（留空使用 CLI 默认配置）',
+                          )}
+                          onChange={(_e, d) => setExternalCliModel(d.value)}
+                        />
+                      ) : null}
+                      {activeCliEntry && selectedCliId !== 'custom' ? (
+                        <StatusPill tone={activeCliEntry.detected ? 'success' : 'warning'}>
+                          {activeCliEntry.detected
+                            ? activeCliEntry.readOnlySandbox
+                              ? t('ai.drawer.cliDetectedRo', '已就绪 · 只读')
+                              : t('ai.drawer.cliDetected', '已就绪')
+                            : t('ai.drawer.cliNotFound', '未检测到')}
+                        </StatusPill>
+                      ) : null}
+                    </div>
+                    {activeCliEntry ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <Text size={100} style={{ color: 'var(--studio-text-muted)' }}>
+                          {activeCliEntry.hint}
+                        </Text>
+                        <Text
+                          size={100}
+                          style={{
+                            color: 'var(--studio-text-muted)',
+                            fontFamily: 'Consolas, monospace',
+                            wordBreak: 'break-all',
+                          }}
+                        >
+                          {activeCliEntry.path || activeCliEntry.argsSummary}
+                        </Text>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 <Field label={t('ai.drawer.userNoteLabel', '补充说明观察到的异常（可选）')}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <Input
@@ -840,7 +1023,13 @@ export function AiDiagnoseDrawer({
                       placeholder={t('ai.drawer.userNotePlaceholder', '例如：尾巴和耳朵漏导、切换服装 2 时裙子消失、某张贴图没生效…')}
                       onChange={(_e, d) => setUserNote(d.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !running && effectiveModDir && !modDirMissing) {
+                        if (
+                          e.key === 'Enter' &&
+                          !running &&
+                          effectiveModDir &&
+                          !modDirMissing &&
+                          (diagnoseMode === 'api' || cliReady)
+                        ) {
                           e.preventDefault();
                           void startDiagnosis();
                         }
@@ -860,16 +1049,18 @@ export function AiDiagnoseDrawer({
                       <Button
                         appearance="primary"
                         style={{ flexShrink: 0 }}
-                        disabled={!effectiveModDir || modDirMissing}
+                        disabled={!effectiveModDir || modDirMissing || (diagnoseMode === 'cli' && !cliReady)}
                         onClick={() => void startDiagnosis()}
                       >
-                        {t('ai.drawer.startBtn', '开始 AI 诊断并生成补充解析')}
+                        {diagnoseMode === 'cli'
+                          ? t('ai.drawer.startCliBtn', '调用外部 CLI 诊断')
+                          : t('ai.drawer.startBtn', '开始 AI 诊断并生成补充解析')}
                       </Button>
                     )}
                   </div>
                 </Field>
 
-                {!hasProviderKey ? (
+                {diagnoseMode === 'api' && !hasProviderKey ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <Button
                       size="small"

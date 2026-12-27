@@ -249,7 +249,18 @@
     "selfUpdateReady": "Installer ready and launched",
     "selfUpdateLaunching": "Installer launched — closing Studio to finish upgrading…",
     "selfUpdateCancelled": "Download cancelled",
-    "selfUpdateFailed": "Self-update failed"
+    "selfUpdateFailed": "Self-update failed",
+    "changelogBtn": "Changelog",
+    "changelogBtnTip": "View changelog (Shift+click to preview the post-update dialog)",
+    "changelogTitle": "Release Changelog",
+    "changelogEmpty": "No local changelog found.",
+    "changelogCurrentBadge": "Installed",
+    "viewFullChangelog": "View full release history",
+    "postUpdateTitle": "Updated to v{{version}}",
+    "postUpdateVersionCount": "{{count}} versions",
+    "postUpdatePreviewBadge": "Preview",
+    "postUpdateJumpVersions": "Versions included in this update",
+    "postUpdateAck": "Got it"
   },
   "logs": {
     "title": "Logs",
@@ -401,6 +412,8 @@
     "hideChars": "Hide chars",
     "showChars": "Show chars",
     "quickPreview": "Zoom",
+    "emptyTitle": "No mods yet",
+    "emptyHint": "Drag and drop an EFF mod package or EFMI archive into the window, or import from the top right.",
     "emptyFilter": "No mods match the current filters",
     "clearFilters": "Reset filters",
     "deleteConfirmBody": "Permanently delete {{name}}? This cannot be undone.",
@@ -2346,7 +2359,16 @@
       "followupTitle": "Follow-up on This Diagnosis",
       "followupCount": "{{n}} follow-up(s)",
       "followupPlaceholder": "Ask a follow-up or refine details (e.g. hat transparency still off, inspect CustomShader023 blend state…)",
-      "followupBtn": "Ask Follow-up"
+      "followupBtn": "Ask Follow-up",
+      "modeApi": "Built-in API",
+      "modeExternalCli": "External AI CLI",
+      "cliRefresh": "Re-scan",
+      "cliNotFound": "Not found",
+      "cliDetected": "Ready",
+      "cliDetectedRo": "Ready · Read-only",
+      "cliModelPlaceholder": "Model override (leave blank for CLI default)",
+      "cliCustomPlaceholder": "e.g. claude -p --model sonnet or my-agent --prompt {prompt_file}",
+      "startCliBtn": "Run External CLI Diagnosis"
     }
   }
 }

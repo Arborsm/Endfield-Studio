@@ -29,11 +29,14 @@ def parse_version_tuple(raw: str) -> tuple[int, ...]:
     return tuple(nums) if nums else (0,)
 
 
-def _is_version_newer(candidate: str, baseline: str) -> bool:
+def is_version_newer(candidate: str, baseline: str) -> bool:
     ct = parse_version_tuple(candidate)
     bt = parse_version_tuple(baseline)
     n = max(len(ct), len(bt))
     return ct + (0,) * (n - len(ct)) > bt + (0,) * (n - len(bt))
+
+
+_is_version_newer = is_version_newer
 
 
 def parse_changelog(text: str) -> list[ChangelogSection]:

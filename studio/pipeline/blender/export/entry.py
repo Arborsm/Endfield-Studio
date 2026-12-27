@@ -374,13 +374,15 @@ def _sync_material_scope(dst: Any, src: Any) -> None:
 def _official_material_slot_patch(native_export: Any, objects: list[Any]) -> Any:
     """Return a context manager that makes ``native_export`` keep official submesh slots.
 
-    EF_Blender <= 0.50.42 resolves a Part slot as
-    ``inherited_source_material_slot(slot)``; 0.50.43 resolves it as
-    ``object.get('eiem_material_slot', inherited_source_material_slot(slot))``.
+    EFF_Blender <= 0.50.42 resolves a Part slot as
+    ``inherited_source_material_slot(slot)``; 0.50.43–0.50.44 (``30ca8c49``)
+    resolves it as ``object.get('eiem_material_slot', inherited_source_material_slot(slot))``;
+    and ``7a27cd4d``/``44973f79``+ passes a second optional argument
+    ``inherited_source_material_slot(slot, matched_slot)``.
     ``eiem_material_slot`` is the slot of the Mod the object was imported from
     and is meaningless for EFMI reconstructions, so it is hidden on the exported
-    objects while the function is replaced; both plugin call shapes then yield
-    the same slot and the objects are restored afterwards.
+    objects while the function is replaced; all plugin call shapes then yield
+    the same official slot and the objects are restored afterwards.
     """
     original_slot = native_export.inherited_source_material_slot
     hidden: list[tuple[Any, Any]] = []
@@ -457,8 +459,18 @@ def assign_stable_material_ids(objects: list[Any]) -> dict[str, str]:
     return ids
 
 
-def _official_material_slot(author_slot: int) -> int:
-    """Allow EFMI draw objects to use official submesh indices as slots."""
+def _official_material_slot(
+    author_slot: int,
+    matched_slot: int | None = None,
+) -> int:
+    """Allow EFMI draw objects to use official submesh indices as slots.
+
+    Accepts the optional ``matched_slot`` parameter introduced in EFF_Blender
+    ``7a27cd4d``/``44973f79`` while continuing to return ``author_slot``: EFMI
+    draw objects already assign their exact official submesh/pass index to
+    ``author_slot``.
+    """
+    del matched_slot
     if (
         not isinstance(author_slot, int)
         or isinstance(author_slot, bool)

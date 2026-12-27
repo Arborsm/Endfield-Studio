@@ -34,7 +34,7 @@ EXPECTED_METHODS = {
     'profile.get', 'profile.save', 'profile.validate',
     'ai.providers', 'ai.catalog', 'ai.saveProvider', 'ai.deleteProvider',
     'ai.saveRoles', 'ai.syncModelsDev', 'ai.fetchModels', 'ai.importOmp',
-    'ai.testConnection', 'ai.collectContext', 'ai.diagnose',
+    'ai.testConnection', 'ai.collectContext', 'ai.externalClis', 'ai.diagnose',
     'ai.usage', 'ai.resetUsage', 'ai.deepseekBalance',
     'ai.deepseekAccountStatus', 'ai.deepseekAccountSignIn',
     'ai.deepseekAccountCancelSignIn', 'ai.deepseekAccountSignOut',

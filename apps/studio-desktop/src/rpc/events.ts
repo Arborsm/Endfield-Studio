@@ -5,6 +5,11 @@
  * attaches its listener.
  */
 import { applyLanguage, toBackendLanguage } from '../i18n';
+import {
+  compareVersions,
+  normalizeVersion,
+  selectUpdatedChangelogSections,
+} from '../pages/deps/postUpdateChangelog';
 import { useAppStore, type FsRoot } from '../stores/appStore';
 import { initDownloadStore } from '../stores/downloadStore';
 import { useJobStore, type JobEntry } from '../stores/jobStore';
@@ -205,6 +210,45 @@ export async function bootstrapRpc(): Promise<void> {
         }
       })
       .catch(() => undefined);
+
+    // Post-update changelog check & baseline version recording
+    const currentVersion = normalizeVersion(info.version || '');
+    const seenVersion = normalizeVersion(
+      typeof settings.settings.changelog_seen_version === 'string'
+        ? settings.settings.changelog_seen_version
+        : '',
+    );
+    if (currentVersion) {
+      if (!seenVersion) {
+        app().updateSettings({ changelog_seen_version: currentVersion });
+        void call('settings.set', {
+          patch: { changelog_seen_version: currentVersion },
+        }).catch(() => undefined);
+      } else if (compareVersions(currentVersion, seenVersion) > 0) {
+        void call('app.changelog')
+          .then((res) => {
+            const updatedSections = selectUpdatedChangelogSections(
+              res.sections ?? [],
+              seenVersion,
+              currentVersion,
+            );
+            if (updatedSections.length > 0) {
+              app().setPostUpdatePrompt({
+                previousVersion: seenVersion,
+                currentVersion,
+                sections: updatedSections,
+                isPreview: false,
+              });
+            } else {
+              app().updateSettings({ changelog_seen_version: currentVersion });
+              void call('settings.set', {
+                patch: { changelog_seen_version: currentVersion },
+              }).catch(() => undefined);
+            }
+          })
+          .catch(() => undefined);
+      }
+    }
   } catch (error) {
     console.error('backend bootstrap failed', error);
     app().setBackendState('degraded');

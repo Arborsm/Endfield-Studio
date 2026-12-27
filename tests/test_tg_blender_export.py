@@ -1870,7 +1870,11 @@ class OfficialMaterialSlotPatchTests(unittest.TestCase):
     """EFMI reconstructions keep official submesh indices as Renderer slots."""
 
     def _native_export(self):
-        return SimpleNamespace(inherited_source_material_slot=lambda slot: 0)
+        return SimpleNamespace(
+            inherited_source_material_slot=lambda slot, matched_slot=None: (
+                matched_slot if isinstance(matched_slot, int) and matched_slot >= 0 else 0
+            )
+        )
 
     def test_both_plugin_call_shapes_yield_the_official_slot(self):
         native_export = self._native_export()
@@ -1879,10 +1883,26 @@ class OfficialMaterialSlotPatchTests(unittest.TestCase):
                    _FakeBlenderObject()]
         with _official_material_slot_patch(native_export, objects):
             for obj, slot in zip(objects, (2, 5, 7)):
-                # 0.50.43 call shape: object key first, function second.
+                # 0.50.43 call shape: object key first, 1-arg function second.
                 self.assertNotIn('eiem_material_slot', obj)
                 self.assertEqual(
                     obj.get('eiem_material_slot', native_export.inherited_source_material_slot(slot)),
+                    slot,
+                )
+                # 0.50.44 (44973f79+) call shape: 2-arg function with optional matched_slot.
+                self.assertEqual(
+                    obj.get(
+                        'eiem_material_slot',
+                        native_export.inherited_source_material_slot(slot, None),
+                    ),
+                    slot,
+                )
+                self.assertEqual(
+                    native_export.inherited_source_material_slot(slot, 0),
+                    slot,
+                )
+                self.assertEqual(
+                    native_export.inherited_source_material_slot(slot, matched_slot=1),
                     slot,
                 )
                 # 0.50.42 call shape: function only.
@@ -1891,6 +1911,7 @@ class OfficialMaterialSlotPatchTests(unittest.TestCase):
         self.assertIs(native_export.inherited_source_material_slot, upstream)
         self.assertEqual([o.get('eiem_material_slot') for o in objects], [0, 3, None])
         self.assertEqual(upstream(9), 0)
+        self.assertEqual(upstream(9, 4), 4)
 
     def test_invalid_author_slot_is_rejected_and_everything_is_restored(self):
         native_export = self._native_export()
@@ -1898,7 +1919,7 @@ class OfficialMaterialSlotPatchTests(unittest.TestCase):
         obj = _FakeBlenderObject(eiem_material_slot=1)
         with self.assertRaises(ValueError):
             with _official_material_slot_patch(native_export, [obj]):
-                native_export.inherited_source_material_slot(-1)
+                native_export.inherited_source_material_slot(-1, 0)
         self.assertIs(native_export.inherited_source_material_slot, upstream)
         self.assertEqual(obj['eiem_material_slot'], 1)
 

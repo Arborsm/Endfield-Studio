@@ -20,12 +20,23 @@ from uuid import uuid4
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ImageContent, TextContent
 
-from studio.core.characters import list_characters
+from studio.ai.context import (
+    build_ai_context,
+    inspect_conversion_report as inspect_conversion_report_slice,
+    list_ini_sections as list_mod_ini_sections_raw,
+    read_ini_sections as read_mod_ini_sections_raw,
+)
+from studio.core.characters import list_characters, load_mod_profile
 from studio.core.mod_library.efmi_scan import looks_like_efmi_character_mod
 from studio.core.mod_library.importer import discover_eff_packages_in_tree
 from studio.deps.native_tools import LOCAL_TOOLS_ONLY_ENV, NATIVE_TOOL_FILES, is_nativepack_dir
 from studio.ecosystems.bem.reader import classify_bem_file
 from studio import paths
+from studio.pipeline.supplement import (
+    SUPPLEMENT_SCHEMA_VERSION,
+    extract_supplement,
+    validate_supplement as validate_supplement_spec,
+)
 from studio.server.__main__ import _prewarm_native_imports
 from studio.server.context import ServerContext
 from studio.server.jobs import JobManager
@@ -139,6 +150,7 @@ class StudioTools:
             module.register(self.handlers)
         self.imported = {}
         self.output_for = {}
+        self.work_for = {}
         self.view = None
 
     def relative(self, path: Path) -> str:
@@ -231,6 +243,8 @@ class StudioTools:
             raise ValueError('This import already has a pending or running conversion')
         queue_id = result['added'][0]['queueId']
         self.output_for[queue_id] = output
+        if opts.get('work'):
+            self.work_for[queue_id] = Path(opts['work'])
         return self.conversion_status(queue_id)
 
     def _queue_summary(self, item: dict) -> dict:
@@ -404,6 +418,151 @@ class StudioTools:
             raise ValueError('Load a package into the viewer first')
         return self.view
 
+    def _efmi_import_dir(self, import_id: str) -> Path:
+        imported = self.imported.get(import_id)
+        if imported is None or imported[0] != 'efmi':
+            raise ValueError('An imported EFMI package ID is required')
+        return imported[1]
+
+    def _resolve_optional_eff_source(self, eff_source: str | None) -> Path | None:
+        if not eff_source:
+            return None
+        reference = child(self.eff_sources, eff_source)
+        if (
+            reference.suffix.casefold() != '.eff'
+            or not reference.is_dir()
+            or not (reference / 'mod.ini').is_file()
+            or not (reference / 'source' / 'manifest.json').is_file()
+        ):
+            raise ValueError('Provide an unpacked .eff EFFSOURCE in studio-data/inputs/eff-character-sources')
+        check_tree(reference)
+        return reference
+
+    def _report_path_for_queue(self, queue_id: str | None) -> Path | None:
+        if not queue_id:
+            return None
+        if queue_id not in self.output_for:
+            raise ValueError('Unknown conversion queue ID')
+        candidates: list[Path] = []
+        work_dir = self.work_for.get(queue_id)
+        if work_dir is not None:
+            reports_dir = work_dir / 'reports'
+            if reports_dir.is_dir():
+                candidates.extend(
+                    sorted(
+                        (p for p in reports_dir.rglob('*.json') if p.is_file()),
+                        key=lambda p: p.stat().st_mtime,
+                        reverse=True,
+                    )
+                )
+        out_path = self.output_for[queue_id]
+        if out_path.is_dir():
+            for name in ('conversion-report.json', 'efmi2eff-report.json'):
+                cand = out_path / name
+                if cand.is_file():
+                    candidates.append(cand)
+        return candidates[0] if candidates else None
+
+    def diagnose_context(
+        self,
+        import_id: str,
+        eff_source: str | None = None,
+        queue_id: str | None = None,
+    ) -> dict:
+        """Build deterministic 5-ledger conversion gaps and mod context for an imported EFMI mod."""
+        mod_root = self._efmi_import_dir(import_id)
+        official = self._resolve_optional_eff_source(eff_source)
+        report_path = self._report_path_for_queue(queue_id)
+        return build_ai_context(
+            mod_root,
+            official_package=official,
+            report_path=report_path,
+        )
+
+    def list_mod_ini_sections(self, import_id: str, filter_prefix: str = '') -> list[dict]:
+        """List INI section names in an imported EFMI mod (optional case-insensitive substring filter)."""
+        mod_root = self._efmi_import_dir(import_id)
+        return list_mod_ini_sections_raw(mod_root, filter_prefix)
+
+    def read_mod_ini_sections(self, import_id: str, names: list[str]) -> dict:
+        """Read raw INI source lines for up to 20 named sections in an imported EFMI mod."""
+        mod_root = self._efmi_import_dir(import_id)
+        return read_mod_ini_sections_raw(mod_root, names)
+
+    def inspect_conversion_report(
+        self,
+        queue_id: str,
+        section: Literal['summary', 'materials', 'bindings', 'transfers', 'derived'] = 'summary',
+        filter_text: str = '',
+        max_items: int = 30,
+    ) -> dict:
+        """Inspect slices of a conversion report generated by an MCP EFF conversion job."""
+        report_path = self._report_path_for_queue(queue_id)
+        if report_path is None:
+            raise ValueError('No conversion report found for this queue ID')
+        return inspect_conversion_report_slice(
+            report_path,
+            section=section,
+            filter_text=filter_text,
+            max_items=max_items,
+        )
+
+    def validate_supplement(
+        self,
+        import_id: str,
+        supplement: dict,
+        eff_source: str | None = None,
+    ) -> dict:
+        """Deterministically validate a Supplement v2 rule object against an imported EFMI mod."""
+        if not isinstance(supplement, dict):
+            raise ValueError('supplement must be a JSON object')
+        mod_root = self._efmi_import_dir(import_id)
+        official = self._resolve_optional_eff_source(eff_source)
+        payload = supplement if 'supplement' in supplement else {'supplement': supplement}
+        return validate_supplement_spec(mod_root, payload, official_package=official)
+
+    def save_supplement(
+        self,
+        import_id: str,
+        supplement: dict,
+        notes: str = '',
+        eff_source: str | None = None,
+        validate: bool = True,
+    ) -> dict:
+        """Validate and save a Supplement v2 patch into efmi2eff.json of an imported EFMI mod."""
+        if not isinstance(supplement, dict):
+            raise ValueError('supplement must be a JSON object')
+        mod_root = self._efmi_import_dir(import_id)
+        official = self._resolve_optional_eff_source(eff_source)
+        sup_inner = extract_supplement(supplement) if 'supplement' in supplement else supplement
+        validation = validate_supplement_spec(
+            mod_root,
+            {'supplement': sup_inner},
+            official_package=official,
+        )
+        if validate and not validation.get('valid'):
+            return {
+                'ok': False,
+                'saved': False,
+                'validation': validation,
+            }
+        existing, _ = load_mod_profile(None, mod_root)
+        profile = dict(existing or {})
+        profile['schema_version'] = SUPPLEMENT_SCHEMA_VERSION
+        profile['supplement'] = sup_inner
+        if notes.strip():
+            profile['notes'] = notes.strip()
+        saved_path = mod_root / 'efmi2eff.json'
+        tmp_path = saved_path.with_name(saved_path.name + '.tmp')
+        tmp_path.write_text(json.dumps(profile, ensure_ascii=False, indent=2), encoding='utf-8')
+        tmp_path.replace(saved_path)
+        return {
+            'ok': True,
+            'saved': True,
+            'path': self.relative(saved_path),
+            'validation': validation,
+        }
+
     def close(self):
         session = queue.queue_for(self.ctx)
         session.cancel()
@@ -432,7 +591,10 @@ def main() -> None:
             server.add_tool(call, structured_output=False if method.__name__ == 'viewer_capture' else None)
 
         for name in ('import_mod', 'enqueue_conversion', 'start_conversion', 'list_conversions',
-                     'conversion_status', 'viewer_load', 'viewer_set', 'viewer_state',
+                     'conversion_status', 'diagnose_context', 'list_mod_ini_sections',
+                     'read_mod_ini_sections', 'inspect_conversion_report',
+                     'validate_supplement', 'save_supplement',
+                     'viewer_load', 'viewer_set', 'viewer_state',
                      'viewer_capture', 'search_characters', 'viewer_load_official'):
             register(getattr(service, name))
         try:

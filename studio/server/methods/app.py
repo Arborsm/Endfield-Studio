@@ -123,6 +123,26 @@ def register(registry: dict) -> None:
 
         updates_dir = ctx.data_root / 'work' / '_updates'
 
+        def _record_pre_update_version() -> str:
+            """Record the currently running version before applying an update.
+
+            Preserves an earlier unseen ``changelog_seen_version`` if one already
+            exists so multi-hop upgrades surface every skipped release.
+            """
+            get_settings = getattr(ctx, 'settings', None)
+            merge = getattr(ctx, 'merge_settings', None)
+            if not callable(get_settings) or not callable(merge):
+                return ''
+            try:
+                from studio.core.changelog import is_version_newer
+                prev = str(get_settings().get('changelog_seen_version') or '').strip()
+                if prev and is_version_newer(APP_VERSION, prev):
+                    return prev
+                merge({'changelog_seen_version': APP_VERSION})
+                return APP_VERSION
+            except (OSError, ValueError, TypeError):
+                return ''
+
         def _worker(job, emit_progress, emit_log):
             updates_dir.mkdir(parents=True, exist_ok=True)
             if dry_run:
@@ -218,6 +238,9 @@ def register(registry: dict) -> None:
                     raise RuntimeError(f'SHA256 mismatch: expected {expected_sha[:12]} got {actual_sha[:12]}')
                 os.replace(part, dest)
                 emit_log(f'[self-update] saved to {dest} (sha256={actual_sha[:16]})')
+                recorded_from = _record_pre_update_version()
+                if recorded_from:
+                    emit_log(f'[self-update] recorded pre-update version: {recorded_from}')
                 launched = False
                 if launch and sys.platform == 'win32' and dest.suffix.lower() == '.exe':
                     from studio.core.procstream import clean_subprocess_env
@@ -495,8 +518,16 @@ def register(registry: dict) -> None:
                 'date': sec.date,
                 'body': sec.body,
             })
+        seen_version = ''
+        get_settings = getattr(ctx, 'settings', None)
+        if callable(get_settings):
+            try:
+                seen_version = str(get_settings().get('changelog_seen_version') or '').strip()
+            except (OSError, ValueError, TypeError):
+                seen_version = ''
         return {
             'currentVersion': APP_VERSION,
+            'seenVersion': seen_version,
             'sections': sections,
         }
 

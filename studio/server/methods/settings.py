@@ -32,6 +32,8 @@ _KNOWN_KEYS = {
     # In-app AI diagnostic assistant settings
     'ai_provider', 'ai_base_url', 'ai_api_key', 'ai_model',
     'ai_temperature', 'ai_max_retries',
+    'ai_diagnose_mode', 'ai_external_cli_id', 'ai_external_cli_model',
+    'ai_external_cli_command',
 }
 
 

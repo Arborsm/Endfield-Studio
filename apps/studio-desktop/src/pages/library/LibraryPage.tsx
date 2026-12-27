@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Button, Spinner, Text } from '@fluentui/react-components';
-import { CameraIcon, ConvertIcon, FolderIcon, PlusIcon, RefreshIcon } from '../../components/Icons';
+import { CameraIcon, ConvertIcon, FolderIcon, LibraryIcon, PlusIcon, RefreshIcon } from '../../components/Icons';
 import { LibraryProfileBar } from '../../components/LibraryProfileBar';
 import {
   PageContainer,
@@ -423,35 +423,38 @@ export function LibraryPage({
               <Spinner />
             </div>
           ) : ctl.filtered.length === 0 ? (
-            <StudioCard padding="0" className="lib-empty-card">
-              <Text size={300} style={{ color: 'var(--studio-text-muted)' }}>
-                {ctl.entries.length === 0 && ecosystem !== 'eff'
+            <StudioCard padding="32px 24px" className="lib-empty-card">
+              <div className="lib-empty-icon">
+                <LibraryIcon size={22} />
+              </div>
+              <Text size={300} weight="semibold" style={{ color: 'var(--studio-text)' }}>
+                {ctl.entries.length === 0 && !ctl.hasActiveFilters
                   ? ecosystem === 'efmi'
                     ? t('efmi.emptyTitle', '未扫描到 EFMI 模组')
-                    : t('bem.emptyTitle', '当前还没有 BEM 模组')
+                    : ecosystem === 'bem'
+                      ? t('bem.emptyTitle', '当前还没有 BEM 模组')
+                      : t('library.emptyTitle', '当前还没有模组')
                   : t('library.emptyFilter', '没有符合当前筛选条件的模组')}
               </Text>
-              {ctl.entries.length === 0 && ecosystem !== 'eff' ? (
-                <Text
-                  size={200}
-                  style={{
-                    color: 'var(--studio-text-muted)',
-                    maxWidth: 420,
-                    textAlign: 'center',
-                  }}
-                >
+              {ctl.entries.length === 0 && !ctl.hasActiveFilters ? (
+                <Text size={200} className="lib-empty-hint">
                   {ecosystem === 'efmi'
                     ? t(
                         'efmi.emptyHint',
                         '可在依赖与设置页指定 XXMI EFMI Mods 目录，或直接将模组压缩包拖入窗口。',
                       )
-                    : t(
-                        'bem.emptyHint',
-                        '点击右上角「BEM 转换」把 EFMI 模组转成 .bem，或直接拖入 .bem 文件。',
-                      )}
+                    : ecosystem === 'bem'
+                      ? t(
+                          'bem.emptyHint',
+                          '点击右上角「BEM 转换」把 EFMI 模组转成 .bem，或直接拖入 .bem 文件。',
+                        )
+                      : t(
+                          'library.emptyHint',
+                          '可直接将 EFF 模组包或 EFMI 压缩包拖入窗口，或点击右上角导入。',
+                        )}
                 </Text>
               ) : ctl.hasActiveFilters ? (
-                <Button size="small" onClick={ctl.resetFilters}>
+                <Button size="small" appearance="secondary" onClick={ctl.resetFilters}>
                   {t('library.clearFilters', '重置筛选')}
                 </Button>
               ) : null}

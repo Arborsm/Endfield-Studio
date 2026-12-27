@@ -451,6 +451,28 @@ export interface AiContextBudget {
   savedTokensEst?: number;
 }
 
+export interface AiExternalCliInfo {
+  id: string;
+  name: string;
+  binary: string;
+  detected: boolean;
+  path: string;
+  supportsModel: boolean;
+  readOnlySandbox: boolean;
+  argsSummary: string;
+  hint: string;
+}
+
+export interface AiExternalCliListResult {
+  clis: AiExternalCliInfo[];
+  saved: {
+    mode: string;
+    cliId: string;
+    model: string;
+    customCommand: string;
+  };
+}
+
 export interface AiDiagnosisResult {
   schemaVersion: number;
   sessionId?: string;
@@ -469,6 +491,12 @@ export interface AiDiagnosisResult {
   gaps: AiActionableGaps;
   usage?: AiDiagnosisUsage;
   contextBudget?: AiContextBudget;
+  externalCli?: {
+    id: string;
+    binary: string;
+    exitCode: number;
+    durationSec: number;
+  };
 }
 
 export interface AiUsageBucket {
@@ -1236,6 +1264,7 @@ export interface ChangelogEntry {
 
 export interface ChangelogResult {
   currentVersion: string;
+  seenVersion?: string;
   sections: ChangelogEntry[];
 }
 
@@ -1438,6 +1467,7 @@ export interface RpcMethodMap {
       gaps: AiActionableGaps | null;
     }
   >;
+  'ai.externalClis': RpcEndpoint<void, AiExternalCliListResult>;
   'ai.diagnose': RpcEndpoint<
     {
       modDir: string;
@@ -1455,6 +1485,12 @@ export interface RpcMethodMap {
         baseUrl?: string;
         model?: string;
         reasoningEffort?: AiThinkingLevel;
+      };
+      externalCli?: {
+        id: string;
+        model?: string;
+        customCommand?: string;
+        timeoutSec?: number;
       };
     },
     { jobId: string }

@@ -12,6 +12,8 @@ import {
   type DropUnknownEntry,
 } from '../files/dropFeedback';
 import { studioFileUrl } from '../files/studioFileUrl';
+import { ChangelogModal } from '../pages/deps/ChangelogModal';
+import { PostUpdateChangelogModal } from '../pages/deps/PostUpdateChangelogModal';
 import { call, onNotification } from '../rpc/client';
 import { isEcosystemEnabled, useAppStore } from '../stores/appStore';
 import { formatBytes } from '../stores/downloadStore';
@@ -145,8 +147,13 @@ export function Shell({ children }: { children: ReactNode }) {
   const setDropToast = useAppStore((s) => s.setDropToast);
   const dropProgress = useAppStore((s) => s.dropProgress);
   const setDropProgress = useAppStore((s) => s.setDropProgress);
+  const updateReport = useAppStore((s) => s.updateReport);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const postUpdatePrompt = useAppStore((s) => s.postUpdatePrompt);
+  const setPostUpdatePrompt = useAppStore((s) => s.setPostUpdatePrompt);
 
   const [dragOver, setDragOver] = useState(false);
+  const [fullChangelogOpen, setFullChangelogOpen] = useState(false);
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
   const activeEcosystemRef = useRef(activeEcosystem);
@@ -485,6 +492,25 @@ export function Shell({ children }: { children: ReactNode }) {
     };
   }, [navigate, setDropProgress, setDropToast, setPendingBemMod, setPendingWorkspaceMod, setViewerTarget]);
 
+  const studioUpdate = useMemo(
+    () => (updateReport?.modules ?? []).find((m) => m.key === 'studio') ?? null,
+    [updateReport],
+  );
+
+  const dismissPostUpdatePrompt = (openFullHistory = false) => {
+    const active = postUpdatePrompt;
+    setPostUpdatePrompt(null);
+    if (active && !active.isPreview && active.currentVersion) {
+      updateSettings({ changelog_seen_version: active.currentVersion });
+      void call('settings.set', {
+        patch: { changelog_seen_version: active.currentVersion },
+      }).catch(() => undefined);
+    }
+    if (openFullHistory) {
+      setFullChangelogOpen(true);
+    }
+  };
+
   const isViewer = pathname === '/viewer';
   const isWorkshop = pathname === '/workshop';
   const isQueue = pathname === '/queue' || pathname === '/eco/bem/queue';
@@ -608,6 +634,17 @@ export function Shell({ children }: { children: ReactNode }) {
             </StudioCard>
           </div>
         ) : null}
+        <PostUpdateChangelogModal
+          prompt={postUpdatePrompt}
+          onClose={() => dismissPostUpdatePrompt(false)}
+          onViewFullHistory={() => dismissPostUpdatePrompt(true)}
+        />
+
+        <ChangelogModal
+          open={fullChangelogOpen}
+          onClose={() => setFullChangelogOpen(false)}
+          incomingUpdate={studioUpdate}
+        />
       </div>
     </>
   );

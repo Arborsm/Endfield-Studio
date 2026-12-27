@@ -2,6 +2,7 @@
 import { create } from 'zustand';
 import { isEcosystemId } from '../ecosystems/registry';
 import type { EcosystemId, EcosystemStatusSnapshot } from '../ecosystems/types';
+import type { PostUpdatePrompt } from '../pages/deps/postUpdateChangelog';
 import type { CharacterEntry, UpdateCheckReport } from '../rpc/schema';
 
 export interface FsRoot {
@@ -121,6 +122,7 @@ interface AppState {
   pendingBemMod: string | null;
   dropToast: DropToast | null;
   dropProgress: DropProgress | null;
+  postUpdatePrompt: PostUpdatePrompt | null;
   setBackendState: (s: AppState['backendState']) => void;
   setActiveEcosystem: (eco: EcosystemId) => void;
   setEcosystemStatus: (status: EcosystemStatusSnapshot | null) => void;
@@ -139,6 +141,7 @@ interface AppState {
   setPendingBemMod: (path: string | null) => void;
   setDropToast: (toast: DropToast | null) => void;
   setDropProgress: (progress: DropProgress | null) => void;
+  setPostUpdatePrompt: (prompt: PostUpdatePrompt | null) => void;
 }
 
 function resolveActiveEcosystem(
@@ -252,6 +255,7 @@ export const useAppStore = create<AppState>((set) => ({
   pendingBemMod: null,
   dropToast: null,
   dropProgress: null,
+  postUpdatePrompt: null,
   setBackendState: (backendState) => set({ backendState }),
   setActiveEcosystem: (activeEcosystem) => {
     try {
@@ -303,4 +307,5 @@ export const useAppStore = create<AppState>((set) => ({
   setPendingBemMod: (pendingBemMod) => set({ pendingBemMod }),
   setDropToast: (dropToast) => set({ dropToast }),
   setDropProgress: (dropProgress) => set({ dropProgress }),
+  setPostUpdatePrompt: (postUpdatePrompt) => set({ postUpdatePrompt }),
 }));

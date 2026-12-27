@@ -64,6 +64,29 @@ MCP 从 Viewer 导出 PNG。编写或重新导出原生 EFF Format 3 Mod 使用 
 
 **EFMI 导入与转换是实验功能。** `import_mod` 也可导入 EFMI 文件夹及已有 `.bem` 文件。对 EFMI 导入项，`enqueue_conversion` 默认输出 BEM。传入 `target="eff"` 和 `eff_source` 可输出 EFF Format 3。用 `start_conversion` 启动任务，用 `list_conversions` 和 `conversion_status` 查询。完成后用 `viewer_load` 的 `queue_id` 查看，产物位于 `outputs/`。导入、队列和 Viewer 状态属于当前 MCP 进程。
 
+## EFMI 诊断与补充解析（Supplement v2）
+
+外部 Agent（如 Codex / Claude Code / Gemini CLI）可通过以下 MCP 工具直接读取五账本转换缺口、检查 Mod INI 与转换报告，并将经过确定性校验的 `efmi2eff.json` 补丁写入导入副本后重新触发转换与截图验收：
+
+| 工具 | 使用方式 |
+| --- | --- |
+| `diagnose_context` | 传入 `import_id`（可选 `eff_source`、`queue_id`），返回确定性五账本缺口（`actionable_gaps`）、解析摘要、官方目录与已有 `efmi2eff.json`。 |
+| `list_mod_ini_sections` | 传入 `import_id` 与可选 `filter_prefix`，列出该 EFMI 模组的 INI 节名。 |
+| `read_mod_ini_sections` | 传入 `import_id` 与节名列表 `names`（最多 20 节），读取对应原始 INI 内容。 |
+| `inspect_conversion_report` | 传入 `queue_id` 与 `section`（`summary` / `materials` / `bindings` / `transfers` / `derived`），按关键词切片查看最新转换报告。 |
+| `validate_supplement` | 传入 `import_id` 与 `supplement` 对象（可选 `eff_source`），运行确定性 `validate_supplement` 校验。 |
+| `save_supplement` | 校验并将 `supplement` 写入导入模组的 `efmi2eff.json`（默认 `validate=True`，校验不通过不落盘），随后即可再次调用 `enqueue_conversion` / `start_conversion` 复测。 |
+
+脱离 MCP 进程时，也可直接通过独立命令行调用同一套确定性诊断、校验与外部 AI CLI 桥接能力：
+
+```bash
+python -m studio.cli.diagnose list-clis
+python -m studio.cli.diagnose context <mod_dir> --eff <official.eff> --report <conversion-report.json>
+python -m studio.cli.diagnose validate <mod_dir> <supplement.json>
+python -m studio.cli.diagnose save <mod_dir> <supplement.json> --notes "Fix switches"
+python -m studio.cli.diagnose run <mod_dir> --cli codex --note "Describe symptom" --save
+```
+
 | 实验转换方向 | 独立工作区的输入与依赖 |
 | --- | --- |
 | EFMI → BEM | 匹配目标的 BEM-Tools catalog，放在 `studio-data/dependencies/bem-tools/catalog/` 或 `studio-data/dependencies/bem-tools/profiles/<配置>/catalog/`。 |

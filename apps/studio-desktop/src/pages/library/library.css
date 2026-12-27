@@ -582,12 +582,32 @@
 }
 
 .lib-empty-card {
+  height: 320px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 48px 20px;
+  text-align: center;
+}
+
+.lib-empty-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--studio-card-subtle);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-text-muted);
+  margin-bottom: 2px;
+}
+
+.lib-empty-hint {
+  color: var(--studio-text-muted);
+  max-width: 420px;
   text-align: center;
 }
 

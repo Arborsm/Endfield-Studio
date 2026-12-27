@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from studio.ai.assistant import diagnose_mod
+from studio.ai.external_cli import detect_external_clis, diagnose_mod_external_cli
 from studio.ai.catalog import (
     fetch_remote_models,
     import_from_omp,
@@ -278,6 +279,18 @@ def register(registry: dict) -> None:
             'gaps': bundle['actionable_gaps'],
         }
 
+    def ai_external_clis(ctx: ServerContext, _params):
+        settings = ctx.settings()
+        return {
+            'clis': detect_external_clis(),
+            'saved': {
+                'mode': str(settings.get('ai_diagnose_mode') or 'api'),
+                'cliId': str(settings.get('ai_external_cli_id') or ''),
+                'model': str(settings.get('ai_external_cli_model') or ''),
+                'customCommand': str(settings.get('ai_external_cli_command') or ''),
+            },
+        }
+
     def ai_diagnose(ctx: ServerContext, params):
         _migrate_if_needed(ctx)
         if not isinstance(params, dict) or not params.get('modDir'):
@@ -285,10 +298,16 @@ def register(registry: dict) -> None:
         mod_path = Path(str(params['modDir']))
         if not mod_path.is_dir():
             raise invalid_params(f'mod directory not found: {mod_path}')
-        cfg = config_from_settings(
-            ctx.settings(),
-            params.get('llm') if isinstance(params.get('llm'), dict) else None,
-            data_root=ctx.data_root,
+        ext_cli = params.get('externalCli') if isinstance(params.get('externalCli'), dict) else None
+        ext_cli_id = str(ext_cli.get('id') or '').strip().lower() if ext_cli else ''
+        cfg = (
+            config_from_settings(
+                ctx.settings(),
+                params.get('llm') if isinstance(params.get('llm'), dict) else None,
+                data_root=ctx.data_root,
+            )
+            if not ext_cli_id
+            else None
         )
         character = params.get('character')
         official_package = params.get('officialPackage')
@@ -384,24 +403,45 @@ def register(registry: dict) -> None:
                     'percent': min(92, 10 + step_counter['n'] * 12),
                 })
 
-            result = diagnose_mod(
-                mod_path,
-                cfg,
-                character=character,
-                official_package=official_package,
-                report_path=report_path,
-                slot_map_path=slot_map_path,
-                user_note=user_note,
-                session_id=session_id,
-                followup_question=followup_question,
-                language=language,
-                on_event=_on_event,
-                on_stream=_on_stream,
-                cancel_check=lambda: bool(job.cancel_requested),
-            )
+            if ext_cli_id:
+                result = diagnose_mod_external_cli(
+                    mod_path,
+                    ext_cli_id,
+                    model=str(ext_cli.get('model') or ''),
+                    custom_command=str(ext_cli.get('customCommand') or ''),
+                    timeout_sec=int(ext_cli.get('timeoutSec') or 300),
+                    character=character,
+                    official_package=official_package,
+                    report_path=report_path,
+                    slot_map_path=slot_map_path,
+                    user_note=user_note,
+                    session_id=session_id,
+                    followup_question=followup_question,
+                    language=language,
+                    on_event=_on_event,
+                    on_stream=_on_stream,
+                    cancel_check=lambda: bool(job.cancel_requested),
+                )
+            else:
+                assert cfg is not None
+                result = diagnose_mod(
+                    mod_path,
+                    cfg,
+                    character=character,
+                    official_package=official_package,
+                    report_path=report_path,
+                    slot_map_path=slot_map_path,
+                    user_note=user_note,
+                    session_id=session_id,
+                    followup_question=followup_question,
+                    language=language,
+                    on_event=_on_event,
+                    on_stream=_on_stream,
+                    cancel_check=lambda: bool(job.cancel_requested),
+                )
             _flush_stream(force=True)
             usage_meta = result.get('usage') if isinstance(result.get('usage'), dict) else {}
-            if usage_meta:
+            if usage_meta and cfg is not None:
                 try:
                     record_ai_usage(
                         ctx.data_root,
@@ -556,6 +596,7 @@ def register(registry: dict) -> None:
     registry['ai.importOmp'] = ai_import_omp
     registry['ai.testConnection'] = ai_test_connection
     registry['ai.collectContext'] = ai_collect_context
+    registry['ai.externalClis'] = ai_external_clis
     registry['ai.diagnose'] = ai_diagnose
     registry['ai.usage'] = ai_usage
     registry['ai.resetUsage'] = ai_reset_usage
