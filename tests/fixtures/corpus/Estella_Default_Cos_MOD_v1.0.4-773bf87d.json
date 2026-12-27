@@ -1,0 +1,203 @@
+{
+ "adapters": [
+  {
+   "enabled": true,
+   "name": "body_base",
+   "reason": "",
+   "taken_over_components": [
+    0,
+    4
+   ],
+   "unmet_preconditions": [
+    "body_target_present",
+    "official_body_mesh_readable"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "efmittl_translucency",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "efmittl_draw_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "rabbitfx_textures",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "rabbitfx_texture_binding_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "zenkashiki_overlay",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "additive_overlay_present"
+   ]
+  }
+ ],
+ "adapters_note": "source-only: no exported package or official mesh is in the sample library, so coverage is not evaluated and nothing is applied",
+ "component_count": 2,
+ "draw_count": 9,
+ "draw_plan": {
+  "always_covered_components": [
+   0,
+   4
+  ],
+  "default_state_key": "$Tail=1,$Top=0",
+  "non_user": {},
+  "sampled": false,
+  "state_count": 8,
+  "switch_domains": {
+   "$Tail": [
+    0,
+    1
+   ],
+   "$Top": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  "total_state_count": 8,
+  "unknown_variables": []
+ },
+ "format": 2,
+ "ini": "mod.ini",
+ "package": "Estella_Default_Cos_MOD_v1.0.4",
+ "states": [
+  {
+   "state": "$Tail=0,$Top=0",
+   "visible_draws": [
+    "C0:e134baae.00",
+    "C0:e134baae.body.Small-L#1",
+    "C0:e134baae.hip_fake",
+    "C4:7c872134.Tail_0",
+    "C4:7c872134.hair"
+   ]
+  },
+  {
+   "state": "$Tail=1,$Top=0",
+   "visible_draws": [
+    "C0:e134baae.00",
+    "C0:e134baae.body.Small-L#1",
+    "C0:e134baae.hip_fake",
+    "C4:7c872134.Tail_03",
+    "C4:7c872134.hair"
+   ]
+  },
+  {
+   "state": "$Tail=0,$Top=1",
+   "visible_draws": [
+    "C0:e134baae.00",
+    "C0:e134baae.body.Small-L#2",
+    "C0:e134baae.hip_fake",
+    "C4:7c872134.Tail_0",
+    "C4:7c872134.hair"
+   ]
+  },
+  {
+   "state": "$Tail=1,$Top=1",
+   "visible_draws": [
+    "C0:e134baae.00",
+    "C0:e134baae.body.Small-L#2",
+    "C0:e134baae.hip_fake",
+    "C4:7c872134.Tail_03",
+    "C4:7c872134.hair"
+   ]
+  },
+  {
+   "state": "$Tail=0,$Top=2",
+   "visible_draws": [
+    "C0:e134baae.00",
+    "C0:e134baae.body.Large-U",
+    "C0:e134baae.hip_fake",
+    "C4:7c872134.Tail_0",
+    "C4:7c872134.hair"
+   ]
+  },
+  {
+   "state": "$Tail=1,$Top=2",
+   "visible_draws": [
+    "C0:e134baae.00",
+    "C0:e134baae.body.Large-U",
+    "C0:e134baae.hip_fake",
+    "C4:7c872134.Tail_03",
+    "C4:7c872134.hair"
+   ]
+  },
+  {
+   "state": "$Tail=0,$Top=3",
+   "visible_draws": [
+    "C0:e134baae.00",
+    "C0:e134baae.body.Large-L",
+    "C0:e134baae.hip_fake",
+    "C4:7c872134.Tail_0",
+    "C4:7c872134.hair"
+   ]
+  },
+  {
+   "state": "$Tail=1,$Top=3",
+   "visible_draws": [
+    "C0:e134baae.00",
+    "C0:e134baae.body.Large-L",
+    "C0:e134baae.hip_fake",
+    "C4:7c872134.Tail_03",
+    "C4:7c872134.hair"
+   ]
+  }
+ ],
+ "states_truncated": false,
+ "taken_over_components": [
+  0,
+  4
+ ],
+ "z_summary": {
+  "draw_count": 9,
+  "ranges": {
+   "C0:0:105993": [
+    -0.0004,
+    1.6923
+   ],
+   "C0:118860:12867": [
+    0.8564,
+    1.4317
+   ],
+   "C0:157461:12867": [
+    0.8564,
+    1.4317
+   ],
+   "C0:170328:12867#1": [
+    0.8564,
+    1.4317
+   ],
+   "C0:170328:12867#2": [
+    0.8564,
+    1.4317
+   ],
+   "C0:212394:1125": [
+    0.856,
+    1.0605
+   ],
+   "C4:0:10689": [
+    0.6878,
+    1.08
+   ],
+   "C4:28095:2817": [
+    1.0017,
+    1.097
+   ],
+   "C4:30912:21840": [
+    1.3593,
+    1.5846
+   ]
+  },
+  "status": "ok"
+ }
+}

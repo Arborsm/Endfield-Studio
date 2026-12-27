@@ -1,0 +1,420 @@
+{
+ "component_count": 18,
+ "components": [
+  {
+   "color_bindings": [],
+   "component": 0,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 1,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 2,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 3,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 4,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 5,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 6,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 7,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 8,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 9,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 10,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 11,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 12,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 13,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 14,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 15,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 16,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 17,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  }
+ ],
+ "cutout_ref_count": 0,
+ "decisions": [],
+ "draw_count": 30,
+ "draws": [
+  {
+   "cutout_refs": [],
+   "draw": "C0:0:48909",
+   "mesh": "79a0cd6f",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_2e676f4d",
+    "LightMap": "Resource_Texture_a47d8b6a"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:0:4182",
+   "mesh": "a288d5d3",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:4182:3828",
+   "mesh": "earring",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:8010:2460",
+   "mesh": "horn",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:10470:1272",
+   "mesh": "tail",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:0:612",
+   "mesh": "horn",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:0:3720",
+   "mesh": "66b05259",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:3720:3264",
+   "mesh": "Bodysuit",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:6984:34212",
+   "mesh": "Bra1",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:41196:6630",
+   "mesh": "Bra2",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:47826:7608",
+   "mesh": "Panty",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:55434:2532",
+   "mesh": "Ribbon",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:57966:31008",
+   "mesh": "Shoes",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:88974:52992",
+   "mesh": "Stockings",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:141966:3318",
+   "mesh": "choker",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:145284:2016",
+   "mesh": "featherback",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:147300:1572",
+   "mesh": "featherbelly",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:148872:4398",
+   "mesh": "featherfront",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:0:180",
+   "mesh": "3d441e01",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "LightMap": "Resource_Texture_9fd770a7",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:0:606",
+   "mesh": "2eaae8e3",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:0:10638",
+   "mesh": "7a378ed4",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_0e2d79af",
+    "LightMap": "Resource_Texture_dbf4f80f"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:0:145404",
+   "mesh": "Body1",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_53c25c53",
+    "NormalMap": "Resource_Texture_d7afcbbe"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:0:2052",
+   "mesh": "b841fac7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_0e2d79af"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C9:0:1146",
+   "mesh": "759d7d67",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_d415d916"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C10:0:108",
+   "mesh": "b2447a99",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C11:0:726",
+   "mesh": "7ea509b0",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_0e2d79af",
+    "LightMap": "Resource_Texture_dbf4f80f"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C15:0:9630",
+   "mesh": "Skirt",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "LightMap": "Resource_Texture_9fd770a7",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C15:9630:55560",
+   "mesh": "Sleeves",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "LightMap": "Resource_Texture_9fd770a7",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C15:65190:41808",
+   "mesh": "Sleeves1",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_f2180f2b",
+    "LightMap": "Resource_Texture_9fd770a7",
+    "NormalMap": "Resource_Texture_16cbe730"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C16:0:42390",
+   "mesh": "80aafa4b",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_c7d7efe8",
+    "LightMap": "Resource_Texture_c459f527",
+    "NormalMap": "Resource_Texture_7ae0d1b4"
+   },
+   "ttl": false
+  }
+ ],
+ "format": 2,
+ "ini": "mod.ini",
+ "package": "梨诺-爱恋花见_1.6",
+ "texture_ref_count": 59,
+ "ttl_draw_count": 0
+}

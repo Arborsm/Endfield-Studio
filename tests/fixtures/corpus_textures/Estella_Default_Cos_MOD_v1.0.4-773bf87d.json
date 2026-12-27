@@ -1,0 +1,100 @@
+{
+ "component_count": 2,
+ "components": [
+  {
+   "color_bindings": [],
+   "component": 0,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 4,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  }
+ ],
+ "cutout_ref_count": 0,
+ "decisions": [],
+ "draw_count": 9,
+ "draws": [
+  {
+   "cutout_refs": [],
+   "draw": "C0:0:105993",
+   "mesh": "e134baae.00",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:170328:12867#1",
+   "mesh": "e134baae.body.Small-L",
+   "texture_refs": {
+    "NormalMap": "Resource_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:170328:12867#2",
+   "mesh": "e134baae.body.Small-L",
+   "texture_refs": {
+    "NormalMap": "Resource_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:157461:12867",
+   "mesh": "e134baae.body.Large-U",
+   "texture_refs": {
+    "NormalMap": "Resource_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:118860:12867",
+   "mesh": "e134baae.body.Large-L",
+   "texture_refs": {
+    "NormalMap": "Resource_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:212394:1125",
+   "mesh": "e134baae.hip_fake",
+   "texture_refs": {
+    "NormalMap": "Resource_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:28095:2817",
+   "mesh": "7c872134.Tail_03",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:0:10689",
+   "mesh": "7c872134.Tail_0",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:30912:21840",
+   "mesh": "7c872134.hair",
+   "texture_refs": {},
+   "ttl": false
+  }
+ ],
+ "format": 2,
+ "ini": "mod.ini",
+ "package": "Estella_Default_Cos_MOD_v1.0.4",
+ "texture_ref_count": 5,
+ "ttl_draw_count": 0
+}

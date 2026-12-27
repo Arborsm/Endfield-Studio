@@ -1,0 +1,158 @@
+{
+ "component_count": 8,
+ "components": [
+  {
+   "color_bindings": [],
+   "component": 1,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 2,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 3,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 6,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource_Texture1",
+    "NormalMap": "Resource_Texture0"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 7,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 8,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 9,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 10,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  }
+ ],
+ "cutout_ref_count": 0,
+ "decisions": [
+  {
+   "changed": {},
+   "downgrade": [],
+   "draw": "C6:0:12576",
+   "kind_sources": {
+    "Diffuse": "rabbitfx_textures",
+    "NormalMap": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Diffuse": "Resource_Texture1",
+    "NormalMap": "Resource_Texture0"
+   }
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "mod.ini:CommandList_Draw_Component7:254: Diffuse: Resource_Texture3 not mapped (texture file unknown)"
+   ],
+   "draw": "C7:0:3780",
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  }
+ ],
+ "draw_count": 8,
+ "draws": [
+  {
+   "cutout_refs": [],
+   "draw": "C1:0:19650",
+   "mesh": "650a6c6b.004",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:0:10920",
+   "mesh": "b9623e31.003",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:0:81036",
+   "mesh": "902703a0.001",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:0:12576",
+   "mesh": "d6128f13",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture1",
+    "NormalMap": "Resource_Texture0"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:12576:109788",
+   "mesh": "d6128f13.BODY",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture1",
+    "NormalMap": "Resource_Texture0"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:0:3780",
+   "mesh": "0af3ccb1",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture3"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:3780:18537",
+   "mesh": "0af3ccb1.001",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture3"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C10:0:3879",
+   "mesh": "99451bd3",
+   "texture_refs": {},
+   "ttl": false
+  }
+ ],
+ "format": 2,
+ "ini": "mod.ini",
+ "package": "ardeliansfw_e2c27",
+ "texture_ref_count": 6,
+ "ttl_draw_count": 0
+}

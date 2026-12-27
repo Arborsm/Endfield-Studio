@@ -1,0 +1,1336 @@
+{
+ "adapters": [
+  {
+   "enabled": true,
+   "name": "body_base",
+   "reason": "",
+   "taken_over_components": [
+    0,
+    5,
+    6,
+    7,
+    8
+   ],
+   "unmet_preconditions": [
+    "body_target_present",
+    "official_body_mesh_readable"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "efmittl_translucency",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "efmittl_draw_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "rabbitfx_textures",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "rabbitfx_texture_binding_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "zenkashiki_overlay",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "additive_overlay_present"
+   ]
+  }
+ ],
+ "adapters_note": "source-only: no exported package or official mesh is in the sample library, so coverage is not evaluated and nothing is applied",
+ "component_count": 5,
+ "draw_count": 38,
+ "draw_plan": {
+  "always_covered_components": [
+   5
+  ],
+  "default_state_key": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey15=0,$swapkey16=0,$swapkey17=0,$swapkey18=0,$swapkey19=0,$swapkey2=0,$swapkey20=0,$swapkey21=0,$swapkey22=0,$swapkey23=0,$swapkey27=0,$swapkey3=0,$swapkey30=0,$swapkey31=0,$swapkey32=0,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+  "non_user": {},
+  "sampled": true,
+  "state_count": 4096,
+  "switch_domains": {
+   "$swapkey0": [
+    0,
+    1
+   ],
+   "$swapkey1": [
+    0,
+    1
+   ],
+   "$swapkey10": [
+    0,
+    1
+   ],
+   "$swapkey11": [
+    0,
+    1
+   ],
+   "$swapkey12": [
+    0,
+    1
+   ],
+   "$swapkey13": [
+    0,
+    1
+   ],
+   "$swapkey14": [
+    0,
+    1
+   ],
+   "$swapkey15": [
+    0,
+    1
+   ],
+   "$swapkey16": [
+    0,
+    1
+   ],
+   "$swapkey17": [
+    0,
+    1
+   ],
+   "$swapkey18": [
+    0,
+    1
+   ],
+   "$swapkey19": [
+    0,
+    1
+   ],
+   "$swapkey2": [
+    0,
+    1
+   ],
+   "$swapkey20": [
+    0,
+    1
+   ],
+   "$swapkey21": [
+    0,
+    1
+   ],
+   "$swapkey22": [
+    0,
+    1
+   ],
+   "$swapkey23": [
+    0,
+    1
+   ],
+   "$swapkey27": [
+    0,
+    1
+   ],
+   "$swapkey3": [
+    0,
+    1
+   ],
+   "$swapkey30": [
+    0,
+    1
+   ],
+   "$swapkey31": [
+    0,
+    1
+   ],
+   "$swapkey32": [
+    0,
+    1
+   ],
+   "$swapkey4": [
+    0,
+    1
+   ],
+   "$swapkey5": [
+    0,
+    1
+   ],
+   "$swapkey6": [
+    0,
+    1
+   ],
+   "$swapkey7": [
+    0,
+    1
+   ],
+   "$swapkey8": [
+    0,
+    1
+   ],
+   "$swapkey9": [
+    0,
+    1
+   ]
+  },
+  "total_state_count": 268435456,
+  "unknown_variables": []
+ },
+ "format": 2,
+ "ini": "chen.ini",
+ "package": "陈千语1.4_MergedSkeleton_A14",
+ "states": [
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey15=0,$swapkey16=0,$swapkey17=0,$swapkey18=0,$swapkey19=0,$swapkey2=0,$swapkey20=0,$swapkey21=0,$swapkey22=0,$swapkey23=0,$swapkey27=0,$swapkey3=0,$swapkey30=0,$swapkey31=0,$swapkey32=0,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.009 下身无纹#4",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey15=1,$swapkey16=1,$swapkey17=1,$swapkey18=1,$swapkey19=1,$swapkey2=1,$swapkey20=1,$swapkey21=1,$swapkey22=1,$swapkey23=1,$swapkey27=1,$swapkey3=1,$swapkey30=1,$swapkey31=1,$swapkey32=1,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.007 固定件#10",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.012 上身淫纹#10",
+    "C5:衣服.013 下身淫纹#12"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey15=0,$swapkey16=1,$swapkey17=0,$swapkey18=1,$swapkey19=1,$swapkey2=0,$swapkey20=1,$swapkey21=1,$swapkey22=0,$swapkey23=1,$swapkey27=1,$swapkey3=1,$swapkey30=1,$swapkey31=0,$swapkey32=1,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.017 JK绑带",
+    "C0:衣服.021 JK丝袜",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.012 上身淫纹#10",
+    "C5:衣服.013 下身淫纹#12"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey11=1,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey15=0,$swapkey16=0,$swapkey17=0,$swapkey18=0,$swapkey19=1,$swapkey2=0,$swapkey20=1,$swapkey21=1,$swapkey22=1,$swapkey23=0,$swapkey27=1,$swapkey3=0,$swapkey30=1,$swapkey31=1,$swapkey32=0,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.018 JK脚铐脚环",
+    "C0:衣服.023 JK泡泡袜",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.010 上身无纹#9",
+    "C5:衣服.013 下身淫纹#12",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey15=1,$swapkey16=1,$swapkey17=1,$swapkey18=1,$swapkey19=0,$swapkey2=0,$swapkey20=1,$swapkey21=1,$swapkey22=0,$swapkey23=0,$swapkey27=1,$swapkey3=1,$swapkey30=1,$swapkey31=0,$swapkey32=0,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.017 JK绑带",
+    "C0:衣服.018 JK脚铐脚环",
+    "C0:衣服.019 JK束缚手环",
+    "C0:衣服.021 JK丝袜",
+    "C0:衣服.027 JK领带",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.009 下身无纹#11",
+    "C5:衣服.012 上身淫纹#10",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey15=1,$swapkey16=0,$swapkey17=1,$swapkey18=0,$swapkey19=0,$swapkey2=0,$swapkey20=1,$swapkey21=1,$swapkey22=1,$swapkey23=1,$swapkey27=0,$swapkey3=0,$swapkey30=1,$swapkey31=1,$swapkey32=1,$swapkey4=0,$swapkey5=1,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.002 原版手套",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.013 下身淫纹#5"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey15=0,$swapkey16=0,$swapkey17=0,$swapkey18=0,$swapkey19=0,$swapkey2=1,$swapkey20=1,$swapkey21=1,$swapkey22=0,$swapkey23=1,$swapkey27=0,$swapkey3=1,$swapkey30=1,$swapkey31=0,$swapkey32=1,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.009 下身无纹#4",
+    "C5:衣服.011#1",
+    "C5:衣服.012 上身淫纹#3"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey15=0,$swapkey16=1,$swapkey17=0,$swapkey18=1,$swapkey19=1,$swapkey2=1,$swapkey20=0,$swapkey21=1,$swapkey22=1,$swapkey23=0,$swapkey27=0,$swapkey3=0,$swapkey30=1,$swapkey31=1,$swapkey32=0,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.010 上身无纹#2",
+    "C5:衣服.011#1",
+    "C5:衣服.013 下身淫纹#5"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey15=1,$swapkey16=0,$swapkey17=0,$swapkey18=0,$swapkey19=1,$swapkey2=1,$swapkey20=0,$swapkey21=1,$swapkey22=0,$swapkey23=0,$swapkey27=0,$swapkey3=1,$swapkey30=1,$swapkey31=0,$swapkey32=0,$swapkey4=0,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.002 原版手套",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.009 下身无纹#4",
+    "C5:衣服.011#1",
+    "C5:衣服.012 上身淫纹#3"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey11=0,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey15=1,$swapkey16=1,$swapkey17=1,$swapkey18=1,$swapkey19=0,$swapkey2=1,$swapkey20=0,$swapkey21=1,$swapkey22=1,$swapkey23=1,$swapkey27=1,$swapkey3=0,$swapkey30=0,$swapkey31=1,$swapkey32=1,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.015 JK手上绑带",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.019 JK束缚手环",
+    "C0:衣服.020 JK腿上绑带",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.009 下身无纹#11",
+    "C5:衣服.010 上身无纹#9"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey15=0,$swapkey16=1,$swapkey17=1,$swapkey18=0,$swapkey19=0,$swapkey2=1,$swapkey20=0,$swapkey21=1,$swapkey22=0,$swapkey23=1,$swapkey27=1,$swapkey3=1,$swapkey30=0,$swapkey31=0,$swapkey32=1,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.015 JK手上绑带",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.017 JK绑带",
+    "C0:衣服.019 JK束缚手环",
+    "C0:衣服.020 JK腿上绑带",
+    "C0:衣服.021 JK丝袜",
+    "C0:衣服.023 JK泡泡袜",
+    "C0:衣服.027 JK领带",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.012 上身淫纹#10",
+    "C5:衣服.013 下身淫纹#12"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey14=1,$swapkey15=0,$swapkey16=0,$swapkey17=0,$swapkey18=0,$swapkey19=0,$swapkey2=0,$swapkey20=0,$swapkey21=1,$swapkey22=1,$swapkey23=0,$swapkey27=1,$swapkey3=1,$swapkey30=0,$swapkey31=1,$swapkey32=0,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#9",
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.015 JK手上绑带",
+    "C0:衣服.018 JK脚铐脚环",
+    "C0:衣服.019 JK束缚手环",
+    "C0:衣服.020 JK腿上绑带",
+    "C0:衣服.023 JK泡泡袜",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.010 上身无纹#9",
+    "C5:衣服.013 下身淫纹#12",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey15=1,$swapkey16=1,$swapkey17=0,$swapkey18=1,$swapkey19=1,$swapkey2=0,$swapkey20=1,$swapkey21=0,$swapkey22=0,$swapkey23=0,$swapkey27=1,$swapkey3=0,$swapkey30=0,$swapkey31=0,$swapkey32=0,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#9",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.015 JK手上绑带",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.017 JK绑带",
+    "C0:衣服.018 JK脚铐脚环",
+    "C0:衣服.021 JK丝袜",
+    "C0:衣服.022 JK鞋子",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.009 下身无纹#11",
+    "C5:衣服.012 上身淫纹#10",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=1,$swapkey13=0,$swapkey14=1,$swapkey15=1,$swapkey16=0,$swapkey17=1,$swapkey18=0,$swapkey19=1,$swapkey2=0,$swapkey20=1,$swapkey21=0,$swapkey22=1,$swapkey23=1,$swapkey27=0,$swapkey3=1,$swapkey30=0,$swapkey31=1,$swapkey32=1,$swapkey4=0,$swapkey5=1,$swapkey6=0,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.002 原版手套",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.009 下身无纹#4",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey15=0,$swapkey16=0,$swapkey17=1,$swapkey18=1,$swapkey19=0,$swapkey2=0,$swapkey20=1,$swapkey21=0,$swapkey22=0,$swapkey23=1,$swapkey27=0,$swapkey3=0,$swapkey30=0,$swapkey31=0,$swapkey32=1,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.002 原版手套",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.013 下身淫纹#5",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey14=1,$swapkey15=0,$swapkey16=1,$swapkey17=1,$swapkey18=0,$swapkey19=0,$swapkey2=1,$swapkey20=1,$swapkey21=0,$swapkey22=1,$swapkey23=0,$swapkey27=0,$swapkey3=1,$swapkey30=0,$swapkey31=1,$swapkey32=0,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.009 下身无纹#4",
+    "C5:衣服.011#1",
+    "C5:衣服.012 上身淫纹#3",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey15=1,$swapkey16=0,$swapkey17=0,$swapkey18=0,$swapkey19=0,$swapkey2=1,$swapkey20=1,$swapkey21=0,$swapkey22=0,$swapkey23=0,$swapkey27=0,$swapkey3=0,$swapkey30=0,$swapkey31=0,$swapkey32=0,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.010 上身无纹#2",
+    "C5:衣服.011#1",
+    "C5:衣服.013 下身淫纹#5",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey14=1,$swapkey15=1,$swapkey16=1,$swapkey17=0,$swapkey18=1,$swapkey19=1,$swapkey2=1,$swapkey20=0,$swapkey21=0,$swapkey22=1,$swapkey23=1,$swapkey27=1,$swapkey3=1,$swapkey30=1,$swapkey31=0,$swapkey32=1,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.020 JK腿上绑带",
+    "C0:衣服.021 JK丝袜",
+    "C0:衣服.022 JK鞋子",
+    "C0:衣服.027 JK领带",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.009 下身无纹#11",
+    "C5:衣服.010 上身无纹#9"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey15=0,$swapkey16=1,$swapkey17=1,$swapkey18=0,$swapkey19=1,$swapkey2=1,$swapkey20=0,$swapkey21=0,$swapkey22=0,$swapkey23=1,$swapkey27=1,$swapkey3=0,$swapkey30=1,$swapkey31=1,$swapkey32=0,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#9",
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.017 JK绑带",
+    "C0:衣服.020 JK腿上绑带",
+    "C0:衣服.022 JK鞋子",
+    "C0:衣服.023 JK泡泡袜",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.012 上身淫纹#10",
+    "C5:衣服.013 下身淫纹#12",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey15=0,$swapkey16=0,$swapkey17=1,$swapkey18=1,$swapkey19=0,$swapkey2=1,$swapkey20=0,$swapkey21=0,$swapkey22=1,$swapkey23=0,$swapkey27=1,$swapkey3=1,$swapkey30=1,$swapkey31=0,$swapkey32=0,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#9",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.018 JK脚铐脚环",
+    "C0:衣服.019 JK束缚手环",
+    "C0:衣服.020 JK腿上绑带",
+    "C0:衣服.021 JK丝袜",
+    "C0:衣服.022 JK鞋子",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.010 上身无纹#9",
+    "C5:衣服.013 下身淫纹#12",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey15=0,$swapkey16=1,$swapkey17=0,$swapkey18=1,$swapkey19=0,$swapkey2=0,$swapkey20=0,$swapkey21=0,$swapkey22=0,$swapkey23=0,$swapkey27=1,$swapkey3=1,$swapkey30=1,$swapkey31=1,$swapkey32=1,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.009 下身无纹#4"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey15=1,$swapkey16=0,$swapkey17=0,$swapkey18=0,$swapkey19=0,$swapkey2=0,$swapkey20=0,$swapkey21=0,$swapkey22=1,$swapkey23=1,$swapkey27=0,$swapkey3=0,$swapkey30=1,$swapkey31=0,$swapkey32=1,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.013 下身淫纹#5"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey15=1,$swapkey16=1,$swapkey17=0,$swapkey18=1,$swapkey19=1,$swapkey2=0,$swapkey20=1,$swapkey21=1,$swapkey22=1,$swapkey23=0,$swapkey27=0,$swapkey3=1,$swapkey30=1,$swapkey31=1,$swapkey32=0,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.002 原版手套",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.009 下身无纹#4"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey11=0,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey15=0,$swapkey16=1,$swapkey17=1,$swapkey18=0,$swapkey19=1,$swapkey2=0,$swapkey20=1,$swapkey21=1,$swapkey22=0,$swapkey23=0,$swapkey27=0,$swapkey3=0,$swapkey30=1,$swapkey31=0,$swapkey32=0,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.002 原版手套",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.013 下身淫纹#5"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey15=0,$swapkey16=0,$swapkey17=1,$swapkey18=1,$swapkey19=0,$swapkey2=0,$swapkey20=1,$swapkey21=1,$swapkey22=1,$swapkey23=1,$swapkey27=1,$swapkey3=1,$swapkey30=0,$swapkey31=1,$swapkey32=1,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#9",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.015 JK手上绑带",
+    "C0:衣服.019 JK束缚手环",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.009 下身无纹#11",
+    "C5:衣服.012 上身淫纹#10"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey15=1,$swapkey16=1,$swapkey17=0,$swapkey18=1,$swapkey19=0,$swapkey2=1,$swapkey20=1,$swapkey21=1,$swapkey22=0,$swapkey23=1,$swapkey27=1,$swapkey3=0,$swapkey30=0,$swapkey31=0,$swapkey32=1,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#9",
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.015 JK手上绑带",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.017 JK绑带",
+    "C0:衣服.019 JK束缚手环",
+    "C0:衣服.021 JK丝袜",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.009 下身无纹#11",
+    "C5:衣服.010 上身无纹#9"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey15=1,$swapkey16=0,$swapkey17=0,$swapkey18=0,$swapkey19=0,$swapkey2=1,$swapkey20=1,$swapkey21=1,$swapkey22=1,$swapkey23=0,$swapkey27=1,$swapkey3=1,$swapkey30=0,$swapkey31=1,$swapkey32=0,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#9",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.015 JK手上绑带",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.018 JK脚铐脚环",
+    "C0:衣服.019 JK束缚手环",
+    "C0:衣服.023 JK泡泡袜",
+    "C0:衣服.027 JK领带",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.012 上身淫纹#10",
+    "C5:衣服.013 下身淫纹#12",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey15=0,$swapkey16=0,$swapkey17=0,$swapkey18=1,$swapkey19=1,$swapkey2=1,$swapkey20=0,$swapkey21=1,$swapkey22=0,$swapkey23=0,$swapkey27=1,$swapkey3=0,$swapkey30=0,$swapkey31=0,$swapkey32=0,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.015 JK手上绑带",
+    "C0:衣服.017 JK绑带",
+    "C0:衣服.018 JK脚铐脚环",
+    "C0:衣服.020 JK腿上绑带",
+    "C0:衣服.021 JK丝袜",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.010 上身无纹#9",
+    "C5:衣服.013 下身淫纹#12",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=1,$swapkey13=0,$swapkey14=1,$swapkey15=0,$swapkey16=1,$swapkey17=1,$swapkey18=0,$swapkey19=1,$swapkey2=1,$swapkey20=0,$swapkey21=1,$swapkey22=1,$swapkey23=1,$swapkey27=0,$swapkey3=1,$swapkey30=0,$swapkey31=1,$swapkey32=1,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.002 原版手套",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.011#1",
+    "C5:衣服.012 上身淫纹#3",
+    "C5:衣服.013 下身淫纹#5",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey15=1,$swapkey16=0,$swapkey17=1,$swapkey18=1,$swapkey19=0,$swapkey2=0,$swapkey20=0,$swapkey21=1,$swapkey22=0,$swapkey23=1,$swapkey27=0,$swapkey3=1,$swapkey30=0,$swapkey31=0,$swapkey32=1,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.009 下身无纹#4",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey14=1,$swapkey15=1,$swapkey16=1,$swapkey17=0,$swapkey18=1,$swapkey19=0,$swapkey2=0,$swapkey20=0,$swapkey21=1,$swapkey22=1,$swapkey23=0,$swapkey27=0,$swapkey3=0,$swapkey30=0,$swapkey31=1,$swapkey32=0,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.013 下身淫纹#5",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey15=0,$swapkey16=1,$swapkey17=0,$swapkey18=0,$swapkey19=0,$swapkey2=0,$swapkey20=0,$swapkey21=1,$swapkey22=0,$swapkey23=0,$swapkey27=0,$swapkey3=1,$swapkey30=0,$swapkey31=0,$swapkey32=0,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.002 原版手套",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.009 下身无纹#4",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=1,$swapkey13=0,$swapkey14=1,$swapkey15=0,$swapkey16=0,$swapkey17=1,$swapkey18=1,$swapkey19=1,$swapkey2=0,$swapkey20=1,$swapkey21=0,$swapkey22=1,$swapkey23=1,$swapkey27=1,$swapkey3=0,$swapkey30=1,$swapkey31=0,$swapkey32=1,$swapkey4=0,$swapkey5=1,$swapkey6=0,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#9",
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.021 JK丝袜",
+    "C0:衣服.022 JK鞋子",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.009 下身无纹#11",
+    "C5:衣服.012 上身淫纹#10"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey15=1,$swapkey16=1,$swapkey17=1,$swapkey18=0,$swapkey19=1,$swapkey2=0,$swapkey20=1,$swapkey21=0,$swapkey22=0,$swapkey23=1,$swapkey27=1,$swapkey3=1,$swapkey30=1,$swapkey31=1,$swapkey32=0,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#9",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.017 JK绑带",
+    "C0:衣服.022 JK鞋子",
+    "C0:衣服.023 JK泡泡袜",
+    "C0:衣服.027 JK领带",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.009 下身无纹#11",
+    "C5:衣服.010 上身无纹#9",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey14=1,$swapkey15=1,$swapkey16=0,$swapkey17=1,$swapkey18=1,$swapkey19=0,$swapkey2=1,$swapkey20=1,$swapkey21=0,$swapkey22=1,$swapkey23=0,$swapkey27=1,$swapkey3=0,$swapkey30=1,$swapkey31=0,$swapkey32=0,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.018 JK脚铐脚环",
+    "C0:衣服.019 JK束缚手环",
+    "C0:衣服.021 JK丝袜",
+    "C0:衣服.022 JK鞋子",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.012 上身淫纹#10",
+    "C5:衣服.013 下身淫纹#12",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey15=0,$swapkey16=0,$swapkey17=0,$swapkey18=1,$swapkey19=0,$swapkey2=1,$swapkey20=1,$swapkey21=0,$swapkey22=0,$swapkey23=0,$swapkey27=1,$swapkey3=1,$swapkey30=1,$swapkey31=1,$swapkey32=1,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.011#1",
+    "C5:衣服.012 上身淫纹#3",
+    "C5:衣服.013 下身淫纹#5",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=0,$swapkey14=1,$swapkey15=0,$swapkey16=1,$swapkey17=0,$swapkey18=0,$swapkey19=0,$swapkey2=1,$swapkey20=1,$swapkey21=0,$swapkey22=1,$swapkey23=1,$swapkey27=0,$swapkey3=0,$swapkey30=1,$swapkey31=0,$swapkey32=1,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.002 原版手套",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.009 下身无纹#4",
+    "C5:衣服.010 上身无纹#2",
+    "C5:衣服.011#1",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey15=0,$swapkey16=0,$swapkey17=1,$swapkey18=1,$swapkey19=1,$swapkey2=1,$swapkey20=0,$swapkey21=0,$swapkey22=0,$swapkey23=1,$swapkey27=0,$swapkey3=1,$swapkey30=1,$swapkey31=1,$swapkey32=0,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.002 原版手套",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.011#1",
+    "C5:衣服.012 上身淫纹#3",
+    "C5:衣服.013 下身淫纹#5"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey15=1,$swapkey16=1,$swapkey17=1,$swapkey18=0,$swapkey19=1,$swapkey2=0,$swapkey20=0,$swapkey21=0,$swapkey22=1,$swapkey23=0,$swapkey27=0,$swapkey3=1,$swapkey30=1,$swapkey31=0,$swapkey32=0,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.009 下身无纹#4"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey15=1,$swapkey16=0,$swapkey17=0,$swapkey18=0,$swapkey19=1,$swapkey2=0,$swapkey20=0,$swapkey21=0,$swapkey22=0,$swapkey23=0,$swapkey27=0,$swapkey3=0,$swapkey30=1,$swapkey31=1,$swapkey32=1,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#9",
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.017 JK绑带",
+    "C0:衣服.018 JK脚铐脚环",
+    "C0:衣服.020 JK腿上绑带",
+    "C0:衣服.022 JK鞋子",
+    "C0:衣服.023 JK泡泡袜",
+    "C0:衣服.024 JK内裤",
+    "C0:衣服.027 JK领带",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.010 上身无纹#9",
+    "C5:衣服.013 下身淫纹#12"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey15=0,$swapkey16=0,$swapkey17=0,$swapkey18=1,$swapkey19=0,$swapkey2=0,$swapkey20=0,$swapkey21=0,$swapkey22=1,$swapkey23=1,$swapkey27=1,$swapkey3=1,$swapkey30=0,$swapkey31=0,$swapkey32=1,$swapkey4=0,$swapkey5=1,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.015 JK手上绑带",
+    "C0:衣服.019 JK束缚手环",
+    "C0:衣服.020 JK腿上绑带",
+    "C0:衣服.021 JK丝袜",
+    "C0:衣服.022 JK鞋子",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.009 下身无纹#11",
+    "C5:衣服.012 上身淫纹#10"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey15=0,$swapkey16=1,$swapkey17=0,$swapkey18=0,$swapkey19=0,$swapkey2=0,$swapkey20=0,$swapkey21=0,$swapkey22=0,$swapkey23=1,$swapkey27=1,$swapkey3=0,$swapkey30=0,$swapkey31=1,$swapkey32=0,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.015 JK手上绑带",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.017 JK绑带",
+    "C0:衣服.019 JK束缚手环",
+    "C0:衣服.020 JK腿上绑带",
+    "C0:衣服.022 JK鞋子",
+    "C0:衣服.023 JK泡泡袜",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.009 下身无纹#11",
+    "C5:衣服.010 上身无纹#9",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey15=1,$swapkey16=0,$swapkey17=1,$swapkey18=1,$swapkey19=1,$swapkey2=0,$swapkey20=1,$swapkey21=1,$swapkey22=0,$swapkey23=0,$swapkey27=1,$swapkey3=1,$swapkey30=0,$swapkey31=0,$swapkey32=0,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.015 JK手上绑带",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.017 JK绑带",
+    "C0:衣服.018 JK脚铐脚环",
+    "C0:衣服.021 JK丝袜",
+    "C0:衣服.027 JK领带",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.012 上身淫纹#10",
+    "C5:衣服.013 下身淫纹#12",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey15=1,$swapkey16=1,$swapkey17=1,$swapkey18=0,$swapkey19=1,$swapkey2=1,$swapkey20=1,$swapkey21=1,$swapkey22=1,$swapkey23=1,$swapkey27=0,$swapkey3=0,$swapkey30=0,$swapkey31=1,$swapkey32=1,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.009 下身无纹#4",
+    "C5:衣服.010 上身无纹#2",
+    "C5:衣服.011#1"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey15=0,$swapkey16=1,$swapkey17=0,$swapkey18=0,$swapkey19=1,$swapkey2=1,$swapkey20=1,$swapkey21=1,$swapkey22=0,$swapkey23=1,$swapkey27=0,$swapkey3=1,$swapkey30=0,$swapkey31=0,$swapkey32=1,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.011#1",
+    "C5:衣服.012 上身淫纹#3",
+    "C5:衣服.013 下身淫纹#5"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey15=0,$swapkey16=0,$swapkey17=0,$swapkey18=1,$swapkey19=0,$swapkey2=1,$swapkey20=1,$swapkey21=1,$swapkey22=1,$swapkey23=0,$swapkey27=0,$swapkey3=0,$swapkey30=0,$swapkey31=1,$swapkey32=0,$swapkey4=0,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.002 原版手套",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.009 下身无纹#4",
+    "C5:衣服.010 上身无纹#2",
+    "C5:衣服.011#1"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey15=1,$swapkey16=1,$swapkey17=0,$swapkey18=0,$swapkey19=0,$swapkey2=1,$swapkey20=1,$swapkey21=1,$swapkey22=0,$swapkey23=0,$swapkey27=0,$swapkey3=1,$swapkey30=0,$swapkey31=0,$swapkey32=0,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.002 原版手套",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.011#1",
+    "C5:衣服.012 上身淫纹#3",
+    "C5:衣服.013 下身淫纹#5",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey11=0,$swapkey12=1,$swapkey13=0,$swapkey14=1,$swapkey15=1,$swapkey16=0,$swapkey17=1,$swapkey18=1,$swapkey19=1,$swapkey2=1,$swapkey20=0,$swapkey21=1,$swapkey22=1,$swapkey23=1,$swapkey27=1,$swapkey3=0,$swapkey30=1,$swapkey31=0,$swapkey32=1,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.020 JK腿上绑带",
+    "C0:衣服.021 JK丝袜",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.010 上身无纹#9",
+    "C5:衣服.013 下身淫纹#12"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey15=0,$swapkey16=0,$swapkey17=1,$swapkey18=0,$swapkey19=1,$swapkey2=0,$swapkey20=0,$swapkey21=1,$swapkey22=0,$swapkey23=1,$swapkey27=1,$swapkey3=0,$swapkey30=1,$swapkey31=1,$swapkey32=0,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.017 JK绑带",
+    "C0:衣服.020 JK腿上绑带",
+    "C0:衣服.023 JK泡泡袜",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.009 下身无纹#11",
+    "C5:衣服.012 上身淫纹#10",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey14=1,$swapkey15=0,$swapkey16=1,$swapkey17=0,$swapkey18=0,$swapkey19=1,$swapkey2=0,$swapkey20=0,$swapkey21=1,$swapkey22=1,$swapkey23=0,$swapkey27=1,$swapkey3=1,$swapkey30=1,$swapkey31=0,$swapkey32=0,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.018 JK脚铐脚环",
+    "C0:衣服.020 JK腿上绑带",
+    "C0:衣服.021 JK丝袜",
+    "C0:衣服.023 JK泡泡袜",
+    "C0:衣服.027 JK领带",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.009 下身无纹#11",
+    "C5:衣服.010 上身无纹#9",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey15=1,$swapkey16=0,$swapkey17=0,$swapkey18=1,$swapkey19=0,$swapkey2=0,$swapkey20=0,$swapkey21=1,$swapkey22=0,$swapkey23=0,$swapkey27=1,$swapkey3=0,$swapkey30=1,$swapkey31=1,$swapkey32=1,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.002 原版手套",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.009 下身无纹#4",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=1,$swapkey13=0,$swapkey14=1,$swapkey15=1,$swapkey16=1,$swapkey17=1,$swapkey18=0,$swapkey19=0,$swapkey2=0,$swapkey20=0,$swapkey21=1,$swapkey22=1,$swapkey23=1,$swapkey27=0,$swapkey3=1,$swapkey30=1,$swapkey31=0,$swapkey32=1,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.002 原版手套",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.013 下身淫纹#5",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey15=0,$swapkey16=1,$swapkey17=1,$swapkey18=1,$swapkey19=1,$swapkey2=1,$swapkey20=1,$swapkey21=0,$swapkey22=0,$swapkey23=1,$swapkey27=0,$swapkey3=0,$swapkey30=1,$swapkey31=1,$swapkey32=0,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.009 下身无纹#4",
+    "C5:衣服.010 上身无纹#2",
+    "C5:衣服.011#1",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey14=1,$swapkey15=0,$swapkey16=0,$swapkey17=1,$swapkey18=0,$swapkey19=1,$swapkey2=1,$swapkey20=1,$swapkey21=0,$swapkey22=1,$swapkey23=0,$swapkey27=0,$swapkey3=1,$swapkey30=1,$swapkey31=0,$swapkey32=0,$swapkey4=0,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.011#1",
+    "C5:衣服.012 上身淫纹#3",
+    "C5:衣服.013 下身淫纹#5",
+    "C6:裙子 原版裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey15=1,$swapkey16=1,$swapkey17=0,$swapkey18=0,$swapkey19=1,$swapkey2=1,$swapkey20=1,$swapkey21=0,$swapkey22=0,$swapkey23=0,$swapkey27=0,$swapkey3=0,$swapkey30=1,$swapkey31=1,$swapkey32=1,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.017 JK绑带",
+    "C0:衣服.018 JK脚铐脚环",
+    "C0:衣服.022 JK鞋子",
+    "C0:衣服.023 JK泡泡袜",
+    "C0:衣服.024 JK内裤",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.012 上身淫纹#10",
+    "C5:衣服.013 下身淫纹#12"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey15=1,$swapkey16=0,$swapkey17=0,$swapkey18=1,$swapkey19=0,$swapkey2=1,$swapkey20=1,$swapkey21=0,$swapkey22=1,$swapkey23=1,$swapkey27=1,$swapkey3=1,$swapkey30=0,$swapkey31=0,$swapkey32=1,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.015 JK手上绑带",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.019 JK束缚手环",
+    "C0:衣服.021 JK丝袜",
+    "C0:衣服.022 JK鞋子",
+    "C0:衣服.027 JK领带",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.010 上身无纹#9",
+    "C5:衣服.013 下身淫纹#12"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey15=1,$swapkey16=1,$swapkey17=1,$swapkey18=0,$swapkey19=0,$swapkey2=1,$swapkey20=1,$swapkey21=0,$swapkey22=0,$swapkey23=1,$swapkey27=1,$swapkey3=0,$swapkey30=0,$swapkey31=1,$swapkey32=0,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#9",
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.015 JK手上绑带",
+    "C0:衣服.017 JK绑带",
+    "C0:衣服.019 JK束缚手环",
+    "C0:衣服.022 JK鞋子",
+    "C0:衣服.023 JK泡泡袜",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.009 下身无纹#11",
+    "C5:衣服.012 上身淫纹#10",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey15=0,$swapkey16=1,$swapkey17=1,$swapkey18=1,$swapkey19=1,$swapkey2=0,$swapkey20=0,$swapkey21=0,$swapkey22=1,$swapkey23=0,$swapkey27=1,$swapkey3=0,$swapkey30=0,$swapkey31=0,$swapkey32=0,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#9",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.015 JK手上绑带",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.018 JK脚铐脚环",
+    "C0:衣服.020 JK腿上绑带",
+    "C0:衣服.021 JK丝袜",
+    "C0:衣服.022 JK鞋子",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.009 下身无纹#11",
+    "C5:衣服.010 上身无纹#9",
+    "C6:裙子.001 JK裙子"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey15=0,$swapkey16=0,$swapkey17=0,$swapkey18=1,$swapkey19=1,$swapkey2=0,$swapkey20=0,$swapkey21=0,$swapkey22=0,$swapkey23=0,$swapkey27=1,$swapkey3=1,$swapkey30=0,$swapkey31=1,$swapkey32=1,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.013 下身淫纹#5"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey11=0,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey15=1,$swapkey16=1,$swapkey17=0,$swapkey18=0,$swapkey19=1,$swapkey2=0,$swapkey20=0,$swapkey21=0,$swapkey22=1,$swapkey23=1,$swapkey27=0,$swapkey3=0,$swapkey30=0,$swapkey31=0,$swapkey32=1,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.002 原版手套",
+    "C0:衣服.003 尾巴根#1",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.009 下身无纹#4"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey15=1,$swapkey16=0,$swapkey17=0,$swapkey18=1,$swapkey19=0,$swapkey2=0,$swapkey20=0,$swapkey21=0,$swapkey22=0,$swapkey23=1,$swapkey27=0,$swapkey3=1,$swapkey30=0,$swapkey31=1,$swapkey32=0,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服 原版上衣",
+    "C0:衣服.002 原版手套",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.013 下身淫纹#5"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey15=0,$swapkey16=0,$swapkey17=1,$swapkey18=0,$swapkey19=0,$swapkey2=1,$swapkey20=0,$swapkey21=0,$swapkey22=1,$swapkey23=0,$swapkey27=0,$swapkey3=0,$swapkey30=0,$swapkey31=0,$swapkey32=0,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:衣服.001 原版鞋子",
+    "C0:衣服.004 后腰饰",
+    "C0:衣服.005 原版内裤",
+    "C0:衣服.006 角#0",
+    "C0:衣服.007 固定件#7",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#6",
+    "C5:衣服.009 下身无纹#4",
+    "C5:衣服.010 上身无纹#2",
+    "C5:衣服.011#1"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey15=0,$swapkey16=1,$swapkey17=1,$swapkey18=1,$swapkey19=1,$swapkey2=1,$swapkey20=1,$swapkey21=1,$swapkey22=1,$swapkey23=1,$swapkey27=1,$swapkey3=1,$swapkey30=1,$swapkey31=0,$swapkey32=1,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#9",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.021 JK丝袜",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.012 上身淫纹#10",
+    "C5:衣服.013 下身淫纹#12"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey15=1,$swapkey16=0,$swapkey17=0,$swapkey18=1,$swapkey19=1,$swapkey2=1,$swapkey20=1,$swapkey21=1,$swapkey22=0,$swapkey23=1,$swapkey27=1,$swapkey3=0,$swapkey30=1,$swapkey31=1,$swapkey32=0,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:衣服.003 尾巴根#9",
+    "C0:衣服.006 角#8",
+    "C0:衣服.007 固定件#10",
+    "C0:衣服.014 JK腰上装饰",
+    "C0:衣服.016 JK衣服",
+    "C0:衣服.017 JK绑带",
+    "C5:皮肤 脖子",
+    "C5:衣服.008 手部皮肤#7",
+    "C5:衣服.008 手部皮肤#8",
+    "C5:衣服.010 上身无纹#9",
+    "C5:衣服.013 下身淫纹#12",
+    "C6:裙子.001 JK裙子"
+   ]
+  }
+ ],
+ "states_truncated": true,
+ "taken_over_components": [
+  0,
+  5,
+  6,
+  7,
+  8
+ ],
+ "z_summary": {
+  "draw_count": 38,
+  "ranges": {
+   "C0:0:1398#0": [
+    1.6194,
+    1.7796
+   ],
+   "C0:0:1398#8": [
+    1.6194,
+    1.7796
+   ],
+   "C0:1398:6027#1": [
+    0.0113,
+    1.0881
+   ],
+   "C0:1398:6027#9": [
+    0.0113,
+    1.0881
+   ],
+   "C0:260409:19404": [
+    0.8941,
+    1.0245
+   ],
+   "C0:279813:4182": [
+    0.8016,
+    0.973
+   ],
+   "C0:283995:1800": [
+    0.8882,
+    1.0353
+   ],
+   "C0:291531:22149": [
+    -0.0004,
+    0.7042
+   ],
+   "C0:313680:1668#10": [
+    1.4968,
+    1.5984
+   ],
+   "C0:313680:1668#7": [
+    1.4968,
+    1.5984
+   ],
+   "C0:315348:46236": [
+    1.1438,
+    1.4046
+   ],
+   "C0:361584:28800": [
+    1.1,
+    1.3789
+   ],
+   "C0:390384:107634": [
+    1.0621,
+    1.4315
+   ],
+   "C0:498018:6696": [
+    0.9756,
+    1.1374
+   ],
+   "C0:504714:18816": [
+    0.911,
+    1.031
+   ],
+   "C0:523530:8376": [
+    1.0589,
+    1.0923
+   ],
+   "C0:531906:59184": [
+    0.7073,
+    0.8451
+   ],
+   "C0:591090:6900": [
+    0.9034,
+    1.0474
+   ],
+   "C0:597990:9768": [
+    0.0841,
+    0.2181
+   ],
+   "C0:607758:16080": [
+    0.0022,
+    0.8794
+   ],
+   "C0:623838:10644": [
+    -0.0015,
+    0.2386
+   ],
+   "C0:634482:12426": [
+    -0.0106,
+    0.0871
+   ],
+   "C0:7425:82764": [
+    0.5922,
+    1.4535
+   ],
+   "C5:0:456": [
+    1.4143,
+    1.5057
+   ],
+   "C5:117432:21123#10": [
+    1.1327,
+    1.3429
+   ],
+   "C5:117432:21123#3": [
+    1.1327,
+    1.3429
+   ],
+   "C5:138555:56682#11": [
+    0.0054,
+    1.4521
+   ],
+   "C5:138555:56682#4": [
+    0.0054,
+    1.4521
+   ],
+   "C5:195237:56682#12": [
+    0.0054,
+    1.4521
+   ],
+   "C5:195237:56682#5": [
+    0.0054,
+    1.4521
+   ],
+   "C5:251919:8490#6": [
+    0.897,
+    1.0157
+   ],
+   "C5:251919:8490#7": [
+    0.897,
+    1.0157
+   ],
+   "C5:90189:6120#1": [
+    1.056,
+    1.363
+   ],
+   "C5:90189:6120#8": [
+    1.056,
+    1.363
+   ],
+   "C5:96309:21123#2": [
+    1.1327,
+    1.3429
+   ],
+   "C5:96309:21123#9": [
+    1.1327,
+    1.3429
+   ],
+   "C6:0:9477": [
+    0.7962,
+    1.051
+   ],
+   "C6:9477:15039": [
+    0.815,
+    1.091
+   ]
+  },
+  "status": "ok"
+ }
+}

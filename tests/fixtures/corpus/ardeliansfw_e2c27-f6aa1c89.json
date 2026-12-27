@@ -1,0 +1,135 @@
+{
+ "adapters": [
+  {
+   "enabled": true,
+   "name": "body_base",
+   "reason": "",
+   "taken_over_components": [
+    1,
+    2,
+    3,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "unmet_preconditions": [
+    "body_target_present",
+    "official_body_mesh_readable"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "efmittl_translucency",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "efmittl_draw_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "rabbitfx_textures",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": []
+  },
+  {
+   "enabled": true,
+   "name": "zenkashiki_overlay",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "additive_overlay_present"
+   ]
+  }
+ ],
+ "adapters_note": "source-only: no exported package or official mesh is in the sample library, so coverage is not evaluated and nothing is applied",
+ "component_count": 8,
+ "draw_count": 8,
+ "draw_plan": {
+  "always_covered_components": [
+   1,
+   2,
+   3,
+   6,
+   7,
+   10
+  ],
+  "default_state_key": "",
+  "non_user": {},
+  "sampled": false,
+  "state_count": 1,
+  "switch_domains": {},
+  "total_state_count": 1,
+  "unknown_variables": []
+ },
+ "format": 2,
+ "ini": "mod.ini",
+ "package": "ardeliansfw_e2c27",
+ "states": [
+  {
+   "state": "",
+   "visible_draws": [
+    "C10:99451bd3",
+    "C1:650a6c6b.004",
+    "C2:b9623e31.003",
+    "C3:902703a0.001",
+    "C6:d6128f13",
+    "C6:d6128f13.BODY",
+    "C7:0af3ccb1",
+    "C7:0af3ccb1.001"
+   ]
+  }
+ ],
+ "states_truncated": false,
+ "taken_over_components": [
+  1,
+  2,
+  3,
+  6,
+  7,
+  8,
+  9,
+  10
+ ],
+ "z_summary": {
+  "draw_count": 8,
+  "ranges": {
+   "C10:0:3879": [
+    0.2089,
+    0.8138
+   ],
+   "C1:0:19650": [
+    0.9778,
+    1.6509
+   ],
+   "C2:0:10920": [
+    0.61,
+    1.6485
+   ],
+   "C3:0:81036": [
+    0.0019,
+    1.6465
+   ],
+   "C6:0:12576": [
+    0.895,
+    1.4953
+   ],
+   "C6:12576:109788": [
+    0.7752,
+    1.4354
+   ],
+   "C7:0:3780": [
+    1.0173,
+    1.2126
+   ],
+   "C7:3780:18537": [
+    0.5472,
+    1.167
+   ]
+  },
+  "status": "ok"
+ }
+}

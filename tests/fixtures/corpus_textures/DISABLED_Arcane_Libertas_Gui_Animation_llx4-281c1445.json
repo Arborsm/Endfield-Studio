@@ -1,0 +1,895 @@
+{
+ "component_count": 7,
+ "components": [
+  {
+   "color_bindings": [],
+   "component": 0,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_879c5214-168-0.001",
+    "LightMap": "Resource-879c5214-168-0-LightMap",
+    "NormalMap": "Resource-879c5214-168-0-NormalMap"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 1,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_1f3a085f-59172-0.001",
+    "LightMap": "Resource-1f3a085f-59172-0-LightMap",
+    "NormalMap": "Resource-1f3a085f-59172-0-NormalMap"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 2,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_Body",
+    "NormalMap": "Resource_NormalMap_Body"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 3,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource-38faea2c-71907-0-DiffuseMap",
+    "LightMap": "Resource-38faea2c-71907-0-LightMap",
+    "Mask": "Resource_GauzeOpacityMask",
+    "NormalMap": "Resource-38faea2c-71907-0-NormalMap"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 4,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_a64ca91e-5961-0.001",
+    "LightMap": "Resource-a64ca91e-5961-0-LightMap",
+    "NormalMap": "Resource-a64ca91e-5961-0-NormalMap"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 5,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_9e31e918-9546-0.001",
+    "LightMap": "Resource-9e31e918-9546-0-LightMap",
+    "NormalMap": "Resource-9e31e918-9546-0-NormalMap"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 6,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_be725414-216-0.001",
+    "LightMap": "Resource-be725414-216-0-LightMap",
+    "NormalMap": "Resource-be725414-216-0-NormalMap"
+   }
+  }
+ ],
+ "cutout_ref_count": 0,
+ "decisions": [
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.879c5214_168_0:2081: Diffuse: bound 4 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C0:0:12",
+   "kind_sources": {
+    "LightMap": "rabbitfx_textures",
+    "NormalMap": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "LightMap": "Resource-879c5214-168-0-LightMap",
+    "NormalMap": "Resource-879c5214-168-0-NormalMap"
+   }
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.879c5214_168_0:2086: Diffuse: bound 4 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C0:12:36",
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.1f3a085f_59172_0:2161: LightMap: bound 2 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.1f3a085f_59172_0:2162: NormalMap: bound 2 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.1f3a085f_59172_0:2165: Diffuse: bound 5 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C1:0:6402",
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.1f3a085f_59172_0:2170: Diffuse: bound 5 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.1f3a085f_59172_0:2171: LightMap: bound 2 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.1f3a085f_59172_0:2172: NormalMap: bound 2 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C1:6402:26472",
+   "kind_sources": {
+    "Emissive": "rabbitfx_textures",
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Emissive": "Resource_GlowMap_10_clothing1"
+   }
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.1f3a085f_59172_0:2185: Emissive: cleared (bound to null); nothing to map",
+    "Arcane.ini:TextureOverride_LOD0.1f3a085f_59172_0:2190: Diffuse: bound 5 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C1:32874:44733",
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.1f3a085f_59172_0:2196: Diffuse: bound 5 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C1:77607:5559",
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.8acb2466_4002_0:2271: Diffuse: bound 3 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.8acb2466_4002_0:2272: NormalMap: bound 3 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C2:0:2820",
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.8acb2466_4002_0:2289: Diffuse: bound 3 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.8acb2466_4002_0:2290: NormalMap: bound 3 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C2:0:402156#1",
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.8acb2466_4002_0:2289: Diffuse: bound 3 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.8acb2466_4002_0:2290: NormalMap: bound 3 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C2:0:402156#2",
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2861: Diffuse: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2862: LightMap: bound 16 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2863: NormalMap: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2867: Emissive: bound 40 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C3:522186:26964",
+   "kind_sources": {
+    "emission": "rabbitfx_textures",
+    "opacity": "efmittl_translucency",
+    "param:_BaseColor": "efmittl_translucency"
+   },
+   "opacity": {
+    "alpha": 8.16,
+    "kind": "cycle",
+    "levels": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      0.1,
+      1.02
+     ],
+     [
+      0.2,
+      2.04
+     ],
+     [
+      0.3,
+      3.0599999999999996
+     ],
+     [
+      0.4,
+      4.08
+     ],
+     [
+      0.5,
+      5.1
+     ],
+     [
+      0.6,
+      6.119999999999999
+     ],
+     [
+      0.7,
+      7.139999999999999
+     ],
+     [
+      0.8,
+      8.16
+     ],
+     [
+      0.9,
+      9.18
+     ],
+     [
+      1.0,
+      10.2
+     ]
+    ],
+    "mask": "Resource_GauzeOpacityMask",
+    "mask_channel": 0,
+    "mask_invert": false,
+    "variable": "$gauze_op"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "efmittl_translucency",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2890: Diffuse: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2891: LightMap: bound 16 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2892: NormalMap: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2896: Emissive: bound 40 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C3:402156:49698",
+   "kind_sources": {
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2909: Diffuse: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2910: LightMap: bound 16 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2911: NormalMap: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2915: Emissive: bound 40 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C3:451854:27288#2",
+   "kind_sources": {
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2934: Diffuse: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2935: LightMap: bound 16 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2936: NormalMap: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2940: Emissive: bound 40 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C3:451854:27288#4",
+   "kind_sources": {
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2951: Diffuse: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2952: LightMap: bound 16 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2953: NormalMap: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2957: Emissive: bound 40 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C3:479142:17922",
+   "kind_sources": {
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2970: Diffuse: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2971: LightMap: bound 16 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2972: NormalMap: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2976: Emissive: bound 40 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C3:497064:25122",
+   "kind_sources": {
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2989: Diffuse: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2990: LightMap: bound 16 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2991: NormalMap: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:2995: Emissive: bound 40 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C3:549150:13536",
+   "kind_sources": {
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:3008: Diffuse: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:3009: LightMap: bound 16 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:3010: NormalMap: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:3014: Emissive: bound 40 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C3:562686:16152",
+   "kind_sources": {
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:3027: Diffuse: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:3028: LightMap: bound 16 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:3029: NormalMap: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:3033: Emissive: bound 40 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C3:578838:51072",
+   "kind_sources": {
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:3052: Diffuse: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:3053: LightMap: bound 16 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:3054: NormalMap: bound 18 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.38faea2c_71907_0:3055: Emissive: cleared (bound to null); nothing to map"
+   ],
+   "draw": "C3:138819:6609#10",
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3237: LightMap: bound 5 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3238: NormalMap: bound 5 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3242: Diffuse: bound 6 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C4:0:2253",
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3261: Diffuse: bound 6 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3262: LightMap: bound 5 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3263: NormalMap: bound 5 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3267: Emissive: bound 12 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C4:522186:26964#1",
+   "kind_sources": {
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3283: Diffuse: bound 6 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3284: LightMap: bound 5 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3285: NormalMap: bound 5 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3289: Emissive: bound 12 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C4:522186:26964#2",
+   "kind_sources": {
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3305: Diffuse: bound 6 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3306: LightMap: bound 5 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3307: NormalMap: bound 5 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3311: Emissive: bound 12 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C4:629910:23784",
+   "kind_sources": {
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3324: Diffuse: bound 6 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3325: LightMap: bound 5 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3326: NormalMap: bound 5 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.a64ca91e_5961_0:3330: Emissive: bound 12 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C4:653694:40434",
+   "kind_sources": {
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.9e31e918_9546_0:3421: LightMap: bound 3 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.9e31e918_9546_0:3422: NormalMap: bound 3 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.9e31e918_9546_0:3426: Diffuse: bound 4 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C5:0:9543",
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.9e31e918_9546_0:3432: Diffuse: bound 4 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.9e31e918_9546_0:3433: LightMap: bound 3 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.9e31e918_9546_0:3434: NormalMap: bound 3 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.9e31e918_9546_0:3438: Emissive: bound 6 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C5:9543:12336",
+   "kind_sources": {
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.9e31e918_9546_0:3450: Diffuse: bound 4 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.9e31e918_9546_0:3451: LightMap: bound 3 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.9e31e918_9546_0:3452: NormalMap: bound 3 times in one section (switch branches); a Part holds one material, so each variant needs its own Part",
+    "Arcane.ini:TextureOverride_LOD0.9e31e918_9546_0:3456: Emissive: bound 6 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C5:21879:12942",
+   "kind_sources": {
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Arcane.ini:TextureOverride_LOD0.be725414_216_0:3487: Diffuse: bound 3 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C6:0:216",
+   "kind_sources": {
+    "LightMap": "rabbitfx_textures",
+    "NormalMap": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "LightMap": "Resource-be725414-216-0-LightMap",
+    "NormalMap": "Resource-be725414-216-0-NormalMap"
+   }
+  }
+ ],
+ "draw_count": 30,
+ "draws": [
+  {
+   "cutout_refs": [],
+   "draw": "C0:0:12",
+   "mesh": "LOD0.879c5214-168-0.金属部件 头饰_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_879c5214-168-0.001",
+    "LightMap": "Resource-879c5214-168-0-LightMap",
+    "NormalMap": "Resource-879c5214-168-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:12:36",
+   "mesh": "LOD0.879c5214-168-0.金属部件 手环_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_879c5214-168-0.001",
+    "LightMap": "Resource-879c5214-168-0-LightMap",
+    "NormalMap": "Resource-879c5214-168-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:0:6402",
+   "mesh": "LOD0.1f3a085f-59172-0.头饰_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_1f3a085f-59172-0.001",
+    "LightMap": "Resource-1f3a085f-59172-0-LightMap",
+    "NormalMap": "Resource-1f3a085f-59172-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:6402:26472",
+   "mesh": "LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_clothing1",
+    "Emissive": "Resource_GlowMap_10_clothing1",
+    "LightMap": "Resource_LightMap_clothing1",
+    "NormalMap": "Resource_NormalMap_clothing1"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:32874:44733",
+   "mesh": "LOD0.1f3a085f-59172-0.外套_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_1f3a085f-59172-0.001",
+    "LightMap": "Resource-1f3a085f-59172-0-LightMap",
+    "NormalMap": "Resource-1f3a085f-59172-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:77607:5559",
+   "mesh": "LOD0.1f3a085f-59172-0.手环_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_1f3a085f-59172-0.001",
+    "LightMap": "Resource-1f3a085f-59172-0-LightMap",
+    "NormalMap": "Resource-1f3a085f-59172-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:0:2820",
+   "mesh": "LOD0.8acb2466-4002-0.素体 脖子_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_Body",
+    "NormalMap": "Resource_NormalMap_Body"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:0:402156#1",
+   "mesh": "LOD0.38faea2c-71907-0.素体 身体_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_Body",
+    "NormalMap": "Resource_NormalMap_Body"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:0:402156#2",
+   "mesh": "LOD0.38faea2c-71907-0.素体 身体_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_Body",
+    "NormalMap": "Resource_NormalMap_Body"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:522186:26964",
+   "mesh": "LOD0.38faea2c-71907-0.PussyToy_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_clothing1",
+    "Emissive": "Resource_GlowMap_10_clothing1",
+    "LightMap": "Resource_LightMap_clothing1",
+    "Mask": "Resource_GauzeOpacityMask",
+    "NormalMap": "Resource_NormalMap_clothing1"
+   },
+   "ttl": true,
+   "ttl_alpha": 8.16,
+   "ttl_alpha_expr": "$gauze_op * 10.2",
+   "ttl_mask_channel": 0,
+   "ttl_source": "library"
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:402156:49698",
+   "mesh": "LOD0.38faea2c-71907-0.Hoody夹克_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_clothing1",
+    "Emissive": "Resource_GlowMap_10_clothing1",
+    "LightMap": "Resource_LightMap_clothing1",
+    "NormalMap": "Resource_NormalMap_clothing1"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:451854:27288#2",
+   "mesh": "LOD0.38faea2c-71907-0.Glove手套_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_clothing1",
+    "Emissive": "Resource_GlowMap_10_clothing1",
+    "LightMap": "Resource_LightMap_clothing1",
+    "NormalMap": "Resource_NormalMap_clothing1"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:0:13644",
+   "mesh": "LOD0.38faea2c-71907-0.Glove手套_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-38faea2c-71907-0-DiffuseMap",
+    "LightMap": "Resource-38faea2c-71907-0-LightMap",
+    "NormalMap": "Resource-38faea2c-71907-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:451854:27288#4",
+   "mesh": "LOD0.38faea2c-71907-0.Glove手套_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_clothing1",
+    "Emissive": "Resource_GlowMap_10_clothing1",
+    "LightMap": "Resource_LightMap_clothing1",
+    "NormalMap": "Resource_NormalMap_clothing1"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:479142:17922",
+   "mesh": "LOD0.38faea2c-71907-0.Arm机械手_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_clothing2",
+    "Emissive": "Resource_GlowMap_10_clothing2",
+    "LightMap": "Resource_LightMap_clothing2",
+    "NormalMap": "Resource_NormalMap_clothing2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:497064:25122",
+   "mesh": "LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_clothing1",
+    "Emissive": "Resource_GlowMap_10_clothing1",
+    "LightMap": "Resource_LightMap_clothing1",
+    "NormalMap": "Resource_NormalMap_clothing1"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:549150:13536",
+   "mesh": "LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_clothing1",
+    "Emissive": "Resource_GlowMap_10_clothing1",
+    "LightMap": "Resource_LightMap_clothing1",
+    "NormalMap": "Resource_NormalMap_clothing1"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:562686:16152",
+   "mesh": "LOD0.38faea2c-71907-0.Upper胸罩_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_clothing1",
+    "Emissive": "Resource_GlowMap_10_clothing1",
+    "LightMap": "Resource_LightMap_clothing1",
+    "NormalMap": "Resource_NormalMap_clothing1"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:578838:51072",
+   "mesh": "LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_clothing2",
+    "Emissive": "Resource_GlowMap_10_clothing2",
+    "LightMap": "Resource_LightMap_clothing2",
+    "NormalMap": "Resource_NormalMap_clothing2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:138819:6609#10",
+   "mesh": "LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_ModC_RightSleeve_Diffuse",
+    "LightMap": "Resource_ModC_RightSleeve_LightMap",
+    "NormalMap": "Resource_ModC_RightSleeve_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:138819:6609#11",
+   "mesh": "LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_ModC_RightSleeve_Diffuse",
+    "LightMap": "Resource_ModC_RightSleeve_LightMap",
+    "NormalMap": "Resource_ModC_RightSleeve_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:0:2253",
+   "mesh": "LOD0.a64ca91e-5961-0.透明飘带_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_a64ca91e-5961-0.001",
+    "LightMap": "Resource-a64ca91e-5961-0-LightMap",
+    "NormalMap": "Resource-a64ca91e-5961-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:522186:26964#1",
+   "mesh": "LOD0.38faea2c-71907-0.Main_Base紧身衣_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_clothing1",
+    "Emissive": "Resource_GlowMap_10_clothing1",
+    "LightMap": "Resource_LightMap_clothing1",
+    "NormalMap": "Resource_NormalMap_clothing1"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:522186:26964#2",
+   "mesh": "LOD0.38faea2c-71907-0.Main_Base紧身衣_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_clothing1",
+    "Emissive": "Resource_GlowMap_10_clothing1",
+    "LightMap": "Resource_LightMap_clothing1",
+    "NormalMap": "Resource_NormalMap_clothing1"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:629910:23784",
+   "mesh": "LOD0.38faea2c-71907-0.Dick_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_Toys",
+    "Emissive": "Resource_GlowMap_10_Toys",
+    "LightMap": "Resource_LightMap_Toys",
+    "NormalMap": "Resource_NormalMap_Toys"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:653694:40434",
+   "mesh": "LOD0.38faea2c-71907-0.PussyToy_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_Toys",
+    "Emissive": "Resource_GlowMap_10_Toys",
+    "LightMap": "Resource_LightMap_Toys",
+    "NormalMap": "Resource_NormalMap_Toys"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:0:9543",
+   "mesh": "LOD0.9e31e918-9546-0.竹简_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_9e31e918-9546-0.001",
+    "LightMap": "Resource-9e31e918-9546-0-LightMap",
+    "NormalMap": "Resource-9e31e918-9546-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:9543:12336",
+   "mesh": "LOD0.9e31e918-9546-0.BackPack能量背包_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_clothing1",
+    "Emissive": "Resource_GlowMap_10_clothing1",
+    "LightMap": "Resource_LightMap_clothing1",
+    "NormalMap": "Resource_NormalMap_clothing1"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:21879:12942",
+   "mesh": "LOD0.9e31e918-9546-0.Backpack喷射背包_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_clothing1",
+    "Emissive": "Resource_GlowMap_10_clothing1",
+    "LightMap": "Resource_LightMap_clothing1",
+    "NormalMap": "Resource_NormalMap_clothing1"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:0:216",
+   "mesh": "LOD0.be725414-216-0.竹简（扣子）_copy",
+   "texture_refs": {
+    "Diffuse": "Resource_DiffuseMap_be725414-216-0.001",
+    "LightMap": "Resource-be725414-216-0-LightMap",
+    "NormalMap": "Resource-be725414-216-0-NormalMap"
+   },
+   "ttl": false
+  }
+ ],
+ "format": 2,
+ "ini": "Arcane.ini",
+ "package": "DISABLED_Arcane：Libertas & Gui_Animation_llx4",
+ "texture_ref_count": 104,
+ "ttl_draw_count": 1
+}

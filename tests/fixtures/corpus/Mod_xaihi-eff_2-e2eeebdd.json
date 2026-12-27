@@ -1,0 +1,70 @@
+{
+ "adapters": [
+  {
+   "enabled": true,
+   "name": "body_base",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "body_target_present",
+    "official_body_mesh_readable"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "efmittl_translucency",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "efmittl_draw_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "rabbitfx_textures",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "rabbitfx_texture_binding_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "zenkashiki_overlay",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "additive_overlay_present"
+   ]
+  }
+ ],
+ "adapters_note": "source-only: no exported package or official mesh is in the sample library, so coverage is not evaluated and nothing is applied",
+ "component_count": 0,
+ "draw_count": 0,
+ "draw_plan": {
+  "always_covered_components": [],
+  "default_state_key": "",
+  "non_user": {},
+  "sampled": false,
+  "state_count": 1,
+  "switch_domains": {},
+  "total_state_count": 1,
+  "unknown_variables": []
+ },
+ "format": 2,
+ "ini": "mod.ini",
+ "package": "Mod_xaihi-eff_2",
+ "states": [
+  {
+   "state": "",
+   "visible_draws": []
+  }
+ ],
+ "states_truncated": false,
+ "taken_over_components": [],
+ "z_summary": {
+  "draw_count": 0,
+  "reason": "the mod has no component with a draw",
+  "status": "unavailable"
+ }
+}

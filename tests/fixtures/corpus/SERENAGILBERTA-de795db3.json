@@ -1,0 +1,1108 @@
+{
+ "adapters": [
+  {
+   "enabled": true,
+   "name": "body_base",
+   "reason": "",
+   "taken_over_components": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ],
+   "unmet_preconditions": [
+    "body_target_present",
+    "official_body_mesh_readable"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "efmittl_translucency",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "efmittl_draw_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "rabbitfx_textures",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": []
+  },
+  {
+   "enabled": true,
+   "name": "zenkashiki_overlay",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "additive_overlay_present"
+   ]
+  }
+ ],
+ "adapters_note": "source-only: no exported package or official mesh is in the sample library, so coverage is not evaluated and nothing is applied",
+ "component_count": 9,
+ "draw_count": 19,
+ "draw_plan": {
+  "always_covered_components": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "default_state_key": "$swapvar_toggle_0=0,$swapvar_toggle_1=0,$swapvar_toggle_2=0,$swapvar_toggle_3=0,$swapvar_toggle_4=0",
+  "non_user": {
+   "$draw_component_0_fd5db625": "generated draw flag",
+   "$draw_component_0_fd5db625_headpiece": "toggle alias",
+   "$draw_component_1_b7fed652": "generated draw flag",
+   "$draw_component_2_e4919f42_armsnhips": "toggle alias",
+   "$draw_component_3_07d03512": "generated draw flag",
+   "$draw_component_4_5e662640": "generated draw flag",
+   "$draw_component_5_dd0a3cdc": "generated draw flag",
+   "$draw_component_6_646957a8": "generated draw flag",
+   "$draw_component_7_21c9a5e7": "generated draw flag",
+   "$draw_component_8_c6ea4a5e_neck": "toggle alias"
+  },
+  "sampled": false,
+  "state_count": 48,
+  "switch_domains": {
+   "$swapvar_toggle_0": [
+    -1,
+    0,
+    1
+   ],
+   "$swapvar_toggle_1": [
+    -1,
+    0
+   ],
+   "$swapvar_toggle_2": [
+    -1,
+    0
+   ],
+   "$swapvar_toggle_3": [
+    -1,
+    0
+   ],
+   "$swapvar_toggle_4": [
+    -1,
+    0
+   ]
+  },
+  "total_state_count": 48,
+  "unknown_variables": []
+ },
+ "format": 2,
+ "ini": "mod_rabbitfx.ini",
+ "package": "SERENAGILBERTA",
+ "states": [
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=-1,$swapvar_toggle_2=-1,$swapvar_toggle_3=-1,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=-1,$swapvar_toggle_2=-1,$swapvar_toggle_3=-1,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=-1,$swapvar_toggle_2=-1,$swapvar_toggle_3=0,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=-1,$swapvar_toggle_2=-1,$swapvar_toggle_3=0,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=-1,$swapvar_toggle_2=0,$swapvar_toggle_3=-1,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=-1,$swapvar_toggle_2=0,$swapvar_toggle_3=-1,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=-1,$swapvar_toggle_2=0,$swapvar_toggle_3=0,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=-1,$swapvar_toggle_2=0,$swapvar_toggle_3=0,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=0,$swapvar_toggle_2=-1,$swapvar_toggle_3=-1,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=0,$swapvar_toggle_2=-1,$swapvar_toggle_3=-1,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=0,$swapvar_toggle_2=-1,$swapvar_toggle_3=0,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=0,$swapvar_toggle_2=-1,$swapvar_toggle_3=0,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=0,$swapvar_toggle_2=0,$swapvar_toggle_3=-1,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=0,$swapvar_toggle_2=0,$swapvar_toggle_3=-1,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=0,$swapvar_toggle_2=0,$swapvar_toggle_3=0,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=0,$swapvar_toggle_2=0,$swapvar_toggle_3=0,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKEDBIGBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=-1,$swapvar_toggle_2=-1,$swapvar_toggle_3=-1,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=-1,$swapvar_toggle_2=-1,$swapvar_toggle_3=-1,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=-1,$swapvar_toggle_2=-1,$swapvar_toggle_3=0,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=-1,$swapvar_toggle_2=-1,$swapvar_toggle_3=0,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=-1,$swapvar_toggle_2=0,$swapvar_toggle_3=-1,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=-1,$swapvar_toggle_2=0,$swapvar_toggle_3=-1,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=-1,$swapvar_toggle_2=0,$swapvar_toggle_3=0,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=-1,$swapvar_toggle_2=0,$swapvar_toggle_3=0,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=0,$swapvar_toggle_2=-1,$swapvar_toggle_3=-1,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=0,$swapvar_toggle_2=-1,$swapvar_toggle_3=-1,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=0,$swapvar_toggle_2=-1,$swapvar_toggle_3=0,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=0,$swapvar_toggle_2=-1,$swapvar_toggle_3=0,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=0,$swapvar_toggle_2=0,$swapvar_toggle_3=-1,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=0,$swapvar_toggle_2=0,$swapvar_toggle_3=-1,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=0,$swapvar_toggle_2=0,$swapvar_toggle_3=0,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=0,$swapvar_toggle_2=0,$swapvar_toggle_3=0,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.BOOBCOVER",
+    "C2:e4919f42.NAKEDNOBOOBS",
+    "C2:e4919f42.STOCKINGS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=-1,$swapvar_toggle_2=-1,$swapvar_toggle_3=-1,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKED",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=-1,$swapvar_toggle_2=-1,$swapvar_toggle_3=-1,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKED",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=-1,$swapvar_toggle_2=-1,$swapvar_toggle_3=0,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKED",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=-1,$swapvar_toggle_2=-1,$swapvar_toggle_3=0,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKED",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=-1,$swapvar_toggle_2=0,$swapvar_toggle_3=-1,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKED",
+    "C2:e4919f42.STOCKINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=-1,$swapvar_toggle_2=0,$swapvar_toggle_3=-1,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKED",
+    "C2:e4919f42.STOCKINGS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=-1,$swapvar_toggle_2=0,$swapvar_toggle_3=0,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKED",
+    "C2:e4919f42.STOCKINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=-1,$swapvar_toggle_2=0,$swapvar_toggle_3=0,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.NAKED",
+    "C2:e4919f42.STOCKINGS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=0,$swapvar_toggle_2=-1,$swapvar_toggle_3=-1,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKED",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=0,$swapvar_toggle_2=-1,$swapvar_toggle_3=-1,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKED",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=0,$swapvar_toggle_2=-1,$swapvar_toggle_3=0,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKED",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=0,$swapvar_toggle_2=-1,$swapvar_toggle_3=0,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKED",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=0,$swapvar_toggle_2=0,$swapvar_toggle_3=-1,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKED",
+    "C2:e4919f42.STOCKINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=0,$swapvar_toggle_2=0,$swapvar_toggle_3=-1,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C1:b7fed652",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKED",
+    "C2:e4919f42.STOCKINGS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=0,$swapvar_toggle_2=0,$swapvar_toggle_3=0,$swapvar_toggle_4=-1",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKED",
+    "C2:e4919f42.STOCKINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=1,$swapvar_toggle_1=0,$swapvar_toggle_2=0,$swapvar_toggle_3=0,$swapvar_toggle_4=0",
+   "visible_draws": [
+    "C0:fd5db625",
+    "C0:fd5db625.HEADPIECE",
+    "C0:fd5db625.TAIL",
+    "C1:b7fed652",
+    "C1:b7fed652.TAIL",
+    "C2:e4919f42.ARMSNHIPS",
+    "C2:e4919f42.BODYOUTFIT",
+    "C2:e4919f42.NAKED",
+    "C2:e4919f42.STOCKINGS",
+    "C2:e4919f42.WINGS",
+    "C3:07d03512",
+    "C4:5e662640",
+    "C5:dd0a3cdc",
+    "C6:646957a8",
+    "C7:21c9a5e7",
+    "C8:c6ea4a5e.NECK"
+   ]
+  }
+ ],
+ "states_truncated": false,
+ "taken_over_components": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8
+ ],
+ "z_summary": {
+  "draw_count": 19,
+  "ranges": {
+   "C0:0:63771": [
+    1.1744,
+    1.7323
+   ],
+   "C0:63771:19290": [
+    1.3887,
+    1.6966
+   ],
+   "C0:83061:1359": [
+    0.8623,
+    1.1027
+   ],
+   "C1:0:420": [
+    1.6229,
+    1.706
+   ],
+   "C1:420:6660": [
+    0.8254,
+    1.1332
+   ],
+   "C2:0:287868": [
+    -0.0016,
+    1.4336
+   ],
+   "C2:287868:37650": [
+    0.8503,
+    1.4245
+   ],
+   "C2:325518:6000": [
+    1.1875,
+    1.2943
+   ],
+   "C2:331518:149706": [
+    0.1111,
+    1.436
+   ],
+   "C2:481224:149706": [
+    0.1111,
+    1.436
+   ],
+   "C2:630930:140970": [
+    0.1111,
+    1.436
+   ],
+   "C2:771900:48618": [
+    0.0743,
+    1.0512
+   ],
+   "C2:820518:85620": [
+    0.4104,
+    1.3618
+   ],
+   "C3:0:8040": [
+    1.4249,
+    1.6304
+   ],
+   "C4:0:639": [
+    1.4515,
+    1.5917
+   ],
+   "C5:0:1092": [
+    1.4913,
+    1.5362
+   ],
+   "C6:0:1452": [
+    1.4948,
+    1.5206
+   ],
+   "C7:0:102": [
+    1.5003,
+    1.5149
+   ],
+   "C8:0:834": [
+    1.3868,
+    1.4923
+   ]
+  },
+  "status": "ok"
+ }
+}

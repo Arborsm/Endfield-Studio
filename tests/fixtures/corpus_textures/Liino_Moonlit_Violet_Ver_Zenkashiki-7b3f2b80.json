@@ -1,0 +1,804 @@
+{
+ "component_count": 31,
+ "components": [
+  {
+   "color_bindings": [],
+   "component": 0,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 1,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 2,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 3,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 4,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 5,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 6,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 7,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 8,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 9,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 10,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 11,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 12,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 13,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 14,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 15,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 16,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 17,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 18,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 19,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 20,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 21,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 22,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 23,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 24,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 25,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 26,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 27,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 28,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 29,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 30,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  }
+ ],
+ "cutout_ref_count": 27,
+ "decisions": [
+  {
+   "changed": {},
+   "downgrade": [],
+   "draw": "C0:0:48909",
+   "kind_sources": {
+    "Diffuse": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Diffuse": "Resource_hair_DiffuseMap"
+   }
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "mod.ini:CommandListR_Duq7HsPvKVUOCutoutBegin:2866: FXMap: ResourceR_Duq7HsPvKVUOCutoutMask not mapped (handled by the cutout pipeline (pixel clip mask on ps-t61))"
+   ],
+   "draw": "C1:14946:6642",
+   "kind_sources": {
+    "Diffuse": "rabbitfx_textures",
+    "LightMap": "rabbitfx_textures",
+    "NormalMap": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   }
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "mod.ini:CommandListR_Duq7HsPvKVUOCutoutBegin:2866: FXMap: ResourceR_Duq7HsPvKVUOCutoutMask not mapped (handled by the cutout pipeline (pixel clip mask on ps-t61))"
+   ],
+   "draw": "C3:2706:37122",
+   "kind_sources": {
+    "Diffuse": "rabbitfx_textures",
+    "LightMap": "rabbitfx_textures",
+    "NormalMap": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   }
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "mod.ini:CommandListR_Duq7HsPvKVUOCutoutBegin:2866: FXMap: ResourceR_Duq7HsPvKVUOCutoutMask not mapped (handled by the cutout pipeline (pixel clip mask on ps-t61))"
+   ],
+   "draw": "C7:0:37140",
+   "kind_sources": {
+    "Diffuse": "rabbitfx_textures",
+    "NormalMap": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "NormalMap": "Resource_body_NormalMap"
+   }
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "mod.ini:CommandListR_Duq7HsPvKVUOCutoutBegin:2866: FXMap: ResourceR_Duq7HsPvKVUOCutoutMask not mapped (handled by the cutout pipeline (pixel clip mask on ps-t61))"
+   ],
+   "draw": "C12:1320:27315",
+   "kind_sources": {
+    "Diffuse": "rabbitfx_textures",
+    "LightMap": "rabbitfx_textures",
+    "NormalMap": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   }
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "mod.ini:CommandListR_Duq7HsPvKVUOCutoutBegin:2866: FXMap: ResourceR_Duq7HsPvKVUOCutoutMask not mapped (handled by the cutout pipeline (pixel clip mask on ps-t61))"
+   ],
+   "draw": "C15:876:12732",
+   "kind_sources": {
+    "Diffuse": "rabbitfx_textures",
+    "LightMap": "rabbitfx_textures",
+    "NormalMap": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   }
+  }
+ ],
+ "draw_count": 37,
+ "draws": [
+  {
+   "cutout_refs": [],
+   "draw": "C0:0:48909",
+   "mesh": "Component0",
+   "texture_refs": {
+    "Diffuse": "Resource_hair_DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C1:14946:6642",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C1:21588:3828",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:0:612",
+   "mesh": "Component2",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C3:2706:37122",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C3:39828:10764",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C3:50592:20988",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C3:71580:8226",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C3:79806:24",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C3:86754:26694",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C3:113448:26694",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C3:140142:20421",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C3:160563:7860",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C3:168423:10650",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C3:179073:5262",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:0:180",
+   "mesh": "Component4",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:0:606",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:0:10368",
+   "mesh": "Component6",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:10368:270",
+   "mesh": "Component6",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C7:0:37140",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C7:37140:170748",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C7:207888:170748",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C7:378636:166884",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C7:545520:138684",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C7:684204:15690",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C7:699894:47340",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C7:79830:6924",
+   "mesh": "CommandList_Draw_Waist_Skin",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:0:2052",
+   "mesh": "Component8",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C9:0:1146",
+   "mesh": "Component9",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C11:0:726",
+   "mesh": "Component11",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C12:1320:27315",
+   "mesh": "Component12",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C15:876:12732",
+   "mesh": "Component15",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C15:13608:2841",
+   "mesh": "Component15",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C15:16449:1482",
+   "mesh": "Component15",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C15:17931:3828",
+   "mesh": "Component15",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [],
+     "resource": "ResourceR_Duq7HsPvKVUOCutoutMask"
+    }
+   ],
+   "draw": "C15:21759:6120",
+   "mesh": "Component15",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C16:0:42390",
+   "mesh": "Component16",
+   "texture_refs": {},
+   "ttl": false
+  }
+ ],
+ "format": 2,
+ "ini": "mod.ini",
+ "package": "Liino Moonlit Violet Ver Zenkashiki",
+ "texture_ref_count": 74,
+ "ttl_draw_count": 0
+}

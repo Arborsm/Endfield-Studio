@@ -1,0 +1,1060 @@
+{
+ "component_count": 18,
+ "components": [
+  {
+   "color_bindings": [],
+   "component": 0,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 1,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 2,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 3,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 4,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 5,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 6,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 7,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 8,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 9,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 10,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 11,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 12,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 13,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 14,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 15,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 16,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 17,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  }
+ ],
+ "cutout_ref_count": 0,
+ "decisions": [
+  {
+   "changed": {},
+   "downgrade": [],
+   "draw": "C4:269766:85344#20",
+   "kind_sources": {
+    "opacity": "efmittl_translucency"
+   },
+   "opacity": {
+    "alpha": 2.3333333333333335,
+    "kind": "cycle",
+    "levels": [
+     [
+      1.0,
+      3.3333333333333335
+     ],
+     [
+      0.85,
+      2.8333333333333335
+     ],
+     [
+      0.7,
+      2.3333333333333335
+     ],
+     [
+      0.55,
+      1.8333333333333335
+     ],
+     [
+      0.4,
+      1.3333333333333335
+     ]
+    ],
+    "mask": "ResourceStockingOpacityMask",
+    "mask_channel": 0,
+    "mask_invert": false,
+    "variable": "$stocking_opacity"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "efmittl_translucency",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [],
+   "draw": "C13:269766:85344#20",
+   "kind_sources": {
+    "opacity": "efmittl_translucency"
+   },
+   "opacity": {
+    "alpha": 2.3333333333333335,
+    "kind": "cycle",
+    "levels": [
+     [
+      1.0,
+      3.3333333333333335
+     ],
+     [
+      0.85,
+      2.8333333333333335
+     ],
+     [
+      0.7,
+      2.3333333333333335
+     ],
+     [
+      0.55,
+      1.8333333333333335
+     ],
+     [
+      0.4,
+      1.3333333333333335
+     ]
+    ],
+    "mask": "ResourceStockingOpacityMask",
+    "mask_channel": 0,
+    "mask_invert": false,
+    "variable": "$stocking_opacity"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "efmittl_translucency",
+   "textures": {}
+  }
+ ],
+ "draw_count": 76,
+ "draws": [
+  {
+   "cutout_refs": [],
+   "draw": "C0:0:5778",
+   "mesh": "LOD0.33b5aa11-5778-0.原部件 角_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-33b5aa11-5778-0-DiffuseMap",
+    "LightMap": "Resource-33b5aa11-5778-0-LightMap",
+    "NormalMap": "Resource-33b5aa11-5778-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:406608:468",
+   "mesh": "LOD0.422a9ef1-4248-0.脖子_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-422a9ef1-4248-0-DiffuseMap",
+    "NormalMap": "Resource-422a9ef1-4248-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:407076:1812",
+   "mesh": "LOD0.422a9ef1-4248-0.erotic tattoos_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_erotic_tattoos",
+    "NormalMap": "Resource-422a9ef1-4248-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:0:406608",
+   "mesh": "LOD0.422a9ef1-4248-0.body_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_body",
+    "NormalMap": "ResourceTexture_NormalMap_body"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:0:2772",
+   "mesh": "LOD0.59557868-36852-0.原发饰 蝴蝶结_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-59557868-36852-0-DiffuseMap",
+    "HighLightMap": "Resource-59557868-36852-0-HighLightMap",
+    "LightMap": "Resource-59557868-36852-0-LightMap",
+    "NormalMap": "Resource-59557868-36852-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:2772:5058",
+   "mesh": "LOD0.59557868-36852-0.原部件 头盔_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-59557868-36852-0-DiffuseMap",
+    "HighLightMap": "Resource-59557868-36852-0-HighLightMap",
+    "LightMap": "Resource-59557868-36852-0-LightMap",
+    "NormalMap": "Resource-59557868-36852-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:7830:5526",
+   "mesh": "LOD0.59557868-36852-0.原配饰 工具包_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-59557868-36852-0-DiffuseMap",
+    "HighLightMap": "Resource-59557868-36852-0-HighLightMap",
+    "LightMap": "Resource-59557868-36852-0-LightMap",
+    "NormalMap": "Resource-59557868-36852-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:13356:2256",
+   "mesh": "LOD0.59557868-36852-0.原配件 胸口装置_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-59557868-36852-0-DiffuseMap",
+    "HighLightMap": "Resource-59557868-36852-0-HighLightMap",
+    "LightMap": "Resource-59557868-36852-0-LightMap",
+    "NormalMap": "Resource-59557868-36852-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:0:60",
+   "mesh": "LOD0.729357d8-276-0.原部件 拉链_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-729357d8-276-0-DiffuseMap",
+    "LightMap": "Resource-729357d8-276-0-LightMap",
+    "NormalMap": "Resource-729357d8-276-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:0:588",
+   "mesh": "LOD0.a4bb34f9-94791-0.原发饰 发卡_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:588:282",
+   "mesh": "LOD0.a4bb34f9-94791-0.原配饰 提灯绑带_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:870:6768",
+   "mesh": "LOD0.a4bb34f9-94791-0.原衣服 背心_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:7638:6",
+   "mesh": "LOD0.a4bb34f9-94791-0.原配件 胸口装置 贴片_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:7644:18216",
+   "mesh": "LOD0.a4bb34f9-94791-0.Band_Arm_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Main",
+    "LightMap": "ResourceTexture_LightMap_Main",
+    "NormalMap": "ResourceTexture_NormalMap_Main"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:25860:1092",
+   "mesh": "LOD0.a4bb34f9-94791-0.Choker_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Belt",
+    "LightMap": "ResourceTexture_LightMap_Belt",
+    "NormalMap": "ResourceTexture_NormalMap_Belt"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:26952:156",
+   "mesh": "LOD0.a4bb34f9-94791-0.Choker Metal_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Metal",
+    "LightMap": "ResourceTexture_LightMap_Metal",
+    "NormalMap": "ResourceTexture_NormalMap_Metal"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:27108:7452",
+   "mesh": "LOD0.a4bb34f9-94791-0.Goggle_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Shoes",
+    "LightMap": "ResourceTexture_LightMap_Shoes",
+    "NormalMap": "ResourceTexture_NormalMap_Shoes"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:34560:28344",
+   "mesh": "LOD0.a4bb34f9-94791-0.Harness_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Belt",
+    "LightMap": "ResourceTexture_LightMap_Belt",
+    "NormalMap": "ResourceTexture_NormalMap_Belt"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:62904:4128",
+   "mesh": "LOD0.a4bb34f9-94791-0.Harness Metal_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Metal",
+    "LightMap": "ResourceTexture_LightMap_Metal",
+    "NormalMap": "ResourceTexture_NormalMap_Metal"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:67032:4776",
+   "mesh": "LOD0.a4bb34f9-94791-0.Leg_Bag_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Belt",
+    "LightMap": "ResourceTexture_LightMap_Belt",
+    "NormalMap": "ResourceTexture_NormalMap_Belt"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:71808:7512",
+   "mesh": "LOD0.a4bb34f9-94791-0.Leg_Belt_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Belt",
+    "LightMap": "ResourceTexture_LightMap_Belt",
+    "NormalMap": "ResourceTexture_NormalMap_Belt"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:79320:4980",
+   "mesh": "LOD0.a4bb34f9-94791-0.Toolkit_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Acc",
+    "LightMap": "ResourceTexture_LightMap_Acc",
+    "NormalMap": "ResourceTexture_NormalMap_Acc"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:84300:540",
+   "mesh": "LOD0.a4bb34f9-94791-0.Leg_Bag Metal_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Metal",
+    "LightMap": "ResourceTexture_LightMap_Metal",
+    "NormalMap": "ResourceTexture_NormalMap_Metal"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:84840:4584",
+   "mesh": "LOD0.a4bb34f9-94791-0.Leg_Belt Metal_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Metal",
+    "LightMap": "ResourceTexture_LightMap_Metal",
+    "NormalMap": "ResourceTexture_NormalMap_Metal"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:89424:1236",
+   "mesh": "LOD0.a4bb34f9-94791-0.Toolkit Metal_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Metal",
+    "LightMap": "ResourceTexture_LightMap_Metal",
+    "NormalMap": "ResourceTexture_NormalMap_Metal"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:90660:133878",
+   "mesh": "LOD0.a4bb34f9-94791-0.Shoes_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Shoes",
+    "LightMap": "ResourceTexture_LightMap_Shoes",
+    "NormalMap": "ResourceTexture_NormalMap_Shoes"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:224538:45228",
+   "mesh": "LOD0.a4bb34f9-94791-0.Shoes Metal_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Metal",
+    "LightMap": "ResourceTexture_LightMap_Metal",
+    "NormalMap": "ResourceTexture_NormalMap_Metal"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:355110:59964",
+   "mesh": "LOD0.a4bb34f9-94791-0.Suit_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Suit",
+    "LightMap": "ResourceTexture_LightMap_Suit",
+    "NormalMap": "ResourceTexture_NormalMap_Suit"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:415074:4008",
+   "mesh": "LOD0.a4bb34f9-94791-0.Suit Metal_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Metal",
+    "LightMap": "ResourceTexture_LightMap_Metal",
+    "NormalMap": "ResourceTexture_NormalMap_Metal"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:269766:85344#20",
+   "mesh": "CommandListStockingSilkDraw",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Stocking",
+    "LightMap": "ResourceTexture_LightMap_Stocking",
+    "Mask": "ResourceStockingOpacityMask",
+    "NormalMap": "ResourceTexture_NormalMap_Stocking"
+   },
+   "ttl": true,
+   "ttl_alpha": 2.3333333333333335,
+   "ttl_alpha_expr": "$stocking_opacity / 0.3",
+   "ttl_mask_channel": 0,
+   "ttl_source": "library"
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:269766:85344#21",
+   "mesh": "CommandListStockingSilkDraw",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Stocking",
+    "LightMap": "ResourceTexture_LightMap_Stocking",
+    "Mask": "ResourceStockingOpacityMask",
+    "NormalMap": "ResourceTexture_NormalMap_Stocking"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:0:17232",
+   "mesh": "LOD0.bde0a7ea-17232-0.原配饰 提灯_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-bde0a7ea-17232-0-DiffuseMap",
+    "HighLightMap": "Resource-bde0a7ea-17232-0-HighLightMap",
+    "LightMap": "Resource-bde0a7ea-17232-0-LightMap",
+    "NormalMap": "Resource-bde0a7ea-17232-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:0:2016",
+   "mesh": "LOD0.caf3edde-2016-0.原配饰 提灯 内芯_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-caf3edde-2016-0-DiffuseMap",
+    "LightMap": "Resource-caf3edde-2016-0-LightMap",
+    "NormalMap": "Resource-caf3edde-2016-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:2016:7194",
+   "mesh": "LOD0.caf3edde-2016-0.Top_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Main_translucent",
+    "LightMap": "ResourceTexture_LightMap_Main",
+    "NormalMap": "ResourceTexture_NormalMap_Main"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:9210:22116",
+   "mesh": "LOD0.caf3edde-2016-0.tank_tube_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_tank_tube",
+    "LightMap": "ResourceTexture_LightMap_tank_tube",
+    "NormalMap": "ResourceTexture_NormalMap_tank_tube"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:31326:19098",
+   "mesh": "LOD0.caf3edde-2016-0.tank_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_tank",
+    "LightMap": "ResourceTexture_LightMap_tank",
+    "NormalMap": "ResourceTexture_NormalMap_tank"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:0:54816",
+   "mesh": "LOD0.ddc92b8b-54816-0.头发_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-ddc92b8b-54816-0-DiffuseMap",
+    "LightMap": "Resource-ddc92b8b-54816-0-LightMap",
+    "NormalMap": "Resource-ddc92b8b-54816-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:0:16101",
+   "mesh": "LOD0.f52320ef-16101-0.原部件 尾巴_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-f52320ef-16101-0-DiffuseMap",
+    "HighLightMap": "Resource-f52320ef-16101-0-HighLightMap",
+    "LightMap": "Resource-f52320ef-16101-0-LightMap",
+    "NormalMap": "Resource-f52320ef-16101-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C9:0:2016",
+   "mesh": "LOD1.2e537586-504-0.原配饰 提灯 内芯_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-2e537586-504-0-DiffuseMap",
+    "LightMap": "Resource-2e537586-504-0-LightMap",
+    "NormalMap": "Resource-2e537586-504-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C9:2016:7194",
+   "mesh": "LOD1.2e537586-504-0.Top_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Main_translucent",
+    "LightMap": "ResourceTexture_LightMap_Main",
+    "NormalMap": "ResourceTexture_NormalMap_Main"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C9:9210:22116",
+   "mesh": "LOD1.2e537586-504-0.tank_tube_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_tank_tube",
+    "LightMap": "ResourceTexture_LightMap_tank_tube",
+    "NormalMap": "ResourceTexture_NormalMap_tank_tube"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C9:31326:19098",
+   "mesh": "LOD1.2e537586-504-0.tank_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_tank",
+    "LightMap": "ResourceTexture_LightMap_tank",
+    "NormalMap": "ResourceTexture_NormalMap_tank"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C10:406608:468",
+   "mesh": "LOD1.4d7aaf19-1956-0.脖子_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-4d7aaf19-1956-0-DiffuseMap",
+    "NormalMap": "Resource-4d7aaf19-1956-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C10:407076:1812",
+   "mesh": "LOD1.4d7aaf19-1956-0.erotic tattoos_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_erotic_tattoos",
+    "NormalMap": "Resource-4d7aaf19-1956-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C10:0:406608",
+   "mesh": "LOD1.4d7aaf19-1956-0.body_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_body",
+    "NormalMap": "ResourceTexture_NormalMap_body"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C11:0:54816",
+   "mesh": "LOD1.6cef2edc-25686-0.头发_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-6cef2edc-25686-0-DiffuseMap",
+    "LightMap": "Resource-6cef2edc-25686-0-LightMap",
+    "NormalMap": "Resource-6cef2edc-25686-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C12:0:16101",
+   "mesh": "LOD1.6ec646f0-8961-0.原部件 尾巴_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-6ec646f0-8961-0-DiffuseMap",
+    "HighLightMap": "Resource-6ec646f0-8961-0-HighLightMap",
+    "LightMap": "Resource-6ec646f0-8961-0-LightMap",
+    "NormalMap": "Resource-6ec646f0-8961-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:0:588",
+   "mesh": "LOD1.7c147173-39003-0.原发饰 发卡_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-7c147173-39003-0-DiffuseMap",
+    "LightMap": "Resource-7c147173-39003-0-LightMap",
+    "NormalMap": "Resource-7c147173-39003-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:588:282",
+   "mesh": "LOD1.7c147173-39003-0.原配饰 提灯绑带_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-7c147173-39003-0-DiffuseMap",
+    "LightMap": "Resource-7c147173-39003-0-LightMap",
+    "NormalMap": "Resource-7c147173-39003-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:870:6768",
+   "mesh": "LOD1.7c147173-39003-0.原衣服 背心_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-7c147173-39003-0-DiffuseMap",
+    "LightMap": "Resource-7c147173-39003-0-LightMap",
+    "NormalMap": "Resource-7c147173-39003-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:7638:6",
+   "mesh": "LOD1.7c147173-39003-0.原配件 胸口装置 贴片_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-7c147173-39003-0-DiffuseMap",
+    "LightMap": "Resource-7c147173-39003-0-LightMap",
+    "NormalMap": "Resource-7c147173-39003-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:7644:18216",
+   "mesh": "LOD1.7c147173-39003-0.Band_Arm_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Main",
+    "LightMap": "ResourceTexture_LightMap_Main",
+    "NormalMap": "ResourceTexture_NormalMap_Main"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:25860:1092",
+   "mesh": "LOD1.7c147173-39003-0.Choker_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Belt",
+    "LightMap": "ResourceTexture_LightMap_Belt",
+    "NormalMap": "ResourceTexture_NormalMap_Belt"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:26952:156",
+   "mesh": "LOD1.7c147173-39003-0.Choker Metal_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Metal",
+    "LightMap": "ResourceTexture_LightMap_Metal",
+    "NormalMap": "ResourceTexture_NormalMap_Metal"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:27108:7452",
+   "mesh": "LOD1.7c147173-39003-0.Goggle_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Shoes",
+    "LightMap": "ResourceTexture_LightMap_Shoes",
+    "NormalMap": "ResourceTexture_NormalMap_Shoes"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:34560:28344",
+   "mesh": "LOD1.7c147173-39003-0.Harness_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Belt",
+    "LightMap": "ResourceTexture_LightMap_Belt",
+    "NormalMap": "ResourceTexture_NormalMap_Belt"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:62904:4128",
+   "mesh": "LOD1.7c147173-39003-0.Harness Metal_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Metal",
+    "LightMap": "ResourceTexture_LightMap_Metal",
+    "NormalMap": "ResourceTexture_NormalMap_Metal"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:67032:4776",
+   "mesh": "LOD1.7c147173-39003-0.Leg_Bag_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Belt",
+    "LightMap": "ResourceTexture_LightMap_Belt",
+    "NormalMap": "ResourceTexture_NormalMap_Belt"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:71808:7512",
+   "mesh": "LOD1.7c147173-39003-0.Leg_Belt_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Belt",
+    "LightMap": "ResourceTexture_LightMap_Belt",
+    "NormalMap": "ResourceTexture_NormalMap_Belt"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:79320:4980",
+   "mesh": "LOD1.7c147173-39003-0.Toolkit_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Acc",
+    "LightMap": "ResourceTexture_LightMap_Acc",
+    "NormalMap": "ResourceTexture_NormalMap_Acc"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:84300:540",
+   "mesh": "LOD1.7c147173-39003-0.Leg_Bag Metal_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Metal",
+    "LightMap": "ResourceTexture_LightMap_Metal",
+    "NormalMap": "ResourceTexture_NormalMap_Metal"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:84840:4584",
+   "mesh": "LOD1.7c147173-39003-0.Leg_Belt Metal_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Metal",
+    "LightMap": "ResourceTexture_LightMap_Metal",
+    "NormalMap": "ResourceTexture_NormalMap_Metal"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:89424:1236",
+   "mesh": "LOD1.7c147173-39003-0.Toolkit Metal_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Metal",
+    "LightMap": "ResourceTexture_LightMap_Metal",
+    "NormalMap": "ResourceTexture_NormalMap_Metal"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:90660:133878",
+   "mesh": "LOD1.7c147173-39003-0.Shoes_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Shoes",
+    "LightMap": "ResourceTexture_LightMap_Shoes",
+    "NormalMap": "ResourceTexture_NormalMap_Shoes"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:224538:45228",
+   "mesh": "LOD1.7c147173-39003-0.Shoes Metal_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Metal",
+    "LightMap": "ResourceTexture_LightMap_Metal",
+    "NormalMap": "ResourceTexture_NormalMap_Metal"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:355110:59964",
+   "mesh": "LOD1.7c147173-39003-0.Suit_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Suit",
+    "LightMap": "ResourceTexture_LightMap_Suit",
+    "NormalMap": "ResourceTexture_NormalMap_Suit"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:415074:4008",
+   "mesh": "LOD1.7c147173-39003-0.Suit Metal_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Metal",
+    "LightMap": "ResourceTexture_LightMap_Metal",
+    "NormalMap": "ResourceTexture_NormalMap_Metal"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:269766:85344#20",
+   "mesh": "CommandListStockingSilkDraw",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Stocking",
+    "LightMap": "ResourceTexture_LightMap_Stocking",
+    "Mask": "ResourceStockingOpacityMask",
+    "NormalMap": "ResourceTexture_NormalMap_Stocking"
+   },
+   "ttl": true,
+   "ttl_alpha": 2.3333333333333335,
+   "ttl_alpha_expr": "$stocking_opacity / 0.3",
+   "ttl_mask_channel": 0,
+   "ttl_source": "library"
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:269766:85344#21",
+   "mesh": "CommandListStockingSilkDraw",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_DiffuseMap_Stocking",
+    "LightMap": "ResourceTexture_LightMap_Stocking",
+    "Mask": "ResourceStockingOpacityMask",
+    "NormalMap": "ResourceTexture_NormalMap_Stocking"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C14:0:2772",
+   "mesh": "LOD1.85519c00-19197-0.原发饰 蝴蝶结_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-85519c00-19197-0-DiffuseMap",
+    "HighLightMap": "Resource-85519c00-19197-0-HighLightMap",
+    "LightMap": "Resource-85519c00-19197-0-LightMap",
+    "NormalMap": "Resource-85519c00-19197-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C14:2772:5058",
+   "mesh": "LOD1.85519c00-19197-0.原部件 头盔_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-85519c00-19197-0-DiffuseMap",
+    "HighLightMap": "Resource-85519c00-19197-0-HighLightMap",
+    "LightMap": "Resource-85519c00-19197-0-LightMap",
+    "NormalMap": "Resource-85519c00-19197-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C14:7830:5526",
+   "mesh": "LOD1.85519c00-19197-0.原配饰 工具包_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-85519c00-19197-0-DiffuseMap",
+    "HighLightMap": "Resource-85519c00-19197-0-HighLightMap",
+    "LightMap": "Resource-85519c00-19197-0-LightMap",
+    "NormalMap": "Resource-85519c00-19197-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C14:13356:2256",
+   "mesh": "LOD1.85519c00-19197-0.原配件 胸口装置_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-85519c00-19197-0-DiffuseMap",
+    "HighLightMap": "Resource-85519c00-19197-0-HighLightMap",
+    "LightMap": "Resource-85519c00-19197-0-LightMap",
+    "NormalMap": "Resource-85519c00-19197-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C15:0:5778",
+   "mesh": "LOD1.a860754c-3366-0.原部件 角_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a860754c-3366-0-DiffuseMap",
+    "LightMap": "Resource-a860754c-3366-0-LightMap",
+    "NormalMap": "Resource-a860754c-3366-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C16:0:17232",
+   "mesh": "LOD1.b521beea-7134-0.原配饰 提灯_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-b521beea-7134-0-DiffuseMap",
+    "HighLightMap": "Resource-b521beea-7134-0-HighLightMap",
+    "LightMap": "Resource-b521beea-7134-0-LightMap",
+    "NormalMap": "Resource-b521beea-7134-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:0:60",
+   "mesh": "LOD1.fb6b480c-168-0.原部件 拉链_chain1_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-fb6b480c-168-0-DiffuseMap",
+    "LightMap": "Resource-fb6b480c-168-0-LightMap",
+    "NormalMap": "Resource-fb6b480c-168-0-NormalMap"
+   },
+   "ttl": false
+  }
+ ],
+ "format": 2,
+ "ini": "Typhoeus.ini",
+ "package": "Typhoeus：Nya Tech & GUI_Animation_llx4",
+ "texture_ref_count": 238,
+ "ttl_draw_count": 2
+}

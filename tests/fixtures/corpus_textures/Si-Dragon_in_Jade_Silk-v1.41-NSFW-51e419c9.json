@@ -1,0 +1,1106 @@
+{
+ "component_count": 20,
+ "components": [
+  {
+   "color_bindings": [],
+   "component": 0,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 1,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 2,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 3,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 4,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 5,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 6,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 7,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 8,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 9,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 10,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 11,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 12,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 13,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 14,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 15,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 16,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 17,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 18,
+   "pass_through_conditions": [
+    []
+   ],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 19,
+   "pass_through_conditions": [
+    []
+   ],
+   "texture_refs": {}
+  }
+ ],
+ "cutout_ref_count": 0,
+ "decisions": [],
+ "draw_count": 109,
+ "draws": [
+  {
+   "cutout_refs": [],
+   "draw": "C0:0:1800",
+   "mesh": "Component0",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:0:2316",
+   "mesh": "Component1",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:0:3012",
+   "mesh": "Component2",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:3012:3840",
+   "mesh": "Component2",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:6852:984",
+   "mesh": "Component2",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:7836:1764",
+   "mesh": "Component2",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:9600:2466",
+   "mesh": "Component2",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:12066:2316",
+   "mesh": "Component2",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:14382:816",
+   "mesh": "CustomShaderPrivateC2",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:0:59757",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_5244e135_OGHairB"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:59757:80475#1",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_5244e135"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:59757:80475#2",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_5244e135_Hair2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:0:1023",
+   "mesh": "Component4",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:0:6360",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:6360:19200",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:25560:3210",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:28770:1692",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:30462:1692",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:32154:5976",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_OGTailB"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:38130:1110",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:39240:2277",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:41517:16068",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:57585:18393",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:75978:38532",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:114510:1680",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:2007651:9852",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1467690:80160#13",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1467690:80160#14",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1547850:183600#15",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1547850:183600#16",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1731450:21960#17",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1731450:21960#18",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1753410:37956#19",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1753410:37956#20",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1791366:5880#21",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1791366:5880#22",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1797246:2703#23",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1797246:2703#24",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1799949:27132#25",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1799949:27132#26",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1827081:39180#27",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1827081:39180#28",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1866261:30384#29",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1866261:30384#30",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1896645:5370#31",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1896645:5370#32",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1902015:105636#33",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1902015:105636#34",
+   "mesh": "Component5",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:116190:1351500",
+   "mesh": "CustomShaderPrivateForward",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:660:714252",
+   "mesh": "CustomShaderPrivateForward",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:714912:890400",
+   "mesh": "CustomShaderPrivateForward",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:0:660",
+   "mesh": "CustomShaderSiC17CollectCloth",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1605312:152406",
+   "mesh": "CustomShaderSiC17CollectCloth",
+   "texture_refs": {
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1757718:10296",
+   "mesh": "CustomShaderSiC17CollectCloth",
+   "texture_refs": {
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1768014:10296",
+   "mesh": "CustomShaderSiC17CollectCloth",
+   "texture_refs": {
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1778310:49572",
+   "mesh": "CustomShaderSiC17CollectCloth",
+   "texture_refs": {
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1827882:38868",
+   "mesh": "CustomShaderSiC17CollectCloth",
+   "texture_refs": {
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1866750:94248",
+   "mesh": "CustomShaderSiC17CollectCloth",
+   "texture_refs": {
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1960998:4296",
+   "mesh": "CustomShaderSiC17CollectCloth",
+   "texture_refs": {
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:1965294:18798",
+   "mesh": "CustomShaderSiC17CollectCloth",
+   "texture_refs": {
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:0:12876#0",
+   "mesh": "Component6",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_1a6ba766"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:0:12876#1",
+   "mesh": "Component6",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_1a6ba766_Makeup2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:0:166176#0",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:0:166176#1",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e_12",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:0:166176#2",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e_21",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:0:166176#3",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e_22",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:359196:11448#4",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:359196:11448#5",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e_12",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:359196:11448#6",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e_21",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:359196:11448#7",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e_22",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:166176:193020#8",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:166176:193020#9",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e_12",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:166176:193020#10",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e_21",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:166176:193020#11",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e_22",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:370644:101310#12",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:370644:101310#13",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e_12",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:370644:101310#14",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e_21",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:370644:101310#15",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_9e07785e_22",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:0:1752",
+   "mesh": "Component8",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C9:0:1464#0",
+   "mesh": "Component9",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_d7810cc2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C9:0:1464#1",
+   "mesh": "Component9",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_d7810cc2_Eyes2"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C9:0:1464#2",
+   "mesh": "Component9",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_d7810cc2_Eyes3"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C10:0:102",
+   "mesh": "Component10",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C11:0:4680",
+   "mesh": "Component11",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C12:0:900",
+   "mesh": "Component12",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:0:5376",
+   "mesh": "Component13",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C14:0:924",
+   "mesh": "Component14",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C15:0:2958",
+   "mesh": "Component15",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C16:0:342",
+   "mesh": "Component16",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C16:342:132",
+   "mesh": "Component16",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:0:660",
+   "mesh": "Component17",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1605312:152406#1",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1605312:152406#2",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1757718:10296#3",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1757718:10296#4",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1768014:10296#5",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1768014:10296#6",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1778310:49572#7",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1778310:49572#8",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1827882:38868#9",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1827882:38868#10",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1866750:94248#11",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1866750:94248#12",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1960998:4296#13",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1960998:4296#14",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1965294:18798#15",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:1965294:18798#16",
+   "mesh": "Component17",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture_7114cec0_Cloth2",
+    "LightMap": "Resource_Texture_dea730f0",
+    "NormalMap": "Resource_Texture_d11b4e0b"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:660:714252",
+   "mesh": "CustomShaderPrivateForward",
+   "texture_refs": {
+    "LightMap": "Resource_Texture_StockingsLight",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C17:714912:890400",
+   "mesh": "CustomShaderPrivateForward",
+   "texture_refs": {
+    "LightMap": "Resource_Texture_StockingsLight",
+    "NormalMap": "Resource_Texture_2483060d"
+   },
+   "ttl": false
+  }
+ ],
+ "format": 2,
+ "ini": "Si-NSFW.ini",
+ "package": "Si-Dragon in Jade Silk-v1.41-NSFW",
+ "texture_ref_count": 131,
+ "ttl_draw_count": 0
+}

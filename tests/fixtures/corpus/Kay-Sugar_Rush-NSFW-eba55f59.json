@@ -1,0 +1,2145 @@
+{
+ "adapters": [
+  {
+   "enabled": true,
+   "name": "body_base",
+   "reason": "",
+   "taken_over_components": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11
+   ],
+   "unmet_preconditions": [
+    "body_target_present",
+    "official_body_mesh_readable"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "efmittl_translucency",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "efmittl_draw_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "rabbitfx_textures",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "rabbitfx_texture_binding_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "zenkashiki_overlay",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "additive_overlay_present"
+   ]
+  }
+ ],
+ "adapters_note": "source-only: no exported package or official mesh is in the sample library, so coverage is not evaluated and nothing is applied",
+ "component_count": 12,
+ "draw_count": 54,
+ "draw_plan": {
+  "always_covered_components": [
+   2,
+   6,
+   7
+  ],
+  "default_state_key": "$Armlet=0,$Belt=0,$Bra=0,$Choker=0,$Corset=0,$Ears=0,$Glasses=0,$Gloves=0,$Hair=0,$HairPin=0,$Hat=0,$Kneepad=0,$Legbelt=0,$Necklace=0,$Outer=0,$Pants=0,$Shoes=1,$SkirtBow=0,$Socks=0,$SocksColor=0,$Tail=0,$Underwear=0,$WaterGun=0",
+  "non_user": {
+   "$\\EFMIv1\\merged_skeleton_instance_id": "runtime gate",
+   "$instance_owner": "runtime gate",
+   "$skin_toe_outline": "runtime gate"
+  },
+  "sampled": true,
+  "state_count": 4096,
+  "switch_domains": {
+   "$Armlet": [
+    0,
+    1
+   ],
+   "$Belt": [
+    0,
+    1
+   ],
+   "$Bra": [
+    0,
+    1
+   ],
+   "$Choker": [
+    0,
+    1
+   ],
+   "$Corset": [
+    0,
+    1
+   ],
+   "$Ears": [
+    0,
+    1
+   ],
+   "$Glasses": [
+    0,
+    1
+   ],
+   "$Gloves": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "$Hair": [
+    0,
+    1
+   ],
+   "$HairPin": [
+    0,
+    1
+   ],
+   "$Hat": [
+    0,
+    1
+   ],
+   "$Kneepad": [
+    0,
+    1
+   ],
+   "$Legbelt": [
+    0,
+    1,
+    2
+   ],
+   "$Necklace": [
+    0,
+    1
+   ],
+   "$Outer": [
+    0,
+    1
+   ],
+   "$Pants": [
+    0,
+    1,
+    2
+   ],
+   "$Shoes": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "$SkirtBow": [
+    0,
+    1
+   ],
+   "$Socks": [
+    0,
+    1
+   ],
+   "$SocksColor": [
+    0,
+    1
+   ],
+   "$Tail": [
+    0,
+    1
+   ],
+   "$Underwear": [
+    0,
+    1
+   ],
+   "$WaterGun": [
+    0,
+    1
+   ]
+  },
+  "total_state_count": 75497472,
+  "unknown_variables": []
+ },
+ "format": 2,
+ "ini": "Kay-NSFW.ini",
+ "package": "Kay-Sugar Rush-NSFW",
+ "states": [
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=0,$Choker=0,$Corset=0,$Ears=0,$Glasses=0,$Gloves=0,$Hair=0,$HairPin=0,$Hat=0,$Kneepad=0,$Legbelt=0,$Necklace=0,$Outer=0,$Pants=0,$Shoes=1,$SkirtBow=0,$Socks=0,$SocksColor=0,$Tail=0,$Underwear=0,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C4:Component4",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=1,$Choker=1,$Corset=1,$Ears=1,$Glasses=1,$Gloves=1,$Hair=1,$HairPin=1,$Hat=1,$Kneepad=1,$Legbelt=1,$Necklace=1,$Outer=1,$Pants=1,$Shoes=2,$SkirtBow=1,$Socks=1,$SocksColor=1,$Tail=1,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C2:Component2",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=0,$Choker=0,$Corset=0,$Ears=0,$Glasses=0,$Gloves=2,$Hair=0,$HairPin=0,$Hat=0,$Kneepad=0,$Legbelt=2,$Necklace=0,$Outer=0,$Pants=2,$Shoes=3,$SkirtBow=0,$Socks=0,$SocksColor=0,$Tail=0,$Underwear=0,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=1,$Choker=1,$Corset=1,$Ears=1,$Glasses=1,$Gloves=3,$Hair=1,$HairPin=1,$Hat=1,$Kneepad=1,$Legbelt=0,$Necklace=1,$Outer=1,$Pants=0,$Shoes=0,$SkirtBow=1,$Socks=1,$SocksColor=1,$Tail=1,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=1,$Choker=1,$Corset=1,$Ears=1,$Glasses=1,$Gloves=3,$Hair=1,$HairPin=1,$Hat=1,$Kneepad=1,$Legbelt=2,$Necklace=1,$Outer=1,$Pants=2,$Shoes=3,$SkirtBow=1,$Socks=1,$SocksColor=1,$Tail=1,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C2:Component2",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=0,$Choker=0,$Corset=0,$Ears=0,$Glasses=0,$Gloves=0,$Hair=0,$HairPin=0,$Hat=0,$Kneepad=0,$Legbelt=0,$Necklace=0,$Outer=0,$Pants=0,$Shoes=0,$SkirtBow=0,$Socks=0,$SocksColor=0,$Tail=0,$Underwear=0,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C10:Component10",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C4:Component4",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=1,$Choker=0,$Corset=0,$Ears=1,$Glasses=1,$Gloves=0,$Hair=1,$HairPin=0,$Hat=0,$Kneepad=0,$Legbelt=2,$Necklace=1,$Outer=0,$Pants=2,$Shoes=0,$SkirtBow=1,$Socks=1,$SocksColor=1,$Tail=0,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=0,$Choker=1,$Corset=1,$Ears=1,$Glasses=1,$Gloves=1,$Hair=0,$HairPin=0,$Hat=1,$Kneepad=0,$Legbelt=1,$Necklace=0,$Outer=0,$Pants=1,$Shoes=1,$SkirtBow=0,$Socks=0,$SocksColor=1,$Tail=1,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=1,$Choker=1,$Corset=1,$Ears=1,$Glasses=0,$Gloves=2,$Hair=1,$HairPin=1,$Hat=0,$Kneepad=1,$Legbelt=0,$Necklace=1,$Outer=0,$Pants=0,$Shoes=2,$SkirtBow=1,$Socks=1,$SocksColor=0,$Tail=0,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=0,$Choker=0,$Corset=0,$Ears=1,$Glasses=0,$Gloves=3,$Hair=0,$HairPin=1,$Hat=1,$Kneepad=1,$Legbelt=0,$Necklace=1,$Outer=0,$Pants=2,$Shoes=3,$SkirtBow=0,$Socks=0,$SocksColor=0,$Tail=1,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C4:Component4",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=0,$Choker=1,$Corset=1,$Ears=1,$Glasses=1,$Gloves=0,$Hair=1,$HairPin=1,$Hat=1,$Kneepad=0,$Legbelt=2,$Necklace=0,$Outer=0,$Pants=1,$Shoes=0,$SkirtBow=0,$Socks=0,$SocksColor=0,$Tail=0,$Underwear=1,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=1,$Choker=1,$Corset=1,$Ears=1,$Glasses=1,$Gloves=1,$Hair=0,$HairPin=0,$Hat=0,$Kneepad=0,$Legbelt=1,$Necklace=1,$Outer=1,$Pants=0,$Shoes=0,$SkirtBow=1,$Socks=1,$SocksColor=1,$Tail=1,$Underwear=1,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C2:Component2",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=0,$Choker=0,$Corset=0,$Ears=1,$Glasses=0,$Gloves=1,$Hair=1,$HairPin=0,$Hat=1,$Kneepad=1,$Legbelt=1,$Necklace=1,$Outer=1,$Pants=2,$Shoes=1,$SkirtBow=0,$Socks=0,$SocksColor=1,$Tail=0,$Underwear=0,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=1,$Choker=1,$Corset=1,$Ears=1,$Glasses=0,$Gloves=2,$Hair=0,$HairPin=1,$Hat=0,$Kneepad=1,$Legbelt=0,$Necklace=0,$Outer=1,$Pants=1,$Shoes=2,$SkirtBow=1,$Socks=1,$SocksColor=0,$Tail=1,$Underwear=0,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=0,$Choker=1,$Corset=1,$Ears=0,$Glasses=1,$Gloves=3,$Hair=1,$HairPin=1,$Hat=0,$Kneepad=0,$Legbelt=2,$Necklace=1,$Outer=1,$Pants=0,$Shoes=3,$SkirtBow=1,$Socks=0,$SocksColor=0,$Tail=0,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=0,$Choker=0,$Corset=0,$Ears=0,$Glasses=1,$Gloves=0,$Hair=0,$HairPin=1,$Hat=1,$Kneepad=0,$Legbelt=2,$Necklace=1,$Outer=1,$Pants=2,$Shoes=0,$SkirtBow=0,$Socks=0,$SocksColor=0,$Tail=1,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=1,$Choker=1,$Corset=1,$Ears=0,$Glasses=0,$Gloves=1,$Hair=1,$HairPin=0,$Hat=0,$Kneepad=1,$Legbelt=1,$Necklace=0,$Outer=0,$Pants=2,$Shoes=0,$SkirtBow=1,$Socks=1,$SocksColor=1,$Tail=0,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C10:Component10",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=0,$Choker=1,$Corset=1,$Ears=0,$Glasses=0,$Gloves=2,$Hair=0,$HairPin=0,$Hat=1,$Kneepad=1,$Legbelt=0,$Necklace=1,$Outer=0,$Pants=1,$Shoes=1,$SkirtBow=0,$Socks=0,$SocksColor=1,$Tail=1,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C4:Component4",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=1,$Choker=0,$Corset=0,$Ears=0,$Glasses=1,$Gloves=3,$Hair=1,$HairPin=0,$Hat=1,$Kneepad=0,$Legbelt=0,$Necklace=1,$Outer=0,$Pants=0,$Shoes=2,$SkirtBow=0,$Socks=1,$SocksColor=0,$Tail=0,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=0,$Choker=1,$Corset=1,$Ears=0,$Glasses=1,$Gloves=3,$Hair=0,$HairPin=1,$Hat=0,$Kneepad=0,$Legbelt=2,$Necklace=0,$Outer=0,$Pants=2,$Shoes=3,$SkirtBow=1,$Socks=0,$SocksColor=0,$Tail=1,$Underwear=0,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=0,$Choker=1,$Corset=1,$Ears=0,$Glasses=0,$Gloves=0,$Hair=1,$HairPin=1,$Hat=1,$Kneepad=1,$Legbelt=1,$Necklace=1,$Outer=0,$Pants=1,$Shoes=0,$SkirtBow=0,$Socks=0,$SocksColor=0,$Tail=0,$Underwear=1,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C10:Component10",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=1,$Choker=0,$Corset=0,$Ears=0,$Glasses=0,$Gloves=1,$Hair=0,$HairPin=0,$Hat=0,$Kneepad=1,$Legbelt=1,$Necklace=1,$Outer=1,$Pants=0,$Shoes=0,$SkirtBow=1,$Socks=1,$SocksColor=1,$Tail=1,$Underwear=1,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=0,$Choker=1,$Corset=1,$Ears=0,$Glasses=1,$Gloves=2,$Hair=1,$HairPin=0,$Hat=0,$Kneepad=0,$Legbelt=0,$Necklace=0,$Outer=1,$Pants=2,$Shoes=1,$SkirtBow=1,$Socks=0,$SocksColor=1,$Tail=0,$Underwear=0,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=1,$Choker=1,$Corset=1,$Ears=1,$Glasses=1,$Gloves=3,$Hair=0,$HairPin=0,$Hat=1,$Kneepad=0,$Legbelt=2,$Necklace=1,$Outer=1,$Pants=1,$Shoes=2,$SkirtBow=0,$Socks=1,$SocksColor=0,$Tail=0,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=0,$Choker=0,$Corset=0,$Ears=1,$Glasses=0,$Gloves=0,$Hair=1,$HairPin=1,$Hat=0,$Kneepad=0,$Legbelt=2,$Necklace=1,$Outer=1,$Pants=0,$Shoes=3,$SkirtBow=1,$Socks=1,$SocksColor=0,$Tail=1,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C2:Component2",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=0,$Choker=1,$Corset=1,$Ears=1,$Glasses=0,$Gloves=0,$Hair=0,$HairPin=1,$Hat=1,$Kneepad=1,$Legbelt=1,$Necklace=0,$Outer=1,$Pants=2,$Shoes=0,$SkirtBow=0,$Socks=0,$SocksColor=0,$Tail=0,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=1,$Choker=1,$Corset=1,$Ears=1,$Glasses=1,$Gloves=1,$Hair=1,$HairPin=1,$Hat=1,$Kneepad=1,$Legbelt=0,$Necklace=1,$Outer=1,$Pants=1,$Shoes=0,$SkirtBow=1,$Socks=1,$SocksColor=1,$Tail=1,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=0,$Choker=0,$Corset=0,$Ears=1,$Glasses=1,$Gloves=2,$Hair=0,$HairPin=0,$Hat=0,$Kneepad=0,$Legbelt=0,$Necklace=1,$Outer=0,$Pants=1,$Shoes=1,$SkirtBow=1,$Socks=0,$SocksColor=1,$Tail=0,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C4:Component4",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=1,$Choker=0,$Corset=1,$Ears=1,$Glasses=0,$Gloves=3,$Hair=1,$HairPin=0,$Hat=1,$Kneepad=0,$Legbelt=2,$Necklace=0,$Outer=0,$Pants=0,$Shoes=2,$SkirtBow=0,$Socks=1,$SocksColor=0,$Tail=1,$Underwear=1,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C2:Component2",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=0,$Choker=1,$Corset=1,$Ears=1,$Glasses=0,$Gloves=0,$Hair=0,$HairPin=1,$Hat=0,$Kneepad=1,$Legbelt=1,$Necklace=1,$Outer=0,$Pants=2,$Shoes=3,$SkirtBow=1,$Socks=1,$SocksColor=0,$Tail=0,$Underwear=0,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=0,$Choker=0,$Corset=0,$Ears=1,$Glasses=1,$Gloves=1,$Hair=1,$HairPin=1,$Hat=0,$Kneepad=1,$Legbelt=1,$Necklace=1,$Outer=0,$Pants=1,$Shoes=0,$SkirtBow=0,$Socks=0,$SocksColor=0,$Tail=1,$Underwear=1,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=1,$Choker=0,$Corset=1,$Ears=1,$Glasses=1,$Gloves=2,$Hair=0,$HairPin=1,$Hat=1,$Kneepad=0,$Legbelt=0,$Necklace=0,$Outer=0,$Pants=0,$Shoes=0,$SkirtBow=0,$Socks=1,$SocksColor=1,$Tail=0,$Underwear=1,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=0,$Choker=1,$Corset=1,$Ears=0,$Glasses=0,$Gloves=2,$Hair=1,$HairPin=0,$Hat=0,$Kneepad=0,$Legbelt=2,$Necklace=1,$Outer=1,$Pants=2,$Shoes=1,$SkirtBow=1,$Socks=0,$SocksColor=1,$Tail=1,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=1,$Choker=0,$Corset=0,$Ears=0,$Glasses=0,$Gloves=3,$Hair=0,$HairPin=0,$Hat=1,$Kneepad=1,$Legbelt=2,$Necklace=1,$Outer=1,$Pants=1,$Shoes=2,$SkirtBow=0,$Socks=1,$SocksColor=0,$Tail=0,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=0,$Choker=0,$Corset=1,$Ears=0,$Glasses=1,$Gloves=0,$Hair=1,$HairPin=0,$Hat=1,$Kneepad=1,$Legbelt=1,$Necklace=0,$Outer=1,$Pants=0,$Shoes=3,$SkirtBow=1,$Socks=1,$SocksColor=0,$Tail=1,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=0,$Choker=1,$Corset=1,$Ears=0,$Glasses=1,$Gloves=1,$Hair=0,$HairPin=1,$Hat=0,$Kneepad=0,$Legbelt=0,$Necklace=1,$Outer=1,$Pants=2,$Shoes=0,$SkirtBow=1,$Socks=0,$SocksColor=0,$Tail=0,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C4:Component4",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=1,$Choker=0,$Corset=0,$Ears=0,$Glasses=0,$Gloves=2,$Hair=1,$HairPin=1,$Hat=1,$Kneepad=0,$Legbelt=0,$Necklace=1,$Outer=1,$Pants=1,$Shoes=0,$SkirtBow=0,$Socks=1,$SocksColor=1,$Tail=1,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=0,$Choker=0,$Corset=1,$Ears=0,$Glasses=0,$Gloves=3,$Hair=0,$HairPin=0,$Hat=0,$Kneepad=1,$Legbelt=2,$Necklace=0,$Outer=0,$Pants=1,$Shoes=1,$SkirtBow=1,$Socks=0,$SocksColor=1,$Tail=0,$Underwear=1,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=1,$Choker=1,$Corset=1,$Ears=0,$Glasses=1,$Gloves=0,$Hair=1,$HairPin=0,$Hat=0,$Kneepad=1,$Legbelt=1,$Necklace=1,$Outer=0,$Pants=0,$Shoes=2,$SkirtBow=0,$Socks=0,$SocksColor=1,$Tail=1,$Underwear=1,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=0,$Choker=0,$Corset=0,$Ears=0,$Glasses=1,$Gloves=0,$Hair=0,$HairPin=0,$Hat=1,$Kneepad=0,$Legbelt=1,$Necklace=1,$Outer=0,$Pants=2,$Shoes=3,$SkirtBow=0,$Socks=1,$SocksColor=0,$Tail=0,$Underwear=0,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=0,$Choker=0,$Corset=1,$Ears=0,$Glasses=0,$Gloves=1,$Hair=1,$HairPin=1,$Hat=0,$Kneepad=0,$Legbelt=0,$Necklace=0,$Outer=0,$Pants=1,$Shoes=0,$SkirtBow=1,$Socks=0,$SocksColor=0,$Tail=1,$Underwear=1,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=1,$Choker=1,$Corset=1,$Ears=1,$Glasses=0,$Gloves=2,$Hair=0,$HairPin=1,$Hat=1,$Kneepad=0,$Legbelt=2,$Necklace=1,$Outer=0,$Pants=0,$Shoes=0,$SkirtBow=0,$Socks=1,$SocksColor=1,$Tail=1,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C10:Component10",
+    "C2:Component2",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=0,$Choker=0,$Corset=0,$Ears=1,$Glasses=1,$Gloves=3,$Hair=1,$HairPin=1,$Hat=1,$Kneepad=1,$Legbelt=2,$Necklace=1,$Outer=0,$Pants=2,$Shoes=1,$SkirtBow=1,$Socks=0,$SocksColor=1,$Tail=0,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=1,$Choker=0,$Corset=1,$Ears=1,$Glasses=1,$Gloves=0,$Hair=0,$HairPin=0,$Hat=0,$Kneepad=1,$Legbelt=1,$Necklace=0,$Outer=1,$Pants=1,$Shoes=2,$SkirtBow=0,$Socks=0,$SocksColor=1,$Tail=1,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=0,$Choker=1,$Corset=1,$Ears=1,$Glasses=0,$Gloves=1,$Hair=1,$HairPin=0,$Hat=1,$Kneepad=0,$Legbelt=0,$Necklace=1,$Outer=1,$Pants=0,$Shoes=3,$SkirtBow=0,$Socks=1,$SocksColor=0,$Tail=0,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=0,$Choker=0,$Corset=0,$Ears=1,$Glasses=0,$Gloves=1,$Hair=0,$HairPin=1,$Hat=0,$Kneepad=0,$Legbelt=0,$Necklace=1,$Outer=1,$Pants=2,$Shoes=0,$SkirtBow=1,$Socks=0,$SocksColor=0,$Tail=1,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C10:Component10",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C4:Component4",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=1,$Choker=0,$Corset=1,$Ears=1,$Glasses=1,$Gloves=2,$Hair=1,$HairPin=1,$Hat=0,$Kneepad=1,$Legbelt=2,$Necklace=0,$Outer=1,$Pants=1,$Shoes=0,$SkirtBow=0,$Socks=1,$SocksColor=1,$Tail=0,$Underwear=0,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=0,$Choker=1,$Corset=1,$Ears=1,$Glasses=1,$Gloves=3,$Hair=0,$HairPin=1,$Hat=1,$Kneepad=1,$Legbelt=1,$Necklace=1,$Outer=1,$Pants=0,$Shoes=1,$SkirtBow=1,$Socks=0,$SocksColor=1,$Tail=1,$Underwear=1,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=1,$Choker=1,$Corset=0,$Ears=1,$Glasses=0,$Gloves=0,$Hair=1,$HairPin=0,$Hat=0,$Kneepad=0,$Legbelt=1,$Necklace=0,$Outer=0,$Pants=0,$Shoes=2,$SkirtBow=1,$Socks=0,$SocksColor=1,$Tail=0,$Underwear=1,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=0,$Choker=0,$Corset=1,$Ears=1,$Glasses=0,$Gloves=1,$Hair=0,$HairPin=0,$Hat=1,$Kneepad=0,$Legbelt=0,$Necklace=0,$Outer=0,$Pants=2,$Shoes=3,$SkirtBow=0,$Socks=1,$SocksColor=0,$Tail=1,$Underwear=0,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=0,$Choker=1,$Corset=1,$Ears=0,$Glasses=1,$Gloves=2,$Hair=1,$HairPin=0,$Hat=1,$Kneepad=1,$Legbelt=2,$Necklace=1,$Outer=0,$Pants=1,$Shoes=0,$SkirtBow=1,$Socks=0,$SocksColor=0,$Tail=0,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=1,$Choker=1,$Corset=0,$Ears=0,$Glasses=1,$Gloves=3,$Hair=0,$HairPin=1,$Hat=0,$Kneepad=1,$Legbelt=2,$Necklace=0,$Outer=0,$Pants=0,$Shoes=0,$SkirtBow=0,$Socks=1,$SocksColor=1,$Tail=1,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=0,$Choker=0,$Corset=1,$Ears=0,$Glasses=0,$Gloves=3,$Hair=1,$HairPin=1,$Hat=1,$Kneepad=0,$Legbelt=1,$Necklace=0,$Outer=0,$Pants=2,$Shoes=1,$SkirtBow=0,$Socks=0,$SocksColor=1,$Tail=0,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=1,$Choker=1,$Corset=1,$Ears=0,$Glasses=0,$Gloves=0,$Hair=0,$HairPin=0,$Hat=0,$Kneepad=0,$Legbelt=0,$Necklace=1,$Outer=1,$Pants=1,$Shoes=2,$SkirtBow=1,$Socks=0,$SocksColor=1,$Tail=1,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C4:Component4",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=0,$Choker=1,$Corset=0,$Ears=0,$Glasses=1,$Gloves=1,$Hair=1,$HairPin=0,$Hat=0,$Kneepad=1,$Legbelt=0,$Necklace=0,$Outer=1,$Pants=0,$Shoes=3,$SkirtBow=0,$Socks=1,$SocksColor=0,$Tail=0,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=0,$Choker=0,$Corset=1,$Ears=0,$Glasses=1,$Gloves=2,$Hair=0,$HairPin=0,$Hat=1,$Kneepad=1,$Legbelt=2,$Necklace=0,$Outer=1,$Pants=2,$Shoes=0,$SkirtBow=1,$Socks=0,$SocksColor=0,$Tail=1,$Underwear=0,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=1,$Choker=1,$Corset=1,$Ears=0,$Glasses=0,$Gloves=3,$Hair=1,$HairPin=1,$Hat=0,$Kneepad=0,$Legbelt=1,$Necklace=1,$Outer=1,$Pants=1,$Shoes=0,$SkirtBow=1,$Socks=1,$SocksColor=1,$Tail=0,$Underwear=0,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C10:Component10",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=0,$Choker=1,$Corset=0,$Ears=0,$Glasses=0,$Gloves=0,$Hair=0,$HairPin=1,$Hat=1,$Kneepad=0,$Legbelt=1,$Necklace=0,$Outer=1,$Pants=0,$Shoes=1,$SkirtBow=0,$Socks=1,$SocksColor=1,$Tail=1,$Underwear=1,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=1,$Choker=0,$Corset=1,$Ears=0,$Glasses=1,$Gloves=0,$Hair=1,$HairPin=1,$Hat=1,$Kneepad=1,$Legbelt=0,$Necklace=0,$Outer=1,$Pants=2,$Shoes=2,$SkirtBow=1,$Socks=0,$SocksColor=1,$Tail=0,$Underwear=1,$WaterGun=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C0:Component0",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=0,$Choker=1,$Corset=1,$Ears=1,$Glasses=1,$Gloves=1,$Hair=0,$HairPin=0,$Hat=0,$Kneepad=1,$Legbelt=2,$Necklace=1,$Outer=0,$Pants=2,$Shoes=3,$SkirtBow=0,$Socks=1,$SocksColor=0,$Tail=0,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=1,$Bra=0,$Choker=1,$Corset=0,$Ears=1,$Glasses=0,$Gloves=2,$Hair=1,$HairPin=0,$Hat=1,$Kneepad=1,$Legbelt=2,$Necklace=0,$Outer=0,$Pants=1,$Shoes=0,$SkirtBow=1,$Socks=0,$SocksColor=0,$Tail=1,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C10:Component10",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#2",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  },
+  {
+   "state": "$Armlet=1,$Belt=0,$Bra=1,$Choker=0,$Corset=1,$Ears=1,$Glasses=0,$Gloves=3,$Hair=0,$HairPin=1,$Hat=0,$Kneepad=0,$Legbelt=1,$Necklace=0,$Outer=0,$Pants=0,$Shoes=0,$SkirtBow=1,$Socks=1,$SocksColor=1,$Tail=0,$Underwear=1,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C10:Component10",
+    "C10:Component10",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=0,$Bra=0,$Choker=1,$Corset=1,$Ears=1,$Glasses=1,$Gloves=0,$Hair=1,$HairPin=1,$Hat=0,$Kneepad=0,$Legbelt=0,$Necklace=1,$Outer=0,$Pants=2,$Shoes=1,$SkirtBow=0,$Socks=1,$SocksColor=1,$Tail=1,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8"
+   ]
+  },
+  {
+   "state": "$Armlet=0,$Belt=1,$Bra=1,$Choker=1,$Corset=0,$Ears=1,$Glasses=1,$Gloves=1,$Hair=0,$HairPin=1,$Hat=1,$Kneepad=1,$Legbelt=0,$Necklace=0,$Outer=0,$Pants=1,$Shoes=2,$SkirtBow=1,$Socks=0,$SocksColor=1,$Tail=0,$Underwear=0,$WaterGun=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C0:Component0",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:CommandListDrawSkinToes",
+    "C3:Component3",
+    "C4:Component4",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:CommandListDraw#33",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8",
+    "C8:Component8#3",
+    "C8:CustomShaderGBuffer#34",
+    "C8:CustomShaderLit#32"
+   ]
+  }
+ ],
+ "states_truncated": true,
+ "taken_over_components": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11
+ ],
+ "z_summary": {
+  "draw_count": 54,
+  "ranges": {
+   "C0:0:40575": [
+    1.1708,
+    1.6824
+   ],
+   "C0:40575:408": [
+    0.7253,
+    1.0387
+   ],
+   "C0:40983:2259": [
+    1.6104,
+    1.7656
+   ],
+   "C0:43242:2259": [
+    1.6171,
+    1.7656
+   ],
+   "C0:45501:95616": [
+    1.2889,
+    1.6684
+   ],
+   "C10:0:180": [
+    1.5825,
+    1.6463
+   ],
+   "C10:180:180": [
+    1.5825,
+    1.6463
+   ],
+   "C10:360:10194": [
+    -0.0003,
+    0.0823
+   ],
+   "C1:0:5067": [
+    0.6692,
+    1.049
+   ],
+   "C1:5067:3288": [
+    1.5928,
+    1.7582
+   ],
+   "C1:8355:3288": [
+    1.6005,
+    1.7582
+   ],
+   "C2:0:10860": [
+    1.4252,
+    1.6304
+   ],
+   "C3:0:170508": [
+    0.8031,
+    1.6255
+   ],
+   "C3:263271:192834": [
+    0.0056,
+    1.6255
+   ],
+   "C3:456105:11556": [
+    0.0056,
+    0.0363
+   ],
+   "C4:0:1464": [
+    0.707,
+    0.8792
+   ],
+   "C5:0:180": [
+    1.5041,
+    1.5923
+   ],
+   "C6:0:1452": [
+    1.4947,
+    1.5176
+   ],
+   "C7:0:96": [
+    1.5024,
+    1.5165
+   ],
+   "C8:0:117282": [
+    0.9196,
+    1.0501
+   ],
+   "C8:1051770:11064": [
+    0.8234,
+    1.0264
+   ],
+   "C8:1062834:2802": [
+    1.5511,
+    1.6053
+   ],
+   "C8:1065636:26604": [
+    1.3195,
+    1.3946
+   ],
+   "C8:1092240:8154": [
+    1.1945,
+    1.3246
+   ],
+   "C8:1100394:1944": [
+    1.2106,
+    1.3228
+   ],
+   "C8:1102338:1650": [
+    1.2944,
+    1.3219
+   ],
+   "C8:1103988:10314": [
+    1.3886,
+    1.4289
+   ],
+   "C8:1114302:85620": [
+    0.0001,
+    0.2208
+   ],
+   "C8:117282:936": [
+    0.3141,
+    0.3434
+   ],
+   "C8:118218:106392#2": [
+    0.0055,
+    0.8142
+   ],
+   "C8:118218:106392#3": [
+    0.0055,
+    0.8142
+   ],
+   "C8:118218:106392#4": [
+    0.0055,
+    0.8142
+   ],
+   "C8:118218:106392#5": [
+    0.0055,
+    0.8142
+   ],
+   "C8:1199922:121056": [
+    -0.0016,
+    0.1801
+   ],
+   "C8:1320978:70434": [
+    -0.0,
+    0.167
+   ],
+   "C8:224610:116208#32": [
+    0.0051,
+    0.0321
+   ],
+   "C8:224610:116208#33": [
+    0.0051,
+    0.0321
+   ],
+   "C8:224610:116208#34": [
+    0.0051,
+    0.0321
+   ],
+   "C8:340818:80592": [
+    0.87,
+    1.0292
+   ],
+   "C8:421410:29286": [
+    1.1965,
+    1.2971
+   ],
+   "C8:450696:40752": [
+    1.5868,
+    1.5978
+   ],
+   "C8:491448:81780": [
+    0.9646,
+    1.4299
+   ],
+   "C8:573228:3744": [
+    0.9954,
+    1.0377
+   ],
+   "C8:576972:11328": [
+    1.5608,
+    1.6525
+   ],
+   "C8:588300:11328": [
+    1.5608,
+    1.6525
+   ],
+   "C8:599628:37680": [
+    0.4886,
+    0.6532
+   ],
+   "C8:637308:25305": [
+    1.159,
+    1.4071
+   ],
+   "C8:662613:7014": [
+    0.9637,
+    1.0631
+   ],
+   "C8:669627:13644": [
+    0.8113,
+    0.9852
+   ],
+   "C8:683271:17814": [
+    0.7487,
+    0.8154
+   ],
+   "C8:701085:17472": [
+    0.6582,
+    0.7811
+   ],
+   "C8:718557:11289": [
+    0.6763,
+    0.7935
+   ],
+   "C8:729846:12456": [
+    1.2512,
+    1.3046
+   ],
+   "C8:742302:309468": [
+    0.8629,
+    1.0287
+   ]
+  },
+  "status": "ok"
+ }
+}

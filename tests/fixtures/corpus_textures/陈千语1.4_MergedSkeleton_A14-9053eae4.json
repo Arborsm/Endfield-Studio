@@ -1,0 +1,389 @@
+{
+ "component_count": 5,
+ "components": [
+  {
+   "color_bindings": [],
+   "component": 0,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 5,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 6,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 7,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 8,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  }
+ ],
+ "cutout_ref_count": 0,
+ "decisions": [],
+ "draw_count": 38,
+ "draws": [
+  {
+   "cutout_refs": [],
+   "draw": "C0:0:1398#0",
+   "mesh": "衣服.006 角",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:1398:6027#1",
+   "mesh": "衣服.003 尾巴根",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:7425:82764",
+   "mesh": "衣服 原版上衣",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:260409:19404",
+   "mesh": "衣服.002 原版手套",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:279813:4182",
+   "mesh": "衣服.004 后腰饰",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:283995:1800",
+   "mesh": "衣服.005 原版内裤",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:291531:22149",
+   "mesh": "衣服.001 原版鞋子",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:313680:1668#7",
+   "mesh": "衣服.007 固定件",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:0:1398#8",
+   "mesh": "衣服.006 角",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:1398:6027#9",
+   "mesh": "衣服.003 尾巴根",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:313680:1668#10",
+   "mesh": "衣服.007 固定件",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:315348:46236",
+   "mesh": "衣服.016 JK衣服",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap",
+    "LightMap": "Resource_Skin_LightMap",
+    "NormalMap": "Resource_Skin_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:361584:28800",
+   "mesh": "衣服.027 JK领带",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap",
+    "LightMap": "Resource_Skin_LightMap",
+    "NormalMap": "Resource_Skin_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:390384:107634",
+   "mesh": "衣服.017 JK绑带",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap",
+    "LightMap": "Resource_Skin_LightMap",
+    "NormalMap": "Resource_Skin_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:498018:6696",
+   "mesh": "衣服.015 JK手上绑带",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap",
+    "LightMap": "Resource_Skin_LightMap",
+    "NormalMap": "Resource_Skin_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:504714:18816",
+   "mesh": "衣服.019 JK束缚手环",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap",
+    "LightMap": "Resource_Skin_LightMap",
+    "NormalMap": "Resource_Skin_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:523530:8376",
+   "mesh": "衣服.014 JK腰上装饰",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap",
+    "LightMap": "Resource_Skin_LightMap",
+    "NormalMap": "Resource_Skin_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:531906:59184",
+   "mesh": "衣服.020 JK腿上绑带",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap",
+    "LightMap": "Resource_Skin_LightMap",
+    "NormalMap": "Resource_Skin_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:591090:6900",
+   "mesh": "衣服.024 JK内裤",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap",
+    "LightMap": "Resource_Skin_LightMap",
+    "NormalMap": "Resource_Skin_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:597990:9768",
+   "mesh": "衣服.018 JK脚铐脚环",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap",
+    "LightMap": "Resource_Skin_LightMap",
+    "NormalMap": "Resource_Skin_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:607758:16080",
+   "mesh": "衣服.021 JK丝袜",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap",
+    "LightMap": "Resource_Skin_LightMap",
+    "NormalMap": "Resource_Skin_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:623838:10644",
+   "mesh": "衣服.023 JK泡泡袜",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap",
+    "LightMap": "Resource_Skin_LightMap",
+    "NormalMap": "Resource_Skin_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:634482:12426",
+   "mesh": "衣服.022 JK鞋子",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap",
+    "LightMap": "Resource_Skin_LightMap",
+    "NormalMap": "Resource_Skin_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:0:456",
+   "mesh": "皮肤 脖子",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:90189:6120#1",
+   "mesh": "衣服.011",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:96309:21123#2",
+   "mesh": "衣服.010 上身无纹",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:117432:21123#3",
+   "mesh": "衣服.012 上身淫纹",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:138555:56682#4",
+   "mesh": "衣服.009 下身无纹",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:195237:56682#5",
+   "mesh": "衣服.013 下身淫纹",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:251919:8490#6",
+   "mesh": "衣服.008 手部皮肤",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:251919:8490#7",
+   "mesh": "衣服.008 手部皮肤",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:90189:6120#8",
+   "mesh": "衣服.008 手部皮肤",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:96309:21123#9",
+   "mesh": "衣服.010 上身无纹",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:117432:21123#10",
+   "mesh": "衣服.012 上身淫纹",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:138555:56682#11",
+   "mesh": "衣服.009 下身无纹",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:195237:56682#12",
+   "mesh": "衣服.013 下身淫纹",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:0:9477",
+   "mesh": "裙子 原版裙子",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:9477:15039",
+   "mesh": "裙子.001 JK裙子",
+   "texture_refs": {
+    "Diffuse": "Resource_Skin_DiffuseMap",
+    "LightMap": "Resource_Skin_LightMap",
+    "NormalMap": "Resource_Skin_NormalMap"
+   },
+   "ttl": false
+  }
+ ],
+ "format": 2,
+ "ini": "chen.ini",
+ "package": "陈千语1.4_MergedSkeleton_A14",
+ "texture_ref_count": 52,
+ "ttl_draw_count": 0
+}

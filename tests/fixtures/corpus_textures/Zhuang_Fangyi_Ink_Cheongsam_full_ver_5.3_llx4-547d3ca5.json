@@ -1,0 +1,1508 @@
+{
+ "component_count": 12,
+ "components": [
+  {
+   "color_bindings": [],
+   "component": 0,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 1,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 2,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 3,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 4,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 5,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 6,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 7,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 8,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 9,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 10,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 11,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  }
+ ],
+ "cutout_ref_count": 172,
+ "decisions": [
+  {
+   "changed": {
+    "Diffuse": [
+     null,
+     "Resource_body_DiffuseMap"
+    ],
+    "LightMap": [
+     null,
+     "Resource_body_LightMap"
+    ],
+    "NormalMap": [
+     null,
+     "Resource_body_NormalMap"
+    ]
+   },
+   "downgrade": [],
+   "draw": "C1:52329:24000",
+   "kind_sources": {
+    "Diffuse": "rabbitfx_textures",
+    "LightMap": "rabbitfx_textures",
+    "NormalMap": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   }
+  }
+ ],
+ "draw_count": 36,
+ "draws": [
+  {
+   "cutout_refs": [],
+   "draw": "C0:301137:2067",
+   "mesh": "Component0",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:303204:6096",
+   "mesh": "Component0",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:309300:3180",
+   "mesh": "Component0",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:312480:10368",
+   "mesh": "Component0",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:322848:4476",
+   "mesh": "Component0",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body10"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body2"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body3"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    }
+   ],
+   "draw": "C0:221613:4488",
+   "mesh": "Component0",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap",
+    "SplitNormalMap": "Resource_SN"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body10"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body2"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body3"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    }
+   ],
+   "draw": "C0:226101:8148",
+   "mesh": "Component0",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap",
+    "SplitNormalMap": "Resource_SN"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body10"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body2"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body3"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    }
+   ],
+   "draw": "C0:234249:5916",
+   "mesh": "Component0",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap",
+    "SplitNormalMap": "Resource_SN"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body10"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body2"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body3"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    }
+   ],
+   "draw": "C0:240165:4968",
+   "mesh": "Component0",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap",
+    "SplitNormalMap": "Resource_SN"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body10"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body2"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body3"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    }
+   ],
+   "draw": "C0:245133:56004",
+   "mesh": "Component0",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap",
+    "SplitNormalMap": "Resource_SN"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body10"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body2"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body3"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    }
+   ],
+   "draw": "C0:327324:50136",
+   "mesh": "Component0",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap",
+    "SplitNormalMap": "Resource_SN"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:0:16482",
+   "mesh": "Component1",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:16482:25872",
+   "mesh": "Component1",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:42354:9975",
+   "mesh": "Component1",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:52329:24000",
+   "mesh": "Component1",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:0:957",
+   "mesh": "Component2",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:0:11538",
+   "mesh": "Component3",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body5"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body5"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body7"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body7"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body9"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body9"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body8"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body8"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$draw_component_4_fe47dc61_body",
+      "$efmi_guard_245997_pass == 203 && $cheongsam_mode == -1 && $swapvar_toggle_breast < 1",
+      "$stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_ZfOutlineMask_body1"
+    },
+    {
+     "conditions": [
+      "$draw_component_4_fe47dc61_body",
+      "$efmi_guard_245997_pass == 203 && $cheongsam_mode == -1 && $swapvar_toggle_breast < 1",
+      "!($stockings_mode == -1) && ($stockings_mode == 0 || $stockings_mode == 1)"
+     ],
+     "resource": "ResourceCutout_ZfOutlineMask_body9"
+    },
+    {
+     "conditions": [
+      "$draw_component_4_fe47dc61_body",
+      "$efmi_guard_245997_pass == 203 && $cheongsam_mode == -1 && $swapvar_toggle_breast < 1",
+      "!($stockings_mode == -1) && !($stockings_mode == 0 || $stockings_mode == 1)"
+     ],
+     "resource": "ResourceCutout_ZfOutlineMask_body8"
+    }
+   ],
+   "draw": "C4:0:131100#0",
+   "mesh": "Component4",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body5"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body5"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body7"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body7"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body9"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body9"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body8"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body8"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$draw_component_4_fe47dc61_body",
+      "$efmi_guard_245997_pass == 203 && $cheongsam_mode == -1 && $swapvar_toggle_breast < 1",
+      "$stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_ZfOutlineMask_body1"
+    },
+    {
+     "conditions": [
+      "$draw_component_4_fe47dc61_body",
+      "$efmi_guard_245997_pass == 203 && $cheongsam_mode == -1 && $swapvar_toggle_breast < 1",
+      "!($stockings_mode == -1) && ($stockings_mode == 0 || $stockings_mode == 1)"
+     ],
+     "resource": "ResourceCutout_ZfOutlineMask_body9"
+    },
+    {
+     "conditions": [
+      "$draw_component_4_fe47dc61_body",
+      "$efmi_guard_245997_pass == 203 && $cheongsam_mode == -1 && $swapvar_toggle_breast < 1",
+      "!($stockings_mode == -1) && !($stockings_mode == 0 || $stockings_mode == 1)"
+     ],
+     "resource": "ResourceCutout_ZfOutlineMask_body8"
+    }
+   ],
+   "draw": "C4:0:131100#1",
+   "mesh": "Component4",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:0:3234",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:0:1032",
+   "mesh": "Component6",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:0:11394",
+   "mesh": "Component6",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:301137:2067",
+   "mesh": "Component7",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:303204:6096",
+   "mesh": "Component7",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:309300:3180",
+   "mesh": "Component7",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:312480:10368",
+   "mesh": "Component7",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:322848:4476",
+   "mesh": "Component7",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body10"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body2"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body3"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    }
+   ],
+   "draw": "C7:221613:4488",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body10"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body2"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body3"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    }
+   ],
+   "draw": "C7:226101:8148",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body10"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body2"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body3"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    }
+   ],
+   "draw": "C7:234249:5916",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body10"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body2"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body3"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    }
+   ],
+   "draw": "C7:240165:4968",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body10"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body2"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body3"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    }
+   ],
+   "draw": "C7:245133:56004",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body10"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body2"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body3"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body4"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    }
+   ],
+   "draw": "C7:327324:50136",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "LightMap": "Resource_body_LightMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body5"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body5"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body7"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body7"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body9"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body9"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body8"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body8"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$draw_component_4_fe47dc61_body",
+      "$efmi_guard_245997_pass == 203 && $cheongsam_mode == -1 && $swapvar_toggle_breast < 1",
+      "$stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_ZfOutlineMask_body1"
+    },
+    {
+     "conditions": [
+      "$draw_component_4_fe47dc61_body",
+      "$efmi_guard_245997_pass == 203 && $cheongsam_mode == -1 && $swapvar_toggle_breast < 1",
+      "!($stockings_mode == -1) && ($stockings_mode == 0 || $stockings_mode == 1)"
+     ],
+     "resource": "ResourceCutout_ZfOutlineMask_body9"
+    },
+    {
+     "conditions": [
+      "$draw_component_4_fe47dc61_body",
+      "$efmi_guard_245997_pass == 203 && $cheongsam_mode == -1 && $swapvar_toggle_breast < 1",
+      "!($stockings_mode == -1) && !($stockings_mode == 0 || $stockings_mode == 1)"
+     ],
+     "resource": "ResourceCutout_ZfOutlineMask_body8"
+    }
+   ],
+   "draw": "C10:0:131100#0",
+   "mesh": "Component10",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body5"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body5"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body7"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body7"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == 0 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body6"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 0"
+     ],
+     "resource": "ResourceCutout_FXMap_body9"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 1"
+     ],
+     "resource": "ResourceCutout_FXMap_body9"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 2"
+     ],
+     "resource": "ResourceCutout_FXMap_body8"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == 3"
+     ],
+     "resource": "ResourceCutout_FXMap_body8"
+    },
+    {
+     "conditions": [
+      "$cheongsam_mode == -1 && $stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_FXMap_body1"
+    },
+    {
+     "conditions": [
+      "$draw_component_4_fe47dc61_body",
+      "$efmi_guard_245997_pass == 203 && $cheongsam_mode == -1 && $swapvar_toggle_breast < 1",
+      "$stockings_mode == -1"
+     ],
+     "resource": "ResourceCutout_ZfOutlineMask_body1"
+    },
+    {
+     "conditions": [
+      "$draw_component_4_fe47dc61_body",
+      "$efmi_guard_245997_pass == 203 && $cheongsam_mode == -1 && $swapvar_toggle_breast < 1",
+      "!($stockings_mode == -1) && ($stockings_mode == 0 || $stockings_mode == 1)"
+     ],
+     "resource": "ResourceCutout_ZfOutlineMask_body9"
+    },
+    {
+     "conditions": [
+      "$draw_component_4_fe47dc61_body",
+      "$efmi_guard_245997_pass == 203 && $cheongsam_mode == -1 && $swapvar_toggle_breast < 1",
+      "!($stockings_mode == -1) && !($stockings_mode == 0 || $stockings_mode == 1)"
+     ],
+     "resource": "ResourceCutout_ZfOutlineMask_body8"
+    }
+   ],
+   "draw": "C10:0:131100#1",
+   "mesh": "Component10",
+   "texture_refs": {
+    "Diffuse": "Resource_body_DiffuseMap",
+    "NormalMap": "Resource_body_NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C11:0:11394",
+   "mesh": "Component11",
+   "texture_refs": {},
+   "ttl": false
+  }
+ ],
+ "format": 2,
+ "ini": "Zhuang Fangyi.ini",
+ "package": "Zhuang Fangyi Ink Cheongsam full ver 5.3_llx4",
+ "texture_ref_count": 50,
+ "ttl_draw_count": 0
+}

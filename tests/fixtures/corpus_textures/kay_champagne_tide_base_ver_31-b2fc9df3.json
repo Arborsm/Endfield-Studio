@@ -1,0 +1,1296 @@
+{
+ "component_count": 17,
+ "components": [
+  {
+   "color_bindings": [],
+   "component": 0,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 1,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 2,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 3,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 4,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 5,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 6,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 7,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 8,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 9,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 10,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 11,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 12,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 13,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 14,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 15,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 16,
+   "pass_through_conditions": [
+    [
+     "$v104 && ps-t12->Format == 99 && ps-t14->Format == 99"
+    ],
+    [
+     "!($v104 && ps-t12->Format == 99 && ps-t14->Format == 99) && $v104 && ps-t0->Format == 99"
+    ],
+    [
+     "!($v104 && ps-t12->Format == 99 && ps-t14->Format == 99) && !($v104 && ps-t0->Format == 99)"
+    ]
+   ],
+   "texture_refs": {}
+  }
+ ],
+ "cutout_ref_count": 0,
+ "decisions": [],
+ "draw_count": 125,
+ "draws": [
+  {
+   "cutout_refs": [],
+   "draw": "C0:0:89478",
+   "mesh": "Component0",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:89478:106704",
+   "mesh": "Component0",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:196182:83172",
+   "mesh": "Component0",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:279354:1485",
+   "mesh": "Component0",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:280839:135",
+   "mesh": "Component0",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:280974:5910",
+   "mesh": "Component0",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:0:66888",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:66888:62106",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:128994:83172",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:239886:9",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:239895:15",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:239910:3348",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:212166:1992",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:214158:1350",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:215508:1050",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:216558:1044",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:217602:750",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:218352:861",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:219213:708",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:219921:783",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:220704:552",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:221256:807",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:222063:480",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:222543:777",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:223320:408",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:223728:729",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:224457:312",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:224769:771",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:225540:354",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:225894:702",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:226596:438",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:227034:732",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:227766:354",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:228120:726",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:228846:372",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:229218:774",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:229992:480",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:230472:846",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:231318:522",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:231840:1146",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:232986:2148",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:235134:4752",
+   "mesh": "CommandList071",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:0:1740",
+   "mesh": "CommandList052",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:1740:1740",
+   "mesh": "CommandList052",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:0:9096",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:0:132",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:132:264",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource082",
+    "NormalMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:396:483",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:879:888",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:1767:15",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource082",
+    "NormalMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:1782:744",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:2526:2826",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:9096:2442",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:11538:1632",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:13170:192",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:13362:204",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:13566:60",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:13626:2223",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:15849:1587",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource082",
+    "NormalMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:17436:126",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:17562:1584",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:19146:504",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource082",
+    "NormalMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:8232:384",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:19650:1218",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:20868:2718",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:23586:3744",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource082",
+    "NormalMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:27330:96",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource082",
+    "NormalMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:27426:192",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:27618:3642",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:31260:519",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource082",
+    "NormalMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:31779:480",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:32259:396",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:32655:540",
+   "mesh": "Component1",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource082",
+    "NormalMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:0:9666",
+   "mesh": "CustomShader018",
+   "texture_refs": {
+    "Diffuse": "Resource118"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:0:588",
+   "mesh": "CommandList053",
+   "texture_refs": {
+    "NormalMap": "Resource139"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:588:528",
+   "mesh": "CommandList053",
+   "texture_refs": {
+    "NormalMap": "Resource139"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:1116:5520",
+   "mesh": "CommandList053",
+   "texture_refs": {
+    "NormalMap": "Resource177"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:6636:2466",
+   "mesh": "CommandList053",
+   "texture_refs": {
+    "NormalMap": "Resource177"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:9102:4482",
+   "mesh": "CommandList053",
+   "texture_refs": {
+    "NormalMap": "Resource177"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:13584:3552",
+   "mesh": "CommandList053",
+   "texture_refs": {
+    "NormalMap": "Resource177"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:17136:2256",
+   "mesh": "CommandList053",
+   "texture_refs": {
+    "NormalMap": "Resource177"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:8616:636",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:9252:420",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:9672:24",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource082",
+    "NormalMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:9696:180",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:0:180",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:180:1158",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:1338:60",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:1398:102",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:1500:279",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:1779:756",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:2535:207",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource082",
+    "NormalMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:2742:240",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:2982:30",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:3012:1854",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:4866:2916",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:7782:810",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource082",
+    "NormalMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:8592:240",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:8832:129",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:8961:801",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:9762:150",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource082",
+    "NormalMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:9912:30#20",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:9942:174#21",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:10452:150",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource082",
+    "NormalMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:10116:240#23",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:10602:600",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource082",
+    "NormalMap": "Resource084"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:10356:96#25",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:9912:30#26",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:9942:174#27",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource077",
+    "LightMap": "Resource077",
+    "NormalMap": "Resource080"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:10116:240#28",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:10356:96#29",
+   "mesh": "Component3",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource072",
+    "NormalMap": "Resource075"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:0:96",
+   "mesh": "Component5",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:0:5514",
+   "mesh": "Component6",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:5514:5346",
+   "mesh": "Component6",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:0:17229",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource074",
+    "LightMap": "Resource074"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:17229:1134",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource079",
+    "LightMap": "Resource079"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:18363:24471",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource083",
+    "LightMap": "Resource083"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:42834:408",
+   "mesh": "Component7",
+   "texture_refs": {
+    "Diffuse": "Resource083",
+    "LightMap": "Resource083"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:0:426",
+   "mesh": "Component8",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource074"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:426:2862",
+   "mesh": "Component8",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource083"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:3288:1389",
+   "mesh": "Component8",
+   "texture_refs": {
+    "Diffuse": "Resource072",
+    "LightMap": "Resource074"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:4677:3678",
+   "mesh": "Component8",
+   "texture_refs": {
+    "Diffuse": "Resource082",
+    "LightMap": "Resource083"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C9:0:180",
+   "mesh": "Component9",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C10:0:1452",
+   "mesh": "Component10",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C15:0:5088",
+   "mesh": "Component15",
+   "texture_refs": {},
+   "ttl": false
+  }
+ ],
+ "format": 2,
+ "ini": "Kay.ini",
+ "package": "kay_champagne_tide_base_ver_31",
+ "texture_ref_count": 213,
+ "ttl_draw_count": 0
+}

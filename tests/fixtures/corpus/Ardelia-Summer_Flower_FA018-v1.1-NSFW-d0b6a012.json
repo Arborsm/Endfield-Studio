@@ -1,0 +1,1882 @@
+{
+ "adapters": [
+  {
+   "enabled": true,
+   "name": "body_base",
+   "reason": "",
+   "taken_over_components": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14
+   ],
+   "unmet_preconditions": [
+    "body_target_present",
+    "official_body_mesh_readable"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "efmittl_translucency",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "efmittl_draw_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "rabbitfx_textures",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "rabbitfx_texture_binding_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "zenkashiki_overlay",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "additive_overlay_present"
+   ]
+  }
+ ],
+ "adapters_note": "source-only: no exported package or official mesh is in the sample library, so coverage is not evaluated and nothing is applied",
+ "component_count": 15,
+ "draw_count": 36,
+ "draw_plan": {
+  "always_covered_components": [
+   0,
+   1,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9
+  ],
+  "default_state_key": "$Anklet=0,$Bra=0,$Choker=0,$Cuffs=0,$DetectionRing=0,$HairAC=0,$Horn=0,$Legbelt=0,$Necklace=0,$Shoes=0,$Skirt=0,$SkirtBow=0,$Sleeves=0,$Socks=1,$Top=0,$Underwear=0,$enabled=1",
+  "non_user": {},
+  "sampled": true,
+  "state_count": 4096,
+  "switch_domains": {
+   "$Anklet": [
+    0,
+    1
+   ],
+   "$Bra": [
+    0,
+    1
+   ],
+   "$Choker": [
+    0,
+    1
+   ],
+   "$Cuffs": [
+    0,
+    1
+   ],
+   "$DetectionRing": [
+    0,
+    1
+   ],
+   "$HairAC": [
+    0,
+    1
+   ],
+   "$Horn": [
+    0,
+    1
+   ],
+   "$Legbelt": [
+    0,
+    1
+   ],
+   "$Necklace": [
+    0,
+    1
+   ],
+   "$Shoes": [
+    0,
+    1
+   ],
+   "$Skirt": [
+    0,
+    1
+   ],
+   "$SkirtBow": [
+    0,
+    1
+   ],
+   "$Sleeves": [
+    0,
+    1
+   ],
+   "$Socks": [
+    0,
+    1
+   ],
+   "$Top": [
+    0,
+    1
+   ],
+   "$Underwear": [
+    0,
+    1
+   ],
+   "$enabled": [
+    0,
+    1
+   ]
+  },
+  "total_state_count": 131072,
+  "unknown_variables": []
+ },
+ "format": 2,
+ "ini": "Ardelia-Summer Flower FA018-NSFW.ini",
+ "package": "Ardelia-Summer Flower FA018-v1.1-NSFW",
+ "states": [
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=0,$Cuffs=0,$DetectionRing=0,$HairAC=0,$Horn=0,$Legbelt=0,$Necklace=0,$Shoes=0,$Skirt=0,$SkirtBow=0,$Sleeves=0,$Socks=1,$Top=0,$Underwear=0,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#15",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#19",
+    "C1:CommandListSubmit#21",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=1,$Cuffs=1,$DetectionRing=1,$HairAC=1,$Horn=1,$Legbelt=1,$Necklace=1,$Shoes=1,$Skirt=1,$SkirtBow=1,$Sleeves=1,$Socks=0,$Top=1,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=1,$Cuffs=1,$DetectionRing=1,$HairAC=1,$Horn=1,$Legbelt=1,$Necklace=1,$Shoes=1,$Skirt=1,$SkirtBow=1,$Sleeves=1,$Socks=1,$Top=1,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=0,$Cuffs=0,$DetectionRing=0,$HairAC=0,$Horn=0,$Legbelt=0,$Necklace=0,$Shoes=0,$Skirt=0,$SkirtBow=0,$Sleeves=0,$Socks=0,$Top=0,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#18",
+    "C1:CommandListSubmit#20",
+    "C1:CommandListSubmit#22",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=1,$Cuffs=1,$DetectionRing=1,$HairAC=1,$Horn=1,$Legbelt=0,$Necklace=1,$Shoes=0,$Skirt=0,$SkirtBow=1,$Sleeves=1,$Socks=0,$Top=1,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=1,$Cuffs=1,$DetectionRing=0,$HairAC=1,$Horn=1,$Legbelt=1,$Necklace=1,$Shoes=0,$Skirt=1,$SkirtBow=1,$Sleeves=0,$Socks=1,$Top=1,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#18",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=1,$Cuffs=1,$DetectionRing=1,$HairAC=0,$Horn=1,$Legbelt=0,$Necklace=1,$Shoes=1,$Skirt=0,$SkirtBow=0,$Sleeves=0,$Socks=0,$Top=1,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=1,$Cuffs=0,$DetectionRing=0,$HairAC=0,$Horn=1,$Legbelt=1,$Necklace=1,$Shoes=1,$Skirt=1,$SkirtBow=0,$Sleeves=1,$Socks=1,$Top=1,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#18",
+    "C1:CommandListSubmit#22",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=0,$Cuffs=0,$DetectionRing=0,$HairAC=1,$Horn=0,$Legbelt=0,$Necklace=1,$Shoes=0,$Skirt=0,$SkirtBow=1,$Sleeves=1,$Socks=0,$Top=1,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#21",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=0,$Cuffs=0,$DetectionRing=1,$HairAC=1,$Horn=0,$Legbelt=1,$Necklace=1,$Shoes=0,$Skirt=1,$SkirtBow=1,$Sleeves=0,$Socks=1,$Top=1,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#22",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=0,$Cuffs=0,$DetectionRing=0,$HairAC=0,$Horn=0,$Legbelt=0,$Necklace=1,$Shoes=1,$Skirt=0,$SkirtBow=0,$Sleeves=0,$Socks=0,$Top=1,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#21",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=0,$Cuffs=1,$DetectionRing=1,$HairAC=0,$Horn=0,$Legbelt=1,$Necklace=1,$Shoes=1,$Skirt=1,$SkirtBow=0,$Sleeves=1,$Socks=0,$Top=1,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=1,$Cuffs=1,$DetectionRing=1,$HairAC=1,$Horn=1,$Legbelt=0,$Necklace=0,$Shoes=1,$Skirt=0,$SkirtBow=1,$Sleeves=1,$Socks=1,$Top=0,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#19",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=1,$Cuffs=1,$DetectionRing=0,$HairAC=1,$Horn=1,$Legbelt=1,$Necklace=0,$Shoes=0,$Skirt=1,$SkirtBow=1,$Sleeves=0,$Socks=0,$Top=0,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#18",
+    "C1:CommandListSubmit#20",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=1,$Cuffs=1,$DetectionRing=1,$HairAC=0,$Horn=1,$Legbelt=0,$Necklace=0,$Shoes=0,$Skirt=0,$SkirtBow=1,$Sleeves=0,$Socks=1,$Top=0,$Underwear=0,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#15",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#19",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=1,$Cuffs=0,$DetectionRing=0,$HairAC=0,$Horn=1,$Legbelt=1,$Necklace=0,$Shoes=1,$Skirt=1,$SkirtBow=0,$Sleeves=1,$Socks=0,$Top=0,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#18",
+    "C1:CommandListSubmit#20",
+    "C1:CommandListSubmit#22",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=1,$Cuffs=0,$DetectionRing=0,$HairAC=1,$Horn=0,$Legbelt=0,$Necklace=0,$Shoes=1,$Skirt=0,$SkirtBow=0,$Sleeves=1,$Socks=1,$Top=0,$Underwear=0,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#15",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#19",
+    "C1:CommandListSubmit#21",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=0,$Cuffs=0,$DetectionRing=1,$HairAC=1,$Horn=0,$Legbelt=1,$Necklace=0,$Shoes=0,$Skirt=1,$SkirtBow=1,$Sleeves=0,$Socks=0,$Top=0,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#20",
+    "C1:CommandListSubmit#22",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=0,$Cuffs=0,$DetectionRing=0,$HairAC=0,$Horn=0,$Legbelt=0,$Necklace=0,$Shoes=0,$Skirt=0,$SkirtBow=1,$Sleeves=0,$Socks=1,$Top=0,$Underwear=0,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#15",
+    "C1:CommandListSubmit#19",
+    "C1:CommandListSubmit#21",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=0,$Cuffs=1,$DetectionRing=1,$HairAC=0,$Horn=0,$Legbelt=1,$Necklace=0,$Shoes=0,$Skirt=1,$SkirtBow=0,$Sleeves=1,$Socks=1,$Top=0,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#20",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=0,$Cuffs=1,$DetectionRing=1,$HairAC=1,$Horn=1,$Legbelt=0,$Necklace=0,$Shoes=1,$Skirt=1,$SkirtBow=0,$Sleeves=0,$Socks=0,$Top=1,$Underwear=0,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#15",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=1,$Cuffs=1,$DetectionRing=0,$HairAC=1,$Horn=1,$Legbelt=0,$Necklace=1,$Shoes=1,$Skirt=0,$SkirtBow=1,$Sleeves=0,$Socks=1,$Top=1,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=1,$Cuffs=0,$DetectionRing=1,$HairAC=0,$Horn=1,$Legbelt=1,$Necklace=1,$Shoes=0,$Skirt=1,$SkirtBow=1,$Sleeves=1,$Socks=0,$Top=1,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#21",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=1,$Cuffs=0,$DetectionRing=0,$HairAC=0,$Horn=1,$Legbelt=0,$Necklace=1,$Shoes=0,$Skirt=0,$SkirtBow=1,$Sleeves=1,$Socks=1,$Top=1,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#18",
+    "C1:CommandListSubmit#22",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=1,$Cuffs=0,$DetectionRing=1,$HairAC=1,$Horn=0,$Legbelt=1,$Necklace=1,$Shoes=1,$Skirt=1,$SkirtBow=0,$Sleeves=0,$Socks=0,$Top=1,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#21",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=1,$Cuffs=0,$DetectionRing=1,$HairAC=1,$Horn=0,$Legbelt=0,$Necklace=1,$Shoes=1,$Skirt=0,$SkirtBow=0,$Sleeves=0,$Socks=1,$Top=1,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#18",
+    "C1:CommandListSubmit#22",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=0,$Cuffs=1,$DetectionRing=0,$HairAC=0,$Horn=0,$Legbelt=1,$Necklace=1,$Shoes=1,$Skirt=1,$SkirtBow=1,$Sleeves=1,$Socks=1,$Top=1,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#17",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=0,$Cuffs=1,$DetectionRing=1,$HairAC=0,$Horn=0,$Legbelt=0,$Necklace=1,$Shoes=0,$Skirt=0,$SkirtBow=1,$Sleeves=1,$Socks=0,$Top=1,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=0,$Cuffs=1,$DetectionRing=0,$HairAC=1,$Horn=1,$Legbelt=1,$Necklace=1,$Shoes=0,$Skirt=1,$SkirtBow=0,$Sleeves=0,$Socks=1,$Top=0,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#19",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=0,$Cuffs=1,$DetectionRing=0,$HairAC=1,$Horn=1,$Legbelt=0,$Necklace=1,$Shoes=1,$Skirt=0,$SkirtBow=0,$Sleeves=0,$Socks=0,$Top=0,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#20",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=1,$Cuffs=0,$DetectionRing=1,$HairAC=0,$Horn=1,$Legbelt=1,$Necklace=0,$Shoes=1,$Skirt=1,$SkirtBow=1,$Sleeves=1,$Socks=1,$Top=0,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#19",
+    "C1:CommandListSubmit#21",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=1,$Cuffs=0,$DetectionRing=0,$HairAC=0,$Horn=1,$Legbelt=0,$Necklace=0,$Shoes=0,$Skirt=0,$SkirtBow=1,$Sleeves=1,$Socks=0,$Top=0,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#18",
+    "C1:CommandListSubmit#20",
+    "C1:CommandListSubmit#22",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=1,$Cuffs=0,$DetectionRing=1,$HairAC=1,$Horn=0,$Legbelt=1,$Necklace=0,$Shoes=0,$Skirt=1,$SkirtBow=1,$Sleeves=0,$Socks=1,$Top=0,$Underwear=0,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#15",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#19",
+    "C1:CommandListSubmit#21",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=1,$Cuffs=0,$DetectionRing=1,$HairAC=1,$Horn=0,$Legbelt=0,$Necklace=0,$Shoes=1,$Skirt=0,$SkirtBow=0,$Sleeves=0,$Socks=0,$Top=0,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#18",
+    "C1:CommandListSubmit#20",
+    "C1:CommandListSubmit#22",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=1,$Cuffs=1,$DetectionRing=0,$HairAC=0,$Horn=0,$Legbelt=1,$Necklace=0,$Shoes=1,$Skirt=1,$SkirtBow=0,$Sleeves=1,$Socks=0,$Top=0,$Underwear=0,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#15",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#19",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=0,$Cuffs=1,$DetectionRing=1,$HairAC=0,$Horn=0,$Legbelt=0,$Necklace=0,$Shoes=1,$Skirt=0,$SkirtBow=1,$Sleeves=1,$Socks=1,$Top=0,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#18",
+    "C1:CommandListSubmit#20",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=0,$Cuffs=1,$DetectionRing=0,$HairAC=1,$Horn=1,$Legbelt=1,$Necklace=0,$Shoes=0,$Skirt=0,$SkirtBow=1,$Sleeves=0,$Socks=0,$Top=1,$Underwear=0,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#15",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=0,$Cuffs=0,$DetectionRing=0,$HairAC=1,$Horn=1,$Legbelt=0,$Necklace=0,$Shoes=0,$Skirt=1,$SkirtBow=0,$Sleeves=1,$Socks=1,$Top=1,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#22",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=0,$Cuffs=0,$DetectionRing=1,$HairAC=0,$Horn=1,$Legbelt=1,$Necklace=0,$Shoes=1,$Skirt=0,$SkirtBow=0,$Sleeves=1,$Socks=0,$Top=1,$Underwear=0,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#15",
+    "C1:CommandListSubmit#21",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=1,$Cuffs=0,$DetectionRing=0,$HairAC=0,$Horn=1,$Legbelt=1,$Necklace=1,$Shoes=1,$Skirt=1,$SkirtBow=1,$Sleeves=0,$Socks=1,$Top=1,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#22",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=1,$Cuffs=0,$DetectionRing=1,$HairAC=1,$Horn=0,$Legbelt=0,$Necklace=1,$Shoes=0,$Skirt=0,$SkirtBow=1,$Sleeves=0,$Socks=0,$Top=1,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#21",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=1,$Cuffs=1,$DetectionRing=0,$HairAC=1,$Horn=0,$Legbelt=1,$Necklace=1,$Shoes=0,$Skirt=1,$SkirtBow=1,$Sleeves=1,$Socks=0,$Top=1,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#18",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=1,$Cuffs=1,$DetectionRing=0,$HairAC=0,$Horn=0,$Legbelt=0,$Necklace=1,$Shoes=0,$Skirt=0,$SkirtBow=0,$Sleeves=1,$Socks=1,$Top=1,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=1,$Cuffs=1,$DetectionRing=1,$HairAC=0,$Horn=0,$Legbelt=1,$Necklace=1,$Shoes=1,$Skirt=1,$SkirtBow=0,$Sleeves=0,$Socks=0,$Top=1,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#18",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=0,$Cuffs=1,$DetectionRing=0,$HairAC=1,$Horn=1,$Legbelt=0,$Necklace=1,$Shoes=1,$Skirt=0,$SkirtBow=1,$Sleeves=0,$Socks=1,$Top=0,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#19",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=0,$Cuffs=0,$DetectionRing=1,$HairAC=1,$Horn=1,$Legbelt=1,$Necklace=1,$Shoes=0,$Skirt=1,$SkirtBow=1,$Sleeves=1,$Socks=0,$Top=0,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#20",
+    "C1:CommandListSubmit#22",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=0,$Cuffs=0,$DetectionRing=1,$HairAC=0,$Horn=1,$Legbelt=0,$Necklace=1,$Shoes=0,$Skirt=0,$SkirtBow=0,$Sleeves=1,$Socks=1,$Top=0,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#19",
+    "C1:CommandListSubmit#21",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=0,$Cuffs=0,$DetectionRing=0,$HairAC=0,$Horn=1,$Legbelt=1,$Necklace=1,$Shoes=1,$Skirt=1,$SkirtBow=0,$Sleeves=0,$Socks=0,$Top=0,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#20",
+    "C1:CommandListSubmit#22",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=1,$Cuffs=0,$DetectionRing=1,$HairAC=1,$Horn=0,$Legbelt=0,$Necklace=0,$Shoes=1,$Skirt=0,$SkirtBow=1,$Sleeves=0,$Socks=1,$Top=0,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#19",
+    "C1:CommandListSubmit#21",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=1,$Cuffs=1,$DetectionRing=0,$HairAC=1,$Horn=0,$Legbelt=1,$Necklace=0,$Shoes=1,$Skirt=1,$SkirtBow=1,$Sleeves=1,$Socks=1,$Top=0,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#20",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=1,$Cuffs=1,$DetectionRing=0,$HairAC=0,$Horn=0,$Legbelt=0,$Necklace=0,$Shoes=0,$Skirt=0,$SkirtBow=1,$Sleeves=1,$Socks=0,$Top=0,$Underwear=0,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#15",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#19",
+    "C1:CommandListSubmit#23",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=1,$Cuffs=1,$DetectionRing=1,$HairAC=0,$Horn=0,$Legbelt=1,$Necklace=0,$Shoes=0,$Skirt=1,$SkirtBow=0,$Sleeves=0,$Socks=1,$Top=0,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#18",
+    "C1:CommandListSubmit#20",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=1,$Cuffs=0,$DetectionRing=0,$HairAC=1,$Horn=1,$Legbelt=0,$Necklace=0,$Shoes=1,$Skirt=1,$SkirtBow=0,$Sleeves=1,$Socks=0,$Top=1,$Underwear=0,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#15",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#21",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=0,$Cuffs=0,$DetectionRing=1,$HairAC=1,$Horn=1,$Legbelt=1,$Necklace=0,$Shoes=1,$Skirt=0,$SkirtBow=1,$Sleeves=1,$Socks=1,$Top=1,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#18",
+    "C1:CommandListSubmit#22",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=0,$Cuffs=0,$DetectionRing=1,$HairAC=0,$Horn=1,$Legbelt=0,$Necklace=0,$Shoes=0,$Skirt=1,$SkirtBow=1,$Sleeves=0,$Socks=0,$Top=1,$Underwear=0,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#15",
+    "C1:CommandListSubmit#21",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=0,$Cuffs=0,$DetectionRing=0,$HairAC=0,$Horn=1,$Legbelt=1,$Necklace=0,$Shoes=0,$Skirt=0,$SkirtBow=0,$Sleeves=0,$Socks=1,$Top=1,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#22",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=0,$Cuffs=1,$DetectionRing=1,$HairAC=1,$Horn=0,$Legbelt=0,$Necklace=0,$Shoes=0,$Skirt=1,$SkirtBow=0,$Sleeves=1,$Socks=1,$Top=1,$Underwear=0,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#15",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=1,$Cuffs=1,$DetectionRing=0,$HairAC=1,$Horn=0,$Legbelt=0,$Necklace=1,$Shoes=1,$Skirt=0,$SkirtBow=1,$Sleeves=1,$Socks=0,$Top=1,$Underwear=1,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=1,$Choker=1,$Cuffs=1,$DetectionRing=1,$HairAC=0,$Horn=0,$Legbelt=1,$Necklace=1,$Shoes=1,$Skirt=1,$SkirtBow=1,$Sleeves=0,$Socks=1,$Top=1,$Underwear=0,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#15",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=1,$Cuffs=1,$DetectionRing=1,$HairAC=0,$Horn=0,$Legbelt=0,$Necklace=1,$Shoes=0,$Skirt=0,$SkirtBow=1,$Sleeves=0,$Socks=0,$Top=1,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#18",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C2:Component2",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=0,$Choker=1,$Cuffs=0,$DetectionRing=0,$HairAC=1,$Horn=1,$Legbelt=1,$Necklace=1,$Shoes=0,$Skirt=1,$SkirtBow=0,$Sleeves=1,$Socks=1,$Top=0,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#19",
+    "C1:CommandListSubmit#21",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=1,$Cuffs=0,$DetectionRing=1,$HairAC=1,$Horn=1,$Legbelt=0,$Necklace=1,$Shoes=1,$Skirt=0,$SkirtBow=0,$Sleeves=1,$Socks=0,$Top=0,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#18",
+    "C1:CommandListSubmit#20",
+    "C1:CommandListSubmit#22",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=1,$Bra=0,$Choker=0,$Cuffs=0,$DetectionRing=0,$HairAC=0,$Horn=1,$Legbelt=1,$Necklace=1,$Shoes=1,$Skirt=1,$SkirtBow=1,$Sleeves=0,$Socks=1,$Top=0,$Underwear=1,$enabled=1",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#17",
+    "C1:CommandListSubmit#19",
+    "C1:CommandListSubmit#21",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  },
+  {
+   "state": "$Anklet=0,$Bra=1,$Choker=0,$Cuffs=0,$DetectionRing=0,$HairAC=0,$Horn=1,$Legbelt=0,$Necklace=1,$Shoes=0,$Skirt=0,$SkirtBow=1,$Sleeves=0,$Socks=0,$Top=0,$Underwear=0,$enabled=0",
+   "visible_draws": [
+    "C0:Component0",
+    "C10:Component10",
+    "C1:CommandListSubmit#16",
+    "C1:CommandListSubmit#20",
+    "C1:CommandListSubmit#22",
+    "C1:CommandListSubmit#24",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C1:Component1",
+    "C3:Component3",
+    "C4:Component4",
+    "C5:Component5",
+    "C6:Component6",
+    "C7:Component7",
+    "C8:Component8",
+    "C9:Component9"
+   ]
+  }
+ ],
+ "states_truncated": true,
+ "taken_over_components": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13,
+  14
+ ],
+ "z_summary": {
+  "draw_count": 36,
+  "ranges": {
+   "C0:0:51789": [
+    1.2515,
+    1.6875
+   ],
+   "C10:0:150822": [
+    0.808,
+    1.4953
+   ],
+   "C10:150822:181752": [
+    0.0147,
+    1.4953
+   ],
+   "C1:0:3168": [
+    1.4183,
+    1.6509
+   ],
+   "C1:186216:170256#15": [
+    0.8849,
+    1.0258
+   ],
+   "C1:186216:170256#16": [
+    0.8849,
+    1.0258
+   ],
+   "C1:3168:183048": [
+    0.0142,
+    0.8154
+   ],
+   "C1:356472:5472": [
+    1.2391,
+    1.279
+   ],
+   "C1:361944:29649#17": [
+    1.174,
+    1.3201
+   ],
+   "C1:361944:29649#18": [
+    1.174,
+    1.3201
+   ],
+   "C1:391593:6480": [
+    1.1826,
+    1.2856
+   ],
+   "C1:398073:15552#19": [
+    1.1354,
+    1.3126
+   ],
+   "C1:398073:15552#20": [
+    1.1354,
+    1.3126
+   ],
+   "C1:413625:3936": [
+    1.5794,
+    1.6506
+   ],
+   "C1:417561:720": [
+    0.1661,
+    0.2099
+   ],
+   "C1:418281:15666": [
+    0.7867,
+    0.8362
+   ],
+   "C1:433947:13944": [
+    0.6022,
+    1.2089
+   ],
+   "C1:447891:8544": [
+    0.9919,
+    1.0522
+   ],
+   "C1:456435:4128#21": [
+    0.9613,
+    1.0549
+   ],
+   "C1:456435:4128#22": [
+    0.9613,
+    1.0549
+   ],
+   "C1:460563:22884": [
+    1.198,
+    1.3137
+   ],
+   "C1:483447:1620": [
+    1.1802,
+    1.194
+   ],
+   "C1:485067:37008#23": [
+    0.7694,
+    1.1911
+   ],
+   "C1:485067:37008#24": [
+    0.7694,
+    1.1911
+   ],
+   "C1:522075:5646": [
+    1.39,
+    1.4203
+   ],
+   "C1:527721:6006": [
+    1.3267,
+    1.3948
+   ],
+   "C1:533727:39084": [
+    0.0052,
+    0.1384
+   ],
+   "C1:572811:24288": [
+    0.1622,
+    0.1848
+   ],
+   "C2:0:3444": [
+    1.5514,
+    1.6485
+   ],
+   "C3:0:4698": [
+    1.3933,
+    1.6465
+   ],
+   "C4:0:9282": [
+    1.4286,
+    1.6333
+   ],
+   "C5:0:585": [
+    1.4459,
+    1.6219
+   ],
+   "C6:0:1614": [
+    1.5153,
+    1.5527
+   ],
+   "C7:0:2598": [
+    1.4594,
+    1.5462
+   ],
+   "C8:0:996": [
+    1.4948,
+    1.5213
+   ],
+   "C9:0:108": [
+    1.5015,
+    1.5192
+   ]
+  },
+  "status": "ok"
+ }
+}

@@ -1,0 +1,381 @@
+{
+ "component_count": 9,
+ "components": [
+  {
+   "color_bindings": [],
+   "component": 0,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource_Texture4",
+    "LightMap": "Resource_Texture2",
+    "NormalMap": "Resource_Texture3"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 1,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource_Texture4",
+    "LightMap": "Resource_Texture2",
+    "NormalMap": "Resource_Texture3"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 2,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource_Texture5",
+    "Emissive": "Resource_TextureA",
+    "LightMap": "Resource_Texture6",
+    "NormalMap": "Resource_Texture9"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 3,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource_Texture12"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 4,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 5,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource_Texture12"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 6,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 7,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 8,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource_Texture14"
+   }
+  }
+ ],
+ "cutout_ref_count": 0,
+ "decisions": [
+  {
+   "changed": {},
+   "downgrade": [],
+   "draw": "C0:0:63771",
+   "kind_sources": {
+    "Diffuse": "rabbitfx_textures",
+    "LightMap": "rabbitfx_textures",
+    "NormalMap": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Diffuse": "Resource_Texture4",
+    "LightMap": "Resource_Texture2",
+    "NormalMap": "Resource_Texture3"
+   }
+  },
+  {
+   "changed": {},
+   "downgrade": [],
+   "draw": "C1:0:420",
+   "kind_sources": {
+    "Diffuse": "rabbitfx_textures",
+    "LightMap": "rabbitfx_textures",
+    "NormalMap": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Diffuse": "Resource_Texture4",
+    "LightMap": "Resource_Texture2",
+    "NormalMap": "Resource_Texture3"
+   }
+  },
+  {
+   "changed": {},
+   "downgrade": [],
+   "draw": "C2:0:287868",
+   "kind_sources": {
+    "Diffuse": "rabbitfx_textures",
+    "Emissive": "rabbitfx_textures",
+    "LightMap": "rabbitfx_textures",
+    "NormalMap": "rabbitfx_textures",
+    "emission": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Diffuse": "Resource_Texture5",
+    "Emissive": "Resource_TextureA",
+    "LightMap": "Resource_Texture6",
+    "NormalMap": "Resource_Texture9"
+   }
+  },
+  {
+   "changed": {},
+   "downgrade": [],
+   "draw": "C3:0:8040",
+   "kind_sources": {
+    "Diffuse": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Diffuse": "Resource_Texture12"
+   }
+  },
+  {
+   "changed": {},
+   "downgrade": [],
+   "draw": "C5:0:1092",
+   "kind_sources": {
+    "Diffuse": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Diffuse": "Resource_Texture12"
+   }
+  },
+  {
+   "changed": {},
+   "downgrade": [],
+   "draw": "C8:0:834",
+   "kind_sources": {
+    "Diffuse": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "Diffuse": "Resource_Texture14"
+   }
+  }
+ ],
+ "draw_count": 19,
+ "draws": [
+  {
+   "cutout_refs": [],
+   "draw": "C0:0:63771",
+   "mesh": "fd5db625",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture4",
+    "LightMap": "Resource_Texture2",
+    "NormalMap": "Resource_Texture3"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:63771:19290",
+   "mesh": "fd5db625.HEADPIECE",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture4",
+    "LightMap": "Resource_Texture2",
+    "NormalMap": "Resource_Texture3"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C0:83061:1359",
+   "mesh": "fd5db625.TAIL",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture4",
+    "LightMap": "Resource_Texture2",
+    "NormalMap": "Resource_Texture3"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:0:420",
+   "mesh": "b7fed652",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture4",
+    "LightMap": "Resource_Texture2",
+    "NormalMap": "Resource_Texture3"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:420:6660",
+   "mesh": "b7fed652.TAIL",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture4",
+    "LightMap": "Resource_Texture2",
+    "NormalMap": "Resource_Texture3"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:0:287868",
+   "mesh": "e4919f42.ARMSNHIPS",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture5",
+    "Emissive": "Resource_TextureA",
+    "LightMap": "Resource_Texture6",
+    "NormalMap": "Resource_Texture9"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:287868:37650",
+   "mesh": "e4919f42.BODYOUTFIT",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture5",
+    "Emissive": "Resource_TextureA",
+    "LightMap": "Resource_Texture6",
+    "NormalMap": "Resource_Texture9"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:325518:6000",
+   "mesh": "e4919f42.BOOBCOVER",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture5",
+    "Emissive": "Resource_TextureA",
+    "LightMap": "Resource_Texture6",
+    "NormalMap": "Resource_Texture9"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:331518:149706",
+   "mesh": "e4919f42.NAKED",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture5",
+    "Emissive": "Resource_TextureA",
+    "LightMap": "Resource_Texture6",
+    "NormalMap": "Resource_Texture9"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:481224:149706",
+   "mesh": "e4919f42.NAKEDBIGBOOBS",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture5",
+    "Emissive": "Resource_TextureA",
+    "LightMap": "Resource_Texture6",
+    "NormalMap": "Resource_Texture9"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:630930:140970",
+   "mesh": "e4919f42.NAKEDNOBOOBS",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture5",
+    "Emissive": "Resource_TextureA",
+    "LightMap": "Resource_Texture6",
+    "NormalMap": "Resource_Texture9"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:771900:48618",
+   "mesh": "e4919f42.STOCKINGS",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture5",
+    "Emissive": "Resource_TextureA",
+    "LightMap": "Resource_Texture6",
+    "NormalMap": "Resource_Texture9"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:820518:85620",
+   "mesh": "e4919f42.WINGS",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture5",
+    "Emissive": "Resource_TextureA",
+    "LightMap": "Resource_Texture6",
+    "NormalMap": "Resource_Texture9"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:0:8040",
+   "mesh": "07d03512",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture12"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:0:639",
+   "mesh": "5e662640",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:0:1092",
+   "mesh": "dd0a3cdc",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture12"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:0:1452",
+   "mesh": "646957a8",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:0:102",
+   "mesh": "21c9a5e7",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:0:834",
+   "mesh": "c6ea4a5e.NECK",
+   "texture_refs": {
+    "Diffuse": "Resource_Texture14"
+   },
+   "ttl": false
+  }
+ ],
+ "format": 2,
+ "ini": "mod_rabbitfx.ini",
+ "package": "SERENAGILBERTA",
+ "texture_ref_count": 50,
+ "ttl_draw_count": 0
+}

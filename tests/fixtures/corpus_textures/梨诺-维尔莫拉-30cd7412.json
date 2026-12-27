@@ -1,0 +1,449 @@
+{
+ "component_count": 19,
+ "components": [
+  {
+   "color_bindings": [],
+   "component": 0,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 1,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 2,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 3,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 4,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 5,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 6,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 7,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 8,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 9,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 10,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 11,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 12,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 13,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 14,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 15,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 16,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 17,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 18,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  }
+ ],
+ "cutout_ref_count": 0,
+ "decisions": [],
+ "draw_count": 31,
+ "draws": [
+  {
+   "cutout_refs": [],
+   "draw": "C0:0:48909",
+   "mesh": "79a0cd6f",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_HairDiffuse"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:0:5544",
+   "mesh": "a288d5d3.002",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:5544:36567",
+   "mesh": "a288d5d3.003",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:42111:7320",
+   "mesh": "a288d5d3.004",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:49431:19578",
+   "mesh": "a288d5d3.005",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:69009:63756",
+   "mesh": "a288d5d3.006",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:132765:97920",
+   "mesh": "a288d5d3.007",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:230685:28596",
+   "mesh": "a288d5d3.008",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:259281:5286",
+   "mesh": "a288d5d3.009",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:264567:31284",
+   "mesh": "a288d5d3.013",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:295851:66072",
+   "mesh": "a288d5d3.014",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:361923:1272",
+   "mesh": "a288d5d3.015",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:363195:3912",
+   "mesh": "a288d5d3.016",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:367107:5766",
+   "mesh": "a288d5d3.017",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:372873:18192",
+   "mesh": "a288d5d3.020",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:391065:3072",
+   "mesh": "a288d5d3.021",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:394137:2724",
+   "mesh": "a288d5d3.022",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:0:1272",
+   "mesh": "66b05259.004",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C5:0:606",
+   "mesh": "2eaae8e3",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:0:10638",
+   "mesh": "7a378ed4",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_FaceDiffuse"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:0:206004",
+   "mesh": "cde12708.001",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_SkinDiffuse",
+    "NormalMap": "ResourceTexture_SkinNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:0:2052",
+   "mesh": "b841fac7",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_FaceDiffuse"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C9:0:1146",
+   "mesh": "759d7d67",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C10:0:108",
+   "mesh": "b2447a99",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C11:0:726",
+   "mesh": "7ea509b0",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_FaceDiffuse"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C13:0:1716",
+   "mesh": "22c6b880.001",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C15:0:876",
+   "mesh": "a91db65e.001",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C15:876:206784",
+   "mesh": "a91db65e.002",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C15:207660:89472",
+   "mesh": "a91db65e.003",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C15:297132:13824",
+   "mesh": "a91db65e.004",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C15:310956:4800",
+   "mesh": "a91db65e.005",
+   "texture_refs": {
+    "Diffuse": "ResourceTexture_BodyDiffusePinkTrans",
+    "LightMap": "ResourceTexture_BodyLightMap",
+    "NormalMap": "ResourceTexture_BodyNormalMap"
+   },
+   "ttl": false
+  }
+ ],
+ "format": 2,
+ "ini": "mod.ini",
+ "package": "梨诺-维尔莫拉",
+ "texture_ref_count": 75,
+ "ttl_draw_count": 0
+}

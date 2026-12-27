@@ -1,0 +1,330 @@
+{
+ "adapters": [
+  {
+   "enabled": true,
+   "name": "body_base",
+   "reason": "",
+   "taken_over_components": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "unmet_preconditions": [
+    "body_target_present",
+    "official_body_mesh_readable"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "efmittl_translucency",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "efmittl_draw_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "rabbitfx_textures",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "rabbitfx_texture_binding_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "zenkashiki_overlay",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "additive_overlay_present"
+   ]
+  }
+ ],
+ "adapters_note": "source-only: no exported package or official mesh is in the sample library, so coverage is not evaluated and nothing is applied",
+ "component_count": 14,
+ "draw_count": 14,
+ "draw_plan": {
+  "always_covered_components": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   10,
+   12,
+   13
+  ],
+  "default_state_key": "$swapvar_toggle_0=0,$swapvar_toggle_1=0,$swapvar_toggle_2=0",
+  "non_user": {
+   "$draw_component_10_a3683de0_001": "generated draw flag",
+   "$draw_component_12_7a48a5a0": "generated draw flag",
+   "$draw_component_13_ff602d22": "generated draw flag",
+   "$draw_component_1_54bb77ba": "generated draw flag",
+   "$draw_component_2_9c77c4ba": "generated draw flag",
+   "$draw_component_3_bd07958c": "generated draw flag",
+   "$draw_component_4_86737efa": "generated draw flag",
+   "$draw_component_5_8b07afd1": "generated draw flag",
+   "$draw_component_6_a5cb6f22_001": "generated draw flag",
+   "$draw_component_7_09fdb97d": "generated draw flag",
+   "$draw_component_8_29b4b7c8": "generated draw flag"
+  },
+  "sampled": false,
+  "state_count": 8,
+  "switch_domains": {
+   "$swapvar_toggle_0": [
+    -1,
+    0
+   ],
+   "$swapvar_toggle_1": [
+    -1,
+    0
+   ],
+   "$swapvar_toggle_2": [
+    -1,
+    0
+   ]
+  },
+  "total_state_count": 8,
+  "unknown_variables": []
+ },
+ "format": 2,
+ "ini": "mod.ini",
+ "package": "void-raider-camille",
+ "states": [
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=-1,$swapvar_toggle_2=-1",
+   "visible_draws": [
+    "C0:57cad585",
+    "C10:a3683de0.001",
+    "C12:7a48a5a0",
+    "C13:ff602d22",
+    "C1:54bb77ba",
+    "C2:9c77c4ba",
+    "C3:bd07958c",
+    "C4:86737efa",
+    "C5:8b07afd1",
+    "C6:a5cb6f22.001",
+    "C7:09fdb97d",
+    "C8:29b4b7c8"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=-1,$swapvar_toggle_2=0",
+   "visible_draws": [
+    "C0:57cad585",
+    "C10:a3683de0.001",
+    "C10:a3683de0.002",
+    "C12:7a48a5a0",
+    "C13:ff602d22",
+    "C1:54bb77ba",
+    "C2:9c77c4ba",
+    "C3:bd07958c",
+    "C4:86737efa",
+    "C5:8b07afd1",
+    "C6:a5cb6f22.001",
+    "C7:09fdb97d",
+    "C8:29b4b7c8"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=0,$swapvar_toggle_2=-1",
+   "visible_draws": [
+    "C0:57cad585",
+    "C10:a3683de0.001",
+    "C12:7a48a5a0",
+    "C13:ff602d22",
+    "C1:54bb77ba",
+    "C2:9c77c4ba",
+    "C3:bd07958c",
+    "C4:86737efa",
+    "C5:8b07afd1",
+    "C6:a5cb6f22.001",
+    "C6:a5cb6f22.003",
+    "C7:09fdb97d",
+    "C8:29b4b7c8"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=-1,$swapvar_toggle_1=0,$swapvar_toggle_2=0",
+   "visible_draws": [
+    "C0:57cad585",
+    "C10:a3683de0.001",
+    "C10:a3683de0.002",
+    "C12:7a48a5a0",
+    "C13:ff602d22",
+    "C1:54bb77ba",
+    "C2:9c77c4ba",
+    "C3:bd07958c",
+    "C4:86737efa",
+    "C5:8b07afd1",
+    "C6:a5cb6f22.001",
+    "C6:a5cb6f22.003",
+    "C7:09fdb97d",
+    "C8:29b4b7c8"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=-1,$swapvar_toggle_2=-1",
+   "visible_draws": [
+    "C10:a3683de0.001",
+    "C12:7a48a5a0",
+    "C13:ff602d22",
+    "C1:54bb77ba",
+    "C2:9c77c4ba",
+    "C3:bd07958c",
+    "C4:86737efa",
+    "C5:8b07afd1",
+    "C6:a5cb6f22.001",
+    "C7:09fdb97d",
+    "C8:29b4b7c8"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=-1,$swapvar_toggle_2=0",
+   "visible_draws": [
+    "C10:a3683de0.001",
+    "C10:a3683de0.002",
+    "C12:7a48a5a0",
+    "C13:ff602d22",
+    "C1:54bb77ba",
+    "C2:9c77c4ba",
+    "C3:bd07958c",
+    "C4:86737efa",
+    "C5:8b07afd1",
+    "C6:a5cb6f22.001",
+    "C7:09fdb97d",
+    "C8:29b4b7c8"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=0,$swapvar_toggle_2=-1",
+   "visible_draws": [
+    "C10:a3683de0.001",
+    "C12:7a48a5a0",
+    "C13:ff602d22",
+    "C1:54bb77ba",
+    "C2:9c77c4ba",
+    "C3:bd07958c",
+    "C4:86737efa",
+    "C5:8b07afd1",
+    "C6:a5cb6f22.001",
+    "C6:a5cb6f22.003",
+    "C7:09fdb97d",
+    "C8:29b4b7c8"
+   ]
+  },
+  {
+   "state": "$swapvar_toggle_0=0,$swapvar_toggle_1=0,$swapvar_toggle_2=0",
+   "visible_draws": [
+    "C10:a3683de0.001",
+    "C10:a3683de0.002",
+    "C12:7a48a5a0",
+    "C13:ff602d22",
+    "C1:54bb77ba",
+    "C2:9c77c4ba",
+    "C3:bd07958c",
+    "C4:86737efa",
+    "C5:8b07afd1",
+    "C6:a5cb6f22.001",
+    "C6:a5cb6f22.003",
+    "C7:09fdb97d",
+    "C8:29b4b7c8"
+   ]
+  }
+ ],
+ "states_truncated": false,
+ "taken_over_components": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13
+ ],
+ "z_summary": {
+  "draw_count": 14,
+  "ranges": {
+   "C0:0:2754": [
+    1.8044,
+    1.8565
+   ],
+   "C10:0:65397": [
+    0.0018,
+    0.9827
+   ],
+   "C10:65397:2352": [
+    1.5311,
+    1.6082
+   ],
+   "C12:0:240": [
+    1.0522,
+    1.0899
+   ],
+   "C13:0:4650": [
+    0.9433,
+    1.0543
+   ],
+   "C1:0:54399": [
+    1.5232,
+    1.7945
+   ],
+   "C2:0:1137": [
+    1.5867,
+    1.7209
+   ],
+   "C3:0:11004": [
+    1.5364,
+    1.7004
+   ],
+   "C4:0:1278": [
+    1.4742,
+    1.7003
+   ],
+   "C5:0:2136": [
+    1.6153,
+    1.6432
+   ],
+   "C6:0:282465": [
+    0.85,
+    1.5921
+   ],
+   "C6:282465:43272": [
+    0.7374,
+    1.6169
+   ],
+   "C7:0:876": [
+    1.618,
+    1.6381
+   ],
+   "C8:0:138": [
+    1.622,
+    1.6296
+   ]
+  },
+  "status": "ok"
+ }
+}

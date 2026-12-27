@@ -1,0 +1,447 @@
+{
+ "component_count": 13,
+ "components": [
+  {
+   "color_bindings": [],
+   "component": 0,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 1,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "Diffuse": "Resource-ddc92b8b-54816-0-DiffuseMap",
+    "LightMap": "Resource-ddc92b8b-54816-0-LightMap",
+    "NormalMap": "Resource-ddc92b8b-54816-0-NormalMap"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 2,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 3,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 4,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "FXMap": "ResourceFX"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 5,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 6,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 7,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 8,
+   "pass_through_conditions": [],
+   "texture_refs": {
+    "FXMap": "ResourceFX"
+   }
+  },
+  {
+   "color_bindings": [],
+   "component": 9,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 10,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 11,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  },
+  {
+   "color_bindings": [],
+   "component": 12,
+   "pass_through_conditions": [],
+   "texture_refs": {}
+  }
+ ],
+ "cutout_ref_count": 0,
+ "decisions": [
+  {
+   "changed": {},
+   "downgrade": [
+    "Typhoeus.ini:CommandList_Draw_Component1:596: Diffuse: bound 3 times in one section (switch branches); a Part holds one material, so each variant needs its own Part"
+   ],
+   "draw": "C1:0:54816",
+   "kind_sources": {
+    "LightMap": "rabbitfx_textures",
+    "NormalMap": "rabbitfx_textures"
+   },
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {
+    "LightMap": "Resource-ddc92b8b-54816-0-LightMap",
+    "NormalMap": "Resource-ddc92b8b-54816-0-NormalMap"
+   }
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Typhoeus.ini:CommandList_Draw_Component4:681: FXMap: ResourceFX not mapped (handled by the cutout pipeline (pixel clip mask on ps-t61))"
+   ],
+   "draw": "C4:0:146220",
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  },
+  {
+   "changed": {},
+   "downgrade": [
+    "Typhoeus.ini:CommandList_Draw_Component8:767: FXMap: ResourceFX not mapped (handled by the cutout pipeline (pixel clip mask on ps-t61))"
+   ],
+   "draw": "C8:0:52668",
+   "property": "efmi_material_decision_json",
+   "source": "rabbitfx_textures",
+   "textures": {}
+  }
+ ],
+ "draw_count": 27,
+ "draws": [
+  {
+   "cutout_refs": [],
+   "draw": "C0:0:5778",
+   "mesh": "33b5aa11-5778-0_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-33b5aa11-5778-0-DiffuseMap",
+    "LightMap": "Resource-33b5aa11-5778-0-LightMap",
+    "NormalMap": "Resource-33b5aa11-5778-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C1:0:54816",
+   "mesh": "ddc92b8b-54816-0_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-ddc92b8b-54816-0-DiffuseMap",
+    "LightMap": "Resource-ddc92b8b-54816-0-LightMap",
+    "NormalMap": "Resource-ddc92b8b-54816-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C2:0:7830",
+   "mesh": "59557868-36852-0_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-33b5aa11-5778-0-DiffuseMap",
+    "LightMap": "Resource-33b5aa11-5778-0-LightMap",
+    "NormalMap": "Resource-33b5aa11-5778-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C3:0:10686",
+   "mesh": "0b3895fa-10686-0_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-0b3895fa-10686-0-DiffuseMap",
+    "NormalMap": "Resource-0b3895fa-10686-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:0:146220",
+   "mesh": "422a9ef1-4248-0.002_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C4:146220:61602",
+   "mesh": "422a9ef1-4248-0.004_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C6:0:618",
+   "mesh": "b6843935-618-0_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-b6843935-618-0-DiffuseMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C7:0:108",
+   "mesh": "6110014a-108-0_copy",
+   "texture_refs": {},
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:0:52668",
+   "mesh": "a4bb34f9-94791-0.001_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:52668:17094",
+   "mesh": "a4bb34f9-94791-0.012_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:69762:117513",
+   "mesh": "a4bb34f9-94791-0.002_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:187275:92094",
+   "mesh": "a4bb34f9-94791-0.006_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:279369:34560",
+   "mesh": "a4bb34f9-94791-0.007_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:313929:94374",
+   "mesh": "a4bb34f9-94791-0.008_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:408303:4380",
+   "mesh": "a4bb34f9-94791-0.009_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:412683:34812",
+   "mesh": "a4bb34f9-94791-0.010_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:447495:60843",
+   "mesh": "a4bb34f9-94791-0.011_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:508338:29910",
+   "mesh": "a4bb34f9-94791-0.004_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:538248:36096",
+   "mesh": "a4bb34f9-94791-0.013_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:574344:17097",
+   "mesh": "a4bb34f9-94791-0.014_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:591441:29910",
+   "mesh": "a4bb34f9-94791-0.015_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:621351:36096",
+   "mesh": "a4bb34f9-94791-0.003_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:657447:17094",
+   "mesh": "a4bb34f9-94791-0.016_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:674541:29910",
+   "mesh": "a4bb34f9-94791-0.017_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:704451:36096",
+   "mesh": "a4bb34f9-94791-0.005_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C8:740547:61602",
+   "mesh": "a4bb34f9-94791-0.018_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-a4bb34f9-94791-0-DiffuseMap",
+    "FXMap": "ResourceFX",
+    "LightMap": "Resource-a4bb34f9-94791-0-LightMap",
+    "NormalMap": "Resource-a4bb34f9-94791-0-NormalMap"
+   },
+   "ttl": false
+  },
+  {
+   "cutout_refs": [],
+   "draw": "C10:0:16101",
+   "mesh": "f52320ef-16101-0_copy",
+   "texture_refs": {
+    "Diffuse": "Resource-33b5aa11-5778-0-DiffuseMap",
+    "LightMap": "Resource-33b5aa11-5778-0-LightMap",
+    "NormalMap": "Resource-33b5aa11-5778-0-NormalMap"
+   },
+   "ttl": false
+  }
+ ],
+ "format": 2,
+ "ini": "Typhoeus.ini",
+ "package": "Typhoeus Luxuria 1.3 alpha",
+ "texture_ref_count": 93,
+ "ttl_draw_count": 0
+}

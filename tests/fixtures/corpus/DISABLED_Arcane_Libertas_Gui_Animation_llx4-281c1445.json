@@ -1,0 +1,1287 @@
+{
+ "adapters": [
+  {
+   "enabled": true,
+   "name": "body_base",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "body_target_present",
+    "official_body_mesh_readable"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "efmittl_translucency",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": []
+  },
+  {
+   "enabled": true,
+   "name": "rabbitfx_textures",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": []
+  },
+  {
+   "enabled": true,
+   "name": "zenkashiki_overlay",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "additive_overlay_present"
+   ]
+  }
+ ],
+ "adapters_note": "source-only: no exported package or official mesh is in the sample library, so coverage is not evaluated and nothing is applied",
+ "component_count": 7,
+ "draw_count": 30,
+ "draw_plan": {
+  "always_covered_components": [
+   0,
+   1,
+   2
+  ],
+  "default_state_key": "$gauze_op=0.8,$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=0,$swapkey5=0,$swapkey6=2,$swapkey8=0,$swapkey9=0",
+  "non_user": {},
+  "sampled": true,
+  "state_count": 4096,
+  "switch_domains": {
+   "$gauze_op": [
+    0,
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8,
+    0.9,
+    1
+   ],
+   "$swapkey0": [
+    0,
+    1
+   ],
+   "$swapkey1": [
+    0,
+    1
+   ],
+   "$swapkey10": [
+    0,
+    1
+   ],
+   "$swapkey11": [
+    0,
+    1
+   ],
+   "$swapkey12": [
+    0,
+    1
+   ],
+   "$swapkey13": [
+    0,
+    1
+   ],
+   "$swapkey2": [
+    0,
+    1
+   ],
+   "$swapkey3": [
+    0,
+    1
+   ],
+   "$swapkey5": [
+    0,
+    1
+   ],
+   "$swapkey6": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "$swapkey8": [
+    0,
+    1
+   ],
+   "$swapkey9": [
+    0,
+    1,
+    2
+   ]
+  },
+  "total_state_count": 135168,
+  "unknown_variables": []
+ },
+ "format": 2,
+ "ini": "Arcane.ini",
+ "package": "DISABLED_Arcane：Libertas & Gui_Animation_llx4",
+ "states": [
+  {
+   "state": "$gauze_op=0.8,$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=0,$swapkey5=0,$swapkey6=2,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.9,$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey2=0,$swapkey3=1,$swapkey5=1,$swapkey6=3,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=1,$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=0,$swapkey5=0,$swapkey6=0,$swapkey8=0,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0,$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey2=0,$swapkey3=1,$swapkey5=1,$swapkey6=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Arm机械手_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#4",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.1,$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=0,$swapkey5=0,$swapkey6=2,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.2,$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey2=0,$swapkey3=1,$swapkey5=1,$swapkey6=3,$swapkey8=1,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.3,$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=0,$swapkey5=0,$swapkey6=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.4,$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey2=0,$swapkey3=1,$swapkey5=1,$swapkey6=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Arm机械手_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#4",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.5,$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=0,$swapkey5=0,$swapkey6=2,$swapkey8=0,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.6,$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey2=0,$swapkey3=1,$swapkey5=1,$swapkey6=3,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.7,$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=0,$swapkey5=0,$swapkey6=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=1,$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=1,$swapkey5=1,$swapkey6=3,$swapkey8=1,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0,$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey2=0,$swapkey3=0,$swapkey5=0,$swapkey6=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.6,$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=1,$swapkey13=0,$swapkey2=1,$swapkey3=0,$swapkey5=0,$swapkey6=3,$swapkey8=0,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.2,$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey2=0,$swapkey3=1,$swapkey5=0,$swapkey6=2,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.9,$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=1,$swapkey5=0,$swapkey6=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Arm机械手_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#4",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.5,$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey2=1,$swapkey3=0,$swapkey5=1,$swapkey6=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.Hoody夹克_copy",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C5:LOD0.9e31e918-9546-0.BackPack能量背包_copy",
+    "C5:LOD0.9e31e918-9546-0.Backpack喷射背包_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0,$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=0,$swapkey2=0,$swapkey3=1,$swapkey5=1,$swapkey6=3,$swapkey8=1,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.7,$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=1,$swapkey5=1,$swapkey6=2,$swapkey8=0,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Hoody夹克_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.3,$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey2=1,$swapkey3=0,$swapkey5=0,$swapkey6=2,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=1,$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=0,$swapkey2=0,$swapkey3=1,$swapkey5=0,$swapkey6=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Arm机械手_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#4",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.6,$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=1,$swapkey2=1,$swapkey3=1,$swapkey5=0,$swapkey6=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.1,$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=0,$swapkey3=0,$swapkey5=1,$swapkey6=3,$swapkey8=1,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Hoody夹克_copy",
+    "C5:LOD0.9e31e918-9546-0.BackPack能量背包_copy",
+    "C5:LOD0.9e31e918-9546-0.Backpack喷射背包_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.8,$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=1,$swapkey13=0,$swapkey2=0,$swapkey3=1,$swapkey5=1,$swapkey6=2,$swapkey8=0,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.4,$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey2=1,$swapkey3=1,$swapkey5=1,$swapkey6=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Arm机械手_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#4",
+    "C3:LOD0.38faea2c-71907-0.Hoody夹克_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0,$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=1,$swapkey13=1,$swapkey2=0,$swapkey3=0,$swapkey5=0,$swapkey6=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Arm机械手_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#4",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.7,$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey2=0,$swapkey3=1,$swapkey5=0,$swapkey6=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.2,$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=0,$swapkey2=1,$swapkey3=1,$swapkey5=0,$swapkey6=3,$swapkey8=1,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.9,$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=1,$swapkey13=1,$swapkey2=0,$swapkey3=0,$swapkey5=1,$swapkey6=2,$swapkey8=0,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Hoody夹克_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C5:LOD0.9e31e918-9546-0.BackPack能量背包_copy",
+    "C5:LOD0.9e31e918-9546-0.Backpack喷射背包_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.5,$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey2=0,$swapkey3=1,$swapkey5=1,$swapkey6=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Arm机械手_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#4",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.1,$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=1,$swapkey13=0,$swapkey2=1,$swapkey3=1,$swapkey5=1,$swapkey6=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.Hoody夹克_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.8,$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=1,$swapkey2=0,$swapkey3=0,$swapkey5=0,$swapkey6=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.3,$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=0,$swapkey5=0,$swapkey6=3,$swapkey8=1,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=1,$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey2=1,$swapkey3=1,$swapkey5=0,$swapkey6=2,$swapkey8=0,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.6,$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey2=0,$swapkey3=0,$swapkey5=1,$swapkey6=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Arm机械手_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#4",
+    "C3:LOD0.38faea2c-71907-0.Hoody夹克_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C5:LOD0.9e31e918-9546-0.BackPack能量背包_copy",
+    "C5:LOD0.9e31e918-9546-0.Backpack喷射背包_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.2,$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey11=0,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=0,$swapkey5=1,$swapkey6=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C5:LOD0.9e31e918-9546-0.BackPack能量背包_copy",
+    "C5:LOD0.9e31e918-9546-0.Backpack喷射背包_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.9,$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey2=1,$swapkey3=1,$swapkey5=1,$swapkey6=3,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Hoody夹克_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.4,$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=0,$swapkey2=0,$swapkey3=0,$swapkey5=0,$swapkey6=3,$swapkey8=1,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0,$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=0,$swapkey13=1,$swapkey2=1,$swapkey3=0,$swapkey5=0,$swapkey6=2,$swapkey8=0,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.7,$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey2=1,$swapkey3=1,$swapkey5=0,$swapkey6=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Arm机械手_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#4",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.3,$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey11=0,$swapkey12=1,$swapkey13=0,$swapkey2=0,$swapkey3=0,$swapkey5=1,$swapkey6=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.Hoody夹克_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C5:LOD0.9e31e918-9546-0.BackPack能量背包_copy",
+    "C5:LOD0.9e31e918-9546-0.Backpack喷射背包_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=1,$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey2=1,$swapkey3=0,$swapkey5=1,$swapkey6=3,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C5:LOD0.9e31e918-9546-0.BackPack能量背包_copy",
+    "C5:LOD0.9e31e918-9546-0.Backpack喷射背包_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.5,$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=0,$swapkey3=1,$swapkey5=1,$swapkey6=2,$swapkey8=1,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Hoody夹克_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.1,$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey2=0,$swapkey3=0,$swapkey5=0,$swapkey6=2,$swapkey8=0,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.8,$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey2=1,$swapkey3=0,$swapkey5=0,$swapkey6=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Arm机械手_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#4",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.4,$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=1,$swapkey13=1,$swapkey2=0,$swapkey3=1,$swapkey5=0,$swapkey6=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0,$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey2=0,$swapkey3=0,$swapkey5=1,$swapkey6=3,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Hoody夹克_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C5:LOD0.9e31e918-9546-0.BackPack能量背包_copy",
+    "C5:LOD0.9e31e918-9546-0.Backpack喷射背包_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.6,$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=0,$swapkey2=1,$swapkey3=0,$swapkey5=1,$swapkey6=2,$swapkey8=1,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C5:LOD0.9e31e918-9546-0.BackPack能量背包_copy",
+    "C5:LOD0.9e31e918-9546-0.Backpack喷射背包_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.2,$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey11=1,$swapkey12=0,$swapkey13=1,$swapkey2=0,$swapkey3=1,$swapkey5=1,$swapkey6=1,$swapkey8=0,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Arm机械手_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#4",
+    "C3:LOD0.38faea2c-71907-0.Hoody夹克_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.9,$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=1,$swapkey5=1,$swapkey6=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.5,$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=1,$swapkey13=0,$swapkey2=1,$swapkey3=0,$swapkey5=0,$swapkey6=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.1,$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey2=0,$swapkey3=1,$swapkey5=0,$swapkey6=3,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.7,$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=1,$swapkey5=0,$swapkey6=2,$swapkey8=1,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.3,$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey2=1,$swapkey3=0,$swapkey5=1,$swapkey6=1,$swapkey8=0,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Arm机械手_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#4",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C5:LOD0.9e31e918-9546-0.BackPack能量背包_copy",
+    "C5:LOD0.9e31e918-9546-0.Backpack喷射背包_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=1,$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=0,$swapkey2=0,$swapkey3=1,$swapkey5=1,$swapkey6=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.Hoody夹克_copy",
+    "C3:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.6,$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=1,$swapkey13=1,$swapkey2=1,$swapkey3=1,$swapkey5=1,$swapkey6=3,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.2,$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey11=0,$swapkey12=0,$swapkey13=0,$swapkey2=1,$swapkey3=0,$swapkey5=0,$swapkey6=3,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.8,$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=1,$swapkey13=0,$swapkey2=0,$swapkey3=1,$swapkey5=0,$swapkey6=2,$swapkey8=1,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.4,$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=1,$swapkey2=1,$swapkey3=1,$swapkey5=0,$swapkey6=1,$swapkey8=0,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Arm机械手_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#4",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0,$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey11=1,$swapkey12=1,$swapkey13=1,$swapkey2=0,$swapkey3=0,$swapkey5=1,$swapkey6=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#2",
+    "C3:LOD0.38faea2c-71907-0.PussyToy_copy",
+    "C5:LOD0.9e31e918-9546-0.BackPack能量背包_copy",
+    "C5:LOD0.9e31e918-9546-0.Backpack喷射背包_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.7,$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey11=0,$swapkey12=1,$swapkey13=0,$swapkey2=0,$swapkey3=1,$swapkey5=1,$swapkey6=3,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Hoody夹克_copy",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.3,$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey11=0,$swapkey12=0,$swapkey13=1,$swapkey2=1,$swapkey3=1,$swapkey5=1,$swapkey6=2,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Main_Back脊柱_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.9,$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey11=0,$swapkey12=1,$swapkey13=1,$swapkey2=0,$swapkey3=0,$swapkey5=0,$swapkey6=2,$swapkey8=1,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.外套_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#1",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#10",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy#11",
+    "C3:LOD0.38faea2c-71907-0.Upper胸罩_copy",
+    "C4:LOD0.a64ca91e-5961-0.透明飘带_copy",
+    "C5:LOD0.9e31e918-9546-0.竹简_copy",
+    "C6:LOD0.be725414-216-0.竹简（扣子）_copy"
+   ]
+  },
+  {
+   "state": "$gauze_op=0.5,$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey11=1,$swapkey12=0,$swapkey13=0,$swapkey2=0,$swapkey3=1,$swapkey5=0,$swapkey6=1,$swapkey8=0,$swapkey9=2",
+   "visible_draws": [
+    "C0:LOD0.879c5214-168-0.金属部件 头饰_copy",
+    "C0:LOD0.879c5214-168-0.金属部件 手环_copy",
+    "C1:LOD0.1f3a085f-59172-0.HeadGear头盔_copy",
+    "C1:LOD0.1f3a085f-59172-0.头饰_copy",
+    "C1:LOD0.1f3a085f-59172-0.手环_copy",
+    "C2:LOD0.38faea2c-71907-0.素体 身体_copy#2",
+    "C2:LOD0.8acb2466-4002-0.素体 脖子_copy",
+    "C3:LOD0.38faea2c-71907-0.Arm机械手_copy",
+    "C3:LOD0.38faea2c-71907-0.Glove手套_copy#4",
+    "C3:LOD0.38faea2c-71907-0.Leggings丝袜_copy",
+    "C3:LOD0.38faea2c-71907-0.Shoes鞋子_copy",
+    "C4:LOD0.38faea2c-71907-0.Dick_copy",
+    "C4:LOD0.38faea2c-71907-0.PussyToy_copy"
+   ]
+  }
+ ],
+ "states_truncated": true,
+ "taken_over_components": [],
+ "z_summary": {
+  "draw_count": 30,
+  "ranges": {
+   "C0:0:12": [
+    1.5962,
+    1.6069
+   ],
+   "C0:12:36": [
+    0.9975,
+    1.0811
+   ],
+   "C1:0:6402": [
+    1.4565,
+    1.672
+   ],
+   "C1:32874:44733": [
+    0.2623,
+    1.5389
+   ],
+   "C1:6402:26472": [
+    1.4352,
+    1.7026
+   ],
+   "C1:77607:5559": [
+    0.9622,
+    1.0956
+   ],
+   "C2:0:2820": [
+    1.4232,
+    1.5069
+   ],
+   "C2:0:402156#1": [
+    0.0538,
+    1.4362
+   ],
+   "C2:0:402156#2": [
+    0.0538,
+    1.4362
+   ],
+   "C3:0:13644": [
+    0.8936,
+    0.9895
+   ],
+   "C3:138819:6609#10": [
+    0.8931,
+    1.3222
+   ],
+   "C3:138819:6609#11": [
+    0.8931,
+    1.3222
+   ],
+   "C3:402156:49698": [
+    0.972,
+    1.4462
+   ],
+   "C3:451854:27288#2": [
+    0.8936,
+    0.9895
+   ],
+   "C3:451854:27288#4": [
+    0.8936,
+    0.9895
+   ],
+   "C3:479142:17922": [
+    0.8898,
+    1.1993
+   ],
+   "C3:497064:25122": [
+    0.0538,
+    1.0337
+   ],
+   "C3:522186:26964": [
+    0.8607,
+    1.3428
+   ],
+   "C3:549150:13536": [
+    1.0712,
+    1.3808
+   ],
+   "C3:562686:16152": [
+    1.183,
+    1.4286
+   ],
+   "C3:578838:51072": [
+    -0.0013,
+    0.2886
+   ],
+   "C4:0:2253": [
+    0.7086,
+    1.427
+   ],
+   "C4:522186:26964#1": [
+    0.8607,
+    1.3428
+   ],
+   "C4:522186:26964#2": [
+    0.8607,
+    1.3428
+   ],
+   "C4:629910:23784": [
+    0.8033,
+    0.8905
+   ],
+   "C4:653694:40434": [
+    0.6849,
+    0.9896
+   ],
+   "C5:0:9543": [
+    0.7291,
+    1.3283
+   ],
+   "C5:21879:12942": [
+    0.6694,
+    1.1829
+   ],
+   "C5:9543:12336": [
+    1.2241,
+    1.4577
+   ],
+   "C6:0:216": [
+    1.1594,
+    1.1639
+   ]
+  },
+  "status": "ok"
+ }
+}

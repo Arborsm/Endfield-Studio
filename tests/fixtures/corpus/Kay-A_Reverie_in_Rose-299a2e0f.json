@@ -1,0 +1,1535 @@
+{
+ "adapters": [
+  {
+   "enabled": true,
+   "name": "body_base",
+   "reason": "",
+   "taken_over_components": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11
+   ],
+   "unmet_preconditions": [
+    "body_target_present",
+    "official_body_mesh_readable"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "efmittl_translucency",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "efmittl_draw_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "rabbitfx_textures",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "rabbitfx_texture_binding_present"
+   ]
+  },
+  {
+   "enabled": true,
+   "name": "zenkashiki_overlay",
+   "reason": "",
+   "taken_over_components": [],
+   "unmet_preconditions": [
+    "additive_overlay_present"
+   ]
+  }
+ ],
+ "adapters_note": "source-only: no exported package or official mesh is in the sample library, so coverage is not evaluated and nothing is applied",
+ "component_count": 12,
+ "draw_count": 25,
+ "draw_plan": {
+  "always_covered_components": [
+   0,
+   2,
+   3,
+   5,
+   6,
+   7
+  ],
+  "default_state_key": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey16=0,$swapkey17=0,$swapkey2=0,$swapkey3=0,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+  "non_user": {},
+  "sampled": true,
+  "state_count": 4096,
+  "switch_domains": {
+   "$swapkey0": [
+    0,
+    1
+   ],
+   "$swapkey1": [
+    0,
+    1,
+    2
+   ],
+   "$swapkey10": [
+    0,
+    1
+   ],
+   "$swapkey12": [
+    0,
+    1
+   ],
+   "$swapkey13": [
+    0,
+    1
+   ],
+   "$swapkey14": [
+    0,
+    1
+   ],
+   "$swapkey16": [
+    0,
+    1
+   ],
+   "$swapkey17": [
+    0,
+    1
+   ],
+   "$swapkey2": [
+    0,
+    1
+   ],
+   "$swapkey3": [
+    0,
+    1
+   ],
+   "$swapkey4": [
+    0,
+    1
+   ],
+   "$swapkey5": [
+    0,
+    1
+   ],
+   "$swapkey6": [
+    0,
+    1
+   ],
+   "$swapkey7": [
+    0,
+    1
+   ],
+   "$swapkey8": [
+    0,
+    1
+   ],
+   "$swapkey9": [
+    0,
+    1
+   ]
+  },
+  "total_state_count": 98304,
+  "unknown_variables": []
+ },
+ "format": 2,
+ "ini": "kay.ini",
+ "package": "Kay-A Reverie in Rose",
+ "states": [
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey16=0,$swapkey17=0,$swapkey2=0,$swapkey3=0,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey16=1,$swapkey17=1,$swapkey2=1,$swapkey3=1,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.005_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=2,$swapkey10=0,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey16=0,$swapkey17=0,$swapkey2=0,$swapkey3=0,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=2,$swapkey10=1,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey16=1,$swapkey17=1,$swapkey2=1,$swapkey3=1,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=2,$swapkey10=1,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey16=0,$swapkey17=1,$swapkey2=1,$swapkey3=0,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=2,$swapkey10=1,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey16=0,$swapkey17=0,$swapkey2=1,$swapkey3=1,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey16=1,$swapkey17=1,$swapkey2=1,$swapkey3=0,$swapkey4=0,$swapkey5=1,$swapkey6=0,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey16=1,$swapkey17=0,$swapkey2=1,$swapkey3=1,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey16=0,$swapkey17=0,$swapkey2=1,$swapkey3=0,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey16=0,$swapkey17=1,$swapkey2=1,$swapkey3=1,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.010_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=2,$swapkey10=0,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey16=1,$swapkey17=0,$swapkey2=0,$swapkey3=0,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=2,$swapkey10=0,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey16=1,$swapkey17=1,$swapkey2=0,$swapkey3=1,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.010_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey16=0,$swapkey17=1,$swapkey2=0,$swapkey3=0,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey12=1,$swapkey13=0,$swapkey14=1,$swapkey16=0,$swapkey17=0,$swapkey2=0,$swapkey3=1,$swapkey4=0,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.011_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey16=1,$swapkey17=1,$swapkey2=0,$swapkey3=0,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey12=1,$swapkey13=0,$swapkey14=1,$swapkey16=1,$swapkey17=0,$swapkey2=0,$swapkey3=1,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.011_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=2,$swapkey10=0,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey16=0,$swapkey17=0,$swapkey2=1,$swapkey3=1,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=2,$swapkey10=1,$swapkey12=0,$swapkey13=0,$swapkey14=1,$swapkey16=0,$swapkey17=1,$swapkey2=1,$swapkey3=0,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.011_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey16=1,$swapkey17=0,$swapkey2=1,$swapkey3=1,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey12=0,$swapkey13=0,$swapkey14=1,$swapkey16=1,$swapkey17=1,$swapkey2=1,$swapkey3=0,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.011_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey16=0,$swapkey17=1,$swapkey2=1,$swapkey3=1,$swapkey4=0,$swapkey5=1,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey16=0,$swapkey17=0,$swapkey2=1,$swapkey3=0,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=2,$swapkey10=1,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey16=0,$swapkey17=1,$swapkey2=0,$swapkey3=1,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=2,$swapkey10=1,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey16=1,$swapkey17=0,$swapkey2=0,$swapkey3=0,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey16=1,$swapkey17=1,$swapkey2=0,$swapkey3=1,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey16=0,$swapkey17=1,$swapkey2=0,$swapkey3=0,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey16=0,$swapkey17=0,$swapkey2=0,$swapkey3=1,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.010_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey16=1,$swapkey17=1,$swapkey2=0,$swapkey3=0,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=2,$swapkey10=0,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey16=1,$swapkey17=0,$swapkey2=1,$swapkey3=0,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.010_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=2,$swapkey10=0,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey16=0,$swapkey17=0,$swapkey2=1,$swapkey3=1,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey12=1,$swapkey13=0,$swapkey14=1,$swapkey16=0,$swapkey17=1,$swapkey2=1,$swapkey3=0,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.011_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey16=1,$swapkey17=0,$swapkey2=1,$swapkey3=1,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey12=1,$swapkey13=0,$swapkey14=1,$swapkey16=1,$swapkey17=1,$swapkey2=1,$swapkey3=0,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.011_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey16=0,$swapkey17=1,$swapkey2=1,$swapkey3=1,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=2,$swapkey10=0,$swapkey12=1,$swapkey13=0,$swapkey14=1,$swapkey16=0,$swapkey17=0,$swapkey2=0,$swapkey3=0,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.011_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=2,$swapkey10=1,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey16=1,$swapkey17=1,$swapkey2=0,$swapkey3=1,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey12=0,$swapkey13=0,$swapkey14=1,$swapkey16=1,$swapkey17=0,$swapkey2=0,$swapkey3=0,$swapkey4=0,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.011_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey16=0,$swapkey17=0,$swapkey2=0,$swapkey3=1,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey12=0,$swapkey13=0,$swapkey14=1,$swapkey16=0,$swapkey17=1,$swapkey2=0,$swapkey3=0,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.011_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey16=0,$swapkey17=0,$swapkey2=0,$swapkey3=1,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=2,$swapkey10=1,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey16=1,$swapkey17=1,$swapkey2=1,$swapkey3=1,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=2,$swapkey10=1,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey16=1,$swapkey17=0,$swapkey2=1,$swapkey3=0,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey16=0,$swapkey17=0,$swapkey2=1,$swapkey3=1,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey16=0,$swapkey17=1,$swapkey2=1,$swapkey3=0,$swapkey4=0,$swapkey5=1,$swapkey6=0,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey16=1,$swapkey17=0,$swapkey2=1,$swapkey3=1,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey16=1,$swapkey17=1,$swapkey2=1,$swapkey3=0,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.010_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=2,$swapkey10=0,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey16=0,$swapkey17=1,$swapkey2=0,$swapkey3=1,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=2,$swapkey10=0,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey16=0,$swapkey17=0,$swapkey2=0,$swapkey3=0,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.010_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey16=1,$swapkey17=1,$swapkey2=0,$swapkey3=1,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=1,$swapkey12=1,$swapkey13=0,$swapkey14=1,$swapkey16=1,$swapkey17=0,$swapkey2=0,$swapkey3=0,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.011_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey16=0,$swapkey17=0,$swapkey2=0,$swapkey3=1,$swapkey4=0,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=0,$swapkey12=1,$swapkey13=0,$swapkey14=1,$swapkey16=0,$swapkey17=1,$swapkey2=0,$swapkey3=0,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.011_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=2,$swapkey10=0,$swapkey12=1,$swapkey13=0,$swapkey14=0,$swapkey16=1,$swapkey17=0,$swapkey2=1,$swapkey3=0,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=2,$swapkey10=1,$swapkey12=0,$swapkey13=0,$swapkey14=1,$swapkey16=1,$swapkey17=1,$swapkey2=1,$swapkey3=1,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.011_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=1,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey16=0,$swapkey17=1,$swapkey2=1,$swapkey3=0,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey12=0,$swapkey13=0,$swapkey14=1,$swapkey16=0,$swapkey17=0,$swapkey2=1,$swapkey3=1,$swapkey4=1,$swapkey5=1,$swapkey6=0,$swapkey7=0,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.011_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=0,$swapkey12=0,$swapkey13=0,$swapkey14=0,$swapkey16=1,$swapkey17=1,$swapkey2=1,$swapkey3=0,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=0,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.011_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey16=1,$swapkey17=0,$swapkey2=1,$swapkey3=1,$swapkey4=0,$swapkey5=1,$swapkey6=0,$swapkey7=1,$swapkey8=1,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=2,$swapkey10=1,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey16=1,$swapkey17=1,$swapkey2=0,$swapkey3=0,$swapkey4=0,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=1,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=2,$swapkey10=1,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey16=0,$swapkey17=1,$swapkey2=0,$swapkey3=1,$swapkey4=1,$swapkey5=0,$swapkey6=0,$swapkey7=0,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=1,$swapkey10=0,$swapkey12=1,$swapkey13=1,$swapkey14=1,$swapkey16=0,$swapkey17=0,$swapkey2=0,$swapkey3=0,$swapkey4=1,$swapkey5=0,$swapkey6=1,$swapkey7=0,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.007_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=1,$swapkey10=0,$swapkey12=1,$swapkey13=1,$swapkey14=0,$swapkey16=1,$swapkey17=1,$swapkey2=0,$swapkey3=1,$swapkey4=0,$swapkey5=0,$swapkey6=0,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.005_copy",
+    "C8:0cd489c6-99687-0.006_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.009_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=1,$swapkey1=0,$swapkey10=1,$swapkey12=0,$swapkey13=1,$swapkey14=1,$swapkey16=1,$swapkey17=0,$swapkey2=0,$swapkey3=0,$swapkey4=0,$swapkey5=0,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=1",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.002_copy",
+    "C8:0cd489c6-99687-0.003_copy",
+    "C8:0cd489c6-99687-0.004_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.010_copy"
+   ]
+  },
+  {
+   "state": "$swapkey0=0,$swapkey1=0,$swapkey10=1,$swapkey12=0,$swapkey13=1,$swapkey14=0,$swapkey16=0,$swapkey17=0,$swapkey2=0,$swapkey3=1,$swapkey4=1,$swapkey5=1,$swapkey6=1,$swapkey7=1,$swapkey8=0,$swapkey9=0",
+   "visible_draws": [
+    "C0:e344bc5e-43242-0.001_copy",
+    "C0:e344bc5e-43242-0.002_copy",
+    "C0:e344bc5e-43242-0.003_copy",
+    "C10:e6935842-1188-0.002_copy",
+    "C10:e6935842-1188-0.004_copy",
+    "C10:e6935842-1188-0.005_copy",
+    "C1:cd0b1c2e-8355-0.001_copy",
+    "C1:cd0b1c2e-8355-0.002_copy",
+    "C2:f3c503fd-10860-0.001_copy",
+    "C3:4d2f186e-22911-0.004_copy",
+    "C5:0e2bb11a-180-0.001_copy",
+    "C6:02287a04-1452-0.001_copy",
+    "C7:67d7935a-96-0.001_copy",
+    "C8:0cd489c6-99687-0.001_copy",
+    "C8:0cd489c6-99687-0.008_copy",
+    "C8:0cd489c6-99687-0.010_copy",
+    "C8:0cd489c6-99687-0.012_copy"
+   ]
+  }
+ ],
+ "states_truncated": true,
+ "taken_over_components": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11
+ ],
+ "z_summary": {
+  "draw_count": 25,
+  "ranges": {
+   "C0:0:40818": [
+    1.1708,
+    1.6824
+   ],
+   "C0:40818:408": [
+    0.7253,
+    1.0387
+   ],
+   "C0:41226:2016": [
+    1.6171,
+    1.7656
+   ],
+   "C10:0:168909": [
+    0.8885,
+    1.279
+   ],
+   "C10:168909:274788": [
+    0.8933,
+    1.2703
+   ],
+   "C10:443697:145248": [
+    0.0042,
+    1.112
+   ],
+   "C1:0:3288": [
+    1.6005,
+    1.7582
+   ],
+   "C1:3288:5067": [
+    0.6692,
+    1.049
+   ],
+   "C2:0:10860": [
+    1.4252,
+    1.6304
+   ],
+   "C3:0:252390": [
+    0.0055,
+    1.6255
+   ],
+   "C5:0:180": [
+    1.5041,
+    1.5923
+   ],
+   "C6:0:1452": [
+    1.4947,
+    1.5176
+   ],
+   "C7:0:96": [
+    1.5024,
+    1.5165
+   ],
+   "C8:0:51696": [
+    0.9849,
+    1.1054
+   ],
+   "C8:194022:16128": [
+    0.5512,
+    0.8226
+   ],
+   "C8:210150:69510": [
+    1.6475,
+    1.8135
+   ],
+   "C8:279660:17064": [
+    0.9973,
+    1.1249
+   ],
+   "C8:296724:13167": [
+    0.001,
+    0.1168
+   ],
+   "C8:309891:4404": [
+    1.1895,
+    1.37
+   ],
+   "C8:314295:22116": [
+    1.1459,
+    1.4006
+   ],
+   "C8:336411:8280": [
+    1.1098,
+    1.2243
+   ],
+   "C8:51696:11310": [
+    1.22,
+    1.2977
+   ],
+   "C8:63006:13440": [
+    1.363,
+    1.4213
+   ],
+   "C8:76446:15516": [
+    1.3089,
+    1.3907
+   ],
+   "C8:91962:102060": [
+    0.9336,
+    1.1109
+   ]
+  },
+  "status": "ok"
+ }
+}
