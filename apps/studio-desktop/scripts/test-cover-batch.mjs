@@ -2,8 +2,9 @@
 // library page -> [生成封面] button -> confirm dialog -> viewer batch loop.
 // Cancels after 2 completions and verifies preview.jpg files were written.
 // Requires vite dev server on :3100 and WebView2 CDP on :9222.
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 
 const endpoint = process.env.CDP_ENDPOINT || 'http://127.0.0.1:9222';
@@ -17,7 +18,9 @@ if (!page) {
   process.exit(1);
 }
 
-const shot = (name) => page.screenshot({ path: resolve('outputs/cover-samples', `e2e-${name}.png`) });
+const outRoot = fileURLToPath(new URL('../../../data/outputs/cover-samples/', import.meta.url));
+mkdirSync(outRoot, { recursive: true });
+const shot = (name) => page.screenshot({ path: resolve(outRoot, `e2e-${name}.png`) });
 
 // 1. Go to the EFF library and wait for the scan to finish.
 await page.goto('http://localhost:3100/library', { waitUntil: 'domcontentloaded' });

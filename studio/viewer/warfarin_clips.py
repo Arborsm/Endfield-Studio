@@ -4,7 +4,7 @@ Resolves Endfield actor names (e.g. ``ardelia``, ``pelica``, ``seraph``,
 ``zhuangfy``) to Warfarin character keys (e.g. ``chr_0025_ardelia``), reads
 local cached clips from ``inputs/warfarin/`` first, and falls back to fetching
 the index & individual clip ``.bin`` (GLB) files on demand from
-``assets.warfarin.wiki`` into ``<data_root>/work/warfarin-cache/``.
+``assets.warfarin.wiki`` into ``<data_root>/work/cache/animations/warfarin/``.
 """
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ import urllib.parse
 import urllib.request
 
 from studio.paths import resource_root as default_resource_root
+from studio.paths import Work
 from studio.viewer.motion import featured_motion
 
 UA = (
@@ -325,7 +326,7 @@ def resolve_character_key(character_hint: str, catalog_models: dict | None = Non
 
 
 def _clip_roots(data_root: Path, resource_root: Path | None) -> list[Path]:
-    roots = [data_root / 'inputs' / 'warfarin', data_root / 'work' / 'warfarin-cache']
+    roots = [data_root / 'inputs' / 'warfarin', data_root / Work.WARFARIN]
     if resource_root and resource_root != data_root:
         roots.append(resource_root / 'inputs' / 'warfarin')
     return roots
@@ -357,7 +358,7 @@ def motion_asset(data_root: Path, kind: str, file: str) -> Path:
         staged = root / kind / file
         if staged.is_file() and staged.stat().st_size > 0:
             return staged
-    cache = data_root / 'work' / 'warfarin-cache'
+    cache = data_root / Work.WARFARIN
     dest = cache / kind / file
     if not dest.is_file():
         version = _discover_version(cache)
@@ -375,7 +376,7 @@ def motion_asset(data_root: Path, kind: str, file: str) -> Path:
 
 
 def studio_stage_asset(data_root: Path) -> Path | None:
-    catalog, _ = load_catalog(data_root / 'work' / 'warfarin-cache')
+    catalog, _ = load_catalog(data_root / Work.WARFARIN)
     stage = catalog.get('stage')
     return motion_asset(data_root, 'models', stage) if stage else None
 
@@ -542,7 +543,7 @@ def _build_featured_groups(clips: list[dict], menu: dict | None, opening: dict |
 
 
 def list_character_clips(data_root: Path, resource_root: Path | None, character_hint: str) -> dict:
-    cache_dir = data_root / 'work' / 'warfarin-cache'
+    cache_dir = data_root / Work.WARFARIN
     roots = _clip_roots(data_root, resource_root)
 
     # Gather characters already present locally first
@@ -777,7 +778,7 @@ def list_character_clips(data_root: Path, resource_root: Path | None, character_
 
 def get_character_face_rig(data_root: Path, resource_root: Path | None, character_hint: str) -> dict:
     """Resolve and cache a character's bone-driven Warfarin facial expression rig JSON."""
-    cache_dir = data_root / 'work' / 'warfarin-cache'
+    cache_dir = data_root / Work.WARFARIN
     roots = _clip_roots(data_root, resource_root)
 
     chr_key = resolve_character_key(character_hint)
@@ -842,7 +843,7 @@ def get_character_deco_clip(
     reconstructed from the AnimeStudio-exported EFF package.
     """
     del resource_root  # clip cache lookup is handled by ensure_clip_downloaded
-    cache_dir = data_root / 'work' / 'warfarin-cache'
+    cache_dir = data_root / Work.WARFARIN
     catalog, version = load_catalog(cache_dir)
     models = catalog.get('models') or {}
     chr_key = resolve_character_key(character_hint, models)
@@ -884,7 +885,7 @@ def ensure_clip_downloaded(
         candidate = root / character_key / 'clips' / clip_file
         if candidate.is_file() and candidate.stat().st_size > 0:
             return candidate
-    cache_dir = data_root / 'work' / 'warfarin-cache'
+    cache_dir = data_root / Work.WARFARIN
     version = _discover_version(cache_dir)
     dest = cache_dir / character_key / 'clips' / clip_file
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -931,7 +932,7 @@ def resolve_local_motion_audio(
     on demand when online and degrading gracefully when offline) and remaps clip
     references by case-insensitive Unity clip ``m_Name`` onto local ``.glb`` files.
     """
-    cache_dir = data_root / 'work' / 'warfarin-cache'
+    cache_dir = data_root / Work.WARFARIN
     roots = _clip_roots(data_root, resource_root)
 
     wf_clips: list[dict] | None = None

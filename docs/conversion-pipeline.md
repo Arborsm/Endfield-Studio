@@ -10,7 +10,7 @@
 
 ```powershell
 python -m studio.cli.convert `
-  --mod inputs/efmi-mods/zhuangfangyi-summer-1.1
+  --mod data/inputs/efmi-mods/zhuangfangyi-summer-1.1
 ```
 
 首次转换先看[配置与依赖](conversion/setup.md)。使用 `--out`、`--install` 或 `--force-out` 前，先看[目录保护与备份](conversion/export.md#输出目录保护备份与失败处理)。**导出器会重建输出目录，不要将其指向素材目录。**

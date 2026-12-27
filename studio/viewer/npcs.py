@@ -21,7 +21,7 @@ import zlib
 from studio.core.effmesh_io import unwrap_effmesh_bytes
 from studio.viewer.facilities import resolve_renderer_asset, write_facility_package
 from studio.viewer.npc_order import GENERIC_NPC_ORDER
-from studio.paths import resolve_deps_dir
+from studio.paths import resolve_deps_dir, Work
 
 _INDEX_ROWS: dict[tuple[str, int, int], list[tuple[str, str, str, int, str]]] = {}
 
@@ -380,7 +380,7 @@ def generic_npc_display_name(npc_id: str, language: str = 'zh', sequence: int | 
 
 def npc_prefab_manifest(root: Path, configured_game: str | None) -> set[str]:
     """List locally available NPC PrefabInfo JSON names, with a small work cache."""
-    cache = root / 'work' / 'viewer-previews' / 'npc-prefab-manifest-cache.json'
+    cache = root / Work.PREVIEWS / 'npc-prefab-manifest-cache.json'
     try:
         from studio.deps.resolver import DependencyResolver
         resolver = DependencyResolver(root, interactive=False, allow_download=False)
@@ -434,7 +434,7 @@ def generic_npc_entries(root: Path, configured_game: str | None, language: str =
     ordered = sorted((npc_id for npc_id in available if npc_id in GENERIC_NPC_ORDER),
                      key=lambda npc_id: GENERIC_NPC_ORDER[npc_id])
     try:
-        diag = root / 'work' / 'viewer-previews' / 'npc-catalog-diag.json'
+        diag = root / Work.PREVIEWS / 'npc-catalog-diag.json'
         diag.parent.mkdir(parents=True, exist_ok=True)
         diag.write_text(json.dumps({'files': len(files), 'available': len(available), 'ordered': len(ordered),
                                     'game': configured_game}, ensure_ascii=False), encoding='utf-8')
@@ -618,7 +618,7 @@ def export_npc(directory: Path, npc_id: str, tool: Path, game: Path, workspace: 
 def export_package(root: Path, npc_id: str, configured_game: str | None) -> Path:
     """Export or reuse one assembled NPC viewer package."""
     digest = hashlib.sha256(('npc-assembly:' + npc_id).encode()).hexdigest()[:20]
-    target = root / 'work' / 'viewer-official' / digest / (npc_id + '.eff')
+    target = root / Work.VIEWER_OFFICIAL / digest / (npc_id + '.eff')
     if (target / 'mod.ini').is_file():
         return target
     from studio.deps.resolver import DependencyResolver

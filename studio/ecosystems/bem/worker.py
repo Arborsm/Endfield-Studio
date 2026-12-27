@@ -3,14 +3,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 import sys
 from typing import Any
 
 from studio.ecosystems.bem.converter import convert_efmi_to_bem, sanitize_package_id
 from studio.ecosystems.bem.library import import_bem_source
-from studio.paths import DATA_ROOT_ENV, export_data_root_env, resource_root
+from studio.paths import export_data_root_env, resource_root, Work
 
 
 class _CliCtx:
@@ -23,7 +22,7 @@ class _CliCtx:
 
     def settings(self) -> dict[str, Any]:
         from studio.core.settings import load_settings
-        data = load_settings(self.data_root / 'work' / 'gui-settings.json')
+        data = load_settings(self.data_root / Work.SETTINGS)
         if self._bem_dir:
             data['bem_dir'] = self._bem_dir
         return data
@@ -74,9 +73,7 @@ def run_bem_convert_cli(argv: list[str] | None = None) -> int:
     ap.add_argument('--data-root', default=None, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
 
-    if args.data_root:
-        os.environ[DATA_ROOT_ENV] = str(Path(args.data_root).expanduser().resolve())
-    droot = export_data_root_env()
+    droot = export_data_root_env(args.data_root)
     rroot = resource_root()
 
     mod_dir = Path(args.mod).expanduser().resolve()

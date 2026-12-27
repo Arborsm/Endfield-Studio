@@ -158,7 +158,7 @@ async function switchUiLocale(lang) {
 }
 
 async function stageDemoQueueItems() {
-  const efmiDir = resolve(repo, 'inputs', 'efmi-mods');
+  const efmiDir = resolve(repo, 'data', 'inputs', 'efmi-mods');
   if (!existsSync(efmiDir)) return false;
   const skipRe = /nsfw|bikini|比基尼|swimwear|泳装|bunny|sugar/i;
   const candidates = readdirSync(efmiDir, { withFileTypes: true })
@@ -377,7 +377,7 @@ async function captureDesktopSuite(lang, targetDir) {
     if (!clickedPortrait) {
       await page.evaluate(async (effPath) => {
         await window.__studioViewer?.loadPackage?.({ path: effPath });
-      }, resolve(repo, 'inputs', 'eff-character-sources', 'chr_0025_ardelia_postmodel.eff'));
+      }, resolve(repo, 'data', 'inputs', 'eff-character-sources', 'chr_0025_ardelia_postmodel.eff'));
     }
   }
 

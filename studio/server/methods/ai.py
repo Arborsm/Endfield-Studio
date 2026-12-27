@@ -37,6 +37,7 @@ from studio.ai.secrets import (
     set_provider_secret,
 )
 from studio.core.characters import mod_stem
+from studio.paths import Work
 from studio.server.context import ServerContext
 from studio.server.rpc import invalid_params
 
@@ -473,7 +474,7 @@ def register(registry: dict) -> None:
                     )
                 except Exception:
                     pass
-            out_dir = ctx.data_root / 'work' / 'ai-diagnose'
+            out_dir = ctx.data_root / Work.DIAGNOSE
             out_dir.mkdir(parents=True, exist_ok=True)
             out_file = out_dir / f'{mod_stem(mod_path)}-proposal.json'
             encoded = json.dumps(result, ensure_ascii=False, indent=2)

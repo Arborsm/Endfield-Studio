@@ -1,7 +1,7 @@
 // Automated 6-tile (3x2) viewer Contact Sheet + Switch Effect Probe over WebView2 CDP.
 //
 // Requires: vite dev server on :3100 and studio-desktop.exe started with
-// WEBVIEW2_USER_DATA_FOLDER=work/cdp-profile
+// WEBVIEW2_USER_DATA_FOLDER=data/work/scratch/cdp-profile
 // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222
 //
 // Single package mode:
@@ -21,7 +21,10 @@
 //   where batch.json is an array of { id, packageDir, previewPath? } objects.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+
+const sheetsDir = fileURLToPath(new URL('../../../data/work/scratch/contact-sheets/', import.meta.url));
 
 function parseArgs(argv) {
   const out = { clipTime: 1.2, timeoutMs: 90000, maxSwitches: 12, probeSwitches: true };
@@ -707,7 +710,7 @@ try {
 
   if (args.batchPath) {
     const entries = JSON.parse(readFileSync(resolve(args.batchPath), 'utf-8'));
-    const outDir = resolve(args.outDir || 'work/contact-sheets');
+    const outDir = resolve(args.outDir || sheetsDir);
     mkdirSync(outDir, { recursive: true });
     const summary = [];
     for (const item of entries) {
@@ -735,7 +738,7 @@ try {
         id: basename(args.packageDir),
         packageDir: args.packageDir,
         previewPath: args.previewPath,
-        outPng: args.outPng || resolve('work', 'contact-sheets', `${basename(args.packageDir)}.png`),
+        outPng: args.outPng || resolve(sheetsDir, `${basename(args.packageDir)}.png`),
         metaPath: args.metaPath,
         switchSheet: args.switchSheet,
       },

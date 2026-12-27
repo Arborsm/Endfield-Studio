@@ -5,10 +5,13 @@
 
 ## 不可破坏的边界
 
-- `inputs/`、`outputs/`、`work/` 和 `dependencies/` 下的本地素材、产物与缓存不要提交。取消跟踪只改 Git 索引，不删本地文件或历史基线。
+- 源码运行时的数据根为 `data/`，下文四个数据目录均相对数据根。`data/`、`artifacts/`、`.cache/` 和私有配置不提交。取消跟踪只改 Git 索引，不删本地文件或历史基线。
+- `inputs/` 放原始素材，`outputs/` 放转换产物与报告。`work/` 顶层只用 `config/`、`cache/`、`jobs/`、`downloads/`、`corpus/`、`research/`、`archive/`、`scratch/`。临时实验放 `work/scratch/<任务名>/`，长期保留的实验归入 `work/archive/`，不要散放文件。
+- 测试按业务模块放入 `tests/<模块>/`，脚本按用途放入 `scripts/<类别>/`。发布产物在 `artifacts/release/`，Blender 预览插件在 `plugins/blender-preview/`。
+- Python 用 `studio/paths.py` 的 `Work` 路径常量与实际数据根组合。变更存储位置时同步迁移旧路径，不覆盖目标数据，不把配置、语料或归档列为可清理缓存。
 - 停用 EFF 包时，将它移到 `plugin/disabled_mods/` 目录。不要放到 `plugin/mods/_disabled/`，EFF 仍会扫描该目录。
-- `reference/upstream/` 默认只读，除非任务明确要求修改上游。`scripts/legacy/` 是历史实验，不是格式规范。
-- 产品逻辑放在 `studio/`；`tools/convert_mod.py` 只保留冻结 CLI 兼容入口。转换器和查看器统一通过 `studio/core/official_sources.py` 解析官方源。
+- `upstream/` 统一存放 Git 子模块和非 Git 归档（`BEM-Tools/`、`EFMITTL/`），默认只读，除非任务明确要求修改上游。`scripts/legacy/` 是历史实验，不是格式规范。
+- 产品逻辑放在 `studio/`；开发用 `python -m studio.cli.convert`，冻结入口为 `packaging/convert_cli.py`。转换器和查看器统一通过 `studio/core/official_sources.py` 解析官方源。
 - 数据目录由 `studio/paths.py` 管理。保留 `studio/version.py` 的 `LEGACY_PACKAGE_NAME` 和旧用户数据的非破坏性迁移。
 
 ## 按任务查阅与维护
@@ -35,11 +38,11 @@
 在仓库根目录运行：
 
 ```sh
-python -m compileall -q studio scripts tests tools
-python -m unittest discover -s tests -v
-python scripts/check_i18n.py
-python scripts/generate_switcher_i18n.py --check
-python scripts/generate_blender_preview_i18n.py --check
+python -m compileall -q studio scripts tests packaging
+python -m unittest discover -s tests -t . -v
+python scripts/check/check_i18n.py
+python scripts/generate/generate_switcher_i18n.py --check
+python scripts/generate/generate_blender_preview_i18n.py --check
 ```
 
 ### 桌面端 / 安装器

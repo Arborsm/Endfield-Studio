@@ -126,18 +126,18 @@ jobs:
           $verStr = "nightly-$dateTag-$sha"
           powershell -ExecutionPolicy Bypass -File packaging/build_tauri_release.ps1 -Version $verStr -SkipPluginBuild -Zip
           if ($LASTEXITCODE -ne 0) { throw "build_tauri_release.ps1 failed ($LASTEXITCODE)" }
-          python scripts/smoke_backend.py dist/studio_backend.exe
+          python scripts/check/smoke_backend.py artifacts/dist/studio_backend.exe
           if ($LASTEXITCODE -ne 0) { throw "backend smoke test failed ($LASTEXITCODE)" }
 
-          New-Item -ItemType Directory -Force release/switcher-pkg | Out-Null
-          Copy-Item plugins/eff-mod-switcher/bin/eff_mod_switcher.dll release/switcher-pkg/
-          Copy-Item plugins/eff-mod-switcher/README.md release/switcher-pkg/
-          Copy-Item -Recurse assets/character_icons release/switcher-pkg/eff_mod_switcher_icons
+          New-Item -ItemType Directory -Force artifacts/release/switcher-pkg | Out-Null
+          Copy-Item plugins/eff-mod-switcher/bin/eff_mod_switcher.dll artifacts/release/switcher-pkg/
+          Copy-Item plugins/eff-mod-switcher/README.md artifacts/release/switcher-pkg/
+          Copy-Item -Recurse assets/character_icons artifacts/release/switcher-pkg/eff_mod_switcher_icons
 
-          $studioAsset = "release/$pkg-nightly-win64-tauri.zip"
-          $switcherAsset = "release/eff-mod-switcher-nightly-win64.zip"
-          Copy-Item "release/$pkg-v$verStr-win64-tauri.zip" $studioAsset -Force
-          python scripts/make_zip.py release/switcher-pkg $switcherAsset
+          $studioAsset = "artifacts/release/$pkg-nightly-win64-tauri.zip"
+          $switcherAsset = "artifacts/release/eff-mod-switcher-nightly-win64.zip"
+          Copy-Item "artifacts/release/$pkg-v$verStr-win64-tauri.zip" $studioAsset -Force
+          python scripts/build/make_zip.py artifacts/release/switcher-pkg $switcherAsset
           if ($LASTEXITCODE -ne 0) { throw "switcher zip packaging failed" }
 
           echo "STUDIO_ZIP=$studioAsset" >> $env:GITHUB_ENV

@@ -1,6 +1,6 @@
 """Better Endfield Next (BEM) runtime probing, xinput1_4 proxy safety, and runtime.ini I/O.
 
-Layout verified against upstream ``work/better-endfield/native/modules/custom_model/``:
+Layout verified against upstream ``work/research/better-endfield/native/modules/custom_model/``:
 - Custom model root: ``<be_catalog>/custom-model/`` (or user-configured ``settings.bem_dir``)
 - Package storage: ``<custom_model_root>/packages/*.bem``
 - Config file: ``<custom_model_root>/runtime.ini`` with ``[Mod.<package_id>]`` sections:

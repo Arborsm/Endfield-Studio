@@ -631,8 +631,7 @@ def blender_candidates(deps_dir: os.PathLike | str | None = None,
 
 
 def animestudio_candidates(deps_dir: os.PathLike | str | None = None,
-                           root: os.PathLike | str | None = None,
-                           version: str = '') -> list[Path]:
+                           root: os.PathLike | str | None = None) -> list[Path]:
     """Candidate ``AnimeStudio.GUI.exe`` paths (AnimeStudio is Windows-only)."""
     candidates: list[Path] = []
     seen: set[str] = set()
@@ -653,8 +652,6 @@ def animestudio_candidates(deps_dir: os.PathLike | str | None = None,
             continue
         add(Path(base) / 'animestudio' / 'AnimeStudio.GUI.exe')
         add(Path(base) / 'animestudio' / 'AnimeStudio.CLI.exe')
-    if version:
-        add(Path(root or '.') / 'reference' / f'AnimeStudio_v{version}_net10.0-windows' / 'AnimeStudio.GUI.exe')
     return candidates
 
 

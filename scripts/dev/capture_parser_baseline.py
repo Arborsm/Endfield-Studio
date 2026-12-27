@@ -1,6 +1,6 @@
 """Capture local parse_mod summaries before/after parser refactors.
 
-The output is a development artifact. Write it under work/ or another ignored
+The output is a development artifact. Write it under data/work/scratch/ or another ignored
 location; do not commit summaries derived from local game/mod assets.
 """
 from __future__ import annotations
@@ -44,7 +44,7 @@ def capture_one(mod_dir: Path) -> dict:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument('input_root', type=Path, help='Directory containing EFMI/XXMI mod folders')
-    parser.add_argument('output', type=Path, help='JSON output path, normally under work/')
+    parser.add_argument('output', type=Path, help='JSON output path, normally under data/work/scratch/')
     parser.add_argument('--only', help='Only capture mods whose folder name contains this substring')
     args = parser.parse_args(argv)
 

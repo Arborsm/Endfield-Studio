@@ -38,6 +38,7 @@ from studio.deps.constants import (
 from studio.deps.native_tools import release_is_older_than
 from studio.deps.resolver import ANIMESTUDIO_VERSION
 from studio.i18n import tr
+from studio.paths import Work
 from studio.version import APP_NAME, APP_VERSION, GITHUB_REPO, PACKAGE_NAME, SWITCHER_VERSION
 from studio.versioning import is_newer_version, parse_version_tuple  # noqa: F401 - compatibility re-export
 
@@ -254,7 +255,7 @@ def check_all_updates(
 ) -> dict[str, Any]:
     """Return structured update report for Studio + EFF runtime + Switcher + EFF_Blender + AnimeStudio."""
     env = env_info or {}
-    cache_path = Path(root) / 'work' / 'update-cache.json'
+    cache_path = Path(root) / Work.UPDATE_CACHE
     cached = _load_cache(cache_path)
     now = time.time()
 

@@ -67,7 +67,7 @@ _KIND_BY_SLOT = {slot: name for name, slot in LIBRARY_SLOTS.items()}
 #: mappable texture, without the ``eiem_texture.`` prefix
 #: (``export/textures.py``: ``_has_tex_slot`` / ``resolve_material_slot_for_kind``).
 #: Keep in step with that function: a texture is only reported as applied
-#: where the exporter has a slot for it (``tests/test_adapter_rabbitfx_textures.py``).
+#: where the exporter has a slot for it (``tests/pipeline/adapters/test_adapter_rabbitfx_textures.py``).
 MATERIAL_TARGET_SLOTS: dict[str, str] = {
     'Diffuse': '_BaseMap',
     'NormalMap': '_BumpMap',

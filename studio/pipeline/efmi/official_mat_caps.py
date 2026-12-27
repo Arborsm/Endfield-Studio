@@ -1,6 +1,6 @@
 """Official EFF material capability inspection and EFFMAT edit validation.
 
-The EFF runtime parser (``reference/upstream/EFF/src/eiem_author_material_edits.h``)
+The EFF runtime parser (``upstream/EFF/src/eiem_author_material_edits.h``)
 accepts only a fixed whitelist of edit keys and rejects an entire dependency
 group on the first unknown property or out-of-range ``render_queue``.  This
 module parses official unpacked ``materials/*.mat`` files into

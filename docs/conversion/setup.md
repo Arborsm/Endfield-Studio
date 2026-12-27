@@ -9,7 +9,7 @@
 每个角色或武器目标需要：
 
 - EFMI/XXMI mod 目录：INI、`Buffers/`、`Textures/`（或经 `studio/core/mod_library/drop.py` 从 `.7z`/`.zip`/`.rar` 及多子包共享 `namespace` 归档安全解包后的暂存目录）；
-- 官方 EFF 源包：`inputs/eff-character-sources/<stem>.eff`（涵盖可操作角色、特殊/首领目标如 `zhuangfangyi_ult`/`si_boss` 及官方武器 `wpn_*`；通过 `studio/core/official_sources.py` 与 3D 查看器共用同一份解包底座，自动兼容并复用旧版 `work/viewer-official/<hash>/`；`studio/ecosystems/eff/source_gen.py::generate_eff_source` 通过 `index/.last-verified.json` 按 `Endfield.exe` 与 `endfield_assets.eidx` 指纹 24 小时 TTL 跳过重复索引扫描，Windows 下优先走进程内 `endfield_exporter`；官方贴图 CRC32C 哈希结果缓存于 `source/.texture-hashes.json`）；
+- 官方 EFF 源包：`inputs/eff-character-sources/<stem>.eff`（涵盖可操作角色、特殊/首领目标如 `zhuangfangyi_ult`/`si_boss` 及官方武器 `wpn_*`；通过 `studio/core/official_sources.py` 与 3D 查看器共用同一份解包底座，自动兼容并复用旧版 `work/cache/viewer/official/<hash>/`；`studio/ecosystems/eff/source_gen.py::generate_eff_source` 通过 `index/.last-verified.json` 按 `Endfield.exe` 与 `endfield_assets.eidx` 指纹 24 小时 TTL 跳过重复索引扫描，Windows 下优先走进程内 `endfield_exporter`；官方贴图 CRC32C 哈希结果缓存于 `source/.texture-hashes.json`）；
 - 目标自动识别优先查内置静态指纹表 `config/character_fingerprints.json`（覆盖角色与武器的 IB 哈希 + LOD0 `match_index_count`）与本地已解包官方源，兜底采用词边界 + 去空格规范化别名匹配；
 - 转换带 `--install` 且未显式指定 `--out` 时，导出结果直接移入目标模组库而不在 `outputs/exports/` 保留双份副本；
 - 已安装 EFF Blender addon。
@@ -25,11 +25,28 @@
 
 1. **角色与武器清单层 (`config/characters.json` + 自动扫描 `inputs/eff-character-sources/*.eff`)**：只描述游戏官方目标（`id`、中英显示名、内部编号 `chr_xxxx` / `wpn_*`、`prefab`、别名），不混入任何单个 Mod 参数；未传 `--character` 时会自动通过 `config/character_fingerprints.json` IB/网格指纹或目录名反推目标。
 2. **管线通用自动层**：默认启用 `efmi_materials`、`switches`、`color_switches`、`lods=0,1,2,3` 和自动 TTL 透明导出；导出器在存在 `efmi_ttl_draw` 且未手动指定 `--ttl-material-token` 时，自动扫描该角色官方包里的透明布料材质（`_SurfaceType == 1` 且属于 `cloth`）作为 donor，找不到时回退通用近似；完全未修改的官方透传组件（如未改动的头发/脸部）自动跳过冗余替换，保留原生双材质 `hair_01 + hairt_01` 与表情 blendshapes。
-3. **Mod 专属覆写层 (`--profile` / `<mod>/efmi2eff.json` / `work/mod-profiles/<mod>.json` / `config/mod-profiles/<mod>.json`)**：仅对单个 Mod 生效，存放该 Mod 独立的 `switch_overrides`、手动 `ttl_material_token` 与实验性 `cloth_weight_transfer` 规则，绝不污染同角色的其他 Mod。
+3. **Mod 专属覆写层 (`--profile` / `<mod>/efmi2eff.json` / `work/config/mod-profiles/<mod>.json` / `config/mod-profiles/<mod>.json`)**：仅对单个 Mod 生效，存放该 Mod 独立的 `switch_overrides`、手动 `ttl_material_token` 与实验性 `cloth_weight_transfer` 规则，绝不污染同角色的其他 Mod。
 
 编排层（`studio/ecosystems/eff/{orchestrator,source_gen,blender_runner,post_export,convert_cmd}.py`）按顺序执行 slot map、几何重建、骨骼命名、官方包挂接、可选 physics 和导出，并输出结构化 `[PROGRESS]` JSON 事件供前端（`apps/studio-desktop/` Tauri 桌面端，JSON-RPC sidecar 转发 `job.log`/`job.progress` 通知）实时展示下载速率/解压进度、索引构建进度与阶段进度。后端 JobManager 会把这些机器格式进度行同步镜像为人类可读的 `[progress] ...` 日志行，避免长时间任务在日志页看似完全无输出。
 
-冻结版默认数据根位于 `%APPDATA%/Endfield-Studio/data`（Linux 为 XDG data），并支持通过 `%APPDATA%/Endfield-Studio/data-root.json`（安装器或主程序「设置 → 存储」调用 `settings.setDataRoot`）自定义数据目录，同时自动探测旧版 `Endfield-EFF-Studio` 或既有目录执行非破坏性合并迁移（不覆盖目标中已有文件）。受管依赖（Blender portable、AnimeStudio、EFF_Blender 副本、资产索引 workspace，体积可达数 GB）默认放在 `<数据根>/dependencies/`；已有外部安装的用户也可在「设置 → 生态」逐项指定 Blender、EFF_Blender、AnimeStudio、XXMI/BEM 等依赖路径，持久化在 `<数据根>/work/gui-settings.json`。
+冻结版默认数据根位于 `%APPDATA%/Endfield-Studio/data`（Linux 为 XDG data），并支持通过 `%APPDATA%/Endfield-Studio/data-root.json`（安装器或主程序「设置 → 存储」调用 `settings.setDataRoot`）自定义数据目录，同时自动探测旧版 `Endfield-EFF-Studio` 或既有目录执行非破坏性合并迁移（不覆盖目标中已有文件）。受管依赖（Blender portable、AnimeStudio、EFF_Blender 副本、资产索引 workspace，体积可达数 GB）默认放在 `<数据根>/dependencies/`；已有外部安装的用户也可在「设置 → 生态」逐项指定 Blender、EFF_Blender、AnimeStudio、XXMI/BEM 等依赖路径，持久化在 `<数据根>/work/config/gui-settings.json`。
+
+## 工作目录布局
+
+源码默认使用仓库内的 `data/`，安装版可在「设置 → 存储」更换数据根。`inputs/`、`outputs/`、`work/` 和 `dependencies/` 均相对当前数据根。升级旧源码工作区时，将原来的四个目录整体移入 `data/`，或用 `EFMI2EFF_DATA_ROOT` 直接指定已有的数据根。不需要移动发行版的用户数据。
+
+| 目录 | 内容 |
+| --- | --- |
+| `config/` | `gui-settings.json`、自定义壁纸、模组偏好、转换预设和 AI 配置 |
+| `cache/` | 查看器网格、贴图、动作、缩略图、Blender 与更新检查缓存 |
+| `jobs/` | `convert/<模组>/logs/`、拖入暂存、诊断和批量任务 |
+| `downloads/` | `gamebanana/` 下载记录与文件、`updates/` 更新安装包 |
+| `corpus/` | 回归样本、清单、基线和批量验证结果 |
+| `research/` | 本地研究资料和开发用参考仓库 |
+| `archive/` | 已结束的实验、旧报告及迁移冲突副本 |
+| `scratch/` | 按任务隔离的临时实验 |
+
+升级前先退出旧版。Studio 启动时按已知名称就地迁移；目标已存在时保留目标，冲突的旧文件另存到 `work/archive/legacy-conflicts/`。不识别的文件留在原位。更换数据根并选择迁移时执行合并复制，不删除源目录。显式指定的 `--work` 和 `--reports` 路径仍由调用方控制。
 
 ## 工具链解析
 
@@ -60,12 +77,12 @@ CLI 依赖解析规则：
 - 每个 AnimeStudio 导出的 `.eff` source 包写入 `.eff-source-info.json`（AnimeStudio 版本、prefab、导出时间）；批量导出结束后 `inputs/eff-character-sources/.sources-manifest.json` 汇总批次结果。
 - 转换时自动校验 source 版本：缺失标记或 AnimeStudio 版本落后于 `studio/core/source_versions.py` 的最低要求版本视为过期。注意 v1.9.9 的面部 morphMapping 走独立的 `--export-eff-animations` 导出 `.eanim`，不包含在 prefab source 包内；此处的版本门槛是为 source 格式演进准备的防线。CLI 交互模式询问是否重建（默认是），`--yes`/`--non-interactive`（GUI 路径）自动重建；无法定位 prefab 时仅警告并继续使用旧包。`--regenerate-source` 仍可随时强制重建。
 - `scripts/batch/export_characters.py` 是全量维护入口：默认只重建缺失或过期的包，`--force` 强制全量；覆盖 `outputs/reports/character-postmodel-prefabs.json` 清单与本地已有的全部 `.eff`（含 `abilityentity_*` 伴生实体），逐包日志在 `inputs/eff-character-sources/_logs/`。
-- Blender 官方包 `.blend` 缓存（`work/official-blend-cache/<eff>_<mod.ini-mtime>_v<N>.blend`）随 source 重建自然失效，同名旧缓存会被自动清理。写缓存前把所有零使用者的图像设为 fake user：导入器为每个 `[Texture*]` 建一张图，材质绑定按段名引用而不经节点，多数图没有使用者，Blender 存档时会丢掉它们，从缓存加载后导出器找不到这些图，就把官方材质当作改过的写成材质段。缓存内容的规则变了就提高 `fast_pipeline._OFFICIAL_CACHE_VERSION`，旧版本缓存会被当作过期清理并重建。
+- Blender 官方包 `.blend` 缓存（`work/cache/blender/official/<eff>_<mod.ini-mtime>_v<N>.blend`）随 source 重建自然失效，同名旧缓存会被自动清理。写缓存前把所有零使用者的图像设为 fake user：导入器为每个 `[Texture*]` 建一张图，材质绑定按段名引用而不经节点，多数图没有使用者，Blender 存档时会丢掉它们，从缓存加载后导出器找不到这些图，就把官方材质当作改过的写成材质段。缓存内容的规则变了就提高 `fast_pipeline._OFFICIAL_CACHE_VERSION`，旧版本缓存会被当作过期清理并重建。
 - 转换产物根目录写入 `.eff-studio-export.json`（Studio 版本、`export_format_version`、source 包与其 AnimeStudio 版本、工具链版本）。Mod 库扫描据此评估每个包：导出格式版本落后为「需重建」(critical)，source 工具版本落后为「建议重建」(info)，桌面端 Mod 库以徽标展示。导出格式出现不兼容变更时递增 `studio/core/export_manifest.py` 的 `EXPORT_FORMAT_VERSION`。
 
 `--work` 保留中间 `.blend`、贴图预览和阶段日志；`--reports` 控制 JSON 报告目录。结束输出 `DONE/WORK/LOGS/REPORTS`。自动化可用 `--yes --non-interactive`；禁止下载用 `--no-download`。
 
-命令行显式传入的相对路径按启动 CLI 时的当前目录解析；角色 config 里的 `official_package` 等内置相对路径仍按程序目录解析。未显式传入 `--out/--work/--reports` 时，默认输出仍放在程序目录下。
+命令行显式传入的相对路径按启动 CLI 时的当前目录解析；角色 config 里的 `official_package` 等内置相对路径按数据根解析。未显式传入 `--out/--work/--reports` 时，输出和中间文件按数据根下的默认布局存放。
 
 ## 运行后端
 

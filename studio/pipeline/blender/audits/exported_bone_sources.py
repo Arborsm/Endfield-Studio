@@ -39,7 +39,7 @@ def _load_eiem_format() -> Any:
 
         candidates = pc.eff_addon_dir_candidates(_deps_dir(_data_root()), ROOT)
         # The upstream git checkout is a source-tree-only fallback.
-        candidates.append(ROOT / 'reference' / 'upstream' / 'EFF-blender')
+        candidates.append(ROOT / 'upstream' / 'EFF-blender')
         for cand in candidates:
             if (cand / 'eiem_format.py').is_file():
                 resolved = str(cand.resolve())

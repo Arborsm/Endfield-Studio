@@ -62,7 +62,7 @@ def _load_eiem_format() -> Any:
 
     candidates = pc.eff_addon_dir_candidates(_deps_dir(_data_root()), ROOT)
     # The upstream git checkout is a source-tree-only fallback.
-    candidates.append(ROOT / 'reference' / 'upstream' / 'EFF-blender')
+    candidates.append(ROOT / 'upstream' / 'EFF-blender')
     for cand in candidates:
         if (cand / 'eiem_format.py').is_file():
             resolved = str(cand.resolve())
@@ -1426,11 +1426,10 @@ def main(argv: list[str] | None = None) -> int:
         pkg_dir = Path(positional[1])
         out_path = Path(positional[2])
     else:
-        mod_root = ROOT / 'inputs/efmi-mods/zhuangfangyi-summer-1.1'
-        pkg_dir = (
-            ROOT / 'inputs/eff-character-sources/chr_0030_zhuangfy_postmodel.eff'
-        )
-        out_path = ROOT / 'outputs/reports/merged-skeleton-bone-slot-map.json'
+        data = _data_root()
+        mod_root = data / 'inputs/efmi-mods/zhuangfangyi-summer-1.1'
+        pkg_dir = data / 'inputs/eff-character-sources/chr_0030_zhuangfy_postmodel.eff'
+        out_path = data / 'outputs/reports/merged-skeleton-bone-slot-map.json'
     build_bone_slot_map(
         mod_root,
         pkg_dir,

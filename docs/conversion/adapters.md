@@ -45,6 +45,6 @@
   - **统一模型目录与角色路由**：融合内置 `genai-prices`（47+ 提供方离线基线，含上下文窗口与单价）、一键同步 `models.dev`（`https://models.dev/api.json`）、任意兼容端点 `/models` 远端拉取、一键导入 `~/.omp/agent/models.yml` 与本地环境变量，支持 `default`/`fast` 角色分配、`reasoningEffort`（`off`/`low`/`medium`/`high`）与自定义网关/Headers；
   - 仅暴露 5 个只读/校验工具，配合 `@agent.output_validator` 在校验失败时自动触发 `ModelRetry` 自修正，绝不执行任意代码或自动修改文件；
   - 桌面端在「设置 → AI 助手」提供双栏多提供方模型与凭据工作台（`@lobehub/icons-static-svg` 品牌图标），并在队列导出总结与工作区的「AI 诊断与补充解析」抽屉内置模型/推理强度快捷切换、逐条勾选补丁卡片与一键保存重转。
-  - 回归测试：`tests/test_supplement_and_multistage_adapters.py`、`tests/test_ai_assistant.py`。
+  - 回归测试：`tests/pipeline/adapters/test_supplement_and_multistage_adapters.py`、`tests/ai/test_ai_assistant.py`。
 
 通过外部客户端诊断参见 [MCP 指南](../mcp.md)。

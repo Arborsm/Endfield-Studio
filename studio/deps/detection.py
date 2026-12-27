@@ -19,6 +19,7 @@ from studio.deps.constants import (
     EFF_MIN_RUNTIME_VERSION,
 )
 from studio.i18n import tr
+from studio.paths import Work
 from studio.versioning import is_newer_version
 
 
@@ -187,7 +188,7 @@ class DetectionMixin:
             return f'exit {cp.returncode}: {tail or "embedded Python smoke test produced no output"}'
         return None
     def _blender_disk_cache_path(self) -> Path:
-        return self.root / 'work' / 'cache' / 'blender-validation.json'
+        return self.root / Work.BLENDER_VALIDATION
 
     @staticmethod
     def _blender_cache_entry_valid(entry: dict, fp: tuple) -> bool:
@@ -813,7 +814,7 @@ class DetectionMixin:
         as_ver = ''
         for cand in (
             self.animestudio_exe(explicit_animestudio) if explicit_animestudio else None,
-            *pc.animestudio_candidates(self.deps_dir, self.root, ANIMESTUDIO_VERSION),
+            *pc.animestudio_candidates(self.deps_dir, self.root),
         ):
             if self.valid_animestudio(cand):
                 exe_p = self.animestudio_exe(cand)

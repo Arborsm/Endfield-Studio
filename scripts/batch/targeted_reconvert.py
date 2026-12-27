@@ -6,9 +6,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+
+from studio.paths import Work, data_root  # noqa: E402
 from scripts.batch.corpus_batch_validate import convert_group, read_json, atomic_write_json
 
-RUN_ROOT = ROOT / 'work' / 'full-corpus'
+RUN_ROOT = data_root() / Work.FULL_CORPUS
 TARGETS = sys.argv[1].split(',') if len(sys.argv) > 1 else []
 
 plan = read_json(RUN_ROOT / 'plan.json')

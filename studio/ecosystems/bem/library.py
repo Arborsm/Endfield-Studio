@@ -15,6 +15,7 @@ from studio.ecosystems.bem.reader import (
     read_bem_summary,
 )
 from studio.ecosystems.bem.runtime import patch_runtime_ini, read_runtime_ini, resolve_bem_root
+from studio.paths import Work
 
 _BEM_MUTATION_LOCK = threading.Lock()
 
@@ -68,7 +69,7 @@ def scan_bem_library(ctx: Any, *, explicit_dir: str | None = None, force: bool =
     ini_data = read_runtime_ini(ini_path)
     char_map = _character_display_map()
 
-    cache_dir = ctx.data_root / 'cache' / 'thumbnails'
+    cache_dir = ctx.data_root / Work.THUMBNAILS
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_root = ctx.register_dynamic_root('thumbnails', cache_dir)
     bem_root_id = ctx.register_dynamic_root('bem-mods', bem_root)

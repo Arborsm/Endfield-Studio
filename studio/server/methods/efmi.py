@@ -11,6 +11,7 @@ from studio.ecosystems.eff.convert_cmd import (
     resolve_convert_cli_command,
 )
 from studio.i18n import tr
+from studio.paths import Work
 from studio.server.context import ServerContext
 from studio.server.rpc import invalid_params
 
@@ -288,7 +289,7 @@ def register(registry: dict) -> None:
         if not isinstance(params, dict) or not isinstance(params.get('paths'), list):
             raise invalid_params('efmi.preparePaths requires a "paths" list')
         from studio.core.mod_library.drop import classify_and_prepare_drop
-        staging_root = ctx.data_root / 'work' / 'dropped-efmi'
+        staging_root = ctx.data_root / Work.DROPPED
         staging_root.mkdir(parents=True, exist_ok=True)
         items: list[dict] = []
         eff_paths: list[str] = []

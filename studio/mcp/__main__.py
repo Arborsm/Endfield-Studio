@@ -127,13 +127,15 @@ class StudioTools:
         for directory in (self.incoming, self.imports, self.outputs, self.screenshots, self.data,
                           self.animations):
             directory.mkdir(exist_ok=True)
-        if (child(self.data, 'work') / 'gui-settings.json').exists():
+        work = child(self.data, paths.Work.ROOT.name)
+        if (work / 'gui-settings.json').exists() or (self.data / paths.Work.SETTINGS).exists():
             raise ValueError('Choose a dedicated workspace with no Studio settings file')
         self.deps = child(self.data, 'dependencies')
         self.eff_resources = child(self.deps, 'eff-resources')
         self.native_tools = child(child(self.eff_resources, 'tools'), 'EFF_Native_Tools')
         self.eff_sources = child(child(self.data, 'inputs'), 'eff-character-sources')
-        self.converter_work = child(child(self.data, 'work'), 'mcp-conversions')
+        jobs_dir = child(work, paths.Work.JOBS.name)
+        self.converter_work = child(jobs_dir, paths.Work.MCP_CONVERSIONS.name)
         os.environ.update({
             paths.DATA_ROOT_ENV: str(self.data),
             paths.ALT_DATA_ROOT_ENV: str(self.data),
@@ -146,7 +148,7 @@ class StudioTools:
         for key in ('ENDFIELD_GAME_DIR', 'EFMI2EFF_GAME_DIR', 'EFMI2EFF_NATIVE_TOOLS_ARCHIVE'):
             os.environ.pop(key, None)
         self.ctx = OfflineContext(RESOURCE_ROOT, self.data, None, data_root_explicit=True)
-        self.ctx.jobs = OfflineJobs(self.ctx.notify, child(child(self.data, 'work'), 'mcp-profile'))
+        self.ctx.jobs = OfflineJobs(self.ctx.notify, child(jobs_dir, paths.Work.MCP_PROFILE.name))
         self.ctx.roots.register('resource', RESOURCE_ROOT)
         self.ctx.roots.register('data', self.data)
         self.handlers = {}

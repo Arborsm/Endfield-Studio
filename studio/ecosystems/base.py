@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from studio.paths import Work
+
 EcosystemId = Literal['efmi', 'eff', 'bem']
 RuntimeToggleMode = Literal['launch_mode', 'dll_rename', 'proxy_and_ini']
 ALL_ECOSYSTEMS: tuple[EcosystemId, ...] = ('efmi', 'eff', 'bem')
@@ -98,14 +100,14 @@ def resolve_game_dir(ctx: Any, explicit: str | None = None) -> Path | None:
 
 
 def make_thumbnail(ctx: Any, src: Path) -> Path | None:
-    """Create or fetch a cached 720px JPEG thumbnail under data_root/cache/thumbnails."""
+    """Create or fetch a cached 720px JPEG thumbnail under data_root/work/cache/viewer/thumbnails."""
     if not src.is_file():
         return None
     try:
         from PIL import Image, ImageOps
     except ImportError:
         return None
-    cache_dir = ctx.data_root / 'cache' / 'thumbnails'
+    cache_dir = ctx.data_root / Work.THUMBNAILS
     cache_dir.mkdir(parents=True, exist_ok=True)
     try:
         stat = src.stat()
@@ -134,7 +136,7 @@ def make_thumbnail_from_bytes(ctx: Any, cache_key: str, raw_bytes: bytes) -> Pat
         from PIL import Image, ImageOps
     except ImportError:
         return None
-    cache_dir = ctx.data_root / 'cache' / 'thumbnails'
+    cache_dir = ctx.data_root / Work.THUMBNAILS
     cache_dir.mkdir(parents=True, exist_ok=True)
     digest = hashlib.md5(cache_key.encode('utf-8'), usedforsecurity=False).hexdigest()[:20]
     dest = cache_dir / f'mem_{digest}_720.jpg'

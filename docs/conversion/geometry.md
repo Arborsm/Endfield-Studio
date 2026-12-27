@@ -54,7 +54,7 @@ order whenever the bone set is identical. The family regex must strip optional
 submesh numeric suffixes (`fur_01_lod0_20` / `fur_01_lod1_8`) — plain `_lodN$`
 silently skips those meshes and mislabels merged slots in donor components
 (T-pose looks perfect because rest skinning is self-cancelling; animation
-exposes the mismatch as rigid spikes). Regression: `tests/test_lod_family_regex.py`.
+exposes the mismatch as rigid spikes). Regression: `tests/ecosystems/eff/test_lod_family_regex.py`.
 
 ## RabbitFX 跨 IB 双骨骼复制与身份跳板过滤（Last Rite Gratia）
 
@@ -81,10 +81,10 @@ physics 不再应简单写成“完全未实现”。当前已验证的事实：
 庄方宜 v7 实验包已验证格式链路可通：
 
 ```powershell
-blender -b work/blender/zhuangfangyi_conversion_static_v6.blend -noaudio `
+blender -b data/work/scratch/blender/zhuangfangyi_conversion_static_v6.blend -noaudio `
   --python studio/pipeline/blender/physics.py -- `
-  inputs/eff-character-sources/chr_0030_zhuangfy_postmodel.eff/physics/components.json `
-  work/blender/zhuangfangyi_conversion_static_v6_physics.blend
+  data/inputs/eff-character-sources/chr_0030_zhuangfy_postmodel.eff/physics/components.json `
+  data/work/scratch/blender/zhuangfangyi_conversion_static_v6_physics.blend
 ```
 
 随后按正常命令导出。v7 包中出现：

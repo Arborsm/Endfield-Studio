@@ -46,6 +46,7 @@ from studio.ai.secrets import (
     set_provider_secret,
 )
 from studio.paths import data_root as default_data_root
+from studio.paths import Work
 
 __all__ = [
     'ACCOUNT_TOKEN_HEADER',
@@ -372,7 +373,7 @@ def _token_fingerprint(token: str) -> str:
 
 def _account_cache_path(data_root: Path | None = None) -> Path:
     root = Path(data_root) if data_root is not None else default_data_root()
-    return root / 'work' / 'deepseek-account-cache.json'
+    return root / Work.AI_ACCOUNT
 
 
 def _load_account_cache(data_root: Path | None = None) -> dict[str, Any]:

@@ -7,7 +7,7 @@ capability counts, fidelity tier counts (``exact`` / ``bake`` / ``approximate`` 
 diagnostics.
 
 Usage:
-    python scripts/audit/shader_inventory.py reference/upstream/EFMITTL
+    python scripts/audit/shader_inventory.py upstream/EFMITTL
     python scripts/audit/shader_inventory.py /tmp/corpus_scan --out inventory.json
 """
 from __future__ import annotations

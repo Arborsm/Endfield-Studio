@@ -1,6 +1,6 @@
 """EFMI/3DMigoto key chord parser and EFF runtime key translation.
 
-EFF's C++ runtime key parser (``reference/upstream/EFF/src/eiem_keys.h``) and
+EFF's C++ runtime key parser (``upstream/EFF/src/eiem_keys.h``) and
 ``EFF_Blender`` (``eiem_blender_controls.validate_switch_key`` /
 ``author_format3._key_chord``) accept a strict finite key vocabulary:
 ``A``-``Z``, ``0``-``9``, ``F1``-``F24``, ``NUMPAD0``-``NUMPAD9``, navigation

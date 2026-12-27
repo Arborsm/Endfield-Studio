@@ -26,6 +26,7 @@ import tempfile
 from typing import Any
 
 from studio import platform_compat
+from studio.paths import resolve_deps_dir
 from studio.pipeline.efmi.shader_ir.hlsl_frontend import strip_comments
 
 _INCLUDE_RE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
@@ -363,31 +364,20 @@ def _find_wine_python() -> Path | None:
             return cand.resolve()
         return None
 
-    deps_roots: list[Path] = []
-    deps_env = (os.environ.get('EFMI2EFF_DEPS_DIR') or '').strip()
-    if deps_env:
-        deps_roots.append(Path(deps_env).expanduser())
-    deps_roots.append(_repo_root() / 'dependencies')
-
-    seen: set[str] = set()
-    for base in deps_roots:
-        for sub in ('blender', 'blender-win'):
-            bdir = base / sub
-            if not bdir.is_dir():
-                continue
-            try:
-                matches = sorted(bdir.glob('*/python/bin/python.exe'), reverse=True)
-            except OSError:
-                continue
-            for match in matches:
-                key = str(match)
-                if key in seen:
-                    continue
-                seen.add(key)
-                if match.is_file() and platform_compat.is_pe(match):
-                    return match.resolve()
+    deps = resolve_deps_dir()
+    for sub in ('blender', 'blender-win'):
+        bdir = deps / sub
+        if not bdir.is_dir():
+            continue
+        try:
+            matches = sorted(bdir.glob('*/python/bin/python.exe'), reverse=True)
+        except OSError:
+            continue
+        for match in matches:
+            if match.is_file() and platform_compat.is_pe(match):
+                return match.resolve()
     for blender_exe in platform_compat.blender_candidates(
-        deps_dir=deps_env or None,
+        deps_dir=deps,
         root=_repo_root(),
     ):
         bdir = blender_exe.parent

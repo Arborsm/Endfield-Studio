@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from studio.paths import Work
 from studio.server.context import ServerContext
 from studio.version import APP_NAME, APP_VERSION, PACKAGE_NAME
 
@@ -121,7 +122,7 @@ def register(registry: dict) -> None:
             ):
                 raise invalid_params('installer download URL must be a GitHub HTTPS release asset')
 
-        updates_dir = ctx.data_root / 'work' / '_updates'
+        updates_dir = ctx.data_root / Work.UPDATES
 
         def _record_pre_update_version() -> str:
             """Record the currently running version before applying an update.
@@ -284,9 +285,9 @@ def register(registry: dict) -> None:
             source = 'source-checkout'
         inherited = {
             'dependencies': resolve_deps_dir(ctx.data_root).is_dir(),
-            'work': (ctx.data_root / 'work').is_dir(),
+            'work': (ctx.data_root / Work.ROOT).is_dir(),
             'inputs': (ctx.data_root / 'inputs').is_dir(),
-            'settings': (ctx.data_root / 'work' / 'gui-settings.json').is_file(),
+            'settings': (ctx.data_root / Work.SETTINGS).is_file(),
         }
         frozen = is_frozen()
         suggested_data_root = ''
@@ -296,9 +297,8 @@ def register(registry: dict) -> None:
             # dependencies individually; the old root itself is never adopted.
             exe_dir = Path(sys.executable).resolve().parent
             markers = ('studio', 'pipeline', 'blender', 'bone_slots.py')
-            legacy_markers = ('tools', 'build_bone_slot_map.py')
             portable_layout = any(
-                base.joinpath(*markers).is_file() or base.joinpath(*legacy_markers).is_file()
+                base.joinpath(*markers).is_file()
                 for base in (exe_dir, exe_dir / '_internal')
             )
             has_legacy_data = any(

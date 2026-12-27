@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from studio.paths import Work, data_root  # noqa: E402
 from studio.pipeline.efmi import parse_mod  # noqa: E402
 from studio.viewer.package_descriptor import parse_package_ini  # noqa: E402
 
@@ -639,7 +640,7 @@ def render_markdown(report: dict[str, Any], path: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument('--run-root', default=str(ROOT / 'work' / 'full-corpus'))
+    ap.add_argument('--run-root', default=str(data_root() / Work.FULL_CORPUS))
     ap.add_argument('--only', default='')
     ap.add_argument('--refresh-source', action='store_true')
     args = ap.parse_args(argv)

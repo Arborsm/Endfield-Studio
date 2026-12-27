@@ -14,6 +14,7 @@ from typing import Any
 
 from studio.core.mod_library.scanner import scan_eff_library as scan_raw_eff_library
 from studio.core.mod_profiles import compute_character_conflicts
+from studio.paths import Work
 
 # Serialize all library mutations: they move directories around and a
 # concurrent scan+delete could otherwise race.
@@ -52,7 +53,7 @@ def thumbnail_for(ctx: Any, src: Path) -> Path | None:
         from PIL import Image, ImageOps
     except ImportError:
         return None
-    cache_dir = ctx.data_root / 'cache' / 'thumbnails'
+    cache_dir = ctx.data_root / Work.THUMBNAILS
     cache_dir.mkdir(parents=True, exist_ok=True)
     try:
         stat = src.stat()
@@ -80,7 +81,7 @@ def scan_eff_library(ctx: Any, params: dict[str, Any] | None = None) -> dict[str
     data_root = getattr(ctx, 'data_root', None)
     result = scan_raw_eff_library(ctx.resource_root, plugin, force=force, data_root=data_root)
     plugin_root = ctx.register_dynamic_root('game-plugin', plugin)
-    cache_dir = ctx.data_root / 'cache' / 'thumbnails'
+    cache_dir = ctx.data_root / Work.THUMBNAILS
     cache_root = ctx.register_dynamic_root('thumbnails', cache_dir)
     sources = [
         Path(e.get('preview_path') or '')

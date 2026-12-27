@@ -131,7 +131,7 @@ wine plugins/eff-mod-switcher/bin/preview.exe "$(winepath -w /tmp/plugin)" --lan
 | `src/switcher_ui_*.cpp` | overlay 图片/绘制、Render、窗口过程与输入命中 |
 | `src/eff_control_api.h` | EFF v2.0.19+ 官方控制 API 客户端（`EFF_InvokeModBinding` / `EFF_SetModControlValue`）与包实例 ID 算法 |
 | `src/eff_hotkey_bridge.h` | `GetAsyncKeyState` IAT Hook 与热键屏蔽 |
-| `src/i18n/switcher_i18n.h` + `src/i18n/generated/` | 嵌入式中英 catalog、语言解析与运行时优先级；由 `scripts/generate_switcher_i18n.py` 生成并校验 |
+| `src/i18n/switcher_i18n.h` + `src/i18n/generated/` | 嵌入式中英 catalog、语言解析与运行时优先级；由 `scripts/generate/generate_switcher_i18n.py` 生成并校验 |
 | `src/character_table.h` | 终末地角色 token 与中英显示名映射；表数据由 `config/characters.json` 生成 |
 | `src/preview_main.cpp` | 离线桌面预览、`--screenshot` 与 `--self-test` 回归入口 |
 | `src/test_core.cpp` | 沙箱化核心逻辑单元测试 |

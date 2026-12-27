@@ -152,6 +152,9 @@ pnpm --dir apps/studio-desktop tauri dev
 - `apps/studio-installer/` — Tauri 2 + React 19 Windows 自定义安装器（事务式升级、实时主题预览、首次运行预配置、按模块依赖安装）。
 - `plugins/eff-mod-switcher/` — C++17 游戏内换装面板插件（`eff_mod_switcher.dll`）。
 - `plugins/eff-meshopt/` — `zeux/meshoptimizer v1.3` 原生动态库封装（`eff_meshopt.dll`）。
+- `plugins/blender-preview/` — Blender 材质预览插件。
+- `data/` — 开发数据根，包含 `inputs/`、`outputs/`、`work/`、`dependencies/`，可用 `EFMI2EFF_DATA_ROOT` 指向其他目录。
+- `artifacts/` — PyInstaller 中间文件（`build/`）、冻结可执行文件（`dist/`）和发行包（`release/`）。
 - `locales/` & `packaging/` — 中英双语词表、PyInstaller 冻结规格与 Windows/Linux 构建脚本。
 
 ```powershell
@@ -170,12 +173,7 @@ pnpm --dir apps/studio-installer run installer:build
 
 ## 技术文档
 
-[文档导航](docs/README.md) · [Windows MCP 指南](docs/mcp.md)
-
-- **架构与安装器**：[多生态架构说明](docs/ecosystem-architecture.md) · [Windows 自定义安装器](docs/installer.md)
-- **转换管线**：[EFMI → EFF 转换流程](docs/conversion-pipeline.md) · [EFMI 输入格式说明](docs/efmi-input-format.md) · [BEM 纯 Python 管线](docs/bem-pipeline.md)
-- **查看器与平台**：[3D 查看器指南](docs/viewer.md) · [Linux 与 Wine 指南](docs/linux.md) · [样例验证状态](docs/sample-status.md)
-- **其他**：[游戏内换装插件说明](plugins/eff-mod-switcher/README.md) · [更新日志（CHANGELOG）](CHANGELOG.md)
+各主题的配置、转换、输入格式、平台和验收指南见[文档导航](docs/README.md)。另有：[Windows MCP 指南](docs/mcp.md) · [游戏内换装插件说明](plugins/eff-mod-switcher/README.md) · [更新日志](CHANGELOG.md)。
 
 ## 许可与致谢
 

@@ -38,7 +38,7 @@ Endfield Studio 通过共享内核和三套生态适配器管理 EFF、EFMI/XXMI
 `viewer.describe` 自动识别 EFF 目录、`.bem` / BEM-ZIP 文件、EFMI 模组目录以及官方解包预制体（动态发现全部可操作干员、武器、NPC 与基建设施）：
 
 - **EFF 与官方资产**：由 `studio/viewer/package_descriptor.py` 解析，自动分离非 LOD0 `[Replace*]` 规则至 `model.lodInfo`（避免多级 LOD 叠绘）；支持在查看器 LOD 面板中直接切换**磁盘真实 LOD（LOD0–3）**或**客户端 WASM 模拟减面预览**，并完整接入本地 VFS 离线解码的 ACL / Humanoid 动画、94 组骨骼面部表情、独立骨架伴生实体与同步多语种音效。
-- **BEM / EFMI**：分别由 `bem/viewer.py`、`efmi/viewer.py` 解码紧缩几何、蒙皮与形态增量并写入带 LRU 上限的 `work/viewer-cache/<eco>/<md5>/*.mesh`（标准 `EFFMESH\0`）；存在官方源 `inputs/eff-character-sources/<stem>.eff` 时自动借用官方 `.skel`、精确 `bindposes`、Warfarin 卡通材质、伴生实体与未替换 `baseParts`，支持「对比原版」与单包/批量 4:3 `preview.jpg` 封面生成。
+- **BEM / EFMI**：分别由 `bem/viewer.py`、`efmi/viewer.py` 解码紧缩几何、蒙皮与形态增量并写入带 LRU 上限的 `work/cache/viewer/meshes/<eco>/<md5>/*.mesh`（标准 `EFFMESH\0`）；存在官方源 `inputs/eff-character-sources/<stem>.eff` 时自动借用官方 `.skel`、精确 `bindposes`、Warfarin 卡通材质、伴生实体与未替换 `baseParts`，支持「对比原版」与单包/批量 4:3 `preview.jpg` 封面生成。
 
 ### 4. 显存诊断、UV 重排与批量优化
 

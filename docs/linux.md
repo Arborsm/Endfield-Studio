@@ -156,6 +156,8 @@ pnpm install --dir apps/studio-desktop
 
 ### Run from source
 
+Source runs use `<repo>/data/` for inputs, outputs, the work area and managed dependencies. To reuse an older checkout, move those four directories under `data/` or set `EFMI2EFF_DATA_ROOT` to the existing data root.
+
 ```bash
 export EFMI2EFF_DEPS_DIR="$HOME/Games/EFFStudio/dependencies"
 export WINEPREFIX="$HOME/Games/endfield"
@@ -174,7 +176,7 @@ override that for testing.
 packaging/build_tauri_release.sh --zip          # portable dir + zip
 ```
 
-The script freezes the JSON-RPC backend (`studio_backend`) and the conversion
+The default output is `artifacts/release/`. The script freezes the JSON-RPC backend (`studio_backend`) and the conversion
 CLI (`efmi2eff-cli`) with PyInstaller, builds the Tauri host with the frontend
 embedded, and assembles the resource tree (`studio/`, `locales/`, `config/`,
 `assets/`, `plugins/`, `addon-scripts/`, docs). The result is a self-contained
@@ -225,11 +227,11 @@ already set:
   `studio/native/libAnimeStudio.ACL.DB.so`. Install the host `.NET 10` runtime
   from **Settings → Ecosystems** (`python -m studio.deps.cli --action
   install-host-dotnet`, unpacked into `<data-root>/dependencies/dotnet`) and
-  build the native ACL library once from the `reference/upstream/AnimeStudio`
+  build the native ACL library once from the `upstream/AnimeStudio`
   submodule:
 
   ```bash
-  bash scripts/build_acl_db_linux.sh
+  bash scripts/build/build_acl_db_linux.sh
   ```
 
   `packaging/build_tauri_release.sh` automatically builds

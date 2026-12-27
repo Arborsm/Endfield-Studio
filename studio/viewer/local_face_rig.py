@@ -10,7 +10,7 @@ Synthesizes the exact ``WarfarinFaceRigData`` schema (``bones``, ``base``,
 3. ``Json/SkeletalMorph/SkeletalMorphAnim/Emotion/*.json`` (MemoryPack binary) -> ``emotions``
 4. ``Json/SkeletalMorph/SkeletalMorphAnim/MorphAnimation/*.json`` (MemoryPack + Unity Hermite curves) -> ``blinks``, ``speyes``, ``anims``
 
-Results are cached to ``<data_root>/work/local-clips/<chr_key>/face.json`` so
+Results are cached to ``<data_root>/work/cache/animations/local-clips/<chr_key>/face.json`` so
 subsequent opens are instant with zero network requests.
 """
 from __future__ import annotations
@@ -24,6 +24,7 @@ import threading
 from typing import Any
 
 from studio.core.endfield_exporter import EndfieldExporter
+from studio.paths import Work
 
 _FACE_CACHE_VERSION = 1
 _POOL_LOCK = threading.Lock()
@@ -368,8 +369,8 @@ def build_local_face_rig(
     actor: str,
     face_avatar_bundle: str,
 ) -> dict | None:
-    """Build and cache ``work/local-clips/<chr_key>/face.json`` from local game data."""
-    cache_file = data_root / 'work' / 'local-clips' / chr_key / 'face.json'
+    """Build and cache ``work/cache/animations/local-clips/<chr_key>/face.json`` from local game data."""
+    cache_file = data_root / Work.CLIPS / chr_key / 'face.json'
     if cache_file.is_file():
         try:
             doc = json.loads(cache_file.read_text(encoding='utf-8'))

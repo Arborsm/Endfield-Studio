@@ -6,8 +6,8 @@
 #   Endfield-Studio                                Tauri host (the shell)
 #   studio_backend-<target-triple>                 frozen JSON-RPC sidecar
 #   efmi2eff-cli                                   conversion CLI
-# plus the resource tree (studio/, tools/, locales/, config/, assets/,
-# plugins/, addon-scripts/, docs). User data (dependencies/, inputs/,
+# plus the resource tree (studio/, locales/, config/, assets/, plugins/,
+# addon-scripts/, docs). User data (dependencies/, inputs/,
 # outputs/, work/) is not part of the package.
 #
 # Requirements: python3 with requirements.txt installed, pnpm, rustup/cargo,
@@ -40,8 +40,11 @@ readonly BACKEND_SPEC="packaging/studio-backend.spec"
 readonly CLI_SPEC="packaging/efmi2eff-cli.spec"
 readonly SWITCHER_DLL="plugins/eff-mod-switcher/bin/eff_mod_switcher.dll"
 readonly HOST_BIN="apps/studio-desktop/src-tauri/target/release/studio-desktop"
-readonly PREVIEW_ADDON="blender_addons/eff_preview_materials.py"
+readonly PREVIEW_ADDON="plugins/blender-preview/eff_preview_materials.py"
 readonly LAUNCHER_SCRIPT="packaging/linux-launcher.sh"
+readonly BUILD_DIR="artifacts/build"
+readonly DIST_DIR="artifacts/dist"
+readonly RELEASE_DIR="artifacts/release"
 readonly -a DATA_DIRS=(
   dependencies
   inputs
@@ -64,6 +67,7 @@ copy_tree() {
   local dst="${2}"
   mkdir -p "${dst}"
   tar -C "${src}" \
+    --exclude '.git' \
     --exclude '__pycache__' \
     --exclude '*.pyc' \
     --exclude '*.zip' \
@@ -179,7 +183,7 @@ main() {
   readonly target_triple
 
   if [[ -z "${output}" ]]; then
-    output="release/${pkg}-v${version}-linux-x64-tauri"
+    output="${RELEASE_DIR}/${pkg}-v${version}-linux-x64-tauri"
   fi
   readonly output
 
@@ -190,9 +194,10 @@ main() {
     exit 1
   fi
 
-  if [[ ! -f "studio/native/libAnimeStudio.ACL.DB.so" && -x "scripts/build_acl_db_linux.sh" ]]; then
+  if [[ ! -f "studio/native/libAnimeStudio.ACL.DB.so" \
+      && -f "scripts/build/build_acl_db_linux.sh" ]]; then
     echo "=== Building native Linux libAnimeStudio.ACL.DB.so ==="
-    bash scripts/build_acl_db_linux.sh
+    bash scripts/build/build_acl_db_linux.sh
   fi
 
   # Auto-LOD simplifier; built from the vendored meshoptimizer sources (no
@@ -204,9 +209,11 @@ main() {
 
   if [[ "${skip_freeze}" -eq 0 ]]; then
     echo "=== Freezing studio_backend ==="
-    "${py}" -m PyInstaller --noconfirm --clean "${BACKEND_SPEC}"
+    "${py}" -m PyInstaller --noconfirm --clean \
+      --distpath "${DIST_DIR}" --workpath "${BUILD_DIR}" "${BACKEND_SPEC}"
     echo "=== Freezing efmi2eff-cli ==="
-    "${py}" -m PyInstaller --noconfirm --clean "${CLI_SPEC}"
+    "${py}" -m PyInstaller --noconfirm --clean \
+      --distpath "${DIST_DIR}" --workpath "${BUILD_DIR}" "${CLI_SPEC}"
   fi
 
   if [[ "${skip_frontend}" -eq 0 ]]; then
@@ -250,12 +257,13 @@ main() {
     "${output}/blender_addons" \
     "${output}/plugins" \
     "${output}/reference" \
+    "${output}/upstream/EFF-blender" \
     "${output}/docs"
 
   cp -f "${HOST_BIN}" "${output}/${pkg}"
-  cp -f "dist/studio_backend" "${output}/studio_backend-${target_triple}"
-  cp -f "dist/studio_backend" "${output}/studio_backend"
-  cp -f "dist/efmi2eff-cli" "${output}/efmi2eff-cli"
+  cp -f "${DIST_DIR}/studio_backend" "${output}/studio_backend-${target_triple}"
+  cp -f "${DIST_DIR}/studio_backend" "${output}/studio_backend"
+  cp -f "${DIST_DIR}/efmi2eff-cli" "${output}/efmi2eff-cli"
   chmod +x \
     "${output}/${pkg}" \
     "${output}/studio_backend-${target_triple}" \
@@ -285,7 +293,7 @@ main() {
     echo "    seeded native tools: native-tools.zip (${digest})"
   fi
 
-  for dir in studio tools locales config; do
+  for dir in studio locales config; do
     if [[ -d "${dir}" ]]; then
       copy_tree "${dir}" "${output}/${dir}"
     fi
@@ -307,31 +315,27 @@ main() {
     fi
   fi
 
-  if [[ -d blender_addons ]]; then
-    copy_tree blender_addons "${output}/blender_addons"
-    if [[ -f "${PREVIEW_ADDON}" ]] && command -v zip >/dev/null; then
-      local addon_zip="${root}/${output}/blender_addons"
-      addon_zip="${addon_zip}/eff_preview_materials_addon.zip"
+  if [[ -d plugins/blender-preview ]]; then
+    copy_tree plugins/blender-preview "${output}/plugins/blender-preview"
+    if [[ -f "${PREVIEW_ADDON}" ]]; then
+      local addon_zip="${output}/plugins/blender-preview/eff_preview_materials_addon.zip"
       rm -f "${addon_zip}"
-      (
-        cd blender_addons \
-          && zip -q -9 "${addon_zip}" eff_preview_materials.py
-      ) 2>/dev/null || true
+      "${py}" scripts/build/make_zip.py "${PREVIEW_ADDON}" "${addon_zip}"
     fi
   fi
 
-  if [[ -d reference/upstream/EFF-blender ]]; then
-    mkdir -p "${output}/reference/upstream"
-    copy_tree reference/upstream/EFF-blender \
-      "${output}/reference/upstream/EFF-blender"
+  if [[ -f upstream/EFF-blender/eiem_format.py ]]; then
+    copy_tree upstream/EFF-blender "${output}/upstream/EFF-blender"
   fi
 
   if [[ -z "${addon_source}" ]]; then
+    local data_root="${ENDFIELD_STUDIO_DATA_ROOT:-${EFMI2EFF_DATA_ROOT:-${root}/data}}"
+    local deps_dir="${ENDFIELD_STUDIO_DEPS_DIR:-${EFMI2EFF_DEPS_DIR:-}}"
     local candidate
     for candidate in \
-        "${EFMI2EFF_DEPS_DIR:-}/addon-scripts/addons/EFF_Blender" \
-        "${root}/dependencies/addon-scripts/addons/EFF_Blender"; do
-      if [[ -d "${candidate}" ]]; then
+        "${deps_dir:+${deps_dir}/addon-scripts/addons/EFF_Blender}" \
+        "${data_root}/dependencies/addon-scripts/addons/EFF_Blender"; do
+      if [[ -n "${candidate}" && -d "${candidate}" ]]; then
         addon_source="${candidate}"
         break
       fi

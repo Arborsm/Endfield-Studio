@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable
 
 from studio.core import settings as core_settings
+from studio.paths import Work, migrate_work_layout
 from studio.server.fsroots import FsRootRegistry
 from studio.server.jobs import JobManager
 from studio.server import rpc
@@ -16,6 +17,7 @@ class ServerContext:
                  data_root_explicit: bool = False) -> None:
         self.resource_root = Path(resource_root)
         self.data_root = Path(data_root)
+        migrate_work_layout(self.data_root)
         self.data_root_explicit = data_root_explicit
         self._stdout = stdout
         self._write_lock = threading.Lock()
@@ -64,10 +66,10 @@ class ServerContext:
     # ---- settings --------------------------------------------------------
 
     def settings(self) -> dict[str, Any]:
-        return core_settings.load_settings()
+        return core_settings.load_settings(self.data_root / Work.SETTINGS)
 
     def merge_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
-        merged = core_settings.merge_settings(patch)
+        merged = core_settings.merge_settings(patch, self.data_root / Work.SETTINGS)
         self.notify('settings.changed', {'settings': merged})
         return merged
 

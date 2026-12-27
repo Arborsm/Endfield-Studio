@@ -18,7 +18,7 @@ from studio.deps.progress import emit_progress, ensure_utf8_stdio
 from studio.deps.resolver import DependencyResolver
 from studio.core.settings import apply_wine_environment, load_settings
 from studio.i18n import tr
-from studio.paths import DATA_ROOT_ENV, app_root, export_data_root_env, resolve_deps_dir
+from studio.paths import app_root, export_data_root_env, resolve_deps_dir, Work
 
 
 def cli_main(argv: list[str] | None = None) -> int:
@@ -50,9 +50,7 @@ def cli_main(argv: list[str] | None = None) -> int:
     ap.add_argument('--data-root', help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
 
-    if getattr(args, "data_root", None):
-        os.environ[DATA_ROOT_ENV] = str(Path(args.data_root).expanduser().resolve())
-    root = export_data_root_env()
+    root = export_data_root_env(getattr(args, 'data_root', None))
     apply_wine_environment()
     res_root = app_root()
     resolver = DependencyResolver(
@@ -221,8 +219,8 @@ def cli_main(argv: list[str] | None = None) -> int:
             raise SystemExit('generate-source requires --prefab and --target')
         from studio.ecosystems.eff.source_gen import generate_eff_source
 
-        work = root / 'work'
-        log = work / 'logs' / 'official-source-generate.log'
+        work = root / Work.SOURCE_JOB
+        log = root / Work.SOURCE_LOGS / 'official-source-generate.log'
         workspace = (resolve_deps_dir(root) / 'animestudio-workspace').resolve()
         generated = generate_eff_source(
             None,

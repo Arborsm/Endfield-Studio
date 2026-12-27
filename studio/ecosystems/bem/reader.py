@@ -1,6 +1,6 @@
 """Pure-Python BEM 1.0–1.6 binary and ZIP container reader.
 
-Spec reference: ``work/better-endfield/docs/custom_model/BEM_FORMAT_SPEC.md`` §2 & §14.
+Spec reference: ``work/research/better-endfield/docs/custom_model/BEM_FORMAT_SPEC.md`` §2 & §14.
 - Binary container: 40-byte little-endian header (magic ``BEM\\0PKG\\0``), UTF-8 JSON
   manifest, 32-byte/entry payload table, contiguous raw or Zstd payloads.
 - ZIP container variant: root ``manifest.json`` + ``payloads/NNNN.bin``.

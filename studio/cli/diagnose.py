@@ -27,6 +27,7 @@ from studio.ai.context import (
 from studio.ai.external_cli import detect_external_clis, diagnose_mod_external_cli
 from studio.ai.trial_convert import run_trial_conversion, simulate_slot_map
 from studio.core.characters import load_mod_profile, save_mod_profile
+from studio.paths import data_root, migrate_work_layout
 from studio.pipeline.supplement import (
     SUPPLEMENT_SCHEMA_VERSION,
     extract_supplement,
@@ -101,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     p_save.add_argument('--notes', default='')
     p_save.add_argument('--character', default=None)
     p_save.add_argument('--eff', default=None)
-    p_save.add_argument('--in-mod-dir', action='store_true', help='Write directly to <mod_dir>/efmi2eff.json instead of data_root/work/mod-profiles/')
+    p_save.add_argument('--in-mod-dir', action='store_true', help='Write directly to <mod_dir>/efmi2eff.json instead of data_root/work/config/mod-profiles/')
     p_save.add_argument('--no-validate', action='store_true')
 
     p_run = sub.add_parser('run', help='Run an external local AI CLI to diagnose a mod and validate its proposal.')
@@ -119,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument('--out', default='', help='Optional path to write the full diagnosis JSON result')
 
     args = parser.parse_args(argv)
+    migrate_work_layout(data_root())
 
     if args.cmd == 'list-clis':
         _dump_json({'clis': detect_external_clis()})

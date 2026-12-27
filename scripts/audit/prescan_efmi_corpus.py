@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from studio.paths import Work, data_root  # noqa: E402
 from studio.core.characters import auto_detect_character, list_characters
 from studio.core.mod_library.efmi_scan import _looks_like_efmi_character_mod, scan_efmi_mods_dir
 from studio.core.mod_library.importer import _find_7z
@@ -236,7 +237,7 @@ def _analyze_mod_root(
         parse_error = f'{type(exc).__name__}: {exc}'
         parse_error_type = type(exc).__name__
 
-    char_id, char_reason = auto_detect_character(ROOT, mod_root, parsed=parsed)
+    char_id, char_reason = auto_detect_character(None, mod_root, parsed=parsed)
     # Fallback: if mod_root is '.' (archive root), check parent/archive inner folder aliases
     if not char_id and rel_root:
         haystack = rel_root.lower()
@@ -598,8 +599,8 @@ def _render_markdown_report(manifest: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description='Fast pre-scan and clustering of an EFMI archive corpus.')
     ap.add_argument('--corpus', default=r'E:\Downloads\d3dx-Endfield', help='Directory containing .7z/.zip/.rar mod archives')
-    ap.add_argument('--out', default=str(ROOT / 'work' / 'corpus_manifest.json'), help='Output manifest JSON path')
-    ap.add_argument('--report', default=str(ROOT / 'work' / 'corpus_prescan_report.md'), help='Output Markdown report path')
+    ap.add_argument('--out', default=str(data_root() / Work.MANIFEST), help='Output manifest JSON path')
+    ap.add_argument('--report', default=str(data_root() / Work.PRESCAN), help='Output Markdown report path')
     ap.add_argument('--workers', type=int, default=8, help='Parallel worker threads')
     ap.add_argument('--limit', type=int, default=0, help='Optional limit for quick testing (0 = all)')
     args = ap.parse_args(argv)
@@ -618,7 +619,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.limit > 0:
         archives = archives[:args.limit]
 
-    roster = list_characters(ROOT)
+    roster = list_characters()
     roster_by_id = {entry['id']: entry for entry in roster}
 
     t0 = time.perf_counter()

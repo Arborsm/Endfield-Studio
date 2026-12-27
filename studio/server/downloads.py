@@ -8,7 +8,7 @@ at any time via ``gb.download.list``.
 Status flow: queued -> downloading -> verifying -> processing -> done
                                                           -> error
                                                           -> cancelled
-Records persist in ``work/gb-downloads/downloads.json`` so the manager view
+Records persist in ``work/downloads/gamebanana/downloads.json`` so the manager view
 survives app restarts; downloads in flight when the app exits are marked
 ``interrupted`` on next launch because partial files are not resumable.
 """
@@ -26,6 +26,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from studio.paths import Work
 from studio.version import APP_VERSION, GITHUB_REPO, PACKAGE_NAME
 
 if TYPE_CHECKING:
@@ -72,7 +73,7 @@ class DownloadManager:
 
     def __init__(self, ctx: ServerContext) -> None:
         self.ctx = ctx
-        self.dir = ctx.data_root / 'work' / 'gb-downloads'
+        self.dir = ctx.data_root / Work.GAMEBANANA
         self.dir.mkdir(parents=True, exist_ok=True)
         self.journal_path = self.dir / 'downloads.json'
         self._lock = threading.Lock()
@@ -92,6 +93,17 @@ class DownloadManager:
         for rec in raw:
             if not isinstance(rec, dict) or not rec.get('id'):
                 continue
+            # Journal paths were absolute, including before a data-root change.
+            for field in ('path', 'fallbackPath'):
+                saved = rec.get(field)
+                if not isinstance(saved, str) or not saved:
+                    continue
+                path = Path(saved)
+                if path.name not in ('', '..') and (
+                    path.parts[-3:-1] == ('work', 'gb-downloads')
+                    or path.parts[-4:-1] == Work.GAMEBANANA.parts
+                ):
+                    rec[field] = str(self.dir / path.name)
             if rec.get('status') in ('queued', 'downloading', 'verifying', 'processing'):
                 rec['status'] = 'interrupted'
                 rec['error'] = 'app exited before download finished'

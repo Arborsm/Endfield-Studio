@@ -14,7 +14,7 @@ from studio.core.official_sources import (
     is_character_source_prefab,
     is_valid_official_package,
 )
-from studio.paths import resolve_deps_dir
+from studio.paths import resolve_deps_dir, Work
 
 _TEX_CACHE_MAX_BYTES = 512 * 1024 * 1024  # 512 MiB cap for decoded viewer PNGs
 _TEX_TRIM_INTERVAL = 60.0
@@ -64,15 +64,15 @@ def _bucket_paths(data_root: Path) -> dict[str, list[Path]]:
     root = Path(data_root).resolve()
     deps = resolve_deps_dir(root)
     return {
-        'dropped_efmi': [root / 'work' / 'dropped-efmi'],
+        'dropped_efmi': [root / Work.DROPPED],
         'exports': [root / 'outputs' / 'exports'],
-        'convert_work': [root / 'work' / 'convert'],
-        'official_blend': [root / 'work' / 'official-blend-cache'],
-        'viewer_tex': [root / 'work' / 'viewer-tex', root / 'work' / 'viewer-tex-v2'],
-        'viewer_cache': [root / 'work' / 'viewer-cache', root / 'work' / 'local-clips', root / 'work' / 'warfarin-cache'],
-        'viewer_official': [root / 'work' / 'viewer-official'],
+        'convert_work': [root / Work.CONVERT],
+        'official_blend': [root / Work.BLENDS],
+        'viewer_tex': [root / Work.OLD_TEXTURES, root / Work.TEXTURES],
+        'viewer_cache': [root / Work.VIEWER_MESHES, root / Work.CLIPS, root / Work.WARFARIN, root / Work.THUMBNAILS],
+        'viewer_official': [root / Work.VIEWER_OFFICIAL],
         'animestudio_bundles': [deps / 'animestudio-workspace' / 'cache' / 'bundles'],
-        'downloads': [deps / '_downloads', root / 'work' / 'gb-downloads'],
+        'downloads': [deps / '_downloads', root / Work.GAMEBANANA],
         'official_sources': [root / 'inputs' / 'eff-character-sources'],
     }
 
@@ -127,10 +127,10 @@ def cache_summary(data_root: Path) -> dict[str, Any]:
 
 
 def migrate_legacy_official_characters(data_root: Path) -> int:
-    """Move any character ``.eff`` previously unpacked into ``work/viewer-official/<hash>``
+    """Move any character ``.eff`` previously unpacked into ``work/cache/viewer/official/<hash>``
     into the canonical ``inputs/eff-character-sources/`` directory."""
     root = Path(data_root).resolve()
-    legacy_root = root / 'work' / 'viewer-official'
+    legacy_root = root / Work.VIEWER_OFFICIAL
     if not legacy_root.is_dir():
         return 0
     moved = 0
@@ -193,7 +193,7 @@ def clear_cache_buckets(data_root: Path, bucket_ids: list[str] | None = None) ->
 
 
 def trim_viewer_tex_cache(cache_dir: Path, max_bytes: int = _TEX_CACHE_MAX_BYTES) -> int:
-    """Enforce an LRU size cap on ``work/viewer-tex-v2`` and remove dead v1 ``work/viewer-tex``."""
+    """Enforce an LRU size cap on ``work/cache/textures/viewer-tex-v2`` and remove dead v1 ``work/cache/textures/viewer-tex``."""
     global _LAST_TEX_TRIM
     now = time.monotonic()
     with _TEX_TRIM_LOCK:
@@ -203,7 +203,7 @@ def trim_viewer_tex_cache(cache_dir: Path, max_bytes: int = _TEX_CACHE_MAX_BYTES
 
     removed = 0
     # Clean retired v1 texture cache directory if present
-    legacy_v1 = cache_dir.parent / 'viewer-tex'
+    legacy_v1 = cache_dir.with_name(Work.OLD_TEXTURES.name)
     if legacy_v1.is_dir():
         safe_rmtree(legacy_v1, ignore_errors=True)
 

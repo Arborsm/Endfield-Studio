@@ -10,7 +10,6 @@ from studio.deps.constants import (
     ANIMESTUDIO_REPO,
     ANIMESTUDIO_SHA256,
     ANIMESTUDIO_URL,
-    ANIMESTUDIO_VERSION,
 )
 from studio.deps.progress import emit_progress
 from studio.i18n import tr
@@ -24,7 +23,7 @@ class AnimeStudioMixin:
                 self.log(f'AnimeStudio: {exe}')
                 return exe
             raise RuntimeError(f'--animestudio is not AnimeStudio.GUI.exe or its directory: {explicit}')
-        candidates = pc.animestudio_candidates(self.deps_dir, self.root, ANIMESTUDIO_VERSION)
+        candidates = pc.animestudio_candidates(self.deps_dir, self.root)
         for candidate in candidates:
             if self.valid_animestudio(candidate):
                 exe = self.animestudio_exe(candidate)

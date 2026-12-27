@@ -194,10 +194,9 @@ def main(argv: list[str] | None = None) -> int:
     print('zhuangfy hits', len(hits))
     for hit in sorted(set(hits), key=lambda x: x[1])[:500]:
         print('\t'.join(map(str, hit)))
-    out = (
-        Path(__file__).resolve().parents[2]
-        / 'outputs/reports/vfs-logical-paths.json'
-    )
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from studio.paths import data_root
+    out = data_root() / 'outputs/reports/vfs-logical-paths.json'
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
         json.dumps(

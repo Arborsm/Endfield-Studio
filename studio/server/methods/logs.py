@@ -10,6 +10,7 @@ import zipfile
 from pathlib import Path
 
 from studio.deps.resolver import DependencyResolver
+from studio.paths import Work
 from studio.server.context import ServerContext
 from studio.server.rpc import invalid_params
 from studio.version import APP_NAME, APP_VERSION, SWITCHER_VERSION
@@ -20,7 +21,7 @@ _RECENT_REPORTS = 6
 
 
 def _logs_root(ctx: ServerContext) -> Path:
-    return ctx.data_root / 'work' / 'convert'
+    return ctx.data_root / Work.CONVERT
 
 
 def _arc_component(name: str) -> str:
@@ -141,7 +142,7 @@ def write_diagnostic_zip(ctx: ServerContext, dest: Path, console_text: str) -> d
                         add_file(log_path, f'convert_logs/{index:02d}-{safe_dir}/{_arc_component(log_path.name)}')
                         convert_included += 1
         if not convert_included:
-            add_text('convert_logs/README.txt', 'No conversion stage logs were found under work/convert.\n')
+            add_text('convert_logs/README.txt', 'No conversion stage logs were found under work/jobs/convert.\n')
 
         report_root = ctx.data_root / 'outputs' / 'reports'
         report_included = 0
@@ -193,7 +194,7 @@ def write_diagnostic_zip(ctx: ServerContext, dest: Path, console_text: str) -> d
             'sources': {
                 'console': 'frontend session buffer (unfiltered)',
                 'environment': 'fresh env.probe-style dependency snapshot',
-                'conversion_logs': f'up to {_RECENT_CONVERT_DIRS} most recent work/convert runs',
+                'conversion_logs': f'up to {_RECENT_CONVERT_DIRS} most recent work/jobs/convert runs',
                 'reports': f'up to {_RECENT_REPORTS} most recent outputs/reports JSON files',
                 'game_logs': 'EFF runtime/switcher logs from the configured game directory when present',
             },
@@ -220,7 +221,7 @@ def register(registry: dict) -> None:
                         for f in sorted(log_dir.glob('*.log'))
                         if f.is_file()
                     ][:40]
-                ref = ctx.roots.ref('data', 'work', 'convert', child.name)
+                ref = ctx.roots.ref('data', *Work.CONVERT.parts, child.name)
                 entries.append({'name': child.name, 'path': str(child), 'logs': files, 'ref': ref})
                 if len(entries) >= 30:
                     break
@@ -231,7 +232,7 @@ def register(registry: dict) -> None:
             raise invalid_params('logs.read expects an object')
         rel = params.get('relativePath')
         if not rel:
-            raise invalid_params('logs.read requires "relativePath" under work/convert')
+            raise invalid_params('logs.read requires "relativePath" under work/jobs/convert')
         base = _logs_root(ctx).resolve()
         candidate = (base / str(rel)).resolve()
         try:

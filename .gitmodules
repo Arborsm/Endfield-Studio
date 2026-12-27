@@ -1,21 +1,21 @@
-[submodule "reference/upstream/AnimeStudio"]
-	path = reference/upstream/AnimeStudio
+[submodule "upstream/AnimeStudio"]
+	path = upstream/AnimeStudio
 	url = https://github.com/ssice-a/AnimeStudio.git
-[submodule "reference/upstream/EFF"]
-	path = reference/upstream/EFF
+[submodule "upstream/EFF"]
+	path = upstream/EFF
 	url = https://github.com/ssice-a/EFF.git
-[submodule "reference/upstream/EFF-blender"]
-	path = reference/upstream/EFF-blender
+[submodule "upstream/EFF-blender"]
+	path = upstream/EFF-blender
 	url = https://github.com/ssice-a/EFF-blender.git
-[submodule "reference/upstream/EFMI-Package"]
-	path = reference/upstream/EFMI-Package
+[submodule "upstream/EFMI-Package"]
+	path = upstream/EFMI-Package
 	url = https://github.com/SpectrumQT/EFMI-Package.git
-[submodule "reference/upstream/EFMI-Tools"]
-	path = reference/upstream/EFMI-Tools
+[submodule "upstream/EFMI-Tools"]
+	path = upstream/EFMI-Tools
 	url = https://github.com/SpectrumQT/EFMI-Tools.git
-[submodule "reference/upstream/XXMITools"]
-	path = reference/upstream/XXMITools
+[submodule "upstream/XXMITools"]
+	path = upstream/XXMITools
 	url = https://github.com/leotorrez/XXMITools.git
-[submodule "reference/upstream/Better-Endfield"]
-	path = reference/upstream/Better-Endfield
+[submodule "upstream/Better-Endfield"]
+	path = upstream/Better-Endfield
 	url = https://github.com/Dr-hydra/Better-Endfield.git

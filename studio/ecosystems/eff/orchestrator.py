@@ -40,8 +40,7 @@ from studio.ecosystems.eff.post_export import validate_export_audits
 from studio.ecosystems.eff.source_gen import generate_eff_source
 from studio.i18n import set_language
 from studio.i18n import tr
-from studio.paths import DATA_ROOT_ENV
-from studio.paths import export_data_root_env
+from studio.paths import export_data_root_env, Work
 from studio.pipeline.blender.export.entry import ttl_export_args
 from studio.pipeline.blender.export.outguard import installed_roots_for
 from studio.pipeline.blender.export.outguard import installed_roots_from_game
@@ -93,9 +92,7 @@ def run_conversion(
     if args.lang and args.lang != 'system':
         os.environ['EFMI2EFF_LANG'] = args.lang
         set_language(args.lang)
-    if args.data_root:
-        os.environ[DATA_ROOT_ENV] = str(Path(args.data_root).expanduser().resolve())
-    data_dir = export_data_root_env()
+    data_dir = export_data_root_env(args.data_root)
     apply_wine_environment()
 
     mod = rel_or_abs(args.mod).resolve()
@@ -148,7 +145,7 @@ def run_conversion(
     work = (
         rel_or_abs(args.work).resolve()
         if args.work
-        else (data_dir / 'work' / 'convert' / stem).resolve()
+        else (data_dir / Work.CONVERT / stem).resolve()
     )
     reports = (
         rel_or_abs(args.reports).resolve()
@@ -511,7 +508,7 @@ def run_conversion(
             'official_blend_cache': str(
                 rel_or_abs(args.official_blend_cache).resolve()
                 if args.official_blend_cache
-                else (data_dir / 'work' / 'official-blend-cache').resolve()
+                else (data_dir / Work.BLENDS).resolve()
             ),
             'lods': args.lods or opts.get('lods', '0,1,2,3'),
             'efmi_materials': bool(opts.get('efmi_materials', True)),

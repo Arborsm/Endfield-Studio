@@ -12,6 +12,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from studio.paths import Work
+
 _SAFE_CHARACTER_ID_RE = re.compile(r'^[A-Za-z0-9_.-]+$')
 
 
@@ -38,7 +40,7 @@ def discover_catalog_dirs(data_root: Path, resource_root: Path | None = None, ex
     for root in roots:
         for base in (
             root / 'dependencies' / 'bem-tools',
-            root / 'work' / 'better-endfield' / 'tools' / 'CustomModel',
+            root / Work.BEM_CHECKOUT / 'tools' / 'CustomModel',
         ):
             if (base / 'catalog').is_dir():
                 dirs.append((base / 'catalog').resolve())
@@ -103,7 +105,7 @@ def discover_skeleton_catalog_dirs(
     for root in roots:
         for base in (
             root / 'dependencies' / 'bem-tools',
-            root / 'work' / 'better-endfield' / 'tools' / 'CustomModel',
+            root / Work.BEM_CHECKOUT / 'tools' / 'CustomModel',
         ):
             if (base / 'catalog' / 'skeletons').is_dir():
                 dirs.append((base / 'catalog' / 'skeletons').resolve())

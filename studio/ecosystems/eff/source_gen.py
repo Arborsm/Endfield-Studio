@@ -291,7 +291,7 @@ def generate_eff_source(
     )
     rel_prefab_eff = Path(str(prefab).replace('\\', '/').lstrip('/')).with_suffix('.eff')
     # Auto-heal legacy deeply-nested staging folders left behind by older Studio
-    # builds (work/convert/<long-mod>/source-generation/<stem>/assets/...) that
+    # builds (work/jobs/convert/<long-mod>/source-generation/<stem>/assets/...) that
     # could exceed Windows MAX_PATH (260 chars) and fail subsequent retries with
     # WinError 145.
     legacy_staging = Path(work).resolve() / 'source-generation' / stem
@@ -384,7 +384,7 @@ def generate_eff_source(
         run_windows_tool(animestudio, export_args, log_path, dry, cwd=res_root)
         return target_path
 
-    # Stage in a short OS temp directory rather than work/convert/<mod_name>/...
+    # Stage in a short OS temp directory rather than work/jobs/convert/<mod_name>/...
     # so nested prefab paths + asset filenames stay well below Windows MAX_PATH.
     staging = Path(tempfile.mkdtemp(prefix='eff-src-')).resolve()
     inproc_pkg = staging / 'pkg'

@@ -12,7 +12,7 @@ import sys
 import threading
 
 from studio import platform_compat as pc
-from studio.paths import resolve_deps_dir, resource_root as default_resource_root
+from studio.paths import Work, data_root, resolve_deps_dir, resource_root as default_resource_root
 
 _RUNTIME = None
 _RUNTIME_LOCK = threading.RLock()
@@ -238,7 +238,7 @@ def is_animestudio_runtime_ready(
     if find_native_acl_library(td, resource_root=resource_root) is None:
         if pc.IS_WINDOWS:
             return False, f'missing AnimeStudio.ACL.DB.dll in {bin_dir}'
-        return False, 'missing native libAnimeStudio.ACL.DB.so (run scripts/build_acl_db_linux.sh)'
+        return False, 'missing native libAnimeStudio.ACL.DB.so (run scripts/build/build_acl_db_linux.sh)'
     if not pc.IS_WINDOWS:
         if find_host_dotnet_root(deps_dir=deps_dir) is None:
             return (
@@ -295,8 +295,13 @@ class AnimeStudioRuntime:
                 'install it from Settings -> Dependencies or set DOTNET_ROOT'
             )
         load(**load_kwargs)
-        from System import Enum
+        from System import AppContext, Enum
         from System.Reflection import Assembly
+
+        # AnimeStudio stores CNKeys.json relative to the hosted CLR's base directory.
+        private_dir = data_root() / Work.PRIVATE
+        private_dir.mkdir(parents=True, exist_ok=True)
+        AppContext.SetData('APP_CONTEXT_BASE_DIRECTORY', str(private_dir) + os.sep)
         self.Assembly = Assembly
         self.Enum = Enum
         self.core_assembly = Assembly.LoadFrom(str(self.bin_dir / 'AnimeStudio.dll'))

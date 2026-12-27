@@ -2,7 +2,7 @@
 
 [文档导航](README.md) · [实机验收](#已实机验收) · [离线验证](#离线验证包) · [未验证项](#已知未验证项) · [审计规则](conversion/validation.md)
 
-本文只记录当前有效的样例包、已验证的结果和已知的未验证项。
+本文只记录当前有效的样例包、已验证的结果和已知的未验证项。路径中的 `outputs/` 和 `work/` 相对数据根，源码运行时默认位于 `data/` 下。
 
 ## 已实机验收
 
@@ -108,7 +108,7 @@
 
 ## 维护约定
 
-1. 接入新角色时，先运行 `scripts/build_character_fingerprints.py` 更新指纹表，再用 `python -m studio.cli.convert --audit` 执行单会话 Blender 导出与离线审计。
+1. 接入新角色时，先运行 `scripts/generate/build_character_fingerprints.py` 更新指纹表，再用 `python -m studio.cli.convert --audit` 执行单会话 Blender 导出与离线审计。
 2. physics 默认为 `off`；只在需要继承官方物理骨链时使用 `--physics inherit`。
 3. Auto-LOD 默认预设为 `quality`（LOD1/2/3 分别为 75% / 50% / 28%）；源包已带作者手工多 LOD 时自动跳过。
 
@@ -138,8 +138,8 @@
 
 ## 语料库
 
-- `work/sample-library-full`：19 包。由源包去掉 `.dds` 得到，不含贴图，导出的 Texture 段都是官方 donor 贴图，所以 `analyze` 的 `textures` 检查对这些包只给 `note`（`source_missing`）。
-- `work/corpus-telegram`：Telegram 收集的压缩包按内容 sha1 去重后的 59 份，解压为 47 个 EFMI mod 根（另有纯 EFF、框架与无 INI 包，不参与转换），带作者贴图。
+- `work/corpus/sample-library`：19 包。由源包去掉 `.dds` 得到，不含贴图，导出的 Texture 段都是官方 donor 贴图，所以 `analyze` 的 `textures` 检查对这些包只给 `note`（`source_missing`）。
+- `work/corpus/telegram`：Telegram 收集的压缩包按内容 sha1 去重后的 59 份，解压为 47 个 EFMI mod 根（另有纯 EFF、框架与无 INI 包，不参与转换），带作者贴图。
 
 代表性 19 包（导出名 | 入选理由）：
 

@@ -1,6 +1,6 @@
 /**
  * EFF expression evaluator — TypeScript port of the semantics defined by
- * reference/upstream/EFF/src/eiem_expression.h.
+ * upstream/EFF/src/eiem_expression.h.
  *
  * - Variables start with `$`; first char after `$` must be a letter or `_`,
  *   the rest may be alphanumeric/underscore. Every variable must be declared

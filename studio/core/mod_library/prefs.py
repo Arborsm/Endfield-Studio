@@ -1,6 +1,6 @@
 """Persistent per-plugin preferences for the EFF mod library.
 
-Stored under ``<data_root>/library-prefs.json`` and keyed by the normalized
+Stored under ``<data_root>/work/config/library-prefs.json`` and keyed by the normalized
 ``<game_dir>/plugin`` path so multiple game installs do not share state.
 
 Two kinds of preferences live here:
@@ -23,8 +23,9 @@ import time
 from typing import Any
 import uuid
 
+from studio.paths import Work
+
 _PREFS_VERSION = 1
-_PREFS_FILE = 'library-prefs.json'
 
 
 def _norm_key(value: str) -> str:
@@ -36,7 +37,7 @@ def _plugin_key(plugin_dir: Path) -> str:
 
 
 def prefs_path(data_root: Path) -> Path:
-    return Path(data_root) / _PREFS_FILE
+    return Path(data_root) / Work.LIBRARY_PREFS
 
 
 def _load_store(data_root: Path) -> dict[str, Any]:
@@ -363,7 +364,7 @@ def rename_folder_references(
     if changed:
         _save_store(data_root, doc)
 
-    # Mod loadout profiles live in work/mod-loadouts.json (see mod_profiles).
+    # Mod loadout profiles live in work/config/mod-loadouts.json (see mod_profiles).
     from studio.core import mod_profiles
 
     profiles = mod_profiles._load_store(data_root)

@@ -23,6 +23,7 @@ import numpy as np
 
 from studio.core.animestudio_runtime import decompress_acl_tracks
 from studio.core.endfield_exporter import EndfieldExporter, to_python
+from studio.paths import Work
 from studio.viewer.local_anim_humanoid import (
     decode_humanoid_channels,
     extract_human_avatar_data,
@@ -144,7 +145,7 @@ def load_postmodel_skeleton(
     deps_dir: Path | None = None,
 ) -> dict:
     """Extract and cache the glTF-RH node hierarchy and CRC32 bone path map for *chr_key*."""
-    cache_file = data_root / 'work' / 'local-clips' / chr_key / skeleton_cache_name
+    cache_file = data_root / Work.CLIPS / chr_key / skeleton_cache_name
     if cache_file.is_file():
         try:
             doc = json.loads(cache_file.read_text(encoding='utf-8'))
@@ -536,7 +537,7 @@ def ensure_local_clip_glb(
     clip_pid = int(clip_record['pathId'])
     clip_bundle = str(clip_record['bundle'])
 
-    clips_dir = data_root / 'work' / 'local-clips' / chr_key / 'clips'
+    clips_dir = data_root / Work.CLIPS / chr_key / 'clips'
     ensure_clip_cache_version(clips_dir)
     fname = clip_file_id(clip_name, clip_pid)
     out_path = clips_dir / fname
@@ -608,7 +609,7 @@ def parse_ui_controller_menu(
     cache_filename: str = 'menu.json',
 ) -> dict:
     """Decode local ``chr_*_controller.controller`` into the ``menu.json`` schema used by ``featured_motion``."""
-    cache_file = data_root / 'work' / 'local-clips' / chr_key / cache_filename
+    cache_file = data_root / Work.CLIPS / chr_key / cache_filename
     if cache_file.is_file():
         try:
             doc = json.loads(cache_file.read_text(encoding='utf-8'))

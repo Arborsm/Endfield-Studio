@@ -19,7 +19,7 @@ sets that drifted:
   did before the tables were unified.
 
 The key set is the one the ``rabbitfx_textures`` adapter shipped with: the
-RabbitFX library INI itself is not in ``reference/upstream`` (only the
+RabbitFX library INI itself is not in ``upstream`` (only the
 Better-Endfield compatibility note that quotes the author's published
 interface: Diffuse, Lightmap, Normalmap, Discardmap, Rainmap, GlowMap).  No
 corpus mod binds ``Mask`` or ``Rainmap`` in the namespace, so nothing rests on

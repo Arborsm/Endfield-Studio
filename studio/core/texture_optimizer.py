@@ -29,7 +29,7 @@ from studio.deps.native_tools import LOCAL_TOOLS_ONLY_ENV
 from studio.deps.progress import ensure_utf8_stdio
 from studio.deps.resolver import DependencyResolver
 from studio.i18n import tr
-from studio.paths import data_root as default_data_root, resource_root
+from studio.paths import data_root as default_data_root, migrate_work_layout, resource_root
 
 BACKUP_DIR_NAME = '.orig_textures_backup'
 
@@ -511,6 +511,7 @@ def run_texopt_cli(argv: list[str] | None = None) -> int:
             mods_file.unlink(missing_ok=True)
     root = resource_root()
     d_root = Path(args.data_root).resolve() if args.data_root else default_data_root()
+    migrate_work_layout(d_root)
 
     if args.analyze_only:
         result = analyze_packages(

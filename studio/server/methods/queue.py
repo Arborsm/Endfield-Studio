@@ -18,6 +18,7 @@ from pathlib import Path
 from studio.core.characters import auto_detect_character
 from studio.core.conversion_summary import build_conversion_summary
 from studio.core.mod_library.drop import STAGED_MARKER, classify_and_prepare_drop
+from studio.paths import Work
 from studio.server.context import ServerContext
 from studio.server.methods.efmi import build_convert_command
 from studio.server.rpc import invalid_params
@@ -120,10 +121,10 @@ class SessionQueue:
         return added
 
     def _staged_root_for(self, mod_dir_raw: str) -> Path | None:
-        """Return the top-level ``work/dropped-efmi/<stem>`` staged dir if *mod_dir_raw* lives inside it."""
+        """Return the top-level ``work/jobs/dropped-efmi/<stem>`` staged dir if *mod_dir_raw* lives inside it."""
         if not mod_dir_raw:
             return None
-        staging_base = (self.ctx.data_root / 'work' / 'dropped-efmi').resolve()
+        staging_base = (self.ctx.data_root / Work.DROPPED).resolve()
         try:
             mod_path = Path(str(mod_dir_raw)).resolve()
             rel = mod_path.relative_to(staging_base)
@@ -450,7 +451,7 @@ def register(registry: dict) -> None:
     def queue_ingest(ctx: ServerContext, params):
         if not isinstance(params, dict) or not isinstance(params.get('paths'), list):
             raise invalid_params('queue.ingest requires a "paths" list')
-        staging_root = ctx.data_root / 'work' / 'dropped-efmi'
+        staging_root = ctx.data_root / Work.DROPPED
         staging_root.mkdir(parents=True, exist_ok=True)
         shared_opts: dict = {}
         for key in (

@@ -5,7 +5,7 @@ Renaming keeps the on-disk live/off state (``mod.ini`` / ``mod.ini.off``), the
 
 * ``plugin/eff_mod_switcher_state.ini`` (``mod=`` / ``sel_<char>=`` values);
 * custom group memberships in ``library-prefs.json``;
-* EFF loadout profiles in ``work/mod-loadouts.json``.
+* EFF loadout profiles in ``work/config/mod-loadouts.json``.
 """
 from __future__ import annotations
 

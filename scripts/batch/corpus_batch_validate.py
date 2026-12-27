@@ -11,7 +11,7 @@ Stages implemented by this script:
      machine-readable capture metadata into the final report.
 
 Nothing is installed into the game plugin directories; all artifacts stay under
-``work/full-corpus`` by default.
+``data/work/corpus/full-corpus`` by default.
 """
 from __future__ import annotations
 
@@ -36,12 +36,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.audit.batch_audit_packages import static_ini_scan  # noqa: E402
+from studio.paths import Work, data_root  # noqa: E402
 from studio.core.mod_library.importer import _find_7z  # noqa: E402
 
 VENV_PY = ROOT / '.venv' / 'Scripts' / 'python.exe'
 PYTHON = str(VENV_PY) if VENV_PY.is_file() else sys.executable
-DEFAULT_INVENTORY = ROOT / 'work' / 'full-corpus' / 'inventory.json'
-DEFAULT_RUN_ROOT = ROOT / 'work' / 'full-corpus'
+DEFAULT_INVENTORY = data_root() / Work.FULL_CORPUS / 'inventory.json'
+DEFAULT_RUN_ROOT = data_root() / Work.FULL_CORPUS
 CONVERTER = ROOT / 'studio' / 'cli' / 'convert.py'
 
 WINDOWS_INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')

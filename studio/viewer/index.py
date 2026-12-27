@@ -18,7 +18,7 @@ from studio.core.official_sources import (
     is_valid_official_package,
     legacy_hashed_package_path,
 )
-from studio.paths import resolve_deps_dir
+from studio.paths import resolve_deps_dir, Work
 
 _PREFIX = 'assets/beyond/dynamicassets/gameplay/'
 _GROUPS = {
@@ -242,7 +242,7 @@ _CATALOG_CACHE_VERSION = 1
 
 
 def _catalog_cache_path(root: Path) -> Path:
-    return Path(root) / 'work' / 'cache' / 'prefab-catalog.json'
+    return Path(root) / Work.PREFAB_CATALOG
 
 
 def _read_catalog_cache(
@@ -322,7 +322,7 @@ def package_path(root: Path, prefab: str) -> Path:
 
 
 def _adopt_legacy_package(root: Path, prefab: str, target: Path) -> bool:
-    """Reuse or migrate a character package unpacked under work/viewer-official/<hash>."""
+    """Reuse or migrate a character package unpacked under work/cache/viewer/official/<hash>."""
     if is_valid_official_package(target):
         return True
     legacy = legacy_hashed_package_path(root, prefab)

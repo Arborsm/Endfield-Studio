@@ -194,8 +194,6 @@ fn resolve_backend_launch() -> Result<BackendLaunch, String> {
                 "-m".into(),
                 "studio.server".into(),
                 "--resource-root".into(),
-                root.clone(),
-                "--data-root".into(),
                 root,
             ],
             cwd: Some(repo),

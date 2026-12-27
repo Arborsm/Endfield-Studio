@@ -15,6 +15,10 @@ import sys
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from studio.paths import Work, data_root  # noqa: E402
 
 
 def _target_token(obj: Any) -> str | None:
@@ -188,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     switch_info: list[dict[str, Any]] = []
 
     if use_efmi_materials:
-        texroot = ROOT / 'work/texture-previews'
+        texroot = data_root() / Work.TEXTURE_PREVIEWS
 
         def tex(name: str) -> str:
             path = texroot / name

@@ -1,6 +1,6 @@
 """Validate texture classification against official .mat ground truth.
 
-Scans inputs/eff-character-sources/*/materials/*.mat, extracts authoritative
+Scans data/inputs/eff-character-sources/*/materials/*.mat, extracts authoritative
 slot -> texture bindings, then runs the EFMI texture classifier's name-path on
 each texture stem and reports agreement/confusion. This is a research audit
 script, not a shipped pipeline component.
@@ -18,7 +18,9 @@ if str(_REPO_ROOT) not in sys.path:
 
 from studio.pipeline.efmi.texture_heuristics import official_suffix_role  # noqa: E402
 
-ROOT = Path('inputs/eff-character-sources')
+from studio.paths import data_root  # noqa: E402
+
+ROOT = data_root() / 'inputs' / 'eff-character-sources'
 
 SLOT_EXPECTED_ROLE = {
     '_BaseMap': 'Diffuse',

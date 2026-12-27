@@ -71,6 +71,7 @@ from studio.ecosystems.eff.lod_generator import (
     validate_package_manifest,
 )
 from studio.paths import data_root as default_data_root
+from studio.paths import Work
 from studio.paths import resource_root as default_resource_root
 from studio.pipeline.efmi.vanilla_base import _Section, _read_ini
 
@@ -125,7 +126,7 @@ def _stat_token(path: Path) -> dict[str, int]:
 def _uv_analysis_cache_path(root: Path, data_root: Path | None) -> Path:
     base = Path(data_root).resolve() if data_root else default_data_root()
     key = hashlib.sha256(str(root).encode('utf-8', 'replace')).hexdigest()[:24]
-    return base / 'work' / 'eff-optimize-uv-cache' / f'{key}.json'
+    return base / Work.UV_ANALYSIS / f'{key}.json'
 
 
 def _uv_group_cache_key(grp: dict[str, Any]) -> str:
@@ -1601,7 +1602,7 @@ def optimize_package_textures(
     if mode not in ('lossless', 'tight4k'):
         raise ValueError(f'Unsupported mode: {mode}')
 
-    texconv = find_texconv(data_root or res_root)
+    texconv = find_texconv(data_root or default_data_root())
     if texconv is None:
         raise RuntimeError('texconv.exe not found in EFF native tools')
 

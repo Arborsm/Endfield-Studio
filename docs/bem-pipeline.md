@@ -11,8 +11,8 @@
 - **顶点流**：按 semantic / format / dimension / stream / offset 声明；蒙皮流只允许三种：stride 4 刚性、stride 12（unorm16 权重 + uint8 索引）、stride 32（float32 权重 + uint32 索引）。
 - **骨骼供体**：网格 palette `bones[]` 条目为 `{component, index, name}`，可跨部件引用供体骨骼。
 - **版本能力**：1.0 固定外观；1.1 组合选项 `option_groups` + `component_rules`；1.2 贴图换色槽、骨骼名别名、32 字节蒙皮；1.3 连续形态 `parameters` + `mesh_deformations`；1.4 显式资源/平台目标、静态武器网格、大招 prefab；1.5 材质属性覆盖、根骨骼位移、动态时钟驱动器；1.6 包内骨架、骨骼增改、动画重定向、原生道具偏移。
-- **规范原文**：见上游仓库 `github.com/Dr-hydra/Better-Endfield` 的 `docs/custom_model/`（`BEM_FORMAT_SPEC.md`、`BEM_V1_4_SPEC.md`、`BEM_V1_6_SPEC.md`）。上游仓库在本机的参考副本位于 `reference/upstream/Better-Endfield/`。
-- **本地克隆**：`work/better-endfield/` 是上游仓库的本地稀疏克隆（本地工件，不入库）；`studio/deps/bem_tools.py` 与 `studio/ecosystems/bem/catalog.py` 把它 `tools/CustomModel/` 下的 `catalog/` 当作开发回退路径。
+- **规范原文**：见上游仓库 `github.com/Dr-hydra/Better-Endfield` 的 `docs/custom_model/`（`BEM_FORMAT_SPEC.md`、`BEM_V1_4_SPEC.md`、`BEM_V1_6_SPEC.md`）。上游仓库在本机的参考副本位于 `upstream/Better-Endfield/`。
+- **本地克隆**：`work/research/better-endfield/` 是上游仓库的本地稀疏克隆（本地工件，不入库）；`studio/deps/bem_tools.py` 与 `studio/ecosystems/bem/catalog.py` 把它 `tools/CustomModel/` 下的 `catalog/` 当作开发回退路径。
 - **本项目涉及的版本**：转换输出 BEM 1.0 / 1.1 / 1.3；模组库可编辑 1.5 的 `driver_hotkeys`；查看器可读 1.6 包内骨架（`studio/ecosystems/bem/viewer.py`，无官方角色源时回退到包内骨架或 `catalog/skeletons/<cid>.json`）。
 
 ## 数据流
@@ -33,7 +33,7 @@
 ## 离线审计
 
 ```powershell
-python -m studio.ecosystems.bem.audits --bem <out.bem> --eff-source <inputs/eff-character-sources/chr_*_postmodel.eff>
+python -m studio.ecosystems.bem.audits --bem <out.bem> --eff-source <data/inputs/eff-character-sources/chr_*_postmodel.eff>
 ```
 
 - `package_audit`：校验 Header / Manifest / Payload / BEM 1.0 mesh 级与 BEM 1.1+ draw 级索引越界 / 蒙皮权重和（`65535 ± 655`）与 palette 槽位合法性。

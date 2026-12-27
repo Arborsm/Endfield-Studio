@@ -19,14 +19,18 @@ const { existsSync, readFileSync, readdirSync } = (await import(
 )) as NodeFsModule;
 const { join } = (await import(/* @vite-ignore */ nodePathSpecifier)) as NodePathModule;
 
-const ROOT = 'E:/Arbor/efmi-to-eff-analysis';
+const nodeUrlSpecifier = 'node:url';
+const { fileURLToPath } = (await import(/* @vite-ignore */ nodeUrlSpecifier)) as {
+  fileURLToPath(url: URL): string;
+};
+const ROOT = fileURLToPath(new URL('../../../../data/', import.meta.url));
 const OLD_DIR = join(
   ROOT,
-  'work/viewer-official/529c2c2e768639271d7a/chr_0025_ardelia_postmodel.eff',
+  'work/cache/viewer/official/529c2c2e768639271d7a/chr_0025_ardelia_postmodel.eff',
 );
 const NEW_DIR = join(
   ROOT,
-  'work/diff-inproc/assets/beyond/dynamicassets/gameplay/actors/postmodels/characters/chr_0025_ardelia_postmodel.eff',
+  'work/archive/experiments/diff-inproc/assets/beyond/dynamicassets/gameplay/actors/postmodels/characters/chr_0025_ardelia_postmodel.eff',
 );
 const HAS_FIXTURES = existsSync(OLD_DIR) && existsSync(NEW_DIR);
 

@@ -2,7 +2,7 @@
 
 Decodes EFMI binary vertex/index/blend buffers via shared
 ``studio.pipeline.efmi.buffers`` into cached ``EFFMESH\\0`` files under
-``work/viewer-cache/efmi/<digest>/``, exposes ``$swapvar`` / color switches
+``work/cache/viewer/meshes/efmi/<digest>/``, exposes ``$swapvar`` / color switches
 directly as viewer ``switchGroups``, and — when the matching official
 ``inputs/eff-character-sources/<chr>_postmodel.eff`` package is present —
 inherits its ``.skel`` skeleton, exact ``bindposes``/``bone_paths`` (supporting
@@ -30,6 +30,7 @@ from studio.core.effmesh_io import (
     write_effmesh,
 )
 from studio.core.warfarin_clips import resolve_character_key
+from studio.paths import Work
 from studio.pipeline.efmi.buffers import load_mesh_buffers
 from studio.pipeline.efmi.expressions import eval_default_expression
 from studio.pipeline.efmi.parser import parse_mod
@@ -175,7 +176,7 @@ def describe_efmi_for_viewer(ctx: Any, mod_dir: Path) -> dict[str, Any]:
         f'{cache_version}|{src}|{ini_stat.st_size}|{int(ini_stat.st_mtime)}|{official_dir or ""}'.encode('utf-8'),
         usedforsecurity=False,
     ).hexdigest()[:16]
-    cache_root = (ctx.data_root / 'work' / 'viewer-cache' / 'efmi').resolve()
+    cache_root = (ctx.data_root / Work.VIEWER_MESHES / 'efmi').resolve()
     cache_dir = (cache_root / digest).resolve()
     (cache_dir / 'meshes').mkdir(parents=True, exist_ok=True)
     (cache_dir / 'textures').mkdir(parents=True, exist_ok=True)
@@ -511,7 +512,7 @@ def describe_efmi_for_viewer(ctx: Any, mod_dir: Path) -> dict[str, Any]:
     has_animation = bool(skeletons) and any_skinned
 
     root_id = ctx.register_dynamic_root('viewer-efmi', cache_dir)
-    tex_cache_dir = (ctx.data_root / 'work' / 'viewer-tex-v2').resolve()
+    tex_cache_dir = (ctx.data_root / Work.TEXTURES).resolve()
     tex_cache_dir.mkdir(parents=True, exist_ok=True)
     tex_cache_root_id = ctx.register_dynamic_root('viewer-texcache-v2', tex_cache_dir)
 

@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import struct
 
+from studio.paths import Work
 from studio.viewer.warfarin_clips import (
     fetch_and_cache_data_json,
     http_get,
@@ -16,7 +17,7 @@ from studio.viewer.warfarin_clips import (
 
 
 def potential_emitters(data_root: Path, character: str) -> tuple[list[dict], Path | None]:
-    cache = data_root / 'work' / 'warfarin-cache'
+    cache = data_root / Work.WARFARIN
     catalog, version = load_catalog(cache)
     key = resolve_character_key(character, catalog.get('models', {}))
     source = catalog.get('models', {}).get(key, {}).get('potential')

@@ -12,6 +12,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from studio.paths import Work
 from studio import platform_compat as pc
 from studio.core.characters import list_characters
 from studio.core.mod_library.service import resolve_plugin_dir, scan_eff_library
@@ -190,7 +191,7 @@ def register(registry: dict) -> None:
             model['charDisplay'] = char_entry['display_name']
             model['officialInternal'] = char_entry['internal']
         root_id = ctx.register_dynamic_root('viewer-pkg', pkg_dir)
-        cache_dir = (ctx.data_root / 'work' / 'viewer-tex-v2').resolve()
+        cache_dir = (ctx.data_root / Work.TEXTURES).resolve()
         cache_dir.mkdir(parents=True, exist_ok=True)
         tex_cache_root_id = ctx.register_dynamic_root('viewer-texcache-v2', cache_dir)
         model['rootId'] = root_id
@@ -303,7 +304,7 @@ def register(registry: dict) -> None:
             f'v2|{src}|{stat.st_size}|{int(stat.st_mtime)}|{max_size}|{int(flip_y)}'.encode(),
             usedforsecurity=False,
         ).hexdigest()[:20]
-        cache_dir = (ctx.data_root / 'work' / 'viewer-tex-v2').resolve()
+        cache_dir = (ctx.data_root / Work.TEXTURES).resolve()
         cache_dir.mkdir(parents=True, exist_ok=True)
         out = cache_dir / f'{key}.png'
         if not out.is_file():
@@ -587,7 +588,7 @@ def register(registry: dict) -> None:
             raise invalid_params(f'mod directory not found: {pkg_dir}')
         for protected in (
             ctx.data_root / 'inputs' / 'eff-character-sources',
-            ctx.data_root / 'work' / 'viewer-official',
+            ctx.data_root / Work.VIEWER_OFFICIAL,
         ):
             try:
                 pkg_dir.relative_to(protected.resolve())
@@ -633,7 +634,7 @@ def register(registry: dict) -> None:
         except (OSError, ValueError) as exc:
             raise invalid_params(f'failed to process preview image: {exc}') from exc
 
-        thumb_dir = ctx.data_root / 'cache' / 'thumbnails'
+        thumb_dir = ctx.data_root / Work.THUMBNAILS
         if thumb_dir.is_dir():
             digest = hashlib.md5(
                 str(dest).encode('utf-8'),
@@ -870,7 +871,7 @@ def register(registry: dict) -> None:
                     charDisplay=MAJOR_POSTMODELS[stem][locale_index],
                 )
         packages.extend(operator_copies)
-        preview_dir = ctx.data_root / 'work' / 'viewer-previews' / 'weapon-icons'
+        preview_dir = ctx.data_root / Work.PREVIEWS / 'weapon-icons'
         name_file = preview_dir.parent / 'weapon-names.json'
         enemy_file = preview_dir.parent / 'enemy-names.json'
         enemy_icons = preview_dir.parent / 'Texture2D'

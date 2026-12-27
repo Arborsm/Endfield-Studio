@@ -2,6 +2,9 @@
 __pycache__/
 *.py[cod]
 .venv/
+/.cache/
+.pytest_cache/
+.ruff_cache/
 
 # Editors / OS
 .vscode/
@@ -14,25 +17,21 @@ Thumbs.db
 *.local
 CNKeys.json
 
-# Local source inputs and generated outputs (kept on disk, not committed)
-inputs/
-outputs/
+# Writable source-checkout data and release artifacts
+/data/
+/artifacts/
 
-# Large third-party reference payloads
-reference/AnimeStudio_v1.9.7_net10.0-windows/*
-!reference/AnimeStudio_v1.9.7_net10.0-windows/.gitkeep
-reference/efmittl-0.5.7/*
-!reference/efmittl-0.5.7/.gitkeep
+# Ignore files left by older checkouts as well
+/inputs/
+/outputs/
+/work/
+/dependencies/
+/build/
+/dist/
+/release/
 
-# Mutable work area and auto-downloaded dependencies
-work/
-dependencies/
-
-# PyInstaller and local release builds
-build/
-dist/
-release/
-# *.spec files are build sources, tracked explicitly
+# Local download, not part of the tracked upstream sources
+/upstream/BEM-Tools/*.zip
 
 # C++ plugin build intermediates and locally built binaries
 plugins/eff-mod-switcher/bin/eff_mod_switcher.dll
@@ -50,17 +49,23 @@ plugins/eff-mod-switcher/bin/*.res
 plugins/eff-mod-switcher/bin/version.rc
 plugins/eff-mod-switcher/bin/switcher_version.h
 plugins/eff-mod-switcher/build_out.log
-cache/
-reference/upstream/BEM-Tools/*.zip
+/cache/
 
 # JavaScript / Tauri build artifacts
 node_modules/
 apps/*/dist/
+apps/*/outputs/
 apps/*/src-tauri/target/
 apps/studio-installer/src-tauri/payload/
 
 # Tauri generated schemas
 apps/*/src-tauri/gen/
 
-tests/fixtures/
-staged/
+# Only the two JSON regression snapshot sets belong in version control.
+/tests/fixtures/*
+!/tests/fixtures/corpus/
+!/tests/fixtures/corpus_textures/
+/tests/fixtures/*/*
+!/tests/fixtures/corpus/*.json
+!/tests/fixtures/corpus_textures/*.json
+/staged/

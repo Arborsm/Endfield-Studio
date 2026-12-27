@@ -8,6 +8,7 @@ from typing import Any
 
 from studio.core.characters import auto_detect_character, character_variant_info, list_characters
 from studio.i18n import current_language
+from studio.paths import Work
 from studio.server.context import ServerContext
 from studio.server.rpc import invalid_params
 
@@ -18,7 +19,7 @@ _ROSTER_TTL_SECONDS = 8.0
 
 def _resolve_weapon_icons_dir(ctx: ServerContext) -> Path | None:
     for base in (ctx.data_root, ctx.resource_root):
-        cand = Path(base) / 'work' / 'viewer-previews' / 'weapon-icons'
+        cand = Path(base) / Work.PREVIEWS / 'weapon-icons'
         if cand.is_dir():
             return cand
     return None

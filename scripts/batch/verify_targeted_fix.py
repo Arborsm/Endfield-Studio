@@ -2,7 +2,12 @@
 import json, sys
 from pathlib import Path
 
-RUN = Path('work/full-corpus')
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from studio.paths import Work, data_root  # noqa: E402
+RUN = data_root() / Work.FULL_CORPUS
 CHECKS = {
     'chen-qianyu-salt-line': [6],
     '8bd5fba4697313a7432534e39e70ed23': [2],

@@ -62,7 +62,7 @@ try {
     const mod = await import('/src/rpc/client.ts');
     try {
       const r = await mod.call('profile.save', {
-        modDir: 'inputs/efmi-mods/Liino Moonlit Violet Ver Zenkashiki',
+        modDir: 'data/inputs/efmi-mods/Liino Moonlit Violet Ver Zenkashiki',
         profile: {
           character: 'liino',
           physics: 'inherit',
@@ -83,7 +83,7 @@ try {
   const loaded = await page.evaluate(async () => {
     const mod = await import('/src/rpc/client.ts');
     const r = await mod.call('profile.get', {
-      modDir: 'inputs/efmi-mods/Liino Moonlit Violet Ver Zenkashiki',
+      modDir: 'data/inputs/efmi-mods/Liino Moonlit Violet Ver Zenkashiki',
     });
     return r.profile;
   });

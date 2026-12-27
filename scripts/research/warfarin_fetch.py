@@ -16,7 +16,7 @@ Usage:
     python scripts/research/warfarin_fetch.py chr_0035_liino --clips idle_loop,run_loop
     python scripts/research/warfarin_fetch.py chr_0035_liino --all-clips
 
-Output goes to inputs/warfarin/<chr_key>/ (not committed).
+Output goes to data/inputs/warfarin/<chr_key>/ (not committed).
 """
 from __future__ import annotations
 
@@ -29,8 +29,12 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT_ROOT = ROOT / 'inputs' / 'warfarin'
-CACHE = ROOT / 'work' / 'warfarin-cache'
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from studio.paths import Work, data_root  # noqa: E402
+OUT_ROOT = data_root() / 'inputs' / 'warfarin'
+CACHE = data_root() / Work.WARFARIN
 
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')

@@ -6,10 +6,10 @@ Canonical layout:
   ``actors/postmodels/abilityentities/``, plus ``eny_0134_jsspsi_postmodel``)
   live under ``<data_root>/inputs/eff-character-sources/<stem>.eff``.
 - Non-character prefabs (weapons, props, generic enemies, facilities) live
-  under ``<data_root>/work/viewer-official/<sha256[:20]>/<stem>.eff``.
+  under ``<data_root>/work/cache/viewer/official/<sha256[:20]>/<stem>.eff``.
 
 Lookups check explicit ``official_source_dir`` / ``official_package`` overrides,
-the canonical directory, ``work/viewer-official/<hash>/<stem>.eff``, and legacy
+the canonical directory, ``work/cache/viewer/official/<hash>/<stem>.eff``, and legacy
 ``inputs/eff-source/**/<stem>.eff`` trees so previously unpacked assets are
 reused immediately without redundant AnimeStudio runs.
 """
@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+
+from studio.paths import Work
 
 CHARACTER_PREFAB_PREFIXES = (
     'assets/beyond/dynamicassets/gameplay/actors/postmodels/characters/',
@@ -79,9 +81,9 @@ def _is_effect_only_package(path: Path) -> bool:
 
 
 def legacy_hashed_package_path(root: Path, prefab: str) -> Path:
-    """Return the hashed ``work/viewer-official`` path for ``prefab``."""
+    """Return the hashed ``work/cache/viewer/official`` path for ``prefab``."""
     digest = hashlib.sha256(prefab.encode('utf-8')).hexdigest()[:20]
-    return Path(root) / 'work' / 'viewer-official' / digest / (Path(prefab).stem + '.eff')
+    return Path(root) / Work.VIEWER_OFFICIAL / digest / (Path(prefab).stem + '.eff')
 
 
 def is_character_source_prefab(prefab: str) -> bool:
@@ -153,7 +155,7 @@ def iter_official_source_dirs(
                     _add(child)
 
     for r in all_roots:
-        legacy_root = r / 'work' / 'viewer-official'
+        legacy_root = r / Work.VIEWER_OFFICIAL
         if not legacy_root.is_dir():
             continue
         try:
@@ -254,7 +256,7 @@ def find_official_character_source(
             if _ok(hashed):
                 return hashed.resolve()
     for r in all_roots:
-        legacy_root = r / 'work' / 'viewer-official'
+        legacy_root = r / Work.VIEWER_OFFICIAL
         if legacy_root.is_dir() and stems:
             for stem in stems:
                 for cand in sorted(legacy_root.glob(f'*/{stem}.eff')):
@@ -300,7 +302,7 @@ def find_official_character_source(
                     for cand in sorted(base.glob(pat)):
                         if _ok(cand):
                             return cand.resolve()
-            legacy_root = r / 'work' / 'viewer-official'
+            legacy_root = r / Work.VIEWER_OFFICIAL
             if legacy_root.is_dir():
                 for pat in patterns:
                     for cand in sorted(legacy_root.glob(f'*/{pat}')):
@@ -344,7 +346,7 @@ def find_official_companions(
                     results.append(cand.resolve())
 
     for r in all_roots:
-        legacy_root = r / 'work' / 'viewer-official'
+        legacy_root = r / Work.VIEWER_OFFICIAL
         if not legacy_root.is_dir():
             continue
         for pat in patterns:

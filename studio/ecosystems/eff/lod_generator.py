@@ -52,6 +52,7 @@ from studio.core.official_sources import (
     iter_official_source_dirs,
 )
 from studio.deps import native_tools
+from studio.paths import data_root as default_data_root, resolve_deps_dir
 from studio.pipeline.efmi.vanilla_base import (
     _kv,
     _read_ini,
@@ -107,12 +108,7 @@ def _lod_family_key(asset: str) -> str:
 
 def _find_eff_addon_dir(data_root: Path | None = None) -> Path:
     repo_root = Path(__file__).resolve().parents[3]
-    try:
-        from studio.paths import resolve_deps_dir
-
-        deps_dir = resolve_deps_dir(data_root)
-    except (ImportError, OSError, TypeError, ValueError):
-        deps_dir = Path(os.environ.get('EFMI2EFF_DEPS_DIR') or (repo_root / 'dependencies'))
+    deps_dir = resolve_deps_dir(data_root)
     for candidate in pc.eff_addon_dir_candidates(deps_dir, repo_root):
         if (candidate / 'eiem_format.py').is_file() and (
             candidate / 'nativepack' / 'author_source.py'
@@ -124,10 +120,8 @@ def _find_eff_addon_dir(data_root: Path | None = None) -> Path:
 
 
 def _find_native_tools_dir(data_root: Path | None = None) -> Path:
-    repo_root = Path(__file__).resolve().parents[3]
     try:
         from studio.deps.resolver import DependencyResolver
-        from studio.paths import data_root as default_data_root
 
         resolver = DependencyResolver(
             data_root or default_data_root(),
@@ -141,12 +135,7 @@ def _find_native_tools_dir(data_root: Path | None = None) -> Path:
     except (ImportError, OSError, TypeError, ValueError):
         pass
 
-    try:
-        from studio.paths import resolve_deps_dir
-
-        deps_dir = resolve_deps_dir(data_root)
-    except (ImportError, OSError, TypeError, ValueError):
-        deps_dir = Path(os.environ.get('EFMI2EFF_DEPS_DIR') or (repo_root / 'dependencies'))
+    deps_dir = resolve_deps_dir(data_root)
     search_roots = [deps_dir / 'eff-resources']
     local_app = os.environ.get('LOCALAPPDATA', '').strip()
     if local_app:
@@ -241,7 +230,6 @@ def _source_manifest_mesh_match_counts(official_source: Path) -> dict[tuple[str,
 def _resolve_blender_for_wine(data_root: Path | None = None) -> Path:
     """Locate the Windows Blender used to run the DLL-bound Auto-LOD steps under Wine."""
     from studio.deps.resolver import DependencyResolver
-    from studio.paths import data_root as default_data_root
 
     resolver = DependencyResolver(
         data_root or default_data_root(),
@@ -641,7 +629,7 @@ def resolve_official_source_for_package(
 
     repo_root = Path(__file__).resolve().parents[3]
     res_root = resource_root or repo_root
-    d_root = data_root or res_root
+    d_root = data_root or default_data_root()
 
     # 1. Exact/stem lookup via official_sources (check mapped internal name first, then raw hint)
     internal_candidates: list[str] = []
@@ -663,7 +651,7 @@ def resolve_official_source_for_package(
             return found.resolve(), actor_hint
 
     # 2. Fallback: match target.asset directly across ALL canonical & legacy official source caches
-    #    (inputs/eff-character-sources, inputs/eff-weapon-sources, work/viewer-official, inputs/eff-source)
+    #    (inputs/eff-character-sources, inputs/eff-weapon-sources, work/cache/viewer/official, inputs/eff-source)
     if target_assets:
         for entry in iter_official_source_dirs(d_root, resource_root=res_root):
             if _manifest_matches_assets(entry, target_assets):

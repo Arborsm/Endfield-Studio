@@ -271,15 +271,15 @@ export const ECO_CUSTOM_PATHS: Record<
 export const CACHE_BUCKET_LABELS: Record<string, { key: string; fallback: string }> = {
   dropped_efmi: {
     key: 'deps.cache.droppedEfmi',
-    fallback: '拖入暂存目录 (work/dropped-efmi)',
+    fallback: '拖入暂存目录 (work/jobs/dropped-efmi)',
   },
   exports: { key: 'deps.cache.exports', fallback: '转换导出副本 (outputs/exports)' },
   convert_work: {
     key: 'deps.cache.convertWork',
-    fallback: '转换中间文件与日志 (work/convert)',
+    fallback: '转换中间文件与日志 (work/jobs/convert)',
   },
   official_blend: { key: 'deps.cache.officialBlend', fallback: '官方角色 .blend 缓存' },
-  viewer_tex: { key: 'deps.cache.viewerTex', fallback: '3D 预览贴图缓存 (viewer-tex)' },
+  viewer_tex: { key: 'deps.cache.viewerTex', fallback: '3D 预览贴图缓存 (work/cache/textures)' },
   viewer_cache: { key: 'deps.cache.viewerCache', fallback: 'EFMI/BEM 预览网格缓存' },
   viewer_official: { key: 'deps.cache.viewerOfficial', fallback: '非角色官方预览解包缓存' },
   animestudio_bundles: {

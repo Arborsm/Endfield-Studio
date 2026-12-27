@@ -18,7 +18,7 @@ jobs:
       # EFF: MinHook dependency for eff_mod_switcher. EFF-blender: eiem_format.py,
       # read by the analyzer's invariants tests.
       - name: Fetch EFF & EFF-blender submodules
-        run: git submodule update --init reference/upstream/EFF reference/upstream/EFF-blender
+        run: git submodule update --init upstream/EFF upstream/EFF-blender
 
       - name: Setup Python 3.13
         uses: actions/setup-python@v6
@@ -70,17 +70,17 @@ jobs:
       - name: Analyze invariants & sample snapshots (no sample library)
         shell: pwsh
         run: |
-          python -m unittest tests.test_analyze_invariants -v
+          python -m unittest tests.cli.test_analyze_invariants -v
 
       - name: Verify Python syntax, unit tests & i18n catalogs
         shell: pwsh
         run: |
-          python -m compileall -q studio scripts tests tools
-          python scripts/check_eff_addon_contract.py
-          python -m unittest discover -s tests -v
-          python scripts/check_i18n.py
-          python scripts/generate_switcher_i18n.py --check
-          python scripts/generate_blender_preview_i18n.py --check
+          python -m compileall -q studio scripts tests packaging
+          python scripts/check/check_eff_addon_contract.py
+          python -m unittest discover -s tests -t . -v
+          python scripts/check/check_i18n.py
+          python scripts/generate/generate_switcher_i18n.py --check
+          python scripts/generate/generate_blender_preview_i18n.py --check
 
       - name: Verify Studio Desktop frontend
         shell: pwsh

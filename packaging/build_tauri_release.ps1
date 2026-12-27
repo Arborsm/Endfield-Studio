@@ -6,7 +6,7 @@ param(
   [switch]$SkipFrontend,
   [switch]$SkipFreeze,
   [switch]$SkipSmokeTest,
-  [string]$AddonSource = "$env:APPDATA\Blender Foundation\Blender\5.2\scripts\addons\EFF_Blender"
+  [string]$AddonSource = ""
 )
 # Tauri-era portable release assembly.
 #
@@ -14,8 +14,8 @@ param(
 #   Endfield-Studio.exe                            Tauri host (the shell)
 #   studio_backend-x86_64-pc-windows-msvc.exe      frozen JSON-RPC sidecar
 #   efmi2eff-cli.exe                               conversion CLI
-# plus the resource tree (studio/, tools/, locales/, config/, assets/,
-# plugins/, reference/, docs). User data (dependencies/, inputs/, outputs/,
+# plus the resource tree (studio/, locales/, config/, assets/, plugins/,
+# upstream/, docs). User data (dependencies/, inputs/, outputs/,
 # work/) is NOT part of the package: fresh frozen backends store it under
 # %APPDATA%/Endfield-Studio/data. Older portable directories are not adopted
 # as whole data roots; large tools can be reused through per-dependency paths.
@@ -36,7 +36,21 @@ try {
   }
   $pkgName = (& $py -c "from studio.version import PACKAGE_NAME; print(PACKAGE_NAME)").Trim()
   if (-not $Output) {
-    $Output = "release/$pkgName-v$Version-win64-tauri"
+    $Output = "artifacts/release/$pkgName-v$Version-win64-tauri"
+  }
+  # Development dependency caches live under the repository data root; explicit
+  # -AddonSource and EFMI2EFF_DEPS_DIR still take precedence.
+  $dataRoot = if ($env:ENDFIELD_STUDIO_DATA_ROOT) { $env:ENDFIELD_STUDIO_DATA_ROOT } elseif ($env:EFMI2EFF_DATA_ROOT) { $env:EFMI2EFF_DATA_ROOT } else { Join-Path $root "data" }
+  $addonCandidates = @()
+  if ($AddonSource) { $addonCandidates += $AddonSource }
+  $depsDir = if ($env:ENDFIELD_STUDIO_DEPS_DIR) { $env:ENDFIELD_STUDIO_DEPS_DIR } else { $env:EFMI2EFF_DEPS_DIR }
+  if ($depsDir) {
+    $addonCandidates += Join-Path $depsDir "addon-scripts/addons/EFF_Blender"
+  }
+  $addonCandidates += Join-Path $dataRoot "dependencies/addon-scripts/addons/EFF_Blender"
+  $addonCandidates += "$env:APPDATA\Blender Foundation\Blender\5.2\scripts\addons\EFF_Blender"
+  foreach ($candidate in $addonCandidates) {
+    if ($candidate -and (Test-Path $candidate)) { $AddonSource = $candidate; break }
   }
 
   if (-not $SkipPluginBuild) {
@@ -51,11 +65,11 @@ try {
 
   if (-not $SkipFreeze) {
     Write-Host "=== Freezing studio_backend.exe ==="
-    & $py -m PyInstaller --noconfirm --clean packaging/studio-backend.spec
+    & $py -m PyInstaller --noconfirm --clean --distpath artifacts/dist --workpath artifacts/build packaging/studio-backend.spec
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller backend build failed" }
 
     Write-Host "=== Freezing efmi2eff-cli.exe ==="
-    & $py -m PyInstaller --noconfirm --clean packaging/efmi2eff-cli.spec
+    & $py -m PyInstaller --noconfirm --clean --distpath artifacts/dist --workpath artifacts/build packaging/efmi2eff-cli.spec
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller CLI build failed" }
   }
 
@@ -76,29 +90,28 @@ try {
 
   Copy-Item $tauriExe "$Output/$pkgName.exe"
   # sidecar.rs probes the target-triple-suffixed name first.
-  Copy-Item "dist/studio_backend.exe" "$Output/studio_backend-x86_64-pc-windows-msvc.exe"
-  Copy-Item "dist/efmi2eff-cli.exe" "$Output/"
+  Copy-Item "artifacts/dist/studio_backend.exe" "$Output/studio_backend-x86_64-pc-windows-msvc.exe"
+  Copy-Item "artifacts/dist/efmi2eff-cli.exe" "$Output/"
 
   foreach($pair in @(
     @("studio", "studio"),
-    @("tools", "tools"),
     @("locales", "locales")
   )) {
     if (Test-Path $pair[0]) {
-      robocopy $pair[0] "$Output/$($pair[1])" /E /XD __pycache__ blender_addons /XF *.pyc | Out-Host
+      robocopy $pair[0] "$Output/$($pair[1])" /E /XD __pycache__ /XF *.pyc | Out-Host
       if ($LASTEXITCODE -ge 8) { throw "robocopy $($pair[0]) failed with exit code $LASTEXITCODE" }
       $global:LASTEXITCODE = 0
     }
   }
-  if (Test-Path "blender_addons") {
-    robocopy blender_addons "$Output/blender_addons" /E /XD __pycache__ /XF *.pyc *.zip | Out-Host
-    if ($LASTEXITCODE -ge 8) { throw "robocopy blender_addons failed" }
+  if (Test-Path "plugins/blender-preview") {
+    robocopy "plugins/blender-preview" "$Output/plugins/blender-preview" /E /XD __pycache__ /XF *.pyc *.zip | Out-Host
+    if ($LASTEXITCODE -ge 8) { throw "robocopy plugins/blender-preview failed" }
     $global:LASTEXITCODE = 0
-    $previewAddonSource = "blender_addons/eff_preview_materials.py"
+    $previewAddonSource = "plugins/blender-preview/eff_preview_materials.py"
     if (Test-Path $previewAddonSource) {
-      $previewZip = "$Output/blender_addons/eff_preview_materials_addon.zip"
+      $previewZip = "$Output/plugins/blender-preview/eff_preview_materials_addon.zip"
       if (Test-Path $previewZip) { Remove-Item -Force $previewZip }
-      & $py scripts/make_zip.py $previewAddonSource $previewZip
+      & $py scripts/build/make_zip.py $previewAddonSource $previewZip
       if ($LASTEXITCODE -ne 0) { throw "make_zip.py failed for $previewZip ($LASTEXITCODE)" }
     }
   }
@@ -117,12 +130,13 @@ try {
     Copy-Item "plugins/eff-mod-switcher/README.md" "$Output/plugins/eff-mod-switcher/README.md"
   }
 
-  if (Test-Path "reference/upstream/EFF-blender") {
-    New-Item -ItemType Directory -Force "$Output/reference/upstream" | Out-Null
-    Copy-Item -Recurse reference/upstream/EFF-blender "$Output/reference/upstream/EFF-blender"
+  if (Test-Path "upstream/EFF-blender/eiem_format.py") {
+    robocopy "upstream/EFF-blender" "$Output/upstream/EFF-blender" /E /XD .git __pycache__ /XF .git *.pyc | Out-Host
+    if ($LASTEXITCODE -ge 8) { throw "robocopy EFF-blender failed with exit code $LASTEXITCODE" }
+    $global:LASTEXITCODE = 0
   }
 
-  if (Test-Path $AddonSource) {
+  if ($AddonSource -and (Test-Path $AddonSource)) {
     # The payload must carry the addon revision this Studio is pinned to, not
     # whatever build happens to be installed on the build machine.
     $addonPin = (& $py -c "import json; from studio.deps.constants import EFF_ADDON_REVISION, EFF_ADDON_VERSION; print(json.dumps([EFF_ADDON_VERSION, EFF_ADDON_REVISION]))" 2>&1) -join "`n"
@@ -170,7 +184,7 @@ try {
     Write-Host "=== Running frozen backend smoke test ==="
     $smokeData = Join-Path ([System.IO.Path]::GetTempPath()) ("endfield-studio-smoke-" + [System.IO.Path]::GetRandomFileName())
     New-Item -ItemType Directory -Force $smokeData | Out-Null
-    & $py scripts/smoke_frozen_backend.py --exe "$Output/studio_backend-x86_64-pc-windows-msvc.exe" --resource-root "$Output" --data-root "$smokeData"
+    & $py scripts/check/smoke_frozen_backend.py --exe "$Output/studio_backend-x86_64-pc-windows-msvc.exe" --resource-root "$Output" --data-root "$smokeData"
     $smokeRc = $LASTEXITCODE
     Remove-Item -Recurse -Force $smokeData -ErrorAction SilentlyContinue
     if ($smokeRc -ne 0) { throw "Frozen backend smoke test failed ($smokeRc)" }
@@ -179,7 +193,7 @@ try {
   if ($Zip) {
     $zipPath = "$Output.zip"
     if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-    & $py scripts/make_zip.py $Output $zipPath
+    & $py scripts/build/make_zip.py $Output $zipPath
     if ($LASTEXITCODE -ne 0) { throw "make_zip.py failed for $zipPath ($LASTEXITCODE)" }
     Write-Host "ZIP_WRITTEN $zipPath"
   }

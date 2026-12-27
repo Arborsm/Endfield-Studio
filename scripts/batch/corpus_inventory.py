@@ -7,7 +7,7 @@ converter itself sees rather than a filename-based guess.
 Default corpus roots:
   - E:/Downloads/Telegram Desktop/done
   - E:/Downloads/d3dx-Endfield
-  - inputs/efmi-mods
+  - data/inputs/efmi-mods
 """
 from __future__ import annotations
 
@@ -37,13 +37,14 @@ from scripts.audit.prescan_efmi_corpus import (  # noqa: E402
     _scan_one_archive,
     _SHADER_ONLY_RE,
 )
+from studio.paths import Work, data_root  # noqa: E402
 from studio.core.characters import list_characters  # noqa: E402
 from studio.core.mod_library.importer import _find_7z  # noqa: E402
 
 DEFAULT_ROOTS = [
     ('telegram-done', Path(r'E:/Downloads/Telegram Desktop/done')),
     ('d3dx-endfield', Path(r'E:/Downloads/d3dx-Endfield')),
-    ('inputs-efmi-mods', ROOT / 'inputs' / 'efmi-mods'),
+    ('inputs-efmi-mods', data_root() / 'inputs' / 'efmi-mods'),
 ]
 
 
@@ -182,7 +183,7 @@ def scan_corpus_root(scope: str, root: Path, workers: int, roster_by_id: dict[st
     archives = sorted(p for p in root.iterdir() if p.is_file() and p.suffix.lower() in ARCHIVE_EXTS)
     loose_containers: list[Path] = []
 
-    # inputs/efmi-mods is a container of mod directories rather than a single mod.
+    # data/inputs/efmi-mods is a container of mod directories rather than a single mod.
     # Archive-only corpus roots normally contain no loose mod directories; still
     # scan any direct child that contains INI evidence so mixed corpora work.
     direct_dirs = sorted(p for p in root.iterdir() if p.is_dir())
@@ -335,8 +336,8 @@ def render_inventory_markdown(manifest: dict[str, Any]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description='Build a unified EFMI mod inventory across multiple corpus roots.')
-    ap.add_argument('--out', default=str(ROOT / 'work' / 'full-corpus' / 'inventory.json'))
-    ap.add_argument('--report', default=str(ROOT / 'work' / 'full-corpus' / 'inventory.md'))
+    ap.add_argument('--out', default=str(data_root() / Work.FULL_CORPUS / 'inventory.json'))
+    ap.add_argument('--report', default=str(data_root() / Work.FULL_CORPUS / 'inventory.md'))
     ap.add_argument('--workers', type=int, default=8)
     ap.add_argument('--root', action='append', default=[], help='scope=path override; repeatable')
     args = ap.parse_args(argv)
@@ -351,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         roots = DEFAULT_ROOTS
 
-    roster = list_characters(ROOT)
+    roster = list_characters()
     roster_by_id = {entry['id']: entry for entry in roster}
     all_records: list[dict[str, Any]] = []
     notes: list[str] = []

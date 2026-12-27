@@ -9,6 +9,7 @@ import time
 
 from studio.deps.constants import BEM_TOOLS_REPO, BEM_TOOLS_VERSION, BEM_TOOLS_WIN64_SHA256
 from studio.deps.progress import emit_progress
+from studio.paths import Work
 
 #: Release assets are named ``BEM-Tools-<version>-<platform>.zip``; the GitHub
 #: release tag itself is the BEM framework version (e.g. v4.4.4), NOT the
@@ -35,8 +36,8 @@ class BemToolsMixin:
             p = Path(str(explicit)).expanduser()
             candidates.append(p.parent if p.is_file() else p)
         candidates.append(self.bem_tools_dir())
-        # Dev checkout fallback (work/better-endfield/tools/CustomModel has catalog/*.json)
-        candidates.append((self.root / 'work' / 'better-endfield' / 'tools' / 'CustomModel').resolve())
+        # Dev checkout fallback (work/research/better-endfield/tools/CustomModel has catalog/*.json)
+        candidates.append((self.root / Work.BEM_CHECKOUT / 'tools' / 'CustomModel').resolve())
 
         found_exe: Path | None = None
         found_catalog: Path | None = None

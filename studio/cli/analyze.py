@@ -50,7 +50,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from studio.paths import data_root as _data_root  # noqa: E402
+from studio.paths import data_root as _data_root, migrate_work_layout  # noqa: E402
 from studio.pipeline.blender.export.conditions import _KIND_BOXES  # noqa: E402
 from studio.pipeline.blender.export.conditions import _KIND_GUARD  # noqa: E402
 from studio.pipeline.blender.export.conditions import _EvalContext  # noqa: E402
@@ -78,7 +78,7 @@ def _load_eiem_format():
     import importlib.util
     for cand in [
         Path(r'C:\Users\26537\AppData\Roaming\Blender Foundation\Blender\5.2\scripts\addons\EFF_Blender\eiem_format.py'),
-        ROOT / 'reference' / 'upstream' / 'EFF-blender' / 'eiem_format.py',
+        ROOT / 'upstream' / 'EFF-blender' / 'eiem_format.py',
     ]:
         if cand.is_file():
             spec = importlib.util.spec_from_file_location('eiem_format', cand)
@@ -3094,7 +3094,7 @@ _INFLATION_FAIL_DELTA = 0.4
 # ---------------------------------------------------------------------------
 
 #: Edit key kinds the runtime EFFMAT parser accepts, plus its header keys
-#: (``reference/upstream/EFF/src/eiem_author_material_edits.h``).  A key of
+#: (``upstream/EFF/src/eiem_author_material_edits.h``).  A key of
 #: any other kind throws there and the whole Material is rejected.
 EFFMAT_EDIT_KINDS = frozenset({
     'float', 'int', 'value4', 'color', 'texture_scale', 'texture_offset',
@@ -4219,6 +4219,7 @@ def main():
     ap.add_argument('--only', help='comma separated substrings for batch selection')
     ap.add_argument('--workers', type=int, default=3)
     args = ap.parse_args()
+    migrate_work_layout(DATA)
 
     if args.write_snapshots or args.check_snapshots:
         root = corpus_root(args.corpus_root)

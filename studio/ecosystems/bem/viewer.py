@@ -5,7 +5,7 @@ Decodes BEM 1.0–1.6 geometry streams (including stream-2 skinning), BEM 1.1
 ``parameters`` / ``mesh_deformations`` (``sparse-position-f32``), BEM 1.6
 ``target.skeletons`` / ``bone_paths`` / ``bind_space`` retargeting, and DDS
 textures into cached standard ``EFFMESH\\0`` + DDS files under
-``work/viewer-cache/bem/<digest>/``.
+``work/cache/viewer/meshes/bem/<digest>/``.
 
 When the matching official character source
 (``inputs/eff-character-sources/<chr>_postmodel.eff``) is present, inherits its
@@ -41,6 +41,7 @@ from studio.ecosystems.bem.reader import (
     read_bem_manifest,
     read_bem_payloads,
 )
+from studio.paths import Work
 from studio.pipeline.efmi.buffers import decode_normals_10_10_10_2, decode_packed_tangents
 
 # Unity TextureFormat -> (DXGI_FORMAT, is_dx10, fourcc_or_none)
@@ -649,7 +650,7 @@ def describe_bem_for_viewer(ctx: Any, bem_path: Path) -> dict[str, Any]:
         f'bem-v5|{src}|{stat.st_size}|{int(stat.st_mtime)}|{official_dir or ""}|{skel_catalog_src}'.encode('utf-8'),
         usedforsecurity=False,
     ).hexdigest()[:16]
-    cache_root = (ctx.data_root / 'work' / 'viewer-cache' / 'bem').resolve()
+    cache_root = (ctx.data_root / Work.VIEWER_MESHES / 'bem').resolve()
     cache_dir = (cache_root / digest).resolve()
     (cache_dir / 'meshes').mkdir(parents=True, exist_ok=True)
     (cache_dir / 'textures').mkdir(parents=True, exist_ok=True)
@@ -1108,7 +1109,7 @@ def describe_bem_for_viewer(ctx: Any, bem_path: Path) -> dict[str, Any]:
     material_props = extract_material_props(material_payloads)
     has_animation = bool(skeletons) and any_skinned
 
-    tex_cache_dir = (ctx.data_root / 'work' / 'viewer-tex-v2').resolve()
+    tex_cache_dir = (ctx.data_root / Work.TEXTURES).resolve()
     tex_cache_dir.mkdir(parents=True, exist_ok=True)
     root_id = ctx.register_dynamic_root('viewer-bem', cache_dir)
     tex_cache_root_id = ctx.register_dynamic_root('viewer-texcache-v2', tex_cache_dir)

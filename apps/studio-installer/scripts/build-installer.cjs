@@ -94,7 +94,7 @@ function copyDir(source, target) {
 
 const version = readVersion()
 syncInstallerVersions(version)
-const releaseDir = path.join(repoRoot, 'release', `Endfield-Studio-v${version}-win64-tauri`)
+const releaseDir = path.join(repoRoot, 'artifacts', 'release', `Endfield-Studio-v${version}-win64-tauri`)
 
 if (!skipAppBuild || !fs.existsSync(path.join(releaseDir, 'Endfield-Studio.exe'))) {
   const script = path.join(repoRoot, 'packaging', 'build_tauri_release.ps1')
@@ -135,7 +135,8 @@ console.log('\n=== Building installer (no bundle) ===')
 execSync('pnpm exec tauri build --no-bundle', { cwd: appRoot, stdio: 'inherit', shell: process.platform === 'win32' })
 const builtInstaller = path.join(appRoot, 'src-tauri', 'target', 'release', 'endfield-studio-installer.exe')
 if (process.platform === 'win32' && fs.existsSync(builtInstaller)) {
-  const output = path.join(repoRoot, 'release', `Endfield-Studio-Installer-v${version}-win64.exe`)
+  const output = path.join(repoRoot, 'artifacts', 'release', `Endfield-Studio-Installer-v${version}-win64.exe`)
+  fs.mkdirSync(path.dirname(output), { recursive: true })
   fs.copyFileSync(builtInstaller, output)
   console.log(`INSTALLER_WRITTEN ${output}`)
 }

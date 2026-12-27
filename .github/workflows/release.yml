@@ -74,8 +74,8 @@ jobs:
       - name: Verify pinned EFF_Blender release zip contract
         shell: pwsh
         run: |
-          python scripts/check_eff_addon_contract.py
-          python scripts/check_eff_addon_contract.py --verify-pinned-zip
+          python scripts/check/check_eff_addon_contract.py
+          python scripts/check/check_eff_addon_contract.py --verify-pinned-zip
 
       - name: Build eff_mod_switcher.dll & run C++ unit tests
         shell: cmd
@@ -88,19 +88,19 @@ jobs:
           $pkg = (python -c "from studio.version import PACKAGE_NAME; print(PACKAGE_NAME)").Trim()
           $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } elseif ("${{ inputs.tag_name }}") { "${{ inputs.tag_name }}" } else { "v$ver" }
           powershell -ExecutionPolicy Bypass -File packaging/build_tauri_release.ps1 -Version $ver -SkipPluginBuild -Zip
-          python scripts/smoke_backend.py dist/studio_backend.exe
+          python scripts/check/smoke_backend.py artifacts/dist/studio_backend.exe
           if ($LASTEXITCODE -ne 0) { throw "backend smoke test failed" }
-          New-Item -ItemType Directory -Force release/switcher-pkg | Out-Null
-          Copy-Item plugins/eff-mod-switcher/bin/eff_mod_switcher.dll release/switcher-pkg/
-          Copy-Item plugins/eff-mod-switcher/README.md release/switcher-pkg/
-          Copy-Item -Recurse assets/character_icons release/switcher-pkg/eff_mod_switcher_icons
-          python scripts/make_zip.py release/switcher-pkg "release/eff-mod-switcher-v$ver-win64.zip"
+          New-Item -ItemType Directory -Force artifacts/release/switcher-pkg | Out-Null
+          Copy-Item plugins/eff-mod-switcher/bin/eff_mod_switcher.dll artifacts/release/switcher-pkg/
+          Copy-Item plugins/eff-mod-switcher/README.md artifacts/release/switcher-pkg/
+          Copy-Item -Recurse assets/character_icons artifacts/release/switcher-pkg/eff_mod_switcher_icons
+          python scripts/build/make_zip.py artifacts/release/switcher-pkg "artifacts/release/eff-mod-switcher-v$ver-win64.zip"
           if ($LASTEXITCODE -ne 0) { throw "switcher zip packaging failed" }
           echo "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
-          echo "STUDIO_ZIP=release/$pkg-v$ver-win64-tauri.zip" >> $env:GITHUB_ENV
-          echo "SWITCHER_ZIP=release/eff-mod-switcher-v$ver-win64.zip" >> $env:GITHUB_ENV
-          echo "INSTALLER_EXE=release/Endfield-Studio-Installer-v$ver-win64.exe" >> $env:GITHUB_ENV
-          python -m studio.core.changelog $tag --output release/RELEASE_NOTES.md
+          echo "STUDIO_ZIP=artifacts/release/$pkg-v$ver-win64-tauri.zip" >> $env:GITHUB_ENV
+          echo "SWITCHER_ZIP=artifacts/release/eff-mod-switcher-v$ver-win64.zip" >> $env:GITHUB_ENV
+          echo "INSTALLER_EXE=artifacts/release/Endfield-Studio-Installer-v$ver-win64.exe" >> $env:GITHUB_ENV
+          python -m studio.core.changelog $tag --output artifacts/release/RELEASE_NOTES.md
 
       - name: Install custom installer dependencies
         shell: pwsh
@@ -125,7 +125,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          body_path: release/RELEASE_NOTES.md
+          body_path: artifacts/release/RELEASE_NOTES.md
           files: |
             ${{ env.STUDIO_ZIP }}
             ${{ env.SWITCHER_ZIP }}

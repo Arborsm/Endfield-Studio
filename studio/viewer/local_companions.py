@@ -28,7 +28,7 @@ from studio.core.official_sources import (
     is_valid_official_package,
     legacy_hashed_package_path,
 )
-from studio.paths import resolve_deps_dir
+from studio.paths import resolve_deps_dir, Work
 from studio.viewer.local_anim_glb import (
     clip_file_id,
     ensure_local_clip_glb,
@@ -263,7 +263,7 @@ def _supplement_cached_warfarin_decor(
     allow_network: bool = True,
 ) -> tuple[dict[str, dict], dict[str, dict[str, dict]], dict[str, Any], bool]:
     """Read local Warfarin caches first (and fetch missing JSON manifests if online) for decor."""
-    cache_dir = data_root / 'work' / 'warfarin-cache'
+    cache_dir = data_root / Work.WARFARIN
     roots = [data_root / 'inputs' / 'warfarin', cache_dir]
     if resource_root and resource_root.resolve() != data_root.resolve():
         roots.append(resource_root / 'inputs' / 'warfarin')
@@ -543,7 +543,7 @@ def resolve_local_companion_and_decor(
         menu_cache_name = f'deco-menu-{deco_id}.json'
 
         deco_menu: dict[str, Any] = {}
-        deco_menu_path = data_root / 'work' / 'local-clips' / chr_key / menu_cache_name
+        deco_menu_path = data_root / Work.CLIPS / chr_key / menu_cache_name
         cached_dm = _load_cached_json(deco_menu_path)
         if (
             isinstance(cached_dm, dict)
@@ -606,7 +606,7 @@ def resolve_local_companion_and_decor(
             if m_prop:
                 prop_ids.add(m_prop.group(1).lower())
         if not prop_ids and skeleton_bundle:
-            skel_cache = data_root / 'work' / 'local-clips' / chr_key / skeleton_cache_name
+            skel_cache = data_root / Work.CLIPS / chr_key / skeleton_cache_name
             skel_doc = _load_cached_json(skel_cache)
             if skel_doc is None:
                 exp = need_exporter()
@@ -669,7 +669,7 @@ def resolve_local_companion_and_decor(
                     deco_map[cfile] = str(hit['file'])
 
         if deco_records:
-            deco_cache = data_root / 'work' / 'local-clips' / chr_key / 'deco-clips.json'
+            deco_cache = data_root / Work.CLIPS / chr_key / 'deco-clips.json'
             try:
                 deco_cache.parent.mkdir(parents=True, exist_ok=True)
                 existing_doc = _load_cached_json(deco_cache)
@@ -720,7 +720,7 @@ def ensure_local_deco_clip(
     clip_file: str,
 ) -> tuple[Path, dict] | None:
     """Synthesize a companion/deco ``.glb`` clip recorded in ``deco-clips.json``."""
-    deco_cache = data_root / 'work' / 'local-clips' / chr_key / 'deco-clips.json'
+    deco_cache = data_root / Work.CLIPS / chr_key / 'deco-clips.json'
     doc = _load_cached_json(deco_cache)
     if not isinstance(doc, dict) or doc.get('version') != _DECO_CLIPS_CACHE_VERSION:
         return None
@@ -768,7 +768,7 @@ def get_local_character_deco_clip(
     if not chr_key:
         return None
 
-    deco_cache = data_root / 'work' / 'local-clips' / chr_key / 'deco-clips.json'
+    deco_cache = data_root / Work.CLIPS / chr_key / 'deco-clips.json'
     doc = _load_cached_json(deco_cache)
     if not isinstance(doc, dict) or doc.get('version') != _DECO_CLIPS_CACHE_VERSION:
         return None
@@ -779,7 +779,7 @@ def get_local_character_deco_clip(
         return {'matched': chr_key, 'clip': None, 'offline': True}
 
     rec = clips_map.get(paired_file) or {}
-    clips_dir = data_root / 'work' / 'local-clips' / chr_key / 'clips'
+    clips_dir = data_root / Work.CLIPS / chr_key / 'clips'
     direct = clips_dir / Path(paired_file).name
     if not (direct.is_file() and direct.stat().st_size > 64):
         exp = get_exporter_fn(data_root, game_dir=game_dir, deps_dir=deps_dir)

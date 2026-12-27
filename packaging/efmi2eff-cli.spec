@@ -1,8 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec for the standalone EFMI-to-EFF conversion CLI.
 
-Builds ``efmi2eff-cli`` / ``efmi2eff-cli.exe`` from ``tools/convert_mod.py`` so
-Windows and Linux release scripts share a single freeze definition.
+Builds ``efmi2eff-cli`` / ``efmi2eff-cli.exe`` from ``packaging/convert_cli.py``
+so Windows and Linux release scripts share a single freeze definition.
 """
 
 import os
@@ -51,7 +51,7 @@ if os.path.isdir(_native_dir):
             _cli_datas.append((os.path.join(_native_dir, _fname), os.path.join('studio', 'native')))
 
 a = Analysis(
-    [os.path.join(ROOT, 'tools', 'convert_mod.py')],
+    [os.path.join(SPECPATH, 'convert_cli.py')],
     pathex=[ROOT],
     binaries=[],
     datas=_cli_datas,

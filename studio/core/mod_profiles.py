@@ -8,6 +8,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from studio.paths import Work
+
 _PROFILES_VERSION = 1
 
 
@@ -79,7 +81,7 @@ def compute_character_conflicts(
 
 
 def _profiles_file(data_root: Path) -> Path:
-    return Path(data_root) / 'work' / 'mod-loadouts.json'
+    return Path(data_root) / Work.LOADOUTS
 
 
 def _load_store(data_root: Path) -> list[dict[str, Any]]:

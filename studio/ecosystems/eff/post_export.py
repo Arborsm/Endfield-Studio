@@ -363,7 +363,7 @@ def find_mod_preview_image(mod_root: Path) -> Path | None:
         }
     )
     skip_parents = frozenset(
-        {'efmi-mods', 'downloads', 'reconvert-inputs', 'work', 'inputs', 'mods'}
+        {'efmi-mods', 'downloads', 'reconvert-inputs', 'work', 'jobs', 'inputs', 'mods'}
     )
     search_dirs = [mod_root]
     cur = mod_root.parent

@@ -17,7 +17,7 @@ import threading
 from typing import Any
 
 from studio.core.animestudio_runtime import is_animestudio_runtime_ready
-from studio.paths import resolve_deps_dir
+from studio.paths import resolve_deps_dir, Work
 from studio.paths import resource_root as default_resource_root
 from studio.viewer.local_anim_glb import (
     clip_file_id,
@@ -319,12 +319,12 @@ def list_local_character_clips(
         return exporter_box[0]
 
     raw_clips = _filter_character_clips(list_local_clips_for_character(index, chr_key, actor), actor)
-    clips_dir = data_root / 'work' / 'local-clips' / chr_key / 'clips'
+    clips_dir = data_root / Work.CLIPS / chr_key / 'clips'
     ensure_clip_cache_version(clips_dir)
     cached_glbs = {f.name: f.stat().st_size for f in clips_dir.iterdir() if f.is_file() and f.suffix == '.glb'}
 
     # Load cached per-character clip durations/loops & facial anim index
-    meta_file = data_root / 'work' / 'local-clips' / chr_key / 'clip-meta.json'
+    meta_file = data_root / Work.CLIPS / chr_key / 'clip-meta.json'
     cached_meta: dict[str, dict] = {}
     cached_face_anims: set[str] | None = None
     if meta_file.is_file():
@@ -351,7 +351,7 @@ def list_local_character_clips(
     menu_data: dict = {}
     ctrl_bundle = (index.get('uiControllers') or {}).get(chr_key)
     if ctrl_bundle:
-        menu_cache = data_root / 'work' / 'local-clips' / chr_key / 'menu.json'
+        menu_cache = data_root / Work.CLIPS / chr_key / 'menu.json'
         if menu_cache.is_file():
             try:
                 mdoc = json.loads(menu_cache.read_text(encoding='utf-8'))
@@ -511,7 +511,7 @@ def ensure_local_character_clip(
         return None
 
     # Fast hit if already synthesized on disk
-    clips_dir = data_root / 'work' / 'local-clips' / chr_key / 'clips'
+    clips_dir = data_root / Work.CLIPS / chr_key / 'clips'
     ensure_clip_cache_version(clips_dir)
     direct = clips_dir / Path(clip_file).name
     if direct.is_file() and direct.stat().st_size > 64:
@@ -550,7 +550,7 @@ def ensure_local_character_clip(
     )
     # Persist discovered duration/loop into clip-meta.json
     if meta.get('duration'):
-        meta_file = data_root / 'work' / 'local-clips' / chr_key / 'clip-meta.json'
+        meta_file = data_root / Work.CLIPS / chr_key / 'clip-meta.json'
         try:
             doc = json.loads(meta_file.read_text(encoding='utf-8')) if meta_file.is_file() else {'version': _META_CACHE_VERSION, 'clips': {}}
             doc.setdefault('clips', {})[out_path.name] = {
@@ -580,7 +580,7 @@ def get_local_character_face_rig(
         return None
 
     # Fast cache hit without even initializing pythonnet!
-    cache_file = data_root / 'work' / 'local-clips' / chr_key / 'face.json'
+    cache_file = data_root / Work.CLIPS / chr_key / 'face.json'
     if cache_file.is_file():
         try:
             doc = json.loads(cache_file.read_text(encoding='utf-8'))

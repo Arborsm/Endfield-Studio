@@ -54,15 +54,20 @@ main() {
     for root in "${HOME}"/Games/* "${HOME}"/games/* \
         "${HOME}/.local/share"/Endfield-*; do
       [[ -d "${root}" ]] || continue
-      local tools_root="${root}/dependencies/eff-resources/tools"
-      [[ -d "${tools_root}" ]] || continue
-      local tools
-      for tools in "${tools_root}"/*; do
-        if [[ -d "${tools}" ]] && have_nativepack "${tools}"; then
-          export EFMI2EFF_DEPS_DIR="${root}/dependencies"
-          echo "[launcher] EFMI2EFF_DEPS_DIR=${EFMI2EFF_DEPS_DIR}"
-          break 2
-        fi
+      # Frozen data roots keep dependencies/ directly under the data root; the
+      # bare dependencies/ form is the legacy portable layout.
+      local deps_root
+      for deps_root in "${root}/data/dependencies" "${root}/dependencies"; do
+        local tools_root="${deps_root}/eff-resources/tools"
+        [[ -d "${tools_root}" ]] || continue
+        local tools
+        for tools in "${tools_root}"/*; do
+          if [[ -d "${tools}" ]] && have_nativepack "${tools}"; then
+            export EFMI2EFF_DEPS_DIR="${deps_root}"
+            echo "[launcher] EFMI2EFF_DEPS_DIR=${EFMI2EFF_DEPS_DIR}"
+            break 3
+          fi
+        done
       done
     done
   fi

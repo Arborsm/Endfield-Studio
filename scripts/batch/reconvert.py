@@ -2,7 +2,7 @@
 
 Maps each installed ``*-eff`` package in the game's mod_library back to its input
 source (hash-named 7z archives in the d3dx-Endfield download folder, or the loose
-directories in inputs/efmi-mods), extracts when needed, then runs the full
+directories in data/inputs/efmi-mods), extracts when needed, then runs the full
 studio/cli/convert.py pipeline (fast single-session Blender pipeline + post-export audit)
 with install back into mod_library under the SAME package name so switcher state
 survives.
@@ -21,15 +21,19 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from studio.paths import Work, data_root  # noqa: E402
 VENV_PY = ROOT / '.venv' / 'Scripts' / 'python.exe'
 PYTHON = str(VENV_PY) if VENV_PY.is_file() else sys.executable
 DOWNLOADS = Path('E:/Downloads/d3dx-Endfield')
 MOD_LIBRARY = Path('E:/Games/GRYPHLINK/games/Arknights Endfield/plugin/mod_library')
-EXTRACT_ROOT = ROOT / 'work' / 'reconvert-inputs'
-OUT_ROOT = ROOT / 'outputs' / 'reconvert'
-LOG_ROOT = ROOT / 'work' / 'reconvert' / 'logs'
-WORK_ROOT = ROOT / 'work' / 'reconvert' / 'workdirs'
-SUMMARY = ROOT / 'work' / 'reconvert' / 'summary.json'
+EXTRACT_ROOT = data_root() / Work.RECONVERT_INPUTS
+OUT_ROOT = data_root() / 'outputs' / 'reconvert'
+LOG_ROOT = data_root() / Work.RECONVERT / 'logs'
+WORK_ROOT = data_root() / Work.RECONVERT / 'workdirs'
+SUMMARY = data_root() / Work.RECONVERT / 'summary.json'
 
 HASH_RE = re.compile(r'-([0-9A-Fa-f]{6})-eff$')
 
@@ -65,7 +69,7 @@ ARCHIVE_SOURCES = {
     'Zhuang_Fangyi_Ultimate-eff': ('C7A5A309', 'Zhuang Fangyi&Ultimate -yyzj- 1.6Fix/Zhuang Fangyi Ultimate'),
 }
 
-# Loose-source mapping: library package name -> inputs/efmi-mods directory name.
+# Loose-source mapping: library package name -> data/inputs/efmi-mods directory name.
 LOOSE_SOURCES = {
     'Last_Rite_Curtain_Bikini_v2-eff': 'Last Rite Curtain Bikini v2',
     'Liino_Moonlit_Violet_Ver_Zenkashiki-eff': 'Liino Moonlit Violet Ver Zenkashiki',
@@ -129,7 +133,7 @@ def resolve_source(pkg_name: str, dl_index: dict[str, str]) -> dict:
             return {'status': 'no-ini', 'note': f'archive {stem[:6]} has no ini under {sub or "/"}'}
         return {'status': 'ok', 'mod_dir': str(ini_dir), 'origin': f'archive:{stem[:8]}'}
     if pkg_name in LOOSE_SOURCES:
-        src = ROOT / 'inputs' / 'efmi-mods' / LOOSE_SOURCES[pkg_name]
+        src = data_root() / 'inputs' / 'efmi-mods' / LOOSE_SOURCES[pkg_name]
         if src.is_dir() and (src / 'mod.ini').is_file():
             return {'status': 'ok', 'mod_dir': str(src), 'origin': 'loose'}
         # loose dir may wrap content one level deeper

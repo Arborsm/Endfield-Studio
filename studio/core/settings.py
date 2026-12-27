@@ -1,6 +1,6 @@
 """Qt-free persistent settings store shared by GUI, CLI helpers and backend.
 
-The store is a single flat JSON object at ``<data_root>/work/gui-settings.json``
+The store is a single flat JSON object at ``<data_root>/work/config/gui-settings.json``
 inheriting the legacy schema unchanged. Writes are atomic: same-directory
 temporary file + replace, so a crash mid-write never corrupts the file.
 """
@@ -11,11 +11,14 @@ import os
 from pathlib import Path
 from typing import Any
 
-from studio.paths import data_file
+from studio.paths import Work, data_root, migrate_work_layout
 
 
 def settings_path() -> Path:
-    return data_file('work', 'gui-settings.json')
+    root = data_root()
+    if (root / Work.ROOT / Work.SETTINGS.name).is_file():
+        migrate_work_layout(root)
+    return root / Work.SETTINGS
 
 
 def load_settings(path: Path | None = None) -> dict[str, Any]:

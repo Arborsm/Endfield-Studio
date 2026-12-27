@@ -152,6 +152,9 @@ pnpm --dir apps/studio-desktop tauri dev
 - `apps/studio-installer/` — Tauri 2 + React 19 custom Windows installer (transactional upgrades, live theme preview, startup pre-configuration, dependency setup).
 - `plugins/eff-mod-switcher/` — C++17 in-game overlay plugin (`eff_mod_switcher.dll`).
 - `plugins/eff-meshopt/` — Native C/C++ wrapper around `zeux/meshoptimizer v1.3` (`eff_meshopt.dll`).
+- `plugins/blender-preview/` — Blender material preview add-on.
+- `data/` — local development data (`inputs/`, `outputs/`, `work/`, `dependencies/`). Set `EFMI2EFF_DATA_ROOT` to use another location.
+- `artifacts/` — PyInstaller intermediates (`build/`), frozen executables (`dist/`) and deliverables (`release/`).
 - `locales/` & `packaging/` — bilingual catalogs (`zh-CN` / `en-US`), PyInstaller specs, and Windows/Linux release scripts.
 
 ```powershell
@@ -170,12 +173,7 @@ pnpm --dir apps/studio-installer run installer:build
 
 ## Technical Documentation
 
-[Documentation index](docs/README.md) · [Windows MCP guide](docs/mcp.md)
-
-- **Architecture & Installer**: [Multi-Ecosystem Architecture](docs/ecosystem-architecture.md) · [Windows Custom Installer](docs/installer.md)
-- **Conversion**: [EFMI → EFF Pipeline](docs/conversion-pipeline.md) · [EFMI Input Format](docs/efmi-input-format.md) · [BEM Pure-Python Pipeline](docs/bem-pipeline.md)
-- **Viewer & Platform**: [3D Viewer Guide](docs/viewer.md) · [Linux & Wine Guide](docs/linux.md) · [Sample Status](docs/sample-status.md)
-- **Other**: [In-Game Switcher Guide](plugins/eff-mod-switcher/README.md) · [Changelog](CHANGELOG.md)
+For topic-specific setup, conversion, input-format, platform, and acceptance guides, see the [documentation index](docs/README.md). Also: [Windows MCP guide](docs/mcp.md) · [In-Game Switcher](plugins/eff-mod-switcher/README.md) · [Changelog](CHANGELOG.md).
 
 ## License & Credits
 

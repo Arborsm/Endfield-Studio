@@ -21,7 +21,7 @@
    - **程序安装目录**：可选择任意可写目录，实际安装到所选目录下的 `Endfield-Studio` 子目录，并实时检查目标卷可用空间；检测到既有安装时显示覆盖升级提示。
    - **用户数据目录与迁移**：默认 `%APPDATA%/Endfield-Studio/data`，支持自选目录（持久化至 `%APPDATA%/Endfield-Studio/data-root.json`）及一键恢复默认；勾选「自动迁移旧版数据」后，自动探测旧版 `%APPDATA%/Endfield-EFF-Studio/data` 或原数据目录并执行非破坏性合并复制（不覆盖目标已有文件）。
    - **快捷方式与 Studio 首次运行预配置**：桌面快捷方式、开始菜单、开机自启，以及「缺少工具时自动下载（`allow_download`）」、「模组库默认视图（网格 / 列表 `library_view_mode`）」、「转换贴图上限（原图 / 4K / 2K `max_texture_size`）」和「扩展生态（EFMI / BEM → `enabled_ecosystems`，EFF 核心常驻）」。
-   - 所有预配置项仅合并写入 `<data_root>/work/gui-settings.json` 的对应字段，覆盖升级时自动回显既有用户设置且绝不清空其他配置。
+   - 所有预配置项仅合并写入 `<data_root>/work/config/gui-settings.json` 的对应字段，覆盖升级时自动回显既有用户设置且绝不清空其他配置。
 3. **安装主程序（`ProgressPage`）**：
    - 先校验并解包内嵌载荷，再用事务式文件备份/回滚替换旧程序文件，随后写入卸载注册表项、快捷方式、`data-root.json` 与首启 `gui-settings.json` 偏好。此阶段只安装主程序，不下载外部工具链。
 4. **依赖模块（`ModulesPage`）**：
@@ -38,9 +38,11 @@
 | EFMI / XXMI（实验可选） | XXMI Launcher | 无 | 无 |
 | BEM（实验可选） | BEM-Tools | 无 | Better Endfield Next 官方安装器 |
 
-手动填入且通过 `Endfield.exe` + `Endfield_Data` 校验的游戏目录会同步写入 `work/gui-settings.json` 的 `game_dir`；未提供游戏目录时，EFF Runtime / Switcher / 资产索引会明确跳过并提示后续补装。
+手动填入且通过 `Endfield.exe` + `Endfield_Data` 校验的游戏目录会同步写入 `work/config/gui-settings.json` 的 `game_dir`；未提供游戏目录时，EFF Runtime / Switcher / 资产索引会明确跳过并提示后续补装。
 
 ## 数据保留与升级语义
+
+安装器优先读取 `work/config/gui-settings.json`。仅在新文件不存在时沿用旧的 `work/gui-settings.json`，首次保存时保留原有字段。其余工作数据由 Studio 启动时按[工作目录布局](conversion/setup.md#工作目录布局)迁移。
 
 - 程序文件与用户数据严格分离：程序位于自选安装目录，用户数据位于 `%APPDATA%/Endfield-Studio/data` 或 `data-root.json` 指向的自定义目录。
 - 覆盖升级只替换程序文件，绝不重写或清空用户数据。
@@ -63,9 +65,9 @@ pnpm --dir apps/studio-installer run installer:build
 2. 调用 `packaging/build_tauri_release.ps1` 生成与便携版一致的 Studio 载荷。
 3. 将载荷复制到 `apps/studio-installer/src-tauri/payload` 并生成带逐文件 SHA-256 的 `payload-manifest.json`。
 4. 通过 `pnpm exec tauri build --no-bundle` 编译单文件安装器。
-5. 输出 `release/Endfield-Studio-Installer-v<version>-win64.exe`。
+5. 输出 `artifacts/release/Endfield-Studio-Installer-v<version>-win64.exe`。
 
-如果便携载荷目录 `release/Endfield-Studio-v<version>-win64-tauri` 已经存在，可跳过主程序编译：
+如果便携载荷目录 `artifacts/release/Endfield-Studio-v<version>-win64-tauri` 已经存在，可跳过主程序编译：
 
 ```powershell
 pnpm --dir apps/studio-installer run installer:build:only

@@ -41,10 +41,10 @@ def _wallpaper_ref(ctx: ServerContext, settings: dict) -> dict | None:
     rel = str(settings.get('ui_wallpaper_path') or '').strip()
     if not rel:
         return None
-    work_dir = ctx.data_root / 'work'
-    candidate = (work_dir / rel).resolve()
+    work_dir = ctx.data_root / studio_paths.Work.ROOT
+    candidate = (ctx.data_root / studio_paths.Work.CONFIG / rel).resolve()
     try:
-        candidate.relative_to(work_dir.resolve())
+        candidate.relative_to((ctx.data_root / studio_paths.Work.WALLPAPER).resolve())
     except ValueError:
         return None
     if not candidate.is_file():
@@ -63,8 +63,8 @@ def register(registry: dict) -> None:
         if not isinstance(params, dict):
             raise invalid_params('settings.setWallpaper expects an object')
         raw = str(params.get('sourcePath') or '').strip()
-        work_dir = ctx.data_root / 'work'
-        wp_dir = work_dir / 'wallpaper'
+        work_dir = ctx.data_root / studio_paths.Work.ROOT
+        wp_dir = ctx.data_root / studio_paths.Work.WALLPAPER
         if not raw:
             if wp_dir.is_dir():
                 for child in wp_dir.iterdir():
@@ -99,7 +99,7 @@ def register(registry: dict) -> None:
         dst = wp_dir / fname
         shutil.copy2(src, dst)
         ctx.register_root('work', work_dir)
-        rel = f'wallpaper/{fname}'
+        rel = dst.relative_to(ctx.data_root / studio_paths.Work.CONFIG).as_posix()
         merged = ctx.merge_settings({
             'ui_wallpaper_id': 'custom',
             'ui_wallpaper_path': rel,

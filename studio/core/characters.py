@@ -33,7 +33,8 @@ from studio.core.official_sources import iter_official_source_dirs
 from studio.i18n import current_language
 from studio.i18n import tr
 from studio.paths import data_root as _default_data_root
-from studio.paths import resolve_deps_dir
+from studio.paths import Work
+from studio.paths import is_frozen, resolve_deps_dir
 from studio.paths import resource_root as _default_resource_root
 
 _DISABLED_PREFIX_RE = re.compile(r'^disabled[\s_\-]*', re.IGNORECASE)
@@ -55,6 +56,7 @@ _GENERIC_MOD_LEAF_NAMES = frozenset({
 })
 _GENERIC_WRAPPER_NAMES = frozenset({
     'dropped-efmi',
+    'jobs',
     'efmi-mods',
     'mods',
     'mod_library',
@@ -130,6 +132,8 @@ def _split_roots(root: Path | None) -> tuple[Path, Path]:
     if root is None:
         return _default_resource_root(), _default_data_root()
     unified = Path(root).resolve()
+    if unified == _default_resource_root() and not is_frozen():
+        return unified, _default_data_root()
     return unified, unified
 
 
@@ -214,7 +218,7 @@ def _load_dynamic_weapon_names(data_root: Path, res_root: Path) -> dict[str, tup
     """Load ``{stem: (zh_name, en_name)}`` from viewer cache or extracted VFS TableCfg."""
     out: dict[str, tuple[str, str]] = {}
     for base in (data_root, res_root):
-        name_file = base / 'work' / 'viewer-previews' / 'weapon-names.json'
+        name_file = base / Work.PREVIEWS / 'weapon-names.json'
         if name_file.is_file():
             try:
                 doc = json.loads(name_file.read_text(encoding='utf-8'))
@@ -552,7 +556,7 @@ def mod_stem(mod_dir: Path) -> str:
 
 def mod_profile_path(root: Path | None, mod_dir: Path) -> Path:
     _, data_root = _split_roots(root)
-    return data_root / 'work' / 'mod-profiles' / f'{mod_stem(mod_dir)}.json'
+    return data_root / Work.MOD_PROFILES / f'{mod_stem(mod_dir)}.json'
 
 
 def load_mod_profile(
@@ -742,6 +746,7 @@ _AUX_INI_STEMS = frozenset({
 })
 _GENERIC_PARENT_NAMES = frozenset({
     'dropped-efmi',
+    'jobs',
     'efmi-mods',
     'mods',
     'mod_library',

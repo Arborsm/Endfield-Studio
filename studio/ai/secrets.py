@@ -9,7 +9,7 @@ system's native credential manager:
 
 When no OS keyring daemon is available (for example headless Linux containers
 or test sandboxes without D-Bus), falls back cleanly to a ``0600``-permissioned
-local vault file under ``<data_root>/work/ai-credentials.vault.json`` rather
+local vault file under ``<data_root>/work/config/ai/ai-credentials.vault.json`` rather
 than storing secrets in ``gui-settings.json``, and reports the active backend
 explicitly to the UI.
 """
@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from studio.paths import data_root as default_data_root
+from studio.paths import Work
 
 __all__ = [
     'SERVICE_NAME',
@@ -44,13 +45,13 @@ def _account_name(provider_id: str) -> str:
 
 def _vault_path(data_root: Path | None = None) -> Path:
     root = Path(data_root) if data_root is not None else default_data_root()
-    return root / 'work' / 'ai-credentials.vault.json'
+    return root / Work.AI_VAULT
 
 
 def _meta_path(data_root: Path | None = None) -> Path:
     """Non-secret presence/mask index so UI never blocks on OS keyring unlock."""
     root = Path(data_root) if data_root is not None else default_data_root()
-    return root / 'work' / 'ai-credentials.meta.json'
+    return root / Work.AI_CREDENTIALS
 
 
 _KEYRING_DETECT_CACHE: tuple[bool, str, str] | None = None

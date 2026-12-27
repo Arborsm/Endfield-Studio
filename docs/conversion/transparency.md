@@ -29,7 +29,7 @@ EFMITTL 原本还会按正/背面分层捕获并排序；当前 EFF 单 pass 材
 
 ## 上游 TTL 库机制（0.5.7）
 
-参考材料已归档：`reference/upstream/EFMITTL/`（`translucency.ini` 全量实现 + `shaders/*.hlsl` 源码；上游只经 GameBanana 附件分发，无公开 git 仓库）。TTL 不是简单的"透明材质替换"，而是一套独立的 OIT 近似渲染管线：
+参考材料已归档：`upstream/EFMITTL/`（`translucency.ini` 全量实现 + `shaders/*.hlsl` 源码；上游只经 GameBanana 附件分发，无公开 git 仓库）。TTL 不是简单的"透明材质替换"，而是一套独立的 OIT 近似渲染管线：
 
 - **分层捕获**：每个 TTL draw 的 forward lit pass 被捕获到独立层（最多 4 层，第 5 个起共享末层、最近表面赢）；每层分 front/back 双面两个集合，各持 RGBA16F 颜色目标（游戏 shader 画的光照后颜色 RGB + opacity 写入 A）与 reversed-Z 深度目标。
 - **不透明度写入**：第二个 draw 复用游戏 lit pass 的 vertex shader + 自定义 `alpha.hlsl`（depth EQUAL），把 `saturate(alpha × mask(uv))` 只写到该部件为该层最近表面的像素；mask 支持 `mask_channel`（0 R/1 G/2 B/3 A）与 `mask_invert`。

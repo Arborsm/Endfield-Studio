@@ -15,16 +15,16 @@ if str(ROOT) not in sys.path:
 
 from studio.core.source_versions import source_stale_reason, write_source_info  # noqa: E402
 from studio.deps.constants import ANIMESTUDIO_VERSION  # noqa: E402
-from studio.paths import resolve_deps_dir  # noqa: E402
+from studio.paths import data_root, resolve_deps_dir  # noqa: E402
 
-DEPS = resolve_deps_dir(ROOT)
+DEPS = resolve_deps_dir()
 AS = DEPS / 'animestudio/AnimeStudio.GUI.exe'
 GAME = Path('E:/Games/GRYPHLINK/games/Arknights Endfield')
 WORKSPACE = DEPS / 'animestudio-workspace'
-OUTROOT = ROOT / 'inputs/eff-character-sources'
+OUTROOT = data_root() / 'inputs/eff-character-sources'
 LOGROOT = OUTROOT / '_logs'
 STAGING = OUTROOT / '_staging'
-LIST = ROOT / 'outputs/reports/character-postmodel-prefabs.json'
+LIST = data_root() / 'outputs/reports/character-postmodel-prefabs.json'
 MANIFEST = OUTROOT / '.sources-manifest.json'
 
 

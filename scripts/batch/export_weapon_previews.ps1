@@ -3,9 +3,15 @@ param(
     [string]$Root = (Resolve-Path "$PSScriptRoot/../..").Path
 )
 $ErrorActionPreference = 'Stop'
-$workspace = Join-Path $Root 'dependencies/animestudio-workspace'
-$toolDir = Join-Path $Root 'dependencies/animestudio'
-$destination = Join-Path $Root 'work/viewer-previews'
+$data = $env:ENDFIELD_STUDIO_DATA_ROOT
+if (!$data) { $data = $env:EFMI2EFF_DATA_ROOT }
+if (!$data) { $data = Join-Path $Root 'data' }
+$deps = $env:ENDFIELD_STUDIO_DEPS_DIR
+if (!$deps) { $deps = $env:EFMI2EFF_DEPS_DIR }
+if (!$deps) { $deps = Join-Path $data 'dependencies' }
+$workspace = Join-Path $deps 'animestudio-workspace'
+$toolDir = Join-Path $deps 'animestudio'
+$destination = Join-Path $data 'work/cache/viewer/previews'
 $scan = @'
 import mmap, re, sys
 with open(sys.argv[1], 'rb') as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:

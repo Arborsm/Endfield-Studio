@@ -6,5 +6,5 @@ scripts:
 setupAgentStartupPolicy: wait-for-setup
 worktree:
   sharedDirectories:
-    - dependencies
-    - inputs
+    - data/dependencies
+    - data/inputs

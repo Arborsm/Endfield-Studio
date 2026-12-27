@@ -3,7 +3,7 @@
 Extracts per-character postmodel prefab bundles, character & shared body-type
 ``AnimationClip`` records, UI menu / deco ``AnimatorController`` bundles, and
 ``data_facemorph_avatar_*`` bundles into a compact disk cache
-(``<data_root>/work/local-clips/index-cache.json``) invalidated whenever
+(``<data_root>/work/cache/animations/local-clips/index-cache.json``) invalidated whenever
 ``endfield_assets.eidx`` changes.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ import re
 import struct
 import threading
 
-from studio.paths import resolve_deps_dir
+from studio.paths import resolve_deps_dir, Work
 
 _INDEX_CACHE_VERSION = 3
 _MEM_LOCK = threading.Lock()
@@ -318,7 +318,7 @@ def load_local_anim_index(data_root: Path, deps_dir: Path | None = None) -> dict
         if mem is not None and mem[0] == st.st_mtime_ns and mem[1] == st.st_size:
             return mem[2]
 
-    cache_file = data_root / 'work' / 'local-clips' / 'index-cache.json'
+    cache_file = data_root / Work.CLIPS / 'index-cache.json'
     if cache_file.is_file():
         try:
             doc = json.loads(cache_file.read_text(encoding='utf-8'))

@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from studio.paths import Work, migrated_work_path  # noqa: E402
 from studio.deps.progress import emit_progress as _emit_progress  # noqa: E402
 from studio.paths import data_root as _data_root  # noqa: E402
 import studio.pipeline.blender.reconstruct as br  # noqa: E402
@@ -651,6 +652,13 @@ def main() -> int:
     if not argv:
         raise SystemExit('usage: blender_fast_pipeline.py -- <job_config.json>')
     cfg = json.loads(Path(argv[0]).read_text(encoding='utf-8-sig'))
+    data_root = _data_root()
+    if Path(argv[0]).resolve().is_relative_to(data_root / Work.CONVERT):
+        # Replaying an older job must not recreate retired work directories.
+        for key in ('mod', 'eff', 'slot_map', 'work', 'official_blend_cache',
+                    'diffuse_manifest', 'switch_overrides_path', 'profile_path'):
+            if cfg.get(key):
+                cfg[key] = str(migrated_work_path(Path(cfg[key]), data_root))
     t_total = time.time()
     t = t_total
 
@@ -665,7 +673,7 @@ def main() -> int:
     stem = cfg['stem']
     cache_dir = Path(
         cfg.get('official_blend_cache')
-        or (_data_root() / 'work' / 'official-blend-cache')
+        or (data_root / Work.BLENDS)
     )
 
     _emit_progress(

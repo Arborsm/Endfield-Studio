@@ -14,6 +14,7 @@ from studio.ai.catalog import get_provider_entry
 from studio.ai.deepseek_account import get_deepseek_account_balance, has_deepseek_account_token
 from studio.ai.secrets import get_provider_secret
 from studio.paths import data_root as default_data_root
+from studio.paths import Work
 
 __all__ = [
     'USD_TO_CNY_RATE',
@@ -44,7 +45,7 @@ _PROVIDER_PRICE_ALIASES: dict[str, str] = {
 
 def _usage_file(data_root: Path | None = None) -> Path:
     root = Path(data_root) if data_root is not None else default_data_root()
-    return root / 'work' / 'ai-usage.json'
+    return root / Work.AI_USAGE
 
 
 def _load_usage_store(data_root: Path | None = None) -> dict[str, Any]:
@@ -195,7 +196,7 @@ def record_ai_usage(
     requests: int = 1,
     cost: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Persist one completed AI run into ``<data_root>/work/ai-usage.json``."""
+    """Persist one completed AI run into ``<data_root>/work/config/ai/ai-usage.json``."""
     eff_total = int(total_tokens or (int(input_tokens or 0) + int(output_tokens or 0)))
     if eff_total <= 0 and int(requests or 0) <= 0:
         return get_ai_usage_summary(data_root)

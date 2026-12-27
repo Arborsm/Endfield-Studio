@@ -5,8 +5,8 @@ Combines four authoritative sources into one clean provider/model registry:
 2. ``genai-prices`` offline snapshot (47+ providers, up-to-date context windows
    and token pricing bundled directly with ``pydantic-ai``).
 3. ``models.dev`` live catalog sync (``https://models.dev/api.json`` cached to
-   ``<data_root>/work/ai-catalog/models-dev.json``).
-4. Per-user multi-provider config (``<data_root>/work/ai-providers.json``) for
+   ``<data_root>/work/cache/ai/catalog/models-dev.json``).
+4. Per-user multi-provider config (``<data_root>/work/config/ai/ai-providers.json``) for
    custom providers, custom headers, remote ``/models`` discovery, model roles
    (``default`` / ``fast``), reasoning effort, and one-click ``~/.omp`` import.
 
@@ -40,6 +40,7 @@ from studio.ai.secrets import (
     set_provider_secret,
 )
 from studio.paths import data_root as default_data_root
+from studio.paths import Work
 
 __all__ = [
     'MODELS_DEV_URL',
@@ -404,12 +405,12 @@ _CURATED_BY_ID: dict[str, dict[str, Any]] = {p['id']: p for p in CURATED_PROVIDE
 
 def _config_path(data_root: Path | None = None) -> Path:
     root = Path(data_root) if data_root is not None else default_data_root()
-    return root / 'work' / 'ai-providers.json'
+    return root / Work.AI_PROVIDERS
 
 
 def _models_dev_cache_path(data_root: Path | None = None) -> Path:
     root = Path(data_root) if data_root is not None else default_data_root()
-    return root / 'work' / 'ai-catalog' / 'models-dev.json'
+    return root / Work.AI_CATALOG / 'models-dev.json'
 
 
 def _default_user_config() -> dict[str, Any]:

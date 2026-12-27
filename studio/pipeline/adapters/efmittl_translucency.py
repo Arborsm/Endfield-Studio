@@ -1,7 +1,7 @@
 """``efmittl_translucency`` adapter: what an EFMI TTL call keeps in an EFF material.
 
 EFMI TTL (Caverabbit's translucency library, 0.5.7 archived under
-``reference/upstream/EFMITTL``) is an external mod the author does not ship.
+``upstream/EFMITTL``) is an external mod the author does not ship.
 The author's mod only stages a draw for it: ``$\\EFMITTL\\alpha`` (a
 pre-saturation multiplier, default 1), ``Resource\\EFMITTL\\Mask`` with
 ``$\\EFMITTL\\mask_channel`` (0 R / 1 G / 2 B / 3 A), the required

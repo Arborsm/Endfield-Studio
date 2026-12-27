@@ -6,7 +6,7 @@
 
 ## Blender 审计
 
-`studio/cli/convert.py --audit`（Studio 桌面端默认开启「Blender 三件套审查」）默认走单会话高速管线 `studio/pipeline/blender/fast_pipeline.py`（复用每目标官方 `.blend` 缓存 `work/official-blend-cache/`，单进程内完成重建、命名、挂接、导出、骨骼源审查与向量化导入几何审查），并在导出后执行完整门禁：
+`studio/cli/convert.py --audit`（Studio 桌面端默认开启「Blender 三件套审查」）默认走单会话高速管线 `studio/pipeline/blender/fast_pipeline.py`（复用每目标官方 `.blend` 缓存 `work/cache/blender/official/`，单进程内完成重建、命名、挂接、导出、骨骼源审查与向量化导入几何审查），并在导出后执行完整门禁：
 
 ```text
 studio/pipeline/blender/audits/exported_bone_sources.py   # 要求 bone_sources mismatch == 0 且 slot_collisions == 0
@@ -43,7 +43,7 @@ blender -b -noaudio --python studio/pipeline/blender/audits/import_geometry.py -
 
 `bone_roundtrip` / `coverage` 也按同一坐标系比较：source 与 export 都在同一 EFF 世界轴中，`position_keys` 不给 source 镜像 X；1 mm 量化只是 join key，`coverage` 再由它派生 2 cm 体素。合并骨架 mod 的 VB2 blend index 已经是全局 skeleton slot，不再加组件偏置；非合并骨架仍走 `resolve_draw_bone_offset`。未修改的官方直通几何不因导出包没有复制它而计为 coverage 缺失；但导出包一旦携带对应 Part，就必须计入 coverage 和骨骼检查。`inflation` 不把源 draw 固有的法线/UV 拆分当成导出缺陷：报告同时给出源侧 `source_ratio` 与增量 `ratio_delta`，绝对值高但 delta 为 0 的 mesh 只是保留源拆分。
 
-判定规则（没有放宽任何阈值；每条都有本该失败仍失败的样例，见 `tests/test_analyze_invariants.py` 的 `IdenticalTwinTests`、`PartCopyResolutionTests`、`ParserConsistencyTests`）：
+判定规则（没有放宽任何阈值；每条都有本该失败仍失败的样例，见 `tests/cli/test_analyze_invariants.py` 的 `IdenticalTwinTests`、`PartCopyResolutionTests`、`ParserConsistencyTests`）：
 
 - **官方源按导出目标选**（`resolve_eff_source`）：候选是该角色所有已解包官方源（`inputs/eff-character-sources/` 与 `official_sources.iter_official_source_dirs`），取包含导出 `target.asset` 最多的一个。
 - **`parser_consistency`**：入口段的组件号以段内 `$\EFMIv1\component_id` 赋值为准，段名里的数字其次。同一组件的多个入口段里，只有 `match_index_count` 是导出所用官方源某个网格/子网格索引数的段才是候选，其余列入 `other_source_entries`；候选里命中官方 LOD 最低的是主入口，其次 INI 层级、索引数。组件匹配到降级 LOD 网格时，若同族另有组件匹配更低 LOD，导出器按 `lod_tier_duplicates` 丢掉它（列入 `lod_tier_components`，不判失败）；否则仍是 `reduced_lod_matches` 失败。
@@ -60,5 +60,5 @@ blender -b -noaudio --python studio/pipeline/blender/audits/import_geometry.py -
 - **快照目录**：DrawPlan 快照在 `tests/fixtures/corpus/`，贴图语义快照在 `tests/fixtures/corpus_textures/`（文件名相同、独立目录、独立版本号 `SNAPSHOT_FORMAT` / `TEXTURE_SNAPSHOT_FORMAT`）。只提交快照，不提交 mod 文件、贴图与 buffer；快照只记录资源名，不记录文件路径。
 - **内容**：DrawPlan 快照含 `draw_plan`（开关域、状态总数、实际状态数、是否抽样、非用户变量、未知变量、默认状态键、始终被覆盖的组件）、`states`（最多 `SNAPSHOT_MAX_STATES` 个状态的可见绘制）、`z_summary`（按每条 draw 自己的 `ib/vb0/vb1/vb2` 绑定解码的 z 区间）、`adapters` 与 `taken_over_components`；同一组件里跨 buffer 重绑定后重复的 `(first,count)` 以 `#<draw 序号>` 消歧。贴图快照含每条 draw 的 `texture_refs`、`cutout_refs`、`ttl`（`ttl_alpha` / `ttl_alpha_expr` / `ttl_mask_channel` 仅在设置时出现）与组件级的 `texture_refs`、`color_bindings`。
 - **子命令**：`python -m studio.cli.analyze --write-snapshots` 覆盖写两个目录的快照；`--check-snapshots` 逐节比对两者，有差异时列出并以退出码 1 结束；找不到样本根时退出码 2。快照在源 mod 上计算，没有导出包和官方网格，所以适配器报告只记录组件是否被接管，不含覆盖判定，也没有任何适配器被实际应用（快照的 `adapters_note` 写明了这一点）。
-- **CI**：`.github/workflows/check.yml` 不设置样本库、不启动 Blender，单独一步运行 `python -m unittest tests.test_analyze_invariants`。没有样本库时比对用例（`SnapshotTests.test_every_stored_snapshot_matches_the_sample_library` 与 `TextureSnapshotTests.test_every_stored_texture_snapshot_matches_the_sample_library`）跳过，快照自身结构的用例照常运行。
+- **CI**：`.github/workflows/check.yml` 不设置样本库、不启动 Blender，单独一步运行 `python -m unittest tests.cli.test_analyze_invariants`。没有样本库时比对用例（`SnapshotTests.test_every_stored_snapshot_matches_the_sample_library` 与 `TextureSnapshotTests.test_every_stored_texture_snapshot_matches_the_sample_library`）跳过，快照自身结构的用例照常运行。
 - **空壳快照**：`Mod_xaihi-eff_2` 是误入样本库的 EFF 成品包（`mod.ini` 只有 `[Part…]` / `[Texture…]` / `[Replace…]` 段），EFMI 解析器解析不出任何 draw，它的 DrawPlan 与贴图快照都是空壳，对回归没有贡献。`SnapshotTests.test_every_stored_snapshot_holds_a_mod_with_draws` 与 `TextureSnapshotTests.test_every_stored_texture_snapshot_holds_a_mod_with_draws` 断言无绘制快照名单恰好是 `Mod_xaihi-eff_2`；更换该样本时同步改这两处断言。

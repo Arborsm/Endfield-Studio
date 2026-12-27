@@ -21,7 +21,7 @@ from pathlib import Path
 import sys
 import threading
 
-from studio.paths import ALT_DATA_ROOT_ENV, DATA_ROOT_ENV, export_data_root_env
+from studio.paths import ALT_DATA_ROOT_ENV, DATA_ROOT_ENV, Work, export_data_root_env
 from studio.server import rpc
 from studio.server.context import ServerContext
 from studio.server.methods import build_registry
@@ -132,8 +132,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Children spawned by jobs must resolve the same data root even when
     # they cannot re-derive this process layout (Blender embedded Python).
-    os.environ[DATA_ROOT_ENV] = str(data_root)
-    export_data_root_env()
+    export_data_root_env(data_root)
     from studio.core.settings import apply_wine_environment
     apply_wine_environment()
 
@@ -145,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
     for sub_id, rel in (
         ('character-sources', ('inputs', 'eff-character-sources')),
         ('outputs', ('outputs',)),
-        ('work', ('work',)),
+        ('work', Work.ROOT.parts),
     ):
         candidate = data_root.joinpath(*rel)
         if candidate.is_dir():

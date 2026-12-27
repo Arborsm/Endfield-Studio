@@ -23,6 +23,7 @@ from studio.core.mod_library.scanner import find_preview_in_dir
 from studio.ecosystems.base import ModRecord
 from studio.ecosystems.base import make_thumbnail
 from studio.ecosystems.efmi.runtime import resolve_efmi_mods_dir
+from studio.paths import Work
 
 _EFMI_MUTATION_LOCK = threading.Lock()
 _DISABLED_PREFIX_RE = re.compile(r'^disabled[\s_-]*', re.IGNORECASE)
@@ -70,7 +71,7 @@ def scan_efmi_library(
 
     found = scan_efmi_mods_dir(mods_root, include_disabled=True)
     mods_root_id = ctx.register_dynamic_root('efmi-mods', mods_root)
-    cache_dir = ctx.data_root / 'cache' / 'thumbnails'
+    cache_dir = ctx.data_root / Work.THUMBNAILS
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_root = ctx.register_dynamic_root('thumbnails', cache_dir)
     roster = {c['id']: c['display_name'] for c in list_characters()}

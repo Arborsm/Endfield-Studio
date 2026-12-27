@@ -1,17 +1,16 @@
 // Cover capture sampler: drives the viewer through WebView2 CDP and produces
 // candidate cover shots for EFF library mods without writing anything into
-// mod folders. Output lands in outputs/cover-samples/<mod>/<variant>.png plus
+// mod folders. Output lands in data/outputs/cover-samples/<mod>/<variant>.png plus
 // a `-card.jpg` sibling simulating the viewer.savePreview 4:3 crop+resize.
 //
 // Requires: vite dev server on :3100 and studio-desktop.exe started with
 // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const outRoot = resolve(repo, 'outputs', 'cover-samples');
+const outRoot = fileURLToPath(new URL('../../../data/outputs/cover-samples/', import.meta.url));
 mkdirSync(outRoot, { recursive: true });
 
 // Mods to sample: [folder, inMods]
