@@ -226,6 +226,39 @@ class AuditFixTests(unittest.TestCase):
             opened.assert_called_once()
             slept.assert_not_called()
 
+    def test_download_uses_github_api_asset_endpoint_with_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            resolver = DependencyResolver(Path(tmp), interactive=False, assume_yes=True, allow_download=True)
+            payload = b'PK\x03\x04demo-asset'
+            asset_name = 'BEM-Tools-1.7.5-win-x64.zip'
+            browser_url = (
+                'https://github.com/Dr-hydra/Better-Endfield/releases/download/v4.4.4/'
+                + asset_name
+            )
+            api_url = 'https://api.github.com/repos/Dr-hydra/Better-Endfield/releases/assets/945628836'
+            release_url = 'https://api.github.com/repos/Dr-hydra/Better-Endfield/releases/tags/v4.4.4'
+            seen: list[tuple[str, str | None]] = []
+
+            def _open(req, timeout=0):
+                seen.append((req.full_url, req.get_header('Accept')))
+                if req.full_url == release_url:
+                    return _FakeResponse(json.dumps({
+                        'assets': [{'name': asset_name, 'url': api_url}],
+                    }).encode('utf-8'))
+                if req.full_url == api_url:
+                    raise OSError('api asset endpoint blocked')
+                if req.full_url == browser_url:
+                    return _FakeResponse(payload)
+                raise AssertionError(req.full_url)
+
+            with mock.patch('urllib.request.urlopen', side_effect=_open), \
+                    mock.patch('time.sleep'):
+                archive = resolver.download('BEM-Tools', browser_url)
+            self.assertEqual(archive.read_bytes(), payload)
+            self.assertEqual(seen[0][0], release_url)
+            self.assertEqual(seen[1], (api_url, 'application/octet-stream'))
+            self.assertEqual(seen[2][0], browser_url)
+
     def test_download_keeps_part_on_transient_503_and_retry_exhaustion(self):
         with tempfile.TemporaryDirectory() as tmp:
             resolver = DependencyResolver(Path(tmp), interactive=False, assume_yes=True, allow_download=True)

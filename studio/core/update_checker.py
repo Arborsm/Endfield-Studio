@@ -58,6 +58,27 @@ def is_newer_stable_studio_version(local_ver: str, remote_tag: str) -> bool:
     )
 
 
+_BEM_TOOLS_WIN64_ASSET_RE = re.compile(r'^BEM-Tools-(\d+(?:\.\d+)*)-win-x64\.zip$', re.IGNORECASE)
+_BEM_TOOLS_ANY_ASSET_RE = re.compile(r'^BEM-Tools-(\d+(?:\.\d+)*)-', re.IGNORECASE)
+
+
+def bem_tools_remote_version(release: dict[str, Any]) -> str:
+    """Latest BEM-Tools version from a Better-Endfield release's assets.
+
+    ``Dr-hydra/Better-Endfield`` tags are BEM framework versions (v4.4.4);
+    BEM-Tools versions live in the asset filename (``BEM-Tools-1.7.5-win-x64.zip``).
+    """
+    assets = release.get('assets') if isinstance(release, dict) else None
+    for pattern in (_BEM_TOOLS_WIN64_ASSET_RE, _BEM_TOOLS_ANY_ASSET_RE):
+        for asset in assets or []:
+            if not isinstance(asset, dict):
+                continue
+            match = pattern.match(str(asset.get('name') or ''))
+            if match:
+                return match.group(1)
+    return str((release or {}).get('tag') or '').strip()
+
+
 def _fetch_latest_github_release(repo: str, timeout: float = 10.0) -> dict[str, Any]:
     url = f'https://api.github.com/repos/{repo}/releases/latest'
     req = urllib.request.Request(
@@ -512,20 +533,28 @@ def check_all_updates(
     bt_local = str(bt_info.get('version') or '')
     bt_installed = bool(bt_info.get('installed'))
     bt_rem = remote_results.get('bem_tools') or {}
-    bt_tag = bt_rem.get('tag') or ''
-    bt_has = bool(bt_installed and bt_local and bt_rem.get('ok') and is_newer_version(bt_local, bt_tag))
+    bt_release_tag = str(bt_rem.get('tag') or '')
+    bt_tag = bem_tools_remote_version(bt_rem) if bt_rem.get('ok') else ''
+    bt_tag_label = f'v{bt_tag.lstrip("v")}' if bt_tag else '-'
+    bt_has = bool(
+        bt_installed
+        and bt_local
+        and bt_rem.get('ok')
+        and bt_tag
+        and is_newer_version(bt_local, bt_tag)
+    )
     modules.append({
         'key': 'bem_tools',
         'name': 'BEM-Tools (Better Endfield)',
         'local_version': f'v{bt_local.lstrip("v")}' if bt_local else tr('updates.status.not_installed'),
-        'remote_version': bt_tag or '-',
+        'remote_version': bt_tag_label,
         'has_update': bt_has,
         'can_in_app_update': True,
         'action': 'install-bem-tools',
         'url': bt_rem.get('url') or f'https://github.com/{BEM_TOOLS_REPO}/releases',
         'notes': bt_rem.get('notes') or '',
         'published_at': bt_rem.get('published_at') or '',
-        'status_text': tr('updates.status.upstream_update_available', version=bt_tag) if bt_has else (tr('updates.status.latest_short') if bt_rem.get('ok') else tr('updates.status.network_failed')),
+        'status_text': tr('updates.status.upstream_update_available', version=bt_tag_label) if bt_has else (tr('updates.status.latest_short') if bt_rem.get('ok') else tr('updates.status.network_failed')),
         'error': bt_rem.get('error') or '',
     })
 
@@ -533,7 +562,7 @@ def check_all_updates(
     be_info = env.get('be_runtime') or {}
     be_local = str(be_info.get('version') or '')
     be_installed = bool(be_info.get('installed'))
-    be_tag = bt_tag
+    be_tag = bt_release_tag
     be_has = bool(be_installed and be_local and bt_rem.get('ok') and is_newer_version(be_local, be_tag))
     if not be_installed:
         be_status = tr('updates.status.not_installed_latest', version=be_tag) if be_tag else tr('updates.status.not_installed')

@@ -27,8 +27,15 @@ pub fn open_path(path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         if target.is_file() {
-            Command::new("explorer.exe")
-                .arg(format!("/select,{}", target.display()))
+            use std::os::windows::process::CommandExt;
+            // explorer.exe parses `/select,<path>` itself. Passing it as a
+            // normal Command argument lets Rust quote the whole token when the
+            // path contains spaces (`"/select,C:\...\file"`), which explorer
+            // rejects — breaking reveal for files under game paths such as
+            // `Arknights Endfield`. Build the raw token with the path quoted.
+            let mut command = Command::new("explorer.exe");
+            command.raw_arg(format!("/select,\"{}\"", target.display()));
+            command
                 .spawn()
                 .map_err(|e| format!("failed to launch explorer: {e}"))?;
         } else {

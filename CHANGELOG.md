@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 修复
+- **GitHub Release 资产下载与 BEM-Tools 版本识别**：`studio/deps/downloads.py` 增加 GitHub API 资产端点回退（`api.github.com/repos/.../releases/assets/<id>`，支持 Range），`studio/deps/native_tools.py` 的共享工具清单与安装器优先使用 API 资产地址；BEM-Tools 版本从资产文件名解析（`BEM-Tools-1.7.5-win-x64.zip` → `1.7.5`）并优先使用 GitHub 提供的资产 SHA256，修复更新进度瞬间走完但版本不变与版本号误用 BEM 框架 tag 的问题。
+- **打开所在目录在含空格路径下失败**：`apps/studio-desktop/src-tauri/src/native.rs` 与 `studio/server/methods/app.py` 的 `explorer.exe /select` 参数改为只给路径加引号，修复 `Arknights Endfield\plugin` 下的 EFF 运行时框架与 EFF Mod Switcher 无法定位的问题。
+
 ## [1.7.1] - 2026-12-27
 
 ### 修复

@@ -465,8 +465,12 @@ def register(registry: dict) -> None:
         if sys.platform == 'win32':
             if resolved.is_file():
                 from studio.core.procstream import clean_subprocess_env
+                # explorer.exe parses `/select,<path>` itself. A list argument
+                # gets quoted as a whole when the path has spaces
+                # (`"/select,C:\...\file"`), which explorer rejects; pass the
+                # raw command line with only the path quoted.
                 subprocess.Popen(
-                    ['explorer.exe', f'/select,{resolved}'],
+                    f'explorer.exe /select,"{resolved}"',
                     env=clean_subprocess_env(),
                 )
             else:

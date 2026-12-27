@@ -208,5 +208,32 @@ class AppRpcTests(unittest.TestCase):
             self.registry['app.openPath'](self.ctx, {'path': str(self.data / 'does-not-exist' / 'nested')})
 
 
+class WindowsRevealCommandTests(unittest.TestCase):
+    """Windows reveal must keep the path quoted *inside* explorer's /select token."""
+
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        root = Path(__file__).resolve().parents[1]
+        self.ctx = ServerContext(root, Path(self._td.name), io.BytesIO())
+        self.registry = build_registry()
+
+    def test_reveal_file_with_spaces_quotes_only_the_path(self) -> None:
+        target = Path(self._td.name) / 'Arknights Endfield' / 'plugin' / 'eff.dll'
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b'MZ')
+        with (
+            mock.patch.object(sys, 'platform', 'win32'),
+            mock.patch('subprocess.Popen') as popen,
+            mock.patch('studio.core.procstream.clean_subprocess_env', return_value={}),
+        ):
+            result = self.registry['app.openPath'](self.ctx, {'path': str(target)})
+        self.assertTrue(result['ok'])
+        popen.assert_called_once_with(
+            f'explorer.exe /select,"{target.resolve()}"',
+            env={},
+        )
+
+
 if __name__ == '__main__':
     unittest.main()
