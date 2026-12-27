@@ -32,6 +32,11 @@ function groupKey(key: string) {
   return eco + ':' + logicalPath(key.slice(i + 1), eco);
 }
 
+/** Stable logical key used for custom group membership (survives archive/activate moves). */
+export function modLogicalKey(item: Entry) {
+  return groupKey(infoKey(item));
+}
+
 // Prefer an exact location. Only follow a move when both sides are unique.
 export function withModInfo(items: LibraryItem[], infos: ModInfo[]) {
   const exact = new Map(infos.map(info => [info.key, info]));

@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### 新增与优化
+- **EFF 模组库管理增强**：
+  - 新增 EFF 忽略名单（不再管理）：`library.ignore` / `library.unignore`，规则保存在 `<data_root>/library-prefs.json`（按 plugin 路径分组，支持 `*` / `?` 通配），扫描与激活/停用/归档/删除/重命名等接口跳过命中目录，无硬编码第三方目录名；
+  - 新增回收站式删除：`library.delete` 默认移入 `<data_root>/trash/library/eff/`，支持 `library.trash.list` / `library.restore` / `library.purge`，`permanent: true` 时仍直接彻底删除；
+  - 新增模组文件夹重命名 `library.rename`，同步 `eff_mod_switcher_state.ini`、自定义分组、角色分组覆盖与方案预设引用；
+  - 新增自定义分组与角色分组管理：支持新建分组提示框、成员移入/移出、删除分组、自定义分组覆盖自动角色分组、把未分组模组移入角色分组/移出到未分组；分组归属与角色覆盖保存在 `library-prefs.json`；
+  - 支持卡片/列表单条生成封面与多选「生成所选封面」。
+- **eff_mod_switcher 扫描排除名单**：`eff_mod_switcher.ini` 支持多行 `exclude=`（逗号/分号/竖线分隔，大小写不敏感，支持 `*` / `?`）；命中的顶层文件夹不参与扫描、互斥、停用改名、搬移，也不会写入 `.eff_managed`；不内置第三方目录名。
+
+### 修复
+- **模组库列表视图重叠**：列表行 key 纳入 mods/mod_library 位置与路径信息，并在筛选结果变化时重新测量虚拟列表、重置滚动位置。
+
 ## [1.6.2] - 2026-12-26
 
 ### 修复

@@ -54,6 +54,8 @@ bool Manager::RenameWithRetry(const fs::path& src, const fs::path& dst, int atte
 int Manager::SetInisLiveLocked(const fs::path& folder, bool makeLive, int& failed) {
   failed = 0;
   int switched = 0;
+  // Excluded folders are owned by another tool; never rename their ini files.
+  if (IsExcludedFolderName(folder.filename().wstring())) return 0;
   // Collect candidates first - mutating during enumeration invalidates iterators.
   std::vector<fs::path> targets;
   std::error_code ec;
@@ -89,6 +91,11 @@ int Manager::SetInisLiveLocked(const fs::path& folder, bool makeLive, int& faile
 
 bool Manager::MoveFolderLocked(const fs::path& src, const fs::path& dst, bool withRetry,
                                fs::path* finalOut) {
+  // Excluded folders must stay exactly where their owner put them.
+  if (IsExcludedFolderName(src.filename().wstring())) {
+    Log("MoveFolderLocked skipped excluded folder: " + WideToUtf8(src.wstring()));
+    return false;
+  }
   std::error_code ec;
   if (!fs::exists(src, ec)) return false;
   fs::create_directories(dst.parent_path(), ec);
@@ -122,6 +129,9 @@ bool Manager::MoveFolderLocked(const fs::path& src, const fs::path& dst, bool wi
 }
 
 void Manager::SetManagedMarkerLocked(const fs::path& folder, bool mark) {
+  // Excluded folders must stay byte-identical to what their owner published;
+  // our .eff_managed marker is what breaks the owner's cache validation.
+  if (IsExcludedFolderName(folder.filename().wstring())) return;
   std::error_code ec;
   fs::path marker = folder / L".eff_managed";
   if (mark) {

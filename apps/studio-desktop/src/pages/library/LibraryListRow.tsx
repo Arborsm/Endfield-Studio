@@ -74,11 +74,18 @@ export function LibraryListRow({
   rowIndex,
   startOffset,
   pending,
+  checked = false,
+  selectMode = false,
+  onToggleChecked,
   onToggle,
   onPreview3d,
   onOptimizeLod,
   onKeybind,
   onOpenBemOptions,
+  onGenerateCover,
+  onRename,
+  onAssignGroup,
+  onIgnore,
   onSendToConvert,
   onOpenDir,
   onEdit,
@@ -90,11 +97,18 @@ export function LibraryListRow({
   rowIndex: number;
   startOffset: number;
   pending: boolean;
+  checked?: boolean;
+  selectMode?: boolean;
+  onToggleChecked?: () => void;
   onToggle: () => void;
   onPreview3d: () => void;
   onOptimizeLod?: () => void;
   onKeybind?: () => void;
   onOpenBemOptions?: () => void;
+  onGenerateCover?: () => void;
+  onRename?: () => void;
+  onAssignGroup?: () => void;
+  onIgnore?: () => void;
   onSendToConvert: (targetEco: 'eff' | 'bem') => void;
   onOpenDir: () => void;
   onEdit: () => void;
@@ -140,10 +154,22 @@ export function LibraryListRow({
             : undefined,
       }}
     >
-      <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        {selectMode && onToggleChecked ? (
+          <input
+            type="checkbox"
+            checked={checked}
+            aria-label={t('library.selectMod', '选择模组')}
+            onChange={onToggleChecked}
+          />
+        ) : null}
         <ListThumb
           url={previewUrl}
           onClick={() => {
+            if (selectMode && onToggleChecked) {
+              onToggleChecked();
+              return;
+            }
             if (fullUrl) {
               onLightbox(fullUrl);
             }
@@ -257,7 +283,27 @@ export function LibraryListRow({
           <MenuPopover>
             <MenuList>
               <MenuItem onClick={onEdit}>{t('library.editInfo')}</MenuItem>
+              {onGenerateCover ? (
+                <MenuItem onClick={onGenerateCover}>
+                  {t('library.generateCover', '生成封面')}
+                </MenuItem>
+              ) : null}
+              {onRename ? (
+                <MenuItem onClick={onRename}>
+                  {t('library.renameTitle', '重命名文件夹')}
+                </MenuItem>
+              ) : null}
+              {onAssignGroup ? (
+                <MenuItem onClick={onAssignGroup}>
+                  {t('library.groupsMenu', '分组…')}
+                </MenuItem>
+              ) : null}
               <MenuItem disabled={!item.path} onClick={onOpenDir}>{t('library.openDir')}</MenuItem>
+              {onIgnore ? (
+                <MenuItem onClick={onIgnore}>
+                  {t('library.ignoreAction', '不再管理（忽略）')}
+                </MenuItem>
+              ) : null}
               <MenuItem onClick={onDelete}>{t('library.deleteTitle')}</MenuItem>
             </MenuList>
           </MenuPopover>

@@ -14,6 +14,7 @@ from studio.core.export_manifest import (
     mod_export_status,
     read_export_manifest,
 )
+from studio.core.mod_library.prefs import is_folder_ignored, list_ignored_folders
 from studio.i18n import current_language, tr
 
 SKIP_EFMI_DIR_TOKENS = (
@@ -323,11 +324,23 @@ def _safe_mtime_ns(path: Path) -> int:
         return 0
 
 
-def scan_eff_library(root: Path, plugin_dir: Path, *, force: bool = False) -> dict[str, Any]:
-    """Scan `<plugin_dir>/mods` and `<plugin_dir>/mod_library` for EFF packages."""
+def scan_eff_library(
+    root: Path,
+    plugin_dir: Path,
+    *,
+    force: bool = False,
+    data_root: Path | None = None,
+) -> dict[str, Any]:
+    """Scan `<plugin_dir>/mods` and `<plugin_dir>/mod_library` for EFF packages.
+
+    Folders matching the per-plugin ignore list (``library-prefs.json``) are
+    skipped entirely and reported through ``ignored_folders`` so the UI can
+    manage the rules.
+    """
     plugin_dir = Path(plugin_dir).resolve()
     mods_dir = plugin_dir / 'mods'
     lib_dir = plugin_dir / 'mod_library'
+    ignored_folders = list_ignored_folders(data_root, plugin_dir)
     token_map: list[tuple[str, str, str]] | None = None
     roster: list[dict[str, Any]] | None = None
     switcher_selected = load_switcher_selected_folders(plugin_dir)
@@ -345,6 +358,8 @@ def scan_eff_library(root: Path, plugin_dir: Path, *, force: bool = False) -> di
         for dent in sub_entries:
             try:
                 if dent.name.startswith('.') or not dent.is_dir():
+                    continue
+                if is_folder_ignored(data_root, plugin_dir, dent.name):
                     continue
                 ent = Path(dent.path)
                 resolved_path = str(ent.resolve())
@@ -466,6 +481,7 @@ def scan_eff_library(root: Path, plugin_dir: Path, *, force: bool = False) -> di
         'library_count': sum(1 for e in entries if not e['in_mods']),
         'conflict_chars': list(conflicts.keys()),
         'conflict_count': sum(len(v) - 1 for v in conflicts.values()),
+        'ignored_folders': ignored_folders,
     }
 
 _build_char_token_map = build_char_token_map
