@@ -59,7 +59,7 @@ if os.path.isdir(_native_dir):
         if _fname.endswith(('.dll', '.so', '.dylib')):
             _extra_datas.append((os.path.join(_native_dir, _fname), os.path.join('studio', 'native')))
 try:
-    from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+    from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
     _extra_hidden += (
         collect_submodules('clr_loader')
@@ -71,6 +71,7 @@ try:
         + collect_submodules('keyring')
         + collect_submodules('genai_prices')
         + collect_submodules('pydantic_ai')
+        + collect_submodules('pydantic_graph')
         + collect_submodules('pydantic')
         + collect_submodules('openai')
         + collect_submodules('anthropic')
@@ -82,7 +83,28 @@ try:
         collect_data_files('pythonnet')
         + collect_data_files('clr_loader')
         + collect_data_files('genai_prices')
+        + collect_data_files('pydantic_ai')
     )
+    # Package metadata (.dist-info) required at runtime by importlib.metadata.version()
+    # and entry_points() (e.g. genai_prices, pydantic_ai_slim, keyring backends).
+    for _meta_pkg in (
+        'genai-prices',
+        'pydantic-ai-slim',
+        'pydantic-graph',
+        'pydantic',
+        'pydantic-core',
+        'keyring',
+        'anyio',
+        'httpx',
+        'openai',
+        'anthropic',
+        'google-genai',
+        'opentelemetry-api',
+    ):
+        try:
+            _extra_datas += copy_metadata(_meta_pkg)
+        except Exception:
+            pass
 except ImportError:
     pass
 
