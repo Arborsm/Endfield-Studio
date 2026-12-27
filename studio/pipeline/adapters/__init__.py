@@ -1,21 +1,29 @@
-"""Registry of post-export adapters: small, declared, switchable package fixes.
+"""Registry of multi-stage pipeline adapters: switchable, auditable package hooks.
 
-An *adapter* is one self-contained fix applied to a converted package after
-the EFF export: a fact it looks for (``evidence``), what it needs to run
-(``preconditions``), the change it makes (``apply``), and what it did
-(``report``).  Registering them behind one interface gives every fix the same
-vocabulary in ``conversion-report.json`` and one switch on the command line
-(``--adapter NAME=on|off``), so a user can turn a fix off without hunting for
-its bespoke flag.
+An *adapter* is one self-contained unit of pipeline intelligence that can attach
+to any stage of the EFMI -> EFF conversion pipeline:
 
-Only logic that runs in plain Python belongs here.  Work that needs Blender's
-scene (TTL materials, cutouts, multi-material splits) is not an adapter; an
-adapter may still read the mod and report what that work keeps and loses.
+1. ``on_parse(ctx, parsed)`` -- augment or repair ``ParsedMod`` right after INI
+   parsing (variables, switch domains, toggle aliases, branch patches, replayed
+   CommandList roots).
+2. ``on_slot_map(ctx, slot_map, meshes)`` -- augment component -> official mesh
+   mappings and drifted texture hash aliases during bone-slot map construction.
+3. ``decide(ctx)`` -- emit per-draw :class:`MaterialDecision` records consumed
+   during Blender reconstruction and export.
+4. ``on_export_policy(ctx)`` -- contribute export-stage filtering policies
+   (e.g. ``keep_unmodified_targets``, ``skip_components``).
+5. ``apply(ctx)`` -- post-export package edits (such as ``body_base``) and
+   unified diagnostic reporting into ``conversion-report.json``.
+
+Adapters carry a ``priority`` (default ``100``; lower runs earlier, breaking
+ties alphabetically by ``name``).  Every existing post-export / material
+adapter remains 100% compatible without changes.
 """
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 __all__ = [
@@ -24,11 +32,14 @@ __all__ = [
     'AdapterReport',
     'adapter_names',
     'apply_adapters',
+    'collect_export_policies',
     'decide_materials',
     'disabled_adapters',
     'get_adapter',
     'register_adapter',
     'resolve_adapter_switches',
+    'run_parse_adapters',
+    'run_slot_map_adapters',
 ]
 
 
@@ -37,30 +48,43 @@ class AdapterContext:
     """Everything an adapter may read about the conversion it runs in.
 
     ``mod_root`` is the source EFMI mod, ``parsed`` its parse (built on demand
-    from ``mod_root`` when omitted), ``package`` the exported EFF package and
-    ``official_package`` the official source it targets.
+    from ``mod_root`` when omitted), ``package`` the exported EFF package,
+    ``official_package`` the official source it targets, and ``profile`` the
+    resolved per-mod profile (loaded on demand when omitted).
     """
 
     mod_root: Any
     package: Any
     official_package: Any
     parsed: Any = None
-    #: Keyword arguments the export passes through to ``apply`` (for example
-    #: the Blender mesh reader); adapters that need none ignore it.
+    profile: Mapping[str, Any] | None = None
+    #: Keyword arguments the export passes through to stage hooks.
     #: ``apply_adapters`` stores the adapter's own ``evidence`` result under
-    # ``"evidence"`` before calling ``preconditions`` and ``apply``, so those
-    #: hooks can reuse it instead of recomputing it.
+    #: ``"evidence"`` before calling ``preconditions`` and ``apply``.
     extras: dict[str, Any] = field(default_factory=dict)
 
     def parse(self) -> Any:
         """Return the parsed mod, parsing ``mod_root`` on first use."""
         if self.parsed is None:
-            from pathlib import Path
-
             from studio.pipeline.efmi.parser import parse_mod
 
             self.parsed = parse_mod(Path(self.mod_root))
         return self.parsed
+
+    def load_profile(self) -> dict[str, Any]:
+        """Return the per-mod profile dict, loading from disk on first use."""
+        if self.profile is not None:
+            return dict(self.profile)
+        if not self.mod_root:
+            return {}
+        try:
+            from studio.core.characters import load_mod_profile
+
+            loaded, _chosen = load_mod_profile(None, Path(self.mod_root))
+            self.profile = loaded
+            return dict(loaded)
+        except Exception:
+            return {}
 
 
 @dataclass
@@ -82,9 +106,7 @@ class AdapterReport:
     #: Structured effect diagnostics emitted by the adapter (only serialised
     #: when non-empty, matching ``failed``).
     diagnostics: list[dict[str, Any]] = field(default_factory=list)
-    #: Set when one of the adapter's hooks raised: ``{stage, type, message}``
-    #: with ``stage`` the hook that failed (``evidence``, ``preconditions`` or
-    #: ``apply``).  Absent from the report otherwise.
+    #: Set when one of the adapter's hooks raised: ``{stage, type, message}``.
     failed: dict[str, str] | None = None
 
     def to_json(self) -> dict[str, Any]:
@@ -108,27 +130,33 @@ class AdapterReport:
 
 @dataclass(frozen=True)
 class Adapter:
-    """One post-export fix.  See the module docstring for the four hooks."""
+    """One multi-stage pipeline adapter.  See the module docstring for hooks."""
 
     name: str
-    #: Return the facts the decision rests on (always recorded, even when the
-    #: adapter ends up skipped or disabled-with-``evidence``).
+    #: Return the facts the decision rests on.
     evidence: Callable[[AdapterContext], dict[str, Any]]
     #: Return ``{requirement: bool}``; any false value keeps ``apply`` from
     #: running and is recorded as the reason.
     preconditions: Callable[[AdapterContext], dict[str, bool]]
-    #: Make the change.  Returns ``(applied, added_parts, removed_parts,
-    #: downgrade, warnings)``.
+    #: Post-export change / report hook. Returns
+    #: ``(applied, added_parts, removed_parts, downgrade, warnings)``.
     apply: Callable[
         [AdapterContext], tuple[list[str], list[str], list[str], list[str], list[str]]
     ]
     #: One line for ``--help`` and reports.
     description: str = ''
-    #: Optional: the adapter's verdict on each draw's material, as data the
-    #: export reads (``MaterialDecision``, one per decided draw).  It runs
-    #: with ``apply``'s preconditions and is reported through the same
-    #: ``applied`` / ``downgrade`` lines; an adapter without it only reports.
+    #: Optional: material decisions emitted at reconstruction time.
     decide: Callable[[AdapterContext], list[Any]] | None = None
+    #: Execution priority (lower runs earlier; ties break by name).
+    priority: int = 100
+    #: Optional Stage 1 hook: mutate/augment ``ParsedMod`` after INI parsing.
+    on_parse: Callable[[AdapterContext, Any], list[str]] | None = None
+    #: Optional Stage 2 hook: augment ``slot_map`` using official ``meshes``.
+    on_slot_map: Callable[
+        [AdapterContext, dict[str, Any], list[dict[str, Any]]], list[str]
+    ] | None = None
+    #: Optional Stage 4 hook: return export-stage policy overrides.
+    on_export_policy: Callable[[AdapterContext], dict[str, Any]] | None = None
 
 
 _REGISTRY: dict[str, Adapter] = {}
@@ -158,18 +186,13 @@ def load_adapters() -> None:
     from studio.pipeline.adapters import cs_material_controls  # noqa: F401
     from studio.pipeline.adapters import effect_diagnostics  # noqa: F401
     from studio.pipeline.adapters import efmittl_translucency  # noqa: F401
+    from studio.pipeline.adapters import profile_supplement  # noqa: F401
     from studio.pipeline.adapters import rabbitfx_textures  # noqa: F401
     from studio.pipeline.adapters import zenkashiki_overlay  # noqa: F401
 
 
 def resolve_adapter_switches(cli_values: Iterable[str] | None) -> dict[str, bool]:
-    """Parse ``--adapter NAME=on|off`` values into ``{name: enabled}``.
-
-    Only names given on the command line are returned, so a caller can tell an
-    explicit choice from an unset one; the last value given for a name wins.
-    Every name and value is validated here, so a typo fails with the list of
-    valid names instead of being silently ignored.
-    """
+    """Parse ``--adapter NAME=on|off`` values into ``{name: enabled}``."""
     load_adapters()
     switches: dict[str, bool] = {}
     for raw in cli_values or ():
@@ -190,9 +213,17 @@ def resolve_adapter_switches(cli_values: Iterable[str] | None) -> dict[str, bool
     return switches
 
 
+def _execution_order() -> list[str]:
+    """Return adapter names sorted by ``(priority, name)``."""
+    return sorted(
+        _REGISTRY,
+        key=lambda name: (_REGISTRY[name].priority, name),
+    )
+
+
 def _registry_order() -> dict[str, int]:
-    """Return ``{adapter name: position}`` in the order adapters run."""
-    return {name: index for index, name in enumerate(sorted(_REGISTRY))}
+    """Return ``{adapter name: position}`` in priority execution order."""
+    return {name: index for index, name in enumerate(_execution_order())}
 
 
 def disabled_adapters(switches: Mapping[str, bool] | None) -> list[str]:
@@ -200,44 +231,136 @@ def disabled_adapters(switches: Mapping[str, bool] | None) -> list[str]:
     return sorted(name for name, on in (switches or {}).items() if not on)
 
 
+def _resolve_enabled(switches: Mapping[str, bool] | None) -> dict[str, bool]:
+    resolved = {name: True for name in _REGISTRY}
+    resolved.update({k: bool(v) for k, v in (switches or {}).items() if k in _REGISTRY})
+    return resolved
+
+
+def run_parse_adapters(
+    parsed: Any,
+    context: AdapterContext,
+    switches: Mapping[str, bool] | None = None,
+    reasons: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Run every enabled adapter's ``on_parse`` hook in priority order."""
+    load_adapters()
+    resolved = _resolve_enabled(switches)
+    context.parsed = parsed
+    records: list[dict[str, Any]] = []
+    for name in _execution_order():
+        adapter = _REGISTRY[name]
+        if adapter.on_parse is None or not resolved[name] or (reasons or {}).get(name):
+            continue
+        try:
+            applied = list(adapter.on_parse(context, parsed) or ())
+            if applied:
+                records.append({'adapter': name, 'applied': applied})
+        except Exception as exc:
+            records.append({
+                'adapter': name,
+                'applied': [],
+                'failed': {'stage': 'on_parse', 'type': type(exc).__name__, 'message': str(exc)},
+            })
+    return records
+
+
+def run_slot_map_adapters(
+    slot_map: dict[str, Any],
+    meshes: list[dict[str, Any]],
+    context: AdapterContext,
+    switches: Mapping[str, bool] | None = None,
+    reasons: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Run every enabled adapter's ``on_slot_map`` hook in priority order."""
+    load_adapters()
+    resolved = _resolve_enabled(switches)
+    records: list[dict[str, Any]] = []
+    for name in _execution_order():
+        adapter = _REGISTRY[name]
+        if adapter.on_slot_map is None or not resolved[name] or (reasons or {}).get(name):
+            continue
+        try:
+            applied = list(adapter.on_slot_map(context, slot_map, meshes) or ())
+            if applied:
+                records.append({'adapter': name, 'applied': applied})
+        except Exception as exc:
+            records.append({
+                'adapter': name,
+                'applied': [],
+                'failed': {'stage': 'on_slot_map', 'type': type(exc).__name__, 'message': str(exc)},
+            })
+    return records
+
+
+def collect_export_policies(
+    context: AdapterContext,
+    switches: Mapping[str, bool] | None = None,
+    reasons: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Merge export-stage policy overrides from all enabled adapters."""
+    load_adapters()
+    resolved = _resolve_enabled(switches)
+    keep_targets: list[str] = []
+    hide_targets: list[str] = []
+    skip_components: set[int] = set()
+    force_include: set[int] = set()
+    for name in _execution_order():
+        adapter = _REGISTRY[name]
+        if adapter.on_export_policy is None or not resolved[name] or (reasons or {}).get(name):
+            continue
+        try:
+            policy = adapter.on_export_policy(context) or {}
+        except Exception:
+            continue
+        for tok in policy.get('keep_unmodified_targets') or ():
+            s = str(tok).strip()
+            if s and s not in keep_targets:
+                keep_targets.append(s)
+        for tok in policy.get('hide_official_targets') or ():
+            s = str(tok).strip()
+            if s and s not in hide_targets:
+                hide_targets.append(s)
+        for cid in policy.get('skip_components') or ():
+            try:
+                skip_components.add(int(cid))
+            except (TypeError, ValueError):
+                pass
+        for cid in policy.get('force_include_components') or ():
+            try:
+                force_include.add(int(cid))
+            except (TypeError, ValueError):
+                pass
+    return {
+        'keep_unmodified_targets': keep_targets,
+        'hide_official_targets': hide_targets,
+        'skip_components': sorted(skip_components),
+        'force_include_components': sorted(force_include),
+    }
+
+
 def decide_materials(
     context: AdapterContext,
     switches: Mapping[str, bool] | None = None,
     reasons: Mapping[str, str] | None = None,
 ) -> dict[tuple[int, int], Any]:
-    """Return every adapter's material decisions for ``context``, merged per draw.
-
-    Runs the adapters that declare a ``decide`` hook, under the same switches
-    and ``reasons`` as ``apply_adapters`` (an adapter switched off, ruled out
-    by a reason, with an unmet precondition or whose hook raises decides
-    nothing).  The result is keyed by ``(component_id, source_index)``; a draw
-    with no entry is exported by the fallback path.
-
-    The registry is in name order, so when two adapters disagree about one
-    kind the alphabetically earlier adapter wins
-    (``material_decisions.merge_material_decisions``).
-    """
+    """Return every adapter's material decisions for ``context``, merged per draw."""
     load_adapters()
     from studio.pipeline.efmi.material_decisions import merge_material_decisions
 
-    resolved = {name: True for name in _REGISTRY}
-    resolved.update({k: bool(v) for k, v in (switches or {}).items() if k in _REGISTRY})
+    resolved = _resolve_enabled(switches)
     decisions: list[Any] = []
-    for name in sorted(_REGISTRY):
+    for name in _execution_order():
         adapter = _REGISTRY[name]
         if adapter.decide is None or not resolved[name] or (reasons or {}).get(name):
             continue
         try:
-            # The same hand-over ``apply_adapters`` makes: the evidence the
-            # decision rests on is recorded before the hooks that reuse it.
             context.extras['evidence'] = dict(adapter.evidence(context) or {})
             checked = adapter.preconditions(context) or {}
             if not all(bool(value) for value in checked.values()):
                 continue
             decisions.extend(adapter.decide(context) or ())
         except Exception:
-            # A hook that raises decides nothing; ``apply_adapters`` reports
-            # the failure under ``failed`` for the same adapter.
             continue
     return merge_material_decisions(decisions, adapter_order=_registry_order())
 
@@ -247,24 +370,10 @@ def apply_adapters(
     switches: Mapping[str, bool] | None = None,
     reasons: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Run every registered adapter that is switched on; report all of them.
-
-    Adapters run in name order.  One must not depend on another's change.
-    A hook that raises is reported under ``failed`` and changes nothing; the
-    remaining adapters still run.
-
-    A disabled adapter is still reported, with ``enabled: false``, its
-    ``reason`` when one is known, and no ``evidence`` (its hooks never run, so
-    it costs nothing and changes nothing).
-
-    ``reasons`` explains, per name, why it is off or cannot apply; a reason
-    given for an adapter that is still switched on turns it off, which is how
-    a package property (part-local bone palettes, say) rules an adapter out.
-    """
+    """Run every registered adapter that is switched on; report all of them."""
     load_adapters()
     reports: list[dict[str, Any]] = []
-    resolved = {name: True for name in _REGISTRY}
-    resolved.update({k: bool(v) for k, v in (switches or {}).items() if k in _REGISTRY})
+    resolved = _resolve_enabled(switches)
     for name in sorted(_REGISTRY):
         adapter = _REGISTRY[name]
         reason = str((reasons or {}).get(name, ''))
@@ -299,16 +408,11 @@ def apply_adapters(
             report.downgrade = list(downgrade)
             report.warnings = list(warnings)
         except Exception as exc:
-            # One adapter's bug must not stop the adapters after it.  The
-            # failed one is reported with a ``failed`` key; whatever its hooks
-            # wrote before raising is dropped from the report.
             context.extras.pop('adapter_diagnostics', None)
             report.failed = {
                 'stage': stage, 'type': type(exc).__name__, 'message': str(exc),
             }
             report.reason = f'failed in {stage}: {type(exc).__name__}: {exc}'
-            # An ``apply`` that raised may have changed the package part-way,
-            # so its outcome is never reported as applied.
             report.applied = []
             report.added_parts = []
             report.removed_parts = []

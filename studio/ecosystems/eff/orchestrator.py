@@ -401,15 +401,35 @@ def run_conversion(
                 addon_path=addon_path,
             )
 
+    resolved_profile_path: Path | None = None
+    blender_profile_path: Path | None = None
+    if profile and not args.dry_run:
+        resolved_profile_path = work / 'resolved-profile.json'
+        resolved_profile_path.write_text(
+            json.dumps(profile, ensure_ascii=False, indent=2),
+            encoding='utf-8',
+        )
+        blender_profile_path = resolved_profile_path
+        if bridge is not None and bridge.uses_wine:
+            blender_profile_path = bridge.copy_json_for_blender(
+                resolved_profile_path,
+                work / 'wine-resolved-profile.json',
+            )
+
     emit_progress(
         stage='pipeline',
         step='slotmap',
         name=tr('cli.progress.build_bone_slot_map'),
         percent=12,
     )
+    slot_map_args: list[Any] = [mod, eff, slot_map]
+    if resolved_profile_path is not None:
+        slot_map_args.extend(['--profile', resolved_profile_path])
+    if adapters:
+        slot_map_args.extend(['--adapters', json.dumps(adapters)])
     run_python_fn(
         root / 'studio' / 'pipeline' / 'blender' / 'bone_slots.py',
-        [mod, eff, slot_map],
+        slot_map_args,
         logs / '00_slotmap.log',
         args.dry_run,
     )
@@ -527,6 +547,8 @@ def run_conversion(
             'force_out': force_out,
             'installed_roots': [str(path) for path in installed_roots],
             'adapters': adapters,
+            'profile': profile or {},
+            'profile_path': str(blender_profile_path) if blender_profile_path is not None else '',
             'shape_probe': bool(
                 getattr(args, 'shape_probe', False) or opts.get('shape_probe')
             ),

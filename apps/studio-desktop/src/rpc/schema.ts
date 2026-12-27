@@ -238,6 +238,268 @@ export interface FsFileRef {
   relativePath: string;
 }
 
+export interface AiKeyringStatus {
+  isOsNative: boolean;
+  backend: 'os-keyring' | 'local-vault-fallback' | string;
+  backendName: string;
+  backendClass?: string;
+  serviceName?: string;
+}
+
+export type AiThinkingLevel =
+  | ''
+  | 'off'
+  | 'on'
+  | 'minimal'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'xhigh'
+  | 'max';
+
+export interface AiModelThinkingSpec {
+  mode: 'none' | 'always_on' | 'toggle' | 'effort';
+  options: AiThinkingLevel[];
+  default: AiThinkingLevel;
+  wire?: string;
+}
+
+export interface AiModelRecord {
+  id: string;
+  name: string;
+  description?: string;
+  contextWindow?: number | null;
+  maxOutput?: number | null;
+  inputCost?: number | null;
+  outputCost?: number | null;
+  cacheReadCost?: number | null;
+  reasoning?: boolean;
+  thinking?: AiModelThinkingSpec;
+  toolCall?: boolean;
+  vision?: boolean;
+  source?: string;
+}
+
+export interface AiCatalogProvider {
+  id: string;
+  name: string;
+  protocol: string;
+  baseUrl: string;
+  defaultBaseUrl?: string;
+  envVar?: string;
+  envDetected?: boolean;
+  icon: string;
+  docsUrl?: string;
+  defaultModel: string;
+  requiresApiKey: boolean;
+  isCustom: boolean;
+  headers: Record<string, string>;
+  hasApiKey: boolean;
+  apiKeyMasked: string;
+  apiKeySource: 'keyring' | 'vault' | 'env' | 'override' | 'none' | string;
+  apiKeyDetail?: string;
+  configured: boolean;
+  models: AiModelRecord[];
+  modelCount: number;
+}
+
+export interface AiRoleAssignment {
+  provider: string;
+  model: string;
+  effort?: AiThinkingLevel;
+}
+
+export interface AiCatalogState {
+  version: number;
+  keyring: AiKeyringStatus;
+  modelsDevUpdatedAt: string;
+  genaiPricesCount: number;
+  roles: {
+    default: AiRoleAssignment;
+    fast: AiRoleAssignment;
+  };
+  reasoningEffort: AiThinkingLevel;
+  temperature: number;
+  maxRetries: number;
+  providers: AiCatalogProvider[];
+}
+
+export interface AiProviderPreset {
+  id: string;
+  name: string;
+  protocol: string;
+  baseUrl: string;
+  defaultModel: string;
+  models: string[];
+  requiresApiKey: boolean;
+  docsUrl?: string;
+}
+
+export interface AiCurrentConfig {
+  provider: string;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  temperature: number;
+  maxRetries: number;
+}
+
+export interface AiTestConnectionResult {
+  ok: boolean;
+  provider: string;
+  model: string;
+  reply: string;
+  latencyMs: number;
+  error: string;
+}
+
+export interface SupplementItemCard {
+  id: string;
+  stage: 'parse' | 'slot_map' | 'material' | 'export' | string;
+  kind: string;
+  title: string;
+  detail: string;
+  path: Array<string | number>;
+  value: unknown;
+}
+
+export interface SupplementValidationResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  items: SupplementItemCard[];
+  applied_preview?: string[];
+  before_after?: {
+    draws?: { before: number; after: number };
+    always_hidden_draws?: { before: number; after: number };
+    unknown_variables?: { before: string[]; after: string[] };
+    switch_count?: { before: number; after: number };
+  };
+}
+
+export interface AiActionableGaps {
+  has_gaps: boolean;
+  summary_counts: Record<string, number>;
+  unmapped_components: Array<Record<string, unknown>>;
+  skipped_unmodified_targets: Array<Record<string, unknown>>;
+  branch_and_draw_anomalies: {
+    unknown_condition_variables: string[];
+    always_hidden_draws: Array<Record<string, unknown>>;
+    uncovered_switch_states: Array<Record<string, unknown>>;
+    orphan_ini_draw_sections: Array<Record<string, unknown>>;
+    dropped_shader_variants: Array<Record<string, unknown>>;
+  };
+  unresolved_resources: {
+    unresolved_textures: Array<Record<string, unknown>>;
+    unused_buffers: Array<Record<string, unknown>>;
+    texture_warnings: string[];
+  };
+  downgraded_effects: Array<Record<string, unknown>>;
+}
+
+export interface AiDiagnosisUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  totalTokens?: number;
+  requests?: number;
+  costUsd?: number;
+  costCny?: number;
+  inputCostUsd?: number;
+  outputCostUsd?: number;
+  priced?: boolean;
+  isFree?: boolean;
+}
+
+export interface AiContextBudget {
+  contextWindow?: number;
+  maxOutput?: number;
+  historyBudgetTokens?: number;
+  totalTokensLimit?: number;
+  requestLimit?: number;
+  compactionCount?: number;
+  savedTokensEst?: number;
+}
+
+export interface AiDiagnosisResult {
+  schemaVersion: number;
+  sessionId?: string;
+  turnCount?: number;
+  followupQuestion?: string;
+  provider: string;
+  model: string;
+  modDir: string;
+  officialPackage: string;
+  summary: string;
+  findings: string[];
+  thinking?: string;
+  supplement: Record<string, unknown>;
+  validation: SupplementValidationResult;
+  trace: Array<{ kind: string; message: string; detail?: Record<string, unknown> }>;
+  gaps: AiActionableGaps;
+  usage?: AiDiagnosisUsage;
+  contextBudget?: AiContextBudget;
+}
+
+export interface AiUsageBucket {
+  provider: string;
+  model?: string;
+  runs: number;
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  costCny: number;
+}
+
+export interface AiRecentUsageRun {
+  timestamp: string;
+  provider: string;
+  model: string;
+  modName: string;
+  kind: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  totalTokens: number;
+  requests: number;
+  costUsd: number;
+  costCny: number;
+  priced: boolean;
+}
+
+export interface AiUsageSummary {
+  runs: number;
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  costCny: number;
+  usdToCnyRate: number;
+  byProvider: AiUsageBucket[];
+  byModel: AiUsageBucket[];
+  recent: AiRecentUsageRun[];
+}
+
+export interface DeepSeekBalanceInfo {
+  currency: string;
+  totalBalance: string;
+  grantedBalance: string;
+  toppedUpBalance: string;
+}
+
+export interface DeepSeekBalanceResult {
+  ok: boolean;
+  isAvailable: boolean;
+  balances: DeepSeekBalanceInfo[];
+  fetchedAt: number;
+  error: string;
+}
+
 export interface BackendJobSummary {
   jobId: string;
   kind?: string;
@@ -982,8 +1244,152 @@ export interface RpcMethodMap {
   // Characters & Profiles
   'chars.list': RpcEndpoint<Record<string, unknown> | void, { characters: CharacterEntry[] }>;
   'chars.detect': RpcEndpoint<{ modDir: string }, { character?: string; reason?: string }>;
-  'profile.get': RpcEndpoint<{ modDir: string }, { profile: ModProfile | null }>;
+  'profile.get': RpcEndpoint<{ modDir: string }, { profile: ModProfile | null; sourcePath?: string; savePath?: string }>;
   'profile.save': RpcEndpoint<{ modDir: string; profile: ModProfile }, { ok: boolean; path?: string }>;
+  'profile.validate': RpcEndpoint<
+    {
+      modDir: string;
+      profile?: Record<string, unknown>;
+      supplement?: Record<string, unknown>;
+      character?: string;
+      officialPackage?: string;
+    },
+    SupplementValidationResult
+  >;
+
+  // In-app AI Diagnostic & Supplementary Parsing Assistant
+  'ai.providers': RpcEndpoint<
+    void,
+    { providers: AiProviderPreset[]; current: AiCurrentConfig }
+  >;
+  'ai.catalog': RpcEndpoint<void, AiCatalogState>;
+  'ai.saveProvider': RpcEndpoint<
+    {
+      id: string;
+      name?: string;
+      protocol?: string;
+      baseUrl?: string;
+      defaultModel?: string;
+      envVar?: string;
+      requiresApiKey?: boolean;
+      headers?: Record<string, string>;
+      customModels?: AiModelRecord[];
+      isCustom?: boolean;
+      apiKey?: string;
+      clearApiKey?: boolean;
+    },
+    { ok: boolean; secret?: Record<string, unknown> | null; catalog: AiCatalogState }
+  >;
+  'ai.deleteProvider': RpcEndpoint<
+    { id: string },
+    { ok: boolean; catalog: AiCatalogState }
+  >;
+  'ai.saveRoles': RpcEndpoint<
+    {
+      roles?: { default?: AiRoleAssignment; fast?: AiRoleAssignment };
+      reasoningEffort?: AiThinkingLevel;
+      temperature?: number;
+      maxRetries?: number;
+    },
+    { ok: boolean; catalog: AiCatalogState }
+  >;
+  'ai.syncModelsDev': RpcEndpoint<
+    void,
+    {
+      ok: boolean;
+      providerCount: number;
+      modelCount: number;
+      updatedAt: string;
+      latencyMs: number;
+      error: string;
+      catalog: AiCatalogState;
+    }
+  >;
+  'ai.fetchModels': RpcEndpoint<
+    {
+      id: string;
+      baseUrl?: string;
+      protocol?: string;
+      apiKey?: string;
+      headers?: Record<string, string>;
+    },
+    {
+      ok: boolean;
+      models: AiModelRecord[];
+      count: number;
+      latencyMs?: number;
+      error: string;
+      catalog: AiCatalogState;
+    }
+  >;
+  'ai.importOmp': RpcEndpoint<
+    { ompDir?: string } | void,
+    {
+      ok: boolean;
+      ompDir: string;
+      modelsFileFound?: boolean;
+      importedProviders: string[];
+      importedModels: number;
+      detectedEnvs: string[];
+      importedRole: string;
+      error: string;
+      catalog: AiCatalogState;
+    }
+  >;
+  'ai.testConnection': RpcEndpoint<
+    {
+      provider?: string;
+      apiKey?: string;
+      baseUrl?: string;
+      model?: string;
+      protocol?: string;
+      headers?: Record<string, string>;
+    } | void,
+    AiTestConnectionResult
+  >;
+  'ai.collectContext': RpcEndpoint<
+    {
+      modDir: string;
+      character?: string;
+      officialPackage?: string;
+      reportPath?: string;
+      slotMapPath?: string;
+    },
+    {
+      modDir: string;
+      modDirMissing?: boolean;
+      officialPackage: string;
+      existingProfile: ModProfile;
+      gaps: AiActionableGaps | null;
+    }
+  >;
+  'ai.diagnose': RpcEndpoint<
+    {
+      modDir: string;
+      character?: string;
+      officialPackage?: string;
+      reportPath?: string;
+      slotMapPath?: string;
+      userNote?: string;
+      sessionId?: string;
+      followupQuestion?: string;
+      language?: string;
+      llm?: {
+        provider?: string;
+        apiKey?: string;
+        baseUrl?: string;
+        model?: string;
+        reasoningEffort?: AiThinkingLevel;
+      };
+    },
+    { jobId: string }
+  >;
+  'ai.usage': RpcEndpoint<void, AiUsageSummary>;
+  'ai.resetUsage': RpcEndpoint<void, AiUsageSummary>;
+  'ai.deepseekBalance': RpcEndpoint<
+    { apiKey?: string; baseUrl?: string } | void,
+    DeepSeekBalanceResult
+  >;
 
   // Dependencies
   'deps.list': RpcEndpoint<void, { deps: Record<string, DepProbeEntry> }>;
@@ -1193,7 +1599,7 @@ export interface RpcMethodMap {
   'queue.retryFailed': RpcEndpoint<void, { retried?: number }>;
   'queue.remove': RpcEndpoint<{ queueId: string }, { ok?: boolean }>;
   'queue.reorder': RpcEndpoint<{ order: string[] }, { ok?: boolean }>;
-  'queue.start': RpcEndpoint<{ queueId?: string } | void, { started?: boolean; ok?: boolean }>;
+  'queue.start': RpcEndpoint<{ queueId?: string; forceOut?: boolean } | void, { started?: boolean; ok?: boolean }>;
   'queue.cancel': RpcEndpoint<void, { ok?: boolean }>;
 
   // Jobs & Logs

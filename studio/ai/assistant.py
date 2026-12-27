@@ -1,0 +1,673 @@
+"""In-app Pydantic AI diagnostic agent for generating validated EFMI supplements."""
+from __future__ import annotations
+
+import asyncio
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+import uuid
+
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic_ai import Agent, ModelRetry, RunContext, UsageLimits
+from pydantic_ai.capabilities import ProcessHistory
+from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.messages import (
+    PartDeltaEvent,
+    PartStartEvent,
+    TextPart,
+    TextPartDelta,
+    ThinkingPart,
+    ThinkingPartDelta,
+    ToolCallPart,
+)
+
+from studio.ai.catalog import resolve_model_limits
+from studio.ai.compaction import build_history_compactor
+from studio.ai.context import (
+    build_ai_context,
+    inspect_conversion_report as _inspect_conversion_report,
+    inspect_official_source,
+    list_ini_sections,
+    read_ini_sections,
+)
+from studio.ai.providers import LlmConfig, build_model_settings, build_pydantic_model
+from studio.ai.usage import estimate_usage_cost
+from studio.pipeline.supplement import (
+    SUPPLEMENT_SCHEMA_VERSION,
+    validate_supplement,
+)
+
+__all__ = [
+    'SupplementProposal',
+    'SupplementSpec',
+    'clear_diagnosis_sessions',
+    'diagnose_mod',
+]
+
+#: In-memory LRU cache of recent diagnosis conversation histories so follow-up
+#: questions continue the exact Pydantic AI message thread (bounded at 16).
+_MAX_DIAGNOSIS_SESSIONS = 16
+_DIAGNOSIS_SESSIONS: OrderedDict[str, dict[str, Any]] = OrderedDict()
+
+
+def clear_diagnosis_sessions() -> None:
+    """Clear cached in-memory diagnosis sessions."""
+    _DIAGNOSIS_SESSIONS.clear()
+
+
+def _store_session(session_id: str, payload: dict[str, Any]) -> None:
+    _DIAGNOSIS_SESSIONS[session_id] = payload
+    _DIAGNOSIS_SESSIONS.move_to_end(session_id)
+    while len(_DIAGNOSIS_SESSIONS) > _MAX_DIAGNOSIS_SESSIONS:
+        _DIAGNOSIS_SESSIONS.popitem(last=False)
+
+
+class DrawRangeSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    first: int | None = None
+    count: int | None = None
+
+
+class DrawSelectorSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    component: int | None = None
+    draw_index: int | None = None
+    range: DrawRangeSpec | None = None
+    mesh_name: str | None = None
+    condition_contains: str | None = None
+
+
+class SwitchDomainSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    values: list[int | float]
+    default: int | float | None = None
+    key: str = ''
+    label: str = ''
+
+
+class ComponentPatchSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    taken_over: bool | None = None
+    ib_skip_only: bool | None = None
+    cpu_posed: bool | None = None
+    match_index_count: int | None = None
+    bone_index_offset: int | None = None
+    hash: str | None = None
+    texture_refs: dict[str, str] | None = None
+
+
+class ExtraEntryRunSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    component: int
+    section: str
+    pre_conditions: list[str] = Field(default_factory=list)
+    reason: str = ''
+
+
+class PatchDrawSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    match: DrawSelectorSpec
+    drop: bool = False
+    set_conditions: list[str] | None = None
+    add_conditions: list[str] | None = None
+    remove_conditions: list[str] | None = None
+    set_resources: dict[str, str] | None = None
+    set_textures: dict[str, str] | None = None
+    set_color_bindings: dict[str, dict[str, str]] | None = None
+    ttl: bool | None = None
+    ttl_alpha: float | None = None
+    ttl_mask_channel: int | None = None
+    reason: str = ''
+
+
+class InsertDrawSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    component: int
+    clone_from: DrawSelectorSpec | None = None
+    first: int | None = None
+    count: int | None = None
+    mesh_name: str = ''
+    conditions: list[str] = Field(default_factory=list)
+    resources: dict[str, str] = Field(default_factory=dict)
+    texture_refs: dict[str, str] = Field(default_factory=dict)
+    ttl: bool = False
+    ttl_alpha: float | None = None
+    ttl_mask_channel: int | None = None
+    reason: str = ''
+
+
+class ParseSupplementSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    variable_defaults: dict[str, int | float] = Field(default_factory=dict)
+    switch_domains: dict[str, SwitchDomainSpec] = Field(default_factory=dict)
+    toggle_aliases: dict[str, str] = Field(default_factory=dict)
+    runtime_guards: list[str] = Field(default_factory=list)
+    ignore_sections: list[str] = Field(default_factory=list)
+    component_patches: dict[str, ComponentPatchSpec] = Field(default_factory=dict)
+    extra_entry_runs: list[ExtraEntryRunSpec] = Field(default_factory=list)
+    patch_draws: list[PatchDrawSpec] = Field(default_factory=list)
+    insert_draws: list[InsertDrawSpec] = Field(default_factory=list)
+
+
+class ComponentTargetSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    official_mesh: str
+    submesh: int = 0
+    material_slot: int | None = None
+    bone_palette_fallback: bool = True
+    extra_bone_meshes: list[str] = Field(default_factory=list)
+    hide_official_meshes: list[str] = Field(default_factory=list)
+    reason: str = ''
+
+
+class TextureHashAliasSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    official_texture: str | None = None
+    component: int | None = None
+    kind: str | None = None
+    resource: str | None = None
+    reason: str = ''
+
+
+class SlotMapSupplementSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    component_targets: dict[str, ComponentTargetSpec] = Field(default_factory=dict)
+    texture_hash_aliases: dict[str, TextureHashAliasSpec] = Field(default_factory=dict)
+
+
+class TransparencySpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    mode: Literal['opaque', 'alpha_test', 'alpha_blend', 'layered_blend']
+    threshold: float | None = None
+    src_blend: int | None = None
+    dst_blend: int | None = None
+    zwrite: int | None = None
+    render_queue: int | None = None
+    donor_material: str = ''
+
+
+class MaterialDecisionSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    component: int
+    source_index: int | None = None
+    textures: dict[str, str] = Field(default_factory=dict)
+    transparency: TransparencySpec | None = None
+    material_props: dict[str, Any] = Field(default_factory=dict)
+    reason: str = ''
+
+
+class ExportSupplementSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    keep_unmodified_targets: list[str] = Field(default_factory=list)
+    hide_official_targets: list[str] = Field(default_factory=list)
+    skip_components: list[int] = Field(default_factory=list)
+    force_include_components: list[int] = Field(default_factory=list)
+
+
+class SupplementSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    parse: ParseSupplementSpec = Field(default_factory=ParseSupplementSpec)
+    slot_map: SlotMapSupplementSpec = Field(default_factory=SlotMapSupplementSpec)
+    material_decisions: list[MaterialDecisionSpec] = Field(default_factory=list)
+    export: ExportSupplementSpec = Field(default_factory=ExportSupplementSpec)
+
+
+class SupplementProposal(BaseModel):
+    """Structured final output emitted by the in-app diagnostic AI assistant."""
+
+    model_config = ConfigDict(extra='forbid')
+    summary: str = Field(description='Concise explanation of the root causes found and how the supplement fixes them.')
+    findings: list[str] = Field(default_factory=list, description='Key evidence-backed findings.')
+    supplement: SupplementSpec = Field(default_factory=SupplementSpec)
+
+
+_SYSTEM_PROMPT = """You are Endfield Studio's EFMI -> EFF Conversion Diagnostic Assistant.
+Your job is to inspect deterministic conversion gaps and EFMI mod INI sections, then produce a minimal, accurate, validated `SupplementProposal` JSON that repairs missing parts, broken switch branches, drifted IB/texture hashes, or material assignments.
+
+Hard rules:
+1. ALWAYS call `get_conversion_context` first to inspect `actionable_gaps`, parsed components, and official source candidates.
+2. When you need to verify INI branch logic, CommandLists, or drifted hashes, use `list_mod_ini_sections` and `read_mod_ini_sections` instead of guessing. When investigating exported material/texture bindings, mesh targets, vertex-transfer matches, or hidden parts from the latest conversion run, call `inspect_conversion_report` (`section` = `summary` / `materials` / `bindings` / `transfers` / `derived`, with `filter_text`) instead of guessing.
+3. For missed CommandLists with nested if/elif/else branches, prefer `supplement.parse.extra_entry_runs` so the native BranchTracker replays the full tree instead of manually listing every draw.
+4. For unmapped components caused by game-version IB/index drift, map `supplement.slot_map.component_targets[cid]` to an existing `official_mesh` from `official_catalog.lod0_meshes` (prefer unclaimed or closest index/bone-palette match). If a single old component covers multiple split official meshes that automatic split-mesh matching did not resolve, also list companion meshes in `component_targets[cid].extra_bone_meshes` and `supplement.export.hide_official_targets`. Also check `actionable_gaps.split_mesh_overlaps` and `actionable_gaps.skin_sanitized` for any residual overlap or stripped bone weights.
+5. CRITICAL — understand `skipped_unmodified_targets` correctly: in EFF Format 3, skipping an unmodified target is a **benign optimization** meaning the converter does NOT emit a redundant `[Replace]` mesh because the mod's geometry & textures match vanilla — the game continues rendering the original official vanilla mesh cleanly (skipping it does **NOT** delete, hide, or lose that part!). NEVER add `keep_unmodified_targets` just because a vanilla-identical mesh (such as `hairshadow_01` or `eyeshadow_01`) appears in `skipped_unmodified_targets`. Only add `keep_unmodified_targets` when there is concrete evidence the mod actually modified that part (e.g., the user explicitly reports a missing tweak/texture on it, or you are simultaneously adding a `texture_hash_aliases` / `material_decisions` override targeting it). If no real conversion defect remains, return an empty `supplement` (`{}`) and explain that no patch is needed.
+6. For drifted texture hashes, add `supplement.slot_map.texture_hash_aliases` pointing to an existing official texture or `(component, kind)`.
+7. NEVER invent resource names, INI section names, or official mesh names. NEVER put disallowed EFFMAT keys in `material_props` (only `float.*`, `int.*`, `value4.*`, `color.*`, `texture_scale.*`, `texture_offset.*`, `keyword.*`, `remove.*`, `tag.*`, `texture.*`, `render_queue`).
+8. Call `validate_proposal` before finishing whenever you construct non-empty rules, and ensure every validation error is resolved.
+9. Incremental / follow-up diagnosis: check `existing_profile.supplement` and `existing_profile.notes` from `get_conversion_context`. If the user already has saved supplement rules and is diagnosing an additional symptom, **preserve every still-valid existing rule** in your returned `supplement` alongside your new fixes (only modify or drop an existing rule if it was wrong or directly conflicts with the new fix).
+10. Reply in the user's requested language (default Chinese when unspecified) for `summary`, `findings`, and `reason` fields.
+"""
+
+
+@dataclass
+class _AgentDeps:
+    mod_root: Path
+    official_package: Path | None
+    report_path: Path | None
+    context_bundle: dict[str, Any]
+    trace: list[dict[str, Any]]
+    on_event: Callable[[dict[str, Any]], None] | None = None
+    cancel_check: Callable[[], bool] | None = None
+
+    def emit(self, kind: str, message: str, detail: dict[str, Any] | None = None) -> None:
+        entry: dict[str, Any] = {'kind': kind, 'message': message}
+        if detail:
+            entry['detail'] = detail
+        self.trace.append(entry)
+        if self.on_event is not None:
+            self.on_event(entry)
+        if self.cancel_check is not None and self.cancel_check():
+            raise RuntimeError('AI diagnosis cancelled by user')
+
+
+def _strip_empty(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        cleaned = {k: _strip_empty(v) for k, v in obj.items()}
+        return {k: v for k, v in cleaned.items() if v not in (None, '', {}, [])}
+    if isinstance(obj, list):
+        return [_strip_empty(v) for v in obj]
+    return obj
+
+
+def _build_agent(
+    model: Any,
+    retries: int,
+    *,
+    capabilities: list[Any] | None = None,
+) -> Any:
+    agent: Agent[_AgentDeps, SupplementProposal] = Agent(
+        model,
+        deps_type=_AgentDeps,
+        output_type=SupplementProposal,
+        instructions=_SYSTEM_PROMPT,
+        retries=retries,
+        capabilities=capabilities or [],
+    )
+
+    @agent.tool
+    def get_conversion_context(ctx: RunContext[_AgentDeps]) -> dict[str, Any]:
+        """Return actionable conversion gaps, parsed components, and official mesh catalog."""
+        ctx.deps.emit('tool', 'Inspecting conversion gaps and parsed mod context')
+        return ctx.deps.context_bundle
+
+    @agent.tool
+    def list_mod_ini_sections(ctx: RunContext[_AgentDeps], filter_prefix: str = '') -> list[dict[str, Any]]:
+        """List INI section names in the mod (optional case-insensitive substring filter)."""
+        ctx.deps.emit('tool', f'Listing INI sections (filter={filter_prefix!r})')
+        return list_ini_sections(ctx.deps.mod_root, filter_prefix)
+
+    @agent.tool
+    def read_mod_ini_sections(ctx: RunContext[_AgentDeps], names: list[str]) -> dict[str, Any]:
+        """Read raw INI source lines for up to 20 named sections."""
+        ctx.deps.emit('tool', f'Reading INI sections: {", ".join(names[:6])}')
+        return read_ini_sections(ctx.deps.mod_root, names)
+
+    @agent.tool
+    def inspect_official_assets(ctx: RunContext[_AgentDeps]) -> dict[str, Any]:
+        """Inspect official EFF source LOD0 meshes, bone palette counts, and textures."""
+        ctx.deps.emit('tool', 'Inspecting official EFF source catalog')
+        return inspect_official_source(ctx.deps.official_package)
+
+    @agent.tool
+    def inspect_conversion_report(
+        ctx: RunContext[_AgentDeps],
+        section: str = 'summary',
+        filter_text: str = '',
+        max_items: int = 30,
+    ) -> dict[str, Any]:
+        """Inspect slices of the latest conversion-report.json (section: summary/materials/bindings/transfers/derived)."""
+        ctx.deps.emit(
+            'tool',
+            f'Inspecting conversion report (section={section!r}, filter={filter_text!r})',
+        )
+        return _inspect_conversion_report(
+            ctx.deps.report_path,
+            section=section,
+            filter_text=filter_text,
+            max_items=max_items,
+        )
+
+    @agent.tool
+    def validate_proposal(ctx: RunContext[_AgentDeps], supplement: SupplementSpec) -> dict[str, Any]:
+        """Deterministically validate a candidate supplement against the mod and official source."""
+        ctx.deps.emit('tool', 'Running deterministic DrawPlan & resource validation')
+        payload = _strip_empty(supplement.model_dump(exclude_none=True))
+        return validate_supplement(
+            ctx.deps.mod_root,
+            {'supplement': payload},
+            official_package=ctx.deps.official_package,
+        )
+
+    @agent.output_validator
+    def _validate_final_proposal(
+        ctx: RunContext[_AgentDeps],
+        proposal: SupplementProposal,
+    ) -> SupplementProposal:
+        payload = _strip_empty(proposal.supplement.model_dump(exclude_none=True))
+        result = validate_supplement(
+            ctx.deps.mod_root,
+            {'supplement': payload},
+            official_package=ctx.deps.official_package,
+        )
+        if not result['valid']:
+            ctx.deps.emit(
+                'validation_retry',
+                f'Validation failed with {len(result["errors"])} error(s); asking model to repair',
+                {'errors': result['errors']},
+            )
+            raise ModelRetry(
+                'Supplement validation failed. Fix these exact errors and return a valid proposal:\n- '
+                + '\n- '.join(result['errors'])
+            )
+        ctx.deps.emit('validated', 'Supplement passed deterministic validation')
+        return proposal
+
+    return agent
+
+
+def _model_supports_stream(model: Any) -> bool:
+    """Return True if the pydantic-ai model supports ``node.stream()``."""
+    # FunctionModel only supports streaming when ``stream_function`` is supplied.
+    if model.__class__.__name__ == 'FunctionModel' and getattr(model, 'stream_function', None) is None:
+        return False
+    return True
+
+
+async def _run_agent_streaming(
+    agent: Any,
+    prompt: str,
+    *,
+    deps: _AgentDeps,
+    model_settings: Any,
+    usage_limits: UsageLimits | None,
+    message_history: list[Any] | None = None,
+    on_stream: Callable[[dict[str, Any]], None] | None,
+    cancel_check: Callable[[], bool] | None,
+) -> tuple[Any, str]:
+    """Execute ``agent.iter(...)`` and stream thinking/text/tool events in real time."""
+    thinking_chunks: list[str] = []
+    turn_idx = 0
+
+    def _check_cancel() -> None:
+        if cancel_check is not None and cancel_check():
+            raise RuntimeError('AI diagnosis cancelled by user')
+
+    def _emit_stream(payload: dict[str, Any]) -> None:
+        if on_stream is not None:
+            on_stream(payload)
+
+    async with agent.iter(
+        prompt,
+        deps=deps,
+        model_settings=model_settings,
+        usage_limits=usage_limits,
+        message_history=message_history,
+    ) as run:
+        async for node in run:
+            _check_cancel()
+            if Agent.is_model_request_node(node):
+                turn_idx += 1
+                if turn_idx > 1 and thinking_chunks and not thinking_chunks[-1].endswith('\n'):
+                    sep = '\n\n'
+                    thinking_chunks.append(sep)
+                    _emit_stream({'kind': 'thinking', 'delta': sep, 'turn': turn_idx})
+                _emit_stream({'kind': 'turn_start', 'turn': turn_idx})
+                async with node.stream(run.ctx) as request_stream:
+                    async for event in request_stream:
+                        _check_cancel()
+                        if isinstance(event, PartStartEvent):
+                            part = event.part
+                            if isinstance(part, ThinkingPart) and part.content:
+                                thinking_chunks.append(part.content)
+                                _emit_stream({'kind': 'thinking', 'delta': part.content, 'turn': turn_idx})
+                            elif isinstance(part, TextPart) and part.content:
+                                _emit_stream({'kind': 'text', 'delta': part.content, 'turn': turn_idx})
+                            elif isinstance(part, ToolCallPart):
+                                _emit_stream({
+                                    'kind': 'tool_start',
+                                    'toolName': str(part.tool_name or ''),
+                                    'turn': turn_idx,
+                                })
+                        elif isinstance(event, PartDeltaEvent):
+                            delta = event.delta
+                            if isinstance(delta, ThinkingPartDelta) and delta.content_delta:
+                                thinking_chunks.append(delta.content_delta)
+                                _emit_stream({'kind': 'thinking', 'delta': delta.content_delta, 'turn': turn_idx})
+                            elif isinstance(delta, TextPartDelta) and delta.content_delta:
+                                _emit_stream({'kind': 'text', 'delta': delta.content_delta, 'turn': turn_idx})
+            elif Agent.is_call_tools_node(node):
+                async with node.stream(run.ctx) as tool_stream:
+                    async for _event in tool_stream:
+                        _check_cancel()
+        return run.result, ''.join(thinking_chunks)
+
+
+def diagnose_mod(
+    mod_root: Path | str,
+    config: LlmConfig,
+    *,
+    character: str | None = None,
+    official_package: Path | str | None = None,
+    report_path: Path | str | None = None,
+    slot_map_path: Path | str | None = None,
+    user_note: str = '',
+    session_id: str = '',
+    followup_question: str = '',
+    language: str = 'zh',
+    on_event: Callable[[dict[str, Any]], None] | None = None,
+    on_stream: Callable[[dict[str, Any]], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+    model_override: Any = None,
+) -> dict[str, Any]:
+    """Run the Pydantic AI diagnostic agent and return a validated supplement proposal."""
+    mod_path = Path(mod_root).resolve()
+    trace: list[dict[str, Any]] = []
+
+    sid = str(session_id or '').strip()
+    followup = str(followup_question or '').strip()
+    cached_session = _DIAGNOSIS_SESSIONS.get(sid) if (sid and followup) else None
+    prior_messages: list[Any] | None = None
+    turn_count = 1
+    if cached_session is not None and cached_session.get('mod_root') == str(mod_path):
+        prior_messages = list(cached_session.get('messages') or ())
+        turn_count = int(cached_session.get('turnCount', 1)) + 1
+        context_bundle = cached_session.get('context_bundle') or build_ai_context(
+            mod_path,
+            character=character,
+            official_package=official_package,
+            report_path=report_path,
+            slot_map_path=slot_map_path,
+        )
+        if on_event is not None:
+            on_event({'kind': 'context', 'message': f'Continuing diagnosis session {sid} (turn #{turn_count})'})
+    else:
+        sid = uuid.uuid4().hex[:12]
+        if on_event is not None:
+            on_event({'kind': 'context', 'message': 'Collecting 5-ledger conversion gaps and mod context'})
+        context_bundle = build_ai_context(
+            mod_path,
+            character=character,
+            official_package=official_package,
+            report_path=report_path,
+            slot_map_path=slot_map_path,
+        )
+    pkg_dir = Path(context_bundle['official_package']) if context_bundle.get('official_package') else None
+
+    cfg = config.resolved()
+    limits = resolve_model_limits(
+        cfg.provider,
+        cfg.model,
+        cfg.protocol,
+        reasoning_effort=cfg.reasoning_effort,
+    )
+    compaction_events: list[dict[str, Any]] = []
+
+    deps = _AgentDeps(
+        mod_root=mod_path,
+        official_package=pkg_dir,
+        report_path=Path(report_path) if report_path else None,
+        context_bundle=context_bundle,
+        trace=trace,
+        on_event=on_event,
+        cancel_check=cancel_check,
+    )
+
+    def _on_compact(info: dict[str, Any]) -> None:
+        compaction_events.append(info)
+        deps.emit(
+            'compact',
+            f'Compacted history: ~{info["beforeTokens"]} -> ~{info["afterTokens"]} est. tokens '
+            f'({info["compactedParts"]} tool output(s) folded)',
+            info,
+        )
+
+    compactor = build_history_compactor(
+        context_window=int(limits['contextWindow']),
+        history_budget_tokens=int(limits['historyBudgetTokens']),
+        on_compact=_on_compact,
+    )
+    model = model_override if model_override is not None else build_pydantic_model(cfg)
+    agent = _build_agent(
+        model,
+        retries=cfg.max_retries,
+        capabilities=[ProcessHistory(compactor)],
+    )
+    usage_limits = UsageLimits(
+        request_limit=int(limits['requestLimit']),
+        tool_calls_limit=int(limits['toolCallsLimit']),
+        total_tokens_limit=int(limits['totalTokensLimit']),
+        per_request_input_tokens_limit=int(limits['perRequestInputLimit']),
+    )
+
+    lang_hint = 'Simplified Chinese (简体中文)' if str(language).lower().startswith('zh') else 'English'
+    if prior_messages is not None and followup:
+        prompt = '\n'.join([
+            f'User follow-up question / refinement on mod "{mod_path.name}": {followup}',
+            'Inspect additional INI sections or conversion report slices if needed, answer the follow-up clearly in `summary`/`findings`, and return the complete updated `supplement` (preserving still-valid rules from your previous turn unless the follow-up explicitly supersedes them).',
+            f'Write summary, findings, and reason fields in {lang_hint}.',
+        ])
+    else:
+        prompt_parts = [
+            f'Diagnose EFMI -> EFF conversion gaps for mod "{mod_path.name}" and propose a minimal, validated supplement.',
+            f'Write summary, findings, and reason fields in {lang_hint}.',
+        ]
+        if user_note.strip():
+            prompt_parts.append(f'User note / observed symptom: {user_note.strip()}')
+        if followup:
+            prompt_parts.append(f'User follow-up question: {followup}')
+        prompt = '\n'.join(prompt_parts)
+
+    deps.emit(
+        'llm',
+        f'Calling {cfg.provider}:{cfg.model} (effort={cfg.reasoning_effort or "default"}, '
+        f'ctx={limits["contextWindow"] // 1000}k, max_out={limits["effectiveMaxOutput"]})',
+    )
+    model_settings = build_model_settings(cfg) if model_override is None else None
+    thinking_text = ''
+    try:
+        if _model_supports_stream(model):
+            run_result, thinking_text = asyncio.run(
+                _run_agent_streaming(
+                    agent,
+                    prompt,
+                    deps=deps,
+                    model_settings=model_settings,
+                    usage_limits=usage_limits,
+                    message_history=prior_messages,
+                    on_stream=on_stream,
+                    cancel_check=cancel_check,
+                )
+            )
+        else:
+            run_result = agent.run_sync(
+                prompt,
+                deps=deps,
+                model_settings=model_settings,
+                usage_limits=usage_limits,
+                message_history=prior_messages,
+            )
+    except UsageLimitExceeded as exc:
+        raise RuntimeError(
+            f'AI diagnosis stopped after reaching context/request budget limit '
+            f'(requests<={limits["requestLimit"]}, total_tokens<={limits["totalTokensLimit"]}): {exc}'
+        ) from exc
+    proposal: SupplementProposal = run_result.output
+    supplement_dict = _strip_empty(proposal.supplement.model_dump(exclude_none=True))
+    validation = validate_supplement(
+        mod_path,
+        {'supplement': supplement_dict},
+        official_package=pkg_dir,
+    )
+
+    # Persist updated conversation messages for seamless follow-up turns.
+    all_msgs_fn = getattr(run_result, 'all_messages', None)
+    if callable(all_msgs_fn):
+        try:
+            _store_session(sid, {
+                'mod_root': str(mod_path),
+                'official_package': str(pkg_dir) if pkg_dir else '',
+                'report_path': str(report_path) if report_path else '',
+                'context_bundle': context_bundle,
+                'messages': list(all_msgs_fn()),
+                'turnCount': turn_count,
+            })
+        except Exception:
+            pass
+
+    usage_raw = getattr(run_result, 'usage', None)
+    if callable(usage_raw) and not hasattr(usage_raw, 'total_tokens'):
+        usage_raw = usage_raw()
+    input_toks = int(getattr(usage_raw, 'input_tokens', 0) or 0) if usage_raw is not None else 0
+    output_toks = int(getattr(usage_raw, 'output_tokens', 0) or 0) if usage_raw is not None else 0
+    cache_read_toks = int(getattr(usage_raw, 'cache_read_tokens', 0) or 0) if usage_raw is not None else 0
+    total_toks = int(getattr(usage_raw, 'total_tokens', 0) or (input_toks + output_toks)) if usage_raw is not None else 0
+    req_count = int(getattr(usage_raw, 'requests', 0) or 0) if usage_raw is not None else 0
+    cost_info = estimate_usage_cost(
+        cfg.provider,
+        cfg.model,
+        input_tokens=input_toks,
+        output_tokens=output_toks,
+        cache_read_tokens=cache_read_toks,
+    )
+    usage = {
+        'inputTokens': input_toks,
+        'outputTokens': output_toks,
+        'cacheReadTokens': cache_read_toks,
+        'totalTokens': total_toks,
+        'requests': req_count,
+        'costUsd': cost_info['totalCostUsd'],
+        'costCny': cost_info['totalCostCny'],
+        'inputCostUsd': cost_info['inputCostUsd'],
+        'outputCostUsd': cost_info['outputCostUsd'],
+        'priced': cost_info['priced'],
+        'isFree': cost_info['isFree'],
+    } if usage_raw is not None else {}
+
+    return {
+        'schemaVersion': SUPPLEMENT_SCHEMA_VERSION,
+        'sessionId': sid,
+        'turnCount': turn_count,
+        'followupQuestion': followup,
+        'provider': cfg.provider,
+        'model': cfg.model,
+        'modDir': str(mod_path),
+        'officialPackage': str(pkg_dir) if pkg_dir else '',
+        'summary': proposal.summary,
+        'findings': list(proposal.findings),
+        'thinking': thinking_text,
+        'supplement': supplement_dict,
+        'validation': validation,
+        'trace': trace,
+        'gaps': context_bundle.get('actionable_gaps', {}),
+        'usage': usage,
+        'contextBudget': {
+            'contextWindow': limits['contextWindow'],
+            'maxOutput': limits['effectiveMaxOutput'],
+            'historyBudgetTokens': limits['historyBudgetTokens'],
+            'totalTokensLimit': limits['totalTokensLimit'],
+            'requestLimit': limits['requestLimit'],
+            'compactionCount': len(compaction_events),
+            'savedTokensEst': sum(int(ev.get('savedTokens', 0)) for ev in compaction_events),
+        },
+    }

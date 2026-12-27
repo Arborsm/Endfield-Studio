@@ -166,7 +166,8 @@ class RabbitFxTexturesTests(unittest.TestCase):
             [r['name'] for r in reports],
             [
                 'body_base', 'cs_material_controls', 'effect_diagnostics',
-                'efmittl_translucency', 'rabbitfx_textures', 'zenkashiki_overlay',
+                'efmittl_translucency', 'profile_supplement',
+                'rabbitfx_textures', 'zenkashiki_overlay',
             ],
         )
 

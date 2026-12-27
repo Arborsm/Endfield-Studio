@@ -488,7 +488,14 @@ def collect_filters(sections: list[IniSection]) -> dict[str, FilterDef]:
     return filters
 
 
-def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
+def parse_mod(
+    root: Path,
+    ini_name: str | None = None,
+    *,
+    apply_supplement: bool = True,
+    profile: dict[str, Any] | None = None,
+    adapter_switches: dict[str, bool] | None = None,
+) -> ParsedMod:
     """Parse an EFMI / 3DMigoto / XXMI mod directory into a ``ParsedMod``."""
     root = Path(root)
     if ini_name:
@@ -1027,5 +1034,21 @@ def parse_mod(root: Path, ini_name: str | None = None) -> ParsedMod:
             'uav_variants_collapsed': uav_variants_collapsed,
         },
     )
+    if apply_supplement:
+        from studio.pipeline.adapters import AdapterContext, run_parse_adapters
+
+        parse_adapter_records = run_parse_adapters(
+            parsed,
+            AdapterContext(
+                mod_root=root,
+                package=None,
+                official_package=None,
+                parsed=parsed,
+                profile=profile,
+            ),
+            switches=adapter_switches,
+        )
+        if parse_adapter_records:
+            print('PARSE_ADAPTERS', parse_adapter_records)
     assign_inverse_atlas_uv(parsed)
     return parsed

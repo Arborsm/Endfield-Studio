@@ -657,10 +657,17 @@ def build_bone_slot_map(
     mod_root: Path,
     pkg_dir: Path,
     out_path: Path,
+    *,
+    profile: dict[str, Any] | None = None,
+    adapter_switches: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
     """Build and write the EFF bone-slot map JSON for ``mod_root`` and ``pkg_dir``."""
     eiem_format = _load_eiem_format()
-    parsed = emr.parse_mod(mod_root)
+    parsed = emr.parse_mod(
+        mod_root,
+        profile=profile,
+        adapter_switches=adapter_switches,
+    )
     ranges = parse_merged_skeleton_ranges(parsed)
     boss_target = pkg_dir.name.casefold() == 'eny_0134_jsspsi_postmodel.eff'
 
@@ -777,6 +784,7 @@ def build_bone_slot_map(
     )
 
     matches = match_components(parsed.components, meshes, pkg_dir=pkg_dir)
+    unmatched_range_items: list[tuple[int, int, int | None]] = []
     for cid, off, count in range_items:
         comp = parsed.components.get(cid)
         if comp is None:
@@ -789,12 +797,7 @@ def build_bone_slot_map(
             else matches[cid]
         )
         if mesh is None:
-            reason = (
-                f'no unique official mesh for IB hash {comp.hash}'
-                if comp.match_index_count is None
-                else f'no official mesh matches index count {comp.match_index_count}'
-            )
-            result['warnings'].append(f'component {cid}: {reason}')
+            unmatched_range_items.append((cid, off, count))
             continue
         if material_slot is None:
             result['warnings'].append(
@@ -908,6 +911,181 @@ def build_bone_slot_map(
                 'leaf': path.rsplit('/', 1)[-1] or 'root',
             }
         result['components'][str(cid)] = entry
+
+    # Deterministic split-mesh matching: if an EFMI component authored against
+    # an older game build no longer matches any single official mesh, check
+    # whether its index count and bone palette correspond uniquely to a pair of
+    # unclaimed LOD0 official meshes that the game later split apart.  Recover
+    # exact per-slot bone indices via nearest-vertex skin-weight correlation
+    # and route each draw to its matching official mesh target.
+    if unmatched_range_items and not boss_maps:
+        from studio.pipeline.blender.split_mesh_solver import (
+            assign_draws_to_split_targets,
+            find_split_mesh_match,
+            solve_split_bone_palette,
+        )
+
+        claimed_families = {
+            _FAMILY_RE.sub('', Path(f).stem) for f in claimed_mesh_files
+        }
+        unclaimed_lod0 = [
+            m
+            for m in meshes
+            if m['lod'] == 0
+            and _FAMILY_RE.sub('', Path(m['file']).stem) not in claimed_families
+        ]
+        for cid, off, count in unmatched_range_items:
+            comp = parsed.components[cid]
+            split_pair = find_split_mesh_match(
+                comp,
+                unclaimed_lod0,
+                mod_root=mod_root,
+                parsed=parsed,
+                expected_bone_count=count,
+            )
+            if not split_pair:
+                reason = (
+                    f'no unique official mesh for IB hash {comp.hash}'
+                    if comp.match_index_count is None
+                    else f'no official mesh matches index count {comp.match_index_count}'
+                )
+                result['warnings'].append(f'component {cid}: {reason}')
+                continue
+
+            primary = split_pair[0]
+            companions = split_pair[1:]
+            for m in split_pair:
+                claimed_mesh_files.add(m['file'])
+                if m in unclaimed_lod0:
+                    unclaimed_lod0.remove(m)
+
+            resolved_slots = solve_split_bone_palette(
+                mod_root,
+                parsed,
+                comp,
+                split_pair,
+                pkg_dir=pkg_dir,
+                all_meshes=meshes,
+                expected_slot_count=count,
+            )
+            draw_targets = assign_draws_to_split_targets(
+                mod_root,
+                parsed,
+                comp,
+                split_pair,
+                pkg_dir=pkg_dir,
+            )
+            draw_targets_by_range: dict[str, str] = {}
+            for idx_str, target_stem in draw_targets.items():
+                idx_i = int(idx_str)
+                if 0 <= idx_i < len(comp.draws):
+                    d_obj = comp.draws[idx_i]
+                    rkey = f'{int(d_obj.first)}:{int(d_obj.count)}'
+                    draw_targets_by_range.setdefault(rkey, target_stem)
+
+            effective_count = count if count is not None else len(resolved_slots)
+            textures: dict[str, dict[str, str]] = {}
+            for kind, resource_name in comp.texture_refs.items():
+                resource = parsed.resources.get(resource_name)
+                if resource and resource.normalized_filename:
+                    textures[kind] = {
+                        'resource': resource_name,
+                        'path': resource.normalized_filename,
+                    }
+            pass_stacks = [
+                list(stack)
+                for stack in getattr(comp, 'pass_through_conditions', ())
+            ]
+            color_bindings = {
+                str(cond): dict(arm)
+                for cond, arm in (getattr(comp, 'color_bindings', None) or {}).items()
+            }
+            used_vars: set[str] = set()
+            for draw in comp.draws:
+                used_vars |= condition_variables(draw.conditions)
+            for stack in pass_stacks:
+                used_vars |= condition_variables(stack)
+            for cond in color_bindings:
+                used_vars |= condition_variables([cond])
+
+            split_slots: dict[str, dict[str, Any]] = {}
+            for sinfo in resolved_slots:
+                gs = str(off + int(sinfo['local_index']))
+                if gs in seen_global_slots:
+                    raise RuntimeError(
+                        f'bone slot collision: global slot {gs} claimed by both '
+                        f'Component {seen_global_slots[gs]} and Component {cid}'
+                    )
+                seen_global_slots[gs] = cid
+                split_slots[gs] = dict(sinfo)
+
+            split_entry: dict[str, Any] = {
+                'offset': off,
+                'count': effective_count,
+                'mesh': primary['file'],
+                'matched_lod': primary['lod'],
+                'official_name': primary['name'],
+                'official_vertex_count': primary['vertex_count'],
+                'official_index_count': primary['index_count'],
+                'official_submeshes': primary.get('submeshes', []),
+                'matched_submesh': None,
+                'material_slot': 0,
+                'textures': textures,
+                'is_static': len(resolved_slots) == 0,
+                'ib_skip_only': bool(getattr(comp, 'ib_skip_only', False)),
+                'taken_over': bool(getattr(comp, 'taken_over', False)),
+                'cpu_posed': bool(getattr(comp, 'cpu_posed', False)),
+                'local_bone_indices': bool(
+                    getattr(parsed, 'has_merged_skeleton', False)
+                    and getattr(comp, 'merged_skeleton_id', None) is None
+                    and not getattr(comp, 'cpu_posed', False)
+                    and not comp.texture_only_passthrough
+                ),
+                'pass_through_conditions': pass_stacks,
+                'color_bindings': color_bindings,
+                'pass_through_visible': pass_through_visible(
+                    pass_stacks,
+                    getattr(parsed, 'defaults', {}) or {},
+                    switch_vars,
+                ),
+                'switch_variables': sorted(used_vars),
+                'texture_only_passthrough': comp.texture_only_passthrough,
+                'vanilla_fallback_conditions': list(
+                    getattr(comp, 'vanilla_fallback_conditions', ()) or []
+                ),
+                'source_hash': str(getattr(comp, 'hash', '') or '').lower(),
+                'source_match_index_count': comp.match_index_count,
+                'official_index_hash': primary['index_hash'],
+                'source_draw_count': len(getattr(comp, 'draws', ()) or ()),
+                'palette_count': len(resolved_slots),
+                'palette_matches_count': len(resolved_slots) == effective_count,
+                'split_companion_meshes': [m['name'] for m in companions],
+                'split_companion_files': [m['file'] for m in companions],
+                'split_companion_submeshes': {
+                    Path(m['file']).stem: len(m.get('submeshes') or [])
+                    for m in companions
+                },
+                'slots': split_slots,
+            }
+            if draw_targets:
+                split_entry['draw_official_targets'] = draw_targets
+            if draw_targets_by_range:
+                split_entry['draw_official_targets_by_range'] = draw_targets_by_range
+            result['components'][str(cid)] = split_entry
+            print(
+                f'SPLIT_MESH_MATCH component={cid} primary={primary["name"]} '
+                f'companions={[m["name"] for m in companions]} '
+                f'slots={len(split_slots)} draw_targets={draw_targets}'
+            )
+    elif unmatched_range_items:
+        for cid, _off, _count in unmatched_range_items:
+            comp = parsed.components[cid]
+            reason = (
+                f'no unique official mesh for IB hash {comp.hash}'
+                if comp.match_index_count is None
+                else f'no official mesh matches index count {comp.match_index_count}'
+            )
+            result['warnings'].append(f'component {cid}: {reason}')
 
     # Discover auxiliary `[TextureOverride*]` skip-only sections (such as
     # secondary weapon attachments `WedgeSight` / `WedgePart` with `handling = skip`
@@ -1062,6 +1240,27 @@ def build_bone_slot_map(
             entry['boss_rows'] = local_rows
         result['boss_shared_rows'] = shared
 
+    # Run Stage-2 slot_map adapters (e.g. profile_supplement explicit component
+    # targets & drifted texture hash aliases) before LOD deduplication and
+    # total-slot accounting.
+    from studio.pipeline.adapters import AdapterContext, run_slot_map_adapters
+
+    slot_map_adapter_records = run_slot_map_adapters(
+        result,
+        meshes,
+        AdapterContext(
+            mod_root=mod_root,
+            package=None,
+            official_package=pkg_dir,
+            parsed=parsed,
+            profile=profile,
+        ),
+        switches=adapter_switches,
+    )
+    if slot_map_adapter_records:
+        result['slot_map_adapters'] = slot_map_adapter_records
+        print('SLOT_MAP_ADAPTERS', slot_map_adapter_records)
+
     # Drop higher-LOD duplicates of the same mesh family since LOD0 is expanded
     # across all requested LOD tiers on export.
     tiers = {
@@ -1118,6 +1317,10 @@ def build_bone_slot_map(
         for entry in result['components'].values()
         if entry.get('official_name')
     }
+    for entry in result['components'].values():
+        for comp_name in entry.get('split_companion_meshes') or ():
+            if comp_name:
+                claimed_targets_cf.add(str(comp_name).casefold())
     raw_nib_entries: list[tuple[str, int, dict[str, Any]]] = []
     for nib in getattr(parsed, 'native_ib_overrides', None) or ():
         dummy = type('NibComp', (), {'match_index_count': nib.match_index_count})()
@@ -1190,17 +1393,45 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if '--' in args:
         args = args[args.index('--') + 1 :]
-    if len(args) >= 3:
-        mod_root = Path(args[0])
-        pkg_dir = Path(args[1])
-        out_path = Path(args[2])
+    profile_data: dict[str, Any] | None = None
+    adapter_switches: dict[str, bool] | None = None
+    positional: list[str] = []
+    i = 0
+    while i < len(args):
+        if args[i] == '--profile' and i + 1 < len(args):
+            p = Path(args[i + 1])
+            if p.is_file():
+                profile_data = json.loads(p.read_text(encoding='utf-8-sig'))
+            i += 2
+            continue
+        if args[i] == '--adapters' and i + 1 < len(args):
+            try:
+                adapter_switches = {
+                    str(k): bool(v) for k, v in json.loads(args[i + 1]).items()
+                }
+            except (TypeError, ValueError):
+                adapter_switches = None
+            i += 2
+            continue
+        positional.append(args[i])
+        i += 1
+    if len(positional) >= 3:
+        mod_root = Path(positional[0])
+        pkg_dir = Path(positional[1])
+        out_path = Path(positional[2])
     else:
         mod_root = ROOT / 'inputs/efmi-mods/zhuangfangyi-summer-1.1'
         pkg_dir = (
             ROOT / 'inputs/eff-character-sources/chr_0030_zhuangfy_postmodel.eff'
         )
         out_path = ROOT / 'outputs/reports/merged-skeleton-bone-slot-map.json'
-    build_bone_slot_map(mod_root, pkg_dir, out_path)
+    build_bone_slot_map(
+        mod_root,
+        pkg_dir,
+        out_path,
+        profile=profile_data,
+        adapter_switches=adapter_switches,
+    )
     return 0
 
 

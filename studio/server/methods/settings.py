@@ -29,6 +29,9 @@ _KNOWN_KEYS = {
     'ui_wp_fit', 'ui_wp_pos_x', 'ui_wp_pos_y', 'ui_wp_scale',
     'ui_wp_blur', 'ui_wp_bright', 'ui_wp_sat', 'ui_wp_scrim',
     'ui_wp_alpha', 'ui_wp_glass',
+    # In-app AI diagnostic assistant settings
+    'ai_provider', 'ai_base_url', 'ai_api_key', 'ai_model',
+    'ai_temperature', 'ai_max_retries',
 }
 
 

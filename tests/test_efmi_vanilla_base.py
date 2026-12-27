@@ -189,7 +189,8 @@ class BodyBaseTests(unittest.TestCase):
             [report['name'] for report in reports],
             [
                 'body_base', 'cs_material_controls', 'effect_diagnostics',
-                'efmittl_translucency', 'rabbitfx_textures', 'zenkashiki_overlay',
+                'efmittl_translucency', 'profile_supplement',
+                'rabbitfx_textures', 'zenkashiki_overlay',
             ],
         )
         return reports[0]

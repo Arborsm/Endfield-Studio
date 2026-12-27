@@ -94,6 +94,9 @@ def filter_unmodified_targets(
     switchable: dict[str, Any],
     coverage_by_obj: dict[str, float],
     overrides_by_obj: dict[str, bool],
+    *,
+    keep_targets: list[str] | set[str] | tuple[str, ...] | None = None,
+    transfer_matches_by_obj: dict[str, dict[str, int]] | None = None,
 ) -> tuple[list[Any], list[dict[str, Any]]]:
     """Skip exporting single-draw targets whose geometry and material match vanilla.
 
@@ -105,6 +108,12 @@ def filter_unmodified_targets(
     bound_by_target: dict[str, list[Any]] = {}
     for obj in bound:
         bound_by_target.setdefault(target_token(obj), []).append(obj)
+    keep_cf = {
+        str(t).strip().casefold()
+        for t in (keep_targets or ())
+        if str(t).strip()
+    }
+    keep_all = '*' in keep_cf
     skipped_unmodified_targets: list[dict[str, Any]] = []
     filtered_bound: list[Any] = []
     for token, objs in bound_by_target.items():
@@ -125,6 +134,11 @@ def filter_unmodified_targets(
                 unit[0],
             )
             off = find_official(token)
+            force_keep = (
+                keep_all
+                or str(token).casefold() in keep_cf
+                or str(getattr(off, 'name', '')).casefold() in keep_cf
+            )
             has_variant_or_override = any(
                 item.name in switchable
                 or bool(item.get('efmi_colour_variable'))
@@ -136,17 +150,32 @@ def filter_unmodified_targets(
                 for item in unit
             )
             if (
-                not obj.hide_render
+                not force_keep
+                and not obj.hide_render
                 and not has_variant_or_override
                 and len(obj.data.polygons) == len(off.data.polygons)
                 and coverage_by_obj.get(obj.name, 0.0) >= 0.90
             ):
-                skipped_unmodified_targets.append({
+                row: dict[str, Any] = {
                     'target_token': token,
                     'object': obj.name,
                     'official_object': off.name,
                     'coverage': coverage_by_obj.get(obj.name, 0.0),
-                })
+                }
+                matches = (transfer_matches_by_obj or {}).get(obj.name)
+                if isinstance(matches, dict):
+                    matched_n = (
+                        int(matches.get('exact', 0))
+                        + int(matches.get('corner', 0))
+                        + int(matches.get('position', 0))
+                    )
+                    unmatched_n = int(matches.get('unmatched', 0))
+                    total_n = matched_n + unmatched_n
+                    row['matches'] = dict(matches)
+                    row['unmatched_vertices'] = unmatched_n
+                    if total_n > 0:
+                        row['matched_ratio'] = round(matched_n / total_n, 6)
+                skipped_unmodified_targets.append(row)
                 continue
         filtered_bound.extend(objs)
     if skipped_unmodified_targets:
@@ -163,6 +192,8 @@ def expand_renderer_material_passes(
     components: dict[int, dict[str, Any]],
     official_by_component: dict[int, Any],
     switchable: dict[str, Any],
+    *,
+    official_for_object: Any = None,
 ) -> tuple[list[Any], list[dict[str, Any]]]:
     """Expand repeated-last-submesh renderer materials into pass objects.
 
@@ -186,12 +217,24 @@ def expand_renderer_material_passes(
         except (TypeError, ValueError):
             continue
         entry = components.get(cid)
-        off = official_by_component.get(cid)
+        primary_off = official_by_component.get(cid)
+        off = official_for_object(obj) if official_for_object is not None else primary_off
         if entry is None or off is None:
             continue
-        submesh_count = len(entry.get('official_submeshes') or [])
+        is_companion = primary_off is not None and off is not primary_off
+        if is_companion:
+            companion_sub_map = entry.get('split_companion_submeshes') or {}
+            off_stem = str(off.data.get('eiem_asset', '') or off.name)
+            submesh_count = int(companion_sub_map.get(off_stem, 1) or 1)
+            primary_slot = (
+                int(obj['efmi_effective_material_slot'])
+                if 'efmi_effective_material_slot' in obj
+                else 0
+            )
+        else:
+            submesh_count = len(entry.get('official_submeshes') or [])
+            primary_slot = material_slot_for_object(obj, entry)
         material_count = len(off.material_slots)
-        primary_slot = material_slot_for_object(obj, entry)
         pass_slots = renderer_material_pass_slots(
             submesh_count, material_count, primary_slot
         )

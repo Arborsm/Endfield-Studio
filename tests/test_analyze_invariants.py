@@ -1520,19 +1520,23 @@ class SnapshotTests(unittest.TestCase):
         from studio.pipeline.adapters import adapter_names, load_adapters
         load_adapters()
         registered = adapter_names()
-        # Historical corpus snapshots were frozen before the reporting-only
-        # ``effect_diagnostics`` and ``cs_material_controls`` adapters were
-        # added; keep verifying all four historical adapters in exact sorted
+        # Historical corpus snapshots were frozen before newer adapters
+        # (``effect_diagnostics``, ``cs_material_controls``, ``profile_supplement``)
+        # were added; keep verifying every historical cohort in exact sorted
         # order until snapshots are refreshed.
         historical = [
             name for name in registered
-            if name not in {'cs_material_controls', 'effect_diagnostics'}
+            if name not in {'cs_material_controls', 'effect_diagnostics', 'profile_supplement'}
         ]
-        without_cs = [name for name in registered if name != 'cs_material_controls']
+        without_cs = [
+            name for name in registered
+            if name not in {'cs_material_controls', 'profile_supplement'}
+        ]
+        without_supplement = [name for name in registered if name != 'profile_supplement']
         for path, document in zip(self.paths, self.documents):
             with self.subTest(snapshot=path.name):
                 names = [a['name'] for a in document['adapters']]
-                self.assertIn(names, (historical, without_cs, registered))
+                self.assertIn(names, (historical, without_cs, without_supplement, registered))
 
     def test_every_stored_snapshot_holds_a_mod_with_draws(self):
         """A snapshot with no draw guards nothing: nothing in it can change.

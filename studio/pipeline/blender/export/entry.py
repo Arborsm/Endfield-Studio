@@ -972,6 +972,37 @@ def main(argv: list[str] | None = None) -> int:
     check_output_dir(
         out, out_mod_root, ROOT, force=force_out, installed_roots=installed_roots
     )
+    export_profile: dict[str, Any] | None = None
+    early_adapter_switches: dict[str, bool] = {}
+    for i, arg in enumerate(args):
+        if arg == '--profile' and i + 1 < len(args):
+            try:
+                export_profile = json.loads(
+                    Path(args[i + 1]).read_text(encoding='utf-8-sig')
+                )
+            except (OSError, ValueError) as exc:
+                print('WARNING failed to read export profile:', exc)
+        elif arg == '--adapters' and i + 1 < len(args):
+            try:
+                early_adapter_switches = {
+                    str(k): bool(v) for k, v in json.loads(args[i + 1]).items()
+                }
+            except (TypeError, ValueError):
+                early_adapter_switches = {}
+    from studio.pipeline.adapters import AdapterContext as _EarlyAdapterContext
+    from studio.pipeline.adapters import collect_export_policies
+
+    export_policies = collect_export_policies(
+        _EarlyAdapterContext(
+            mod_root=out_mod_root,
+            package=out,
+            official_package=Path(slot_map.get('source_package') or ''),
+            profile=export_profile,
+        ),
+        switches=early_adapter_switches or None,
+    )
+    if any(export_policies.values()):
+        print('EXPORT_POLICIES', export_policies)
     donor_only_components = {
         int(k): v
         for k, v in (slot_map.get('donor_only_components') or {}).items()
@@ -1324,6 +1355,11 @@ def main(argv: list[str] | None = None) -> int:
         elif not obj.get('hidden_by_default_key_state', False):
             reconstructed.append(obj)
 
+    skip_policy_cids = set(export_policies.get('skip_components') or ())
+    if skip_policy_cids:
+        reconstructed = [
+            o for o in reconstructed if int(o['efmi_component']) not in skip_policy_cids
+        ]
     mapped_cids = set(components)
     all_recon_cids = {int(o['efmi_component']) for o in all_reconstructed}
     filtered_lods = slot_map.get('filtered_lod_components', [])
@@ -1344,6 +1380,17 @@ def main(argv: list[str] | None = None) -> int:
 
     def target_token(obj: Any) -> str:
         entry = components[int(obj['efmi_component'])]
+        draw_targets = entry.get('draw_official_targets') or {}
+        if draw_targets and 'efmi_draw_index' in obj:
+            hit = draw_targets.get(str(int(obj['efmi_draw_index'])))
+            if hit:
+                return str(hit)
+        range_targets = entry.get('draw_official_targets_by_range') or {}
+        if range_targets and 'efmi_draw_first' in obj and 'efmi_draw_count' in obj:
+            rkey = f"{int(obj['efmi_draw_first'])}:{int(obj['efmi_draw_count'])}"
+            hit = range_targets.get(rkey)
+            if hit:
+                return str(hit)
         return Path(entry['mesh']).stem
 
     def find_official(token: str) -> Any:
@@ -1378,8 +1425,21 @@ def main(argv: list[str] | None = None) -> int:
         cid: find_official(Path(entry['mesh']).stem)
         for cid, entry in components.items()
     }
+
+    def official_for_object(obj: Any) -> Any:
+        token = target_token(obj)
+        cid_o = int(obj['efmi_component'])
+        primary_stem = Path(components[cid_o]['mesh']).stem
+        if token.casefold() == primary_stem.casefold() and cid_o in official_by_component:
+            return official_by_component[cid_o]
+        return find_official(token)
+
     reconstructed, renderer_material_pass_reports = expand_renderer_material_passes(
-        reconstructed, components, official_by_component, switchable
+        reconstructed,
+        components,
+        official_by_component,
+        switchable,
+        official_for_object=official_for_object,
     )
     derived_copies.extend(
         {
@@ -1407,12 +1467,22 @@ def main(argv: list[str] | None = None) -> int:
                 off = find_official(Path(entry['mesh']).stem)
             except RuntimeError:
                 continue
+        donor_cache: dict[str, Any] = {}
         for global_slot, info in entry.get('slots', {}).items():
             slot = str(global_slot)
             slot_component[slot] = cid
-            donors = official_slot_donor(
-                off, int(info.get('local_index', 0)), addon
-            )
+            donor_off = off
+            donor_local = int(info.get('local_index', 0))
+            donor_mesh_tok = str(info.get('donor_mesh') or '').strip()
+            if donor_mesh_tok:
+                if donor_mesh_tok not in donor_cache:
+                    try:
+                        donor_cache[donor_mesh_tok] = find_official(donor_mesh_tok)
+                    except RuntimeError:
+                        donor_cache[donor_mesh_tok] = off
+                donor_off = donor_cache[donor_mesh_tok]
+                donor_local = int(info.get('donor_local_index', donor_local))
+            donors = official_slot_donor(donor_off, donor_local, addon)
             if donors:
                 slot_donors[slot] = donors
 
@@ -1663,7 +1733,14 @@ def main(argv: list[str] | None = None) -> int:
             ef.data.materials.pop(index=0)
         for slot in off.material_slots:
             ef.data.materials.append(slot.material)
-        material_slot = material_slot_for_object(ef, entry)
+        if (
+            cid in official_by_component
+            and off is not official_by_component[cid]
+            and 'efmi_effective_material_slot' not in ef
+        ):
+            material_slot = 0
+        else:
+            material_slot = material_slot_for_object(ef, entry)
         if material_slot >= len(ef.data.materials):
             raise RuntimeError(
                 f'{ef.name}: official material slot {material_slot} outside '
@@ -3157,6 +3234,11 @@ def main(argv: list[str] | None = None) -> int:
         for r in channel_transfer_reports
         if isinstance(r, dict) and 'object' in r
     }
+    transfer_matches_by_obj = {
+        r['object']: dict(r['matches'])
+        for r in channel_transfer_reports
+        if isinstance(r, dict) and 'object' in r and isinstance(r.get('matches'), dict)
+    }
     overrides_by_obj = {
         r['object']: bool(r.get('texture_overrides'))
         for r in material_reports
@@ -3169,6 +3251,8 @@ def main(argv: list[str] | None = None) -> int:
         switchable,
         coverage_by_obj,
         overrides_by_obj,
+        keep_targets=export_policies.get('keep_unmodified_targets'),
+        transfer_matches_by_obj=transfer_matches_by_obj,
     )
 
     # Emit cloned official meshes for complement switch states when a raw
@@ -3270,12 +3354,46 @@ def main(argv: list[str] | None = None) -> int:
     hidden_targets = collect_hidden_targets(
         mapped_cids, recon_cids, components, failed_cids, find_official
     )
-    occupied = {
-        official_by_component[int(obj['efmi_component'])]
-        for obj in bound
-        if int(obj['efmi_component']) in official_by_component
-    }
+    occupied: set[Any] = set()
+    for obj in bound:
+        if 'efmi_component' not in obj:
+            continue
+        try:
+            occupied.add(official_for_object(obj))
+        except RuntimeError:
+            cid_o = int(obj['efmi_component'])
+            if cid_o in official_by_component:
+                occupied.add(official_by_component[cid_o])
     occupied.update(hidden_targets)
+    # Auto-hide any split-mesh companion official targets whose component was
+    # reconstructed so vanilla geometry never overlaps the merged component.
+    for cid_m, comp_entry in sorted(components.items()):
+        if cid_m not in recon_cids:
+            continue
+        for comp_mesh_tok in comp_entry.get('split_companion_meshes') or ():
+            try:
+                comp_off = find_official(str(comp_mesh_tok))
+            except RuntimeError:
+                comp_off = None
+            if comp_off is None or comp_off in occupied:
+                continue
+            comp_off.hide_render = True
+            hidden_targets.append(comp_off)
+            occupied.add(comp_off)
+            print('SPLIT_COMPANION_HIDDEN_TARGET', cid_m, comp_mesh_tok, '->', comp_off.name)
+    # Apply explicit hide_official_targets policy (e.g. secondary split official
+    # meshes whose geometry is already covered by a merged component).
+    for hide_tok in export_policies.get('hide_official_targets') or ():
+        try:
+            extra_obj = find_official(str(hide_tok))
+        except Exception:
+            extra_obj = None
+        if extra_obj is None or extra_obj in occupied:
+            continue
+        extra_obj.hide_render = True
+        hidden_targets.append(extra_obj)
+        occupied.add(extra_obj)
+        print('POLICY_HIDDEN_OFFICIAL_TARGET', hide_tok, '->', extra_obj.name)
 
     # Switch-conditioned global texture hash overrides (`#13` `$bem_hair`,
     # `$bem_iris`) on untouched official LOD0 meshes.
@@ -3607,7 +3725,7 @@ def main(argv: list[str] | None = None) -> int:
             '(components draw native geometry only or were filtered)',
         )
 
-    sanitize_vertex_groups(bound, arm, official_by_component)
+    skin_sanitized_reports = sanitize_vertex_groups(bound, arm, official_by_component)
     degenerate_triangle_reports = repair_degenerate_triangles(bound)
 
     passthrough_objects: list[Any] = list(cond_passthrough_objects)
@@ -4101,6 +4219,7 @@ def main(argv: list[str] | None = None) -> int:
                 mod_root=mod_root,
                 package=out,
                 official_package=Path(slot_map.get('source_package') or ''),
+                profile=export_profile,
                 extras={
                     'mesh_reader': _mesh_format.read_format3_mesh_resource,
                     # Whether the export may bake one diffuse per switch state;
@@ -4374,6 +4493,7 @@ def main(argv: list[str] | None = None) -> int:
         'skipped_unmapped_components': skipped_unmapped_components,
         'filtered_lod_components': filtered_lods,
         'skipped_global_textures': slot_map.get('skipped_global_textures', []),
+        'skin_sanitized': skin_sanitized_reports,
         'degenerate_triangles_repaired': degenerate_triangle_reports,
         'hidden_targets': [o.name for o in hidden_targets],
         'switches': switch_info,
@@ -4417,6 +4537,35 @@ def main(argv: list[str] | None = None) -> int:
         'guard_variants_report', _guard_variants_report, {})
     print('GUARD_VARIANTS', len(guard_variants_report.get('guard_variants') or []))
     report.update(guard_variants_report)
+
+    def _actionable_gaps_report() -> dict[str, Any]:
+        import contextlib
+        import io
+
+        from studio.pipeline.diagnostics import build_actionable_gaps
+        from studio.pipeline.efmi.parser import parse_mod
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            parsed_for_gaps = parse_mod(
+                mod_root,
+                profile=export_profile,
+                adapter_switches=adapter_switches or None,
+            )
+        return build_actionable_gaps(
+            mod_root,
+            parsed=parsed_for_gaps,
+            slot_map=slot_map,
+            official_package=Path(slot_map.get('source_package') or '') or None,
+            skipped_unmapped_components=skipped_unmapped_components,
+            skipped_unmodified_targets=skipped_unmodified_targets,
+            adapter_reports=adapter_reports,
+            skin_sanitized=skin_sanitized_reports,
+            hidden_targets=[o.name for o in hidden_targets],
+        )
+
+    report['actionable_gaps'] = _stage(
+        'actionable_gaps', _actionable_gaps_report, {}
+    )
     if report_path:
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(

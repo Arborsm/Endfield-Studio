@@ -25,10 +25,10 @@ from studio.server.rpc import invalid_params
 _METADATA_KEYS = {
     'queueId', 'name', 'status', 'addedAt', 'finishedAt', 'durationSec',
     'jobId', 'error', 'enabled', 'detectedCharacter', 'detectionReason',
-    'artifacts', 'summary',
+    'artifacts', 'summary', '_forceOutOnce',
 }
 _EDITABLE_KEYS = {
-    'enabled', 'character', 'eff', 'installDir', 'out', 'lods',
+    'enabled', 'modDir', 'character', 'eff', 'installDir', 'out', 'lods',
     'switches', 'colors', 'ttl', 'ttlMaterialToken', 'physics',
     'bakeShapes', 'shapeProbe', 'bodyBase', 'adapters', 'regenerateSource',
     'dropParts', 'collapseSwitches', 'switchKeys', 'switchLabels',
@@ -137,16 +137,15 @@ class SessionQueue:
         return None
 
     def _cleanup_unreferenced_staging(self, candidate_roots: list[Path]) -> None:
-        """Delete staged dropped-efmi folders that no active/failed/pending item still needs."""
+        """Delete staged dropped-efmi folders that no queue item still references."""
         if not candidate_roots:
             return
         with self._lock:
             still_needed: set[str] = set()
             for item in self._items:
-                if item.get('status') in ('pending', 'running', 'error', 'cancelled'):
-                    root = self._staged_root_for(str(item.get('modDir') or ''))
-                    if root is not None:
-                        still_needed.add(os.path.normcase(str(root)))
+                root = self._staged_root_for(str(item.get('modDir') or ''))
+                if root is not None:
+                    still_needed.add(os.path.normcase(str(root)))
         seen: set[str] = set()
         for root in candidate_roots:
             key = os.path.normcase(str(root))
@@ -217,11 +216,14 @@ class SessionQueue:
             self._changed()
         return cleared
 
-    def retry_failed(self) -> int:
+    def retry_failed(self, *, force_out: bool = False) -> int:
         retried = 0
         with self._lock:
             for item in self._items:
                 if item.get('status') in ('error', 'cancelled'):
+                    prev_err = str(item.get('error') or '')
+                    if force_out or '--force-out' in prev_err or 'not empty' in prev_err.lower():
+                        item['_forceOutOnce'] = True
                     item['status'] = 'pending'
                     item.pop('error', None)
                     item.pop('jobId', None)
@@ -240,7 +242,7 @@ class SessionQueue:
             self._items.sort(key=lambda i: order.get(i['queueId'], len(order)))
         self._changed()
 
-    def start(self, queue_id: str | None = None) -> bool:
+    def start(self, queue_id: str | None = None, *, force_out: bool = False) -> bool:
         target_qid = str(queue_id or '').strip() or None
         with self._lock:
             if self._running:
@@ -249,7 +251,8 @@ class SessionQueue:
                 found = next((i for i in self._items if i['queueId'] == target_qid), None)
                 if found is None:
                     return False
-                if found.get('status') in ('done', 'error', 'cancelled'):
+                was_finished = found.get('status') in ('done', 'error', 'cancelled')
+                if was_finished:
                     found['status'] = 'pending'
                     found.pop('error', None)
                     found.pop('jobId', None)
@@ -257,10 +260,19 @@ class SessionQueue:
                     found.pop('summary', None)
                     found.pop('durationSec', None)
                     found.pop('finishedAt', None)
+                if force_out or was_finished:
+                    found['_forceOutOnce'] = True
                 self._single_queue_id = target_qid
             else:
-                if not any(i['status'] == 'pending' and i.get('enabled', True) is not False for i in self._items):
+                pending_items = [
+                    i for i in self._items
+                    if i['status'] == 'pending' and i.get('enabled', True) is not False
+                ]
+                if not pending_items:
                     return False
+                if force_out:
+                    for it in pending_items:
+                        it['_forceOutOnce'] = True
                 self._single_queue_id = None
             self._running = True
         self._thread = threading.Thread(target=self._run_loop, name='queue-runner', daemon=True)
@@ -302,10 +314,18 @@ class SessionQueue:
                     )
             if item is None:
                 break
+            force_once = False
+            with self._lock:
+                for cur in self._items:
+                    if cur['queueId'] == item['queueId']:
+                        force_once = bool(cur.pop('_forceOutOnce', False))
+                        break
             self._set_item(item['queueId'], status='running')
             self._changed()
             started_mono = time.perf_counter()
             opts = {k: v for k, v in item.items() if k not in _METADATA_KEYS}
+            if force_once:
+                opts['forceOut'] = True
             target_eco = str(opts.get('targetEcosystem') or 'eff').strip().lower()
             try:
                 if target_eco == 'bem':
@@ -353,10 +373,10 @@ class SessionQueue:
                     finishedAt=finished_at,
                     summary=summary,
                 )
-                if status == 'done':
-                    sr = self._staged_root_for(str(item.get('modDir') or ''))
-                    if sr is not None:
-                        self._cleanup_unreferenced_staging([sr])
+                # Keep staged dropped-efmi directories alive while the finished item
+                # remains in the queue so Profile editing, AI diagnosis, and one-click
+                # re-conversion still have access to the source mod; ``queue.remove``
+                # and ``queue.clear`` reclaim unreferenced staging folders cleanly.
             except Exception as exc:  # noqa: BLE001 - Broad catch: queue item isolation boundary
                 duration_sec = round(time.perf_counter() - started_mono, 2)
                 finished_at = time.time()
@@ -527,7 +547,8 @@ def register(registry: dict) -> None:
 
     def queue_start(ctx: ServerContext, params):
         qid = str(params.get('queueId') or '').strip() if isinstance(params, dict) else ''
-        return {'started': queue_for(ctx).start(queue_id=qid or None)}
+        force_out = bool(params.get('forceOut')) if isinstance(params, dict) else False
+        return {'started': queue_for(ctx).start(queue_id=qid or None, force_out=force_out)}
 
     def queue_cancel(ctx: ServerContext, params):
         queue_for(ctx).cancel()

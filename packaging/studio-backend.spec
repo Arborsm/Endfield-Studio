@@ -37,6 +37,7 @@ _extra_hidden = [
     'PIL.Image',
     'py7zr',
     'pythonnet',
+    'yaml',
     'zstandard',
     'studio.core.animestudio_runtime',
     'studio.core.cache_manager',
@@ -63,14 +64,24 @@ try:
     _extra_hidden += (
         collect_submodules('clr_loader')
         + collect_submodules('pythonnet')
+        + collect_submodules('studio.ai')
         + collect_submodules('studio.core')
         + collect_submodules('studio.ecosystems')
         + collect_submodules('studio.server.methods')
+        + collect_submodules('keyring')
+        + collect_submodules('genai_prices')
+        + collect_submodules('pydantic_ai')
+        + collect_submodules('pydantic')
+        + collect_submodules('openai')
+        + collect_submodules('anthropic')
+        + collect_submodules('google.genai')
     )
     if os.path.isdir(os.path.join(ROOT, 'studio', 'viewer')):
         _extra_hidden += collect_submodules('studio.viewer')
     _extra_datas += (
-        collect_data_files('pythonnet') + collect_data_files('clr_loader')
+        collect_data_files('pythonnet')
+        + collect_data_files('clr_loader')
+        + collect_data_files('genai_prices')
     )
 except ImportError:
     pass

@@ -8,9 +8,12 @@ import {
   type ResolvedCharVisual,
 } from '../../components/CharacterAvatarPicker';
 import {
+  ChevronDownIcon,
+  ChevronRightIcon,
   ExternalLinkIcon,
   LogsIcon,
   RefreshIcon,
+  SparklesIcon,
   ViewerIcon,
   WorkshopIcon,
 } from '../../components/Icons';
@@ -72,6 +75,7 @@ function useSummaryLabels() {
       zenkashiki_overlay: t('queue.summary.adapter.zenkashiki_overlay', '叠加特效层'),
       cs_material_controls: t('queue.summary.adapter.cs_material_controls', 'CS 材质滑条'),
       effect_diagnostics: t('queue.summary.adapter.effect_diagnostics', '着色器效果诊断'),
+      profile_supplement: t('queue.summary.adapter.profile_supplement', '补充解析补丁'),
     };
     return map[name] || name;
   };
@@ -114,7 +118,7 @@ export function BatchExportSummaryBar({
   onRetryFailed: () => void;
 }) {
   const { t } = useTranslation();
-  if (batch.finishedCount === 0) return null;
+  if (batch.finishedCount === 0 || (batch.total <= 1 && !expanded)) return null;
 
   return (
     <div className="studio-queue-summary-bar" data-open={expanded ? '1' : undefined}>
@@ -490,7 +494,7 @@ export function BatchExportSummaryView({
   );
 }
 
-/** Rich per-item export summary panel embedded inside QueueItemConfigPane's execution column. */
+/** Structured full-width per-item export report panel for QueueItemConfigPane's Report tab. */
 export function ItemExportSummaryCard({
   item,
   summary,
@@ -502,6 +506,8 @@ export function ItemExportSummaryCard({
   onOpenPath,
   onRunSingle,
   onOpenFullLogs,
+  onSwitchToLogs,
+  onOpenAiDiagnose,
 }: {
   item: QueueItemRecord;
   summary?: ConversionExportSummary;
@@ -513,65 +519,169 @@ export function ItemExportSummaryCard({
   onOpenPath: (path: string) => void;
   onRunSingle: () => void;
   onOpenFullLogs: () => void;
+  onSwitchToLogs?: () => void;
+  onOpenAiDiagnose?: () => void;
 }) {
   const { t } = useTranslation();
   const { labelAdapter, formatFeatText, adapterTone } = useSummaryLabels();
   const [showSkippedAdapters, setShowSkippedAdapters] = useState(false);
-  const [diagExpanded, setDiagExpanded] = useState(false);
   const [expandedAdapter, setExpandedAdapter] = useState<string>('');
 
   const status = summary?.status ?? item.status;
   if (status !== 'done' && status !== 'error' && status !== 'cancelled') return null;
 
+  const isEff = (item.targetEcosystem || 'eff') === 'eff';
   const counts = summary?.counts;
   const adapters = summary?.adapters ?? [];
   const activeAdapters = adapters.filter((a) => a.status === 'applied' || a.status === 'warning');
   const inactiveAdapters = adapters.filter((a) => a.status === 'skipped' || a.status === 'disabled');
+  const visibleAdapters = showSkippedAdapters ? adapters : activeAdapters;
   const diagnostics = summary?.diagnostics ?? [];
   const skippedTargets = summary?.skippedTargets ?? [];
   const hiddenTargets = summary?.hiddenTargets ?? [];
   const features = summary?.features ?? [];
   const duration = summary?.durationSec ?? item.durationSec;
+  const warningCount = summary?.warningCount ?? 0;
+  const hasAttention =
+    warningCount > 0 || status === 'error' || skippedTargets.length > 0 || diagnostics.length > 0;
+  const rawErr = `${summary?.errorSummary || ''} ${errorText || ''}`;
+  const isTargetNotEmptyError =
+    status === 'error' &&
+    (rawErr.includes('--force-out') || rawErr.toLowerCase().includes('not empty'));
+  const hasLeftCol = features.length > 0 || adapters.length > 0;
 
   return (
-    <div className="studio-item-summary-card" data-status={status}>
-      {/* Outcome Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <StatusPill
-            tone={status === 'done' ? 'success' : status === 'error' ? 'error' : 'warning'}
-          >
-            {status === 'done'
-              ? t('queue.summary.outcomeDone', '✓ 导出成功')
-              : status === 'error'
-                ? t('queue.summary.outcomeError', '✗ 导出失败')
-                : t('queue.summary.outcomeCancelled', '已取消')}
-          </StatusPill>
-          {summary?.scriptVersion && summary.scriptVersion >= 2 ? (
-            <StatusPill tone="accent">EFF v{summary.scriptVersion}</StatusPill>
-          ) : null}
-          {duration != null ? (
-            <Text size={100} style={{ color: 'var(--studio-text-muted)' }}>
-              {formatDuration(duration)}
-            </Text>
+    <div className="studio-report-root" data-status={status}>
+      {/* 1. Hero Outcome & Tiered Action Bar */}
+      <div className="studio-report-hero" data-status={status}>
+        <div className="studio-report-hero-main">
+          <div className="studio-report-hero-badges">
+            <StatusPill
+              tone={status === 'done' ? 'success' : status === 'error' ? 'error' : 'warning'}
+            >
+              {status === 'done'
+                ? t('queue.summary.outcomeDone', '✓ 导出成功')
+                : status === 'error'
+                  ? t('queue.summary.outcomeError', '✗ 导出失败')
+                  : t('queue.summary.outcomeCancelled', '已取消')}
+            </StatusPill>
+            {summary?.scriptVersion && summary.scriptVersion >= 2 ? (
+              <StatusPill tone="accent">EFF v{summary.scriptVersion}</StatusPill>
+            ) : null}
+            {warningCount > 0 ? (
+              <StatusPill tone="warning">
+                ⚠ {t('queue.summary.warningsShort', '{{count}} 警告/降级', { count: warningCount })}
+              </StatusPill>
+            ) : null}
+            {duration != null ? (
+              <span className="studio-report-meta-chip">{formatDuration(duration)}</span>
+            ) : null}
+          </div>
+          {outDir ? (
+            <button
+              type="button"
+              className="studio-report-path-btn"
+              title={outDir}
+              onClick={() => onOpenPath(outDir)}
+            >
+              <ExternalLinkIcon size={11} />
+              <span>{outDir}</span>
+            </button>
           ) : null}
         </div>
-        {(summary?.warningCount ?? 0) > 0 ? (
-          <StatusPill tone="warning">
-            ⚠ {summary!.warningCount}
-          </StatusPill>
-        ) : null}
+
+        <div className="studio-report-actions">
+          {/* Primary Tier (concise labels, no duplicate AI button) */}
+          {status === 'done' && previewTarget ? (
+            <Button
+              size="small"
+              appearance="primary"
+              icon={<ViewerIcon size={13} />}
+              onClick={() => onOpenViewer(previewTarget, item.name)}
+            >
+              {t('queue.summary.preview3d', '3D 预览')}
+            </Button>
+          ) : null}
+          {status === 'done' && previewTarget && onOpenWorkshop && isEff ? (
+            <Button
+              size="small"
+              appearance="secondary"
+              icon={<WorkshopIcon size={13} />}
+              onClick={() => onOpenWorkshop(previewTarget, item.name)}
+            >
+              {t('nav.workshop', '工坊')}
+            </Button>
+          ) : null}
+          {status === 'error' || status === 'cancelled' ? (
+            <Button
+              size="small"
+              appearance="primary"
+              icon={<RefreshIcon size={13} />}
+              onClick={onRunSingle}
+            >
+              {t('queue.summary.retryItem', '重新转换')}
+            </Button>
+          ) : null}
+
+          <span className="studio-report-action-sep" aria-hidden="true" />
+
+          {/* Secondary Utility Tier */}
+          {outDir ? (
+            <Button
+              size="small"
+              appearance="subtle"
+              icon={<ExternalLinkIcon size={13} />}
+              onClick={() => onOpenPath(outDir)}
+            >
+              {t('queue.summary.openDirShort', '打开目录')}
+            </Button>
+          ) : null}
+          {summary?.reportPath ? (
+            <Button
+              size="small"
+              appearance="subtle"
+              onClick={() => onOpenPath(summary.reportPath!)}
+            >
+              {t('queue.summary.reportBtn', '报告 JSON')}
+            </Button>
+          ) : null}
+          <Button
+            size="small"
+            appearance="subtle"
+            icon={<LogsIcon size={13} />}
+            onClick={onSwitchToLogs ?? onOpenFullLogs}
+          >
+            {t('queue.liveLogs', '运行日志')}
+          </Button>
+        </div>
       </div>
 
-      {/* Error Box */}
+      {/* 2. Error Banner */}
       {status === 'error' ? (
         <div className="studio-summary-error-box">
-          <div style={{ fontWeight: 600, fontSize: 12, color: '#F87171', wordBreak: 'break-word' }}>
-            {summary?.errorSummary || errorText || t('queue.summary.unknownError', '转换失败')}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ fontWeight: 600, fontSize: 12.5, color: '#F87171', wordBreak: 'break-word', flex: 1, minWidth: 200 }}>
+              {summary?.errorSummary || errorText || t('queue.summary.unknownError', '转换失败')}
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+              {isTargetNotEmptyError ? (
+                <Button
+                  size="small"
+                  appearance="primary"
+                  icon={<RefreshIcon size={12} />}
+                  onClick={onRunSingle}
+                >
+                  {t('queue.summary.forceRetryBtn', '覆盖已有输出并重转')}
+                </Button>
+              ) : null}
+              <Button size="small" appearance="subtle" onClick={onOpenFullLogs}>
+                {t('queue.fullLogs', '完整日志')}
+              </Button>
+            </div>
           </div>
           {(summary?.errorLines?.length ?? 0) > 1 ? (
             <div className="studio-summary-error-lines">
-              {summary!.errorLines.slice(-4).map((ln, idx) => (
+              {summary!.errorLines.slice(-6).map((ln, idx) => (
                 <div key={idx}>{ln}</div>
               ))}
             </div>
@@ -579,238 +689,278 @@ export function ItemExportSummaryCard({
         </div>
       ) : null}
 
-      {/* Compact Metrics Strip */}
+      {/* 3. Metrics KPI Band */}
       {counts && status === 'done' ? (
-        <div className="studio-item-kpi-strip">
-          <span className="studio-item-kpi">
-            <strong>{counts.meshes}</strong>
+        <div className="studio-report-kpi-grid">
+          <div className="studio-report-kpi">
             <span>{t('queue.summary.mMeshes', '网格')}</span>
-          </span>
-          <span className="studio-item-kpi">
-            <strong>{counts.materials}</strong>
+            <strong>{counts.meshes}</strong>
+          </div>
+          <div className="studio-report-kpi">
             <span>{t('queue.summary.mMaterials', '材质')}</span>
-          </span>
-          <span className="studio-item-kpi">
-            <strong>{counts.textures}</strong>
+            <strong>{counts.materials}</strong>
+          </div>
+          <div className="studio-report-kpi">
             <span>{t('queue.summary.mTextures', '贴图')}</span>
-          </span>
-          <span className="studio-item-kpi">
-            <strong>{counts.switches}</strong>
+            <strong>{counts.textures}</strong>
+          </div>
+          <div className="studio-report-kpi">
             <span>{t('queue.summary.mSwitches', '开关')}</span>
-          </span>
+            <strong>{counts.switches}</strong>
+          </div>
           {counts.shapeControls > 0 ? (
-            <span className="studio-item-kpi">
-              <strong>{counts.shapeControls}</strong>
+            <div className="studio-report-kpi">
               <span>{t('queue.summary.mControls', '滑条')}</span>
-            </span>
+              <strong>{counts.shapeControls}</strong>
+            </div>
           ) : null}
           {counts.totalTriangles > 0 ? (
-            <span className="studio-item-kpi">
-              <strong>{formatCountCompact(counts.totalTriangles)}</strong>
+            <div className="studio-report-kpi">
               <span>{t('queue.summary.mTris', '三角面')}</span>
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* Exported Feats */}
-      {features.length > 0 ? (
-        <div className="studio-summary-section">
-          <span className="studio-summary-section-title">
-            {t('queue.summary.featsTitle', '导出特性 (Feat)')}
-          </span>
-          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-            {features.map((f) => (
-              <StatusPill key={f.id} tone={f.tone}>
-                {formatFeatText(f)}
-              </StatusPill>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
-      {/* Adapters */}
-      {adapters.length > 0 ? (
-        <div className="studio-summary-section">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-            <span className="studio-summary-section-title">
-              {t('queue.summary.adaptersTitle', '适配器 ({{active}}/{{total}})', {
-                active: activeAdapters.length,
-                total: adapters.length,
-              })}
-            </span>
-            {inactiveAdapters.length > 0 ? (
-              <button
-                type="button"
-                className="studio-summary-link-btn"
-                onClick={() => setShowSkippedAdapters((v) => !v)}
-              >
-                {showSkippedAdapters
-                  ? t('queue.summary.hideSkipped', '收起未触发')
-                  : t('queue.summary.showSkipped', '显示未触发 ({{count}})', {
-                      count: inactiveAdapters.length,
-                    })}
-              </button>
-            ) : null}
-          </div>
-          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-            {(showSkippedAdapters ? adapters : activeAdapters.length > 0 ? activeAdapters : adapters).map((ad) => (
-              <StatusPill
-                key={ad.name}
-                tone={adapterTone(ad)}
-                title={ad.reason || ad.name}
-                onClick={() => setExpandedAdapter((prev) => (prev === ad.name ? '' : ad.name))}
-              >
-                {labelAdapter(ad.name)}
-                {ad.status === 'applied' && ad.appliedCount > 0 ? ` · ${ad.appliedCount}` : ''}
-                {ad.status === 'warning' && ad.warningCount > 0 ? ` · ⚠${ad.warningCount}` : ''}
-                {ad.status === 'disabled' ? ` · ${t('queue.summary.disabledShort', '已禁用')}` : ''}
-              </StatusPill>
-            ))}
-          </div>
-          {expandedAdapter ? (() => {
-            const ad = adapters.find((a) => a.name === expandedAdapter);
-            if (!ad) return null;
-            return (
-              <div className="studio-summary-detail-box">
-                <div style={{ fontWeight: 600, marginBottom: 3 }}>
-                  {labelAdapter(ad.name)} ({ad.status})
-                </div>
-                {ad.highlights.length > 0 ? (
-                  ad.highlights.map((h, i) => (
-                    <div key={i} className="studio-summary-detail-line">
-                      • {h}
-                    </div>
-                  ))
-                ) : (
-                  <div className="studio-summary-detail-line">{ad.reason || '—'}</div>
-                )}
-              </div>
-            );
-          })() : null}
-        </div>
-      ) : null}
-
-      {/* Diagnostics, Downgrades & Skipped Vanilla */}
-      {(diagnostics.length > 0 || skippedTargets.length > 0 || hiddenTargets.length > 0) ? (
-        <div className="studio-summary-section">
-          <button
-            type="button"
-            className="studio-summary-link-btn"
-            style={{ alignSelf: 'flex-start' }}
-            onClick={() => setDiagExpanded((v) => !v)}
-          >
-            {diagExpanded ? '▾ ' : '▸ '}
-            {t('queue.summary.diagToggle', '诊断与降级详情 ({{diags}} 诊断 · {{skip}} 保留原版)', {
-              diags: diagnostics.length,
-              skip: skippedTargets.length + hiddenTargets.length,
-            })}
-          </button>
-          {diagExpanded ? (
-            <div className="studio-summary-diag-list">
-              {diagnostics.map((d, idx) => (
-                <div key={idx} className="studio-summary-diag-item" data-sev={d.severity}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                    <StatusPill
-                      tone={d.severity === 'error' ? 'error' : d.severity === 'warning' ? 'warning' : 'info'}
-                      style={{ height: 18, fontSize: 10, padding: '0 6px' }}
-                    >
-                      {d.tier || d.category}
-                    </StatusPill>
-                    <span style={{ fontFamily: 'Consolas, monospace', fontSize: 10.5, color: 'var(--studio-text-muted)' }}>
-                      {d.source}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 11.5, marginTop: 2 }}>{d.title}</div>
-                  {d.detail ? (
-                    <div style={{ fontSize: 10.5, color: 'var(--studio-text-muted)', marginTop: 1 }}>
-                      {d.detail}
-                    </div>
-                  ) : null}
-                </div>
-              ))}
-              {skippedTargets.length > 0 ? (
-                <div className="studio-summary-detail-line">
-                  {t('queue.summary.skippedVanilla', '保留官方原版部件: {{list}}', {
-                    list: skippedTargets.map((s) => `${s.target} (${Math.round(s.coverage * 100)}%)`).join(', '),
-                  })}
-                </div>
-              ) : null}
-              {hiddenTargets.length > 0 ? (
-                <div className="studio-summary-detail-line">
-                  {t('queue.summary.hiddenVanilla', '隐藏官方部件: {{list}}', {
-                    list: hiddenTargets.join(', '),
-                  })}
-                </div>
-              ) : null}
+              <strong>{formatCountCompact(counts.totalTriangles)}</strong>
             </div>
           ) : null}
         </div>
       ) : null}
 
-      {/* Quick Action Buttons */}
-      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', paddingTop: 2 }}>
-        {status === 'done' && previewTarget ? (
-          <>
-            <Button
-              size="small"
-              appearance="primary"
-              icon={<ViewerIcon size={12} />}
-              onClick={() => onOpenViewer(previewTarget, item.name)}
-            >
-              {t('workspace.openInViewer', '3D 预览')}
-            </Button>
-            {onOpenWorkshop && (item.targetEcosystem || 'eff') === 'eff' ? (
-              <Button
-                size="small"
-                appearance="secondary"
-                icon={<WorkshopIcon size={12} />}
-                onClick={() => onOpenWorkshop(previewTarget, item.name)}
-              >
-                {t('nav.workshop', '工坊')}
-              </Button>
+      {/* 4. 2-Column Balanced Bento Detail Area (collapses to full-width single column when left is empty) */}
+      <div className="studio-report-bento" data-single={!hasLeftCol ? '1' : undefined}>
+        {/* Left Column: Exported Features + Adapters Table */}
+        {hasLeftCol ? (
+        <div className="studio-report-col">
+          {features.length > 0 ? (
+            <section className="studio-report-card">
+              <div className="studio-report-card-head">
+                <strong>{t('queue.summary.featsTitle', '导出特性 (Feat)')}</strong>
+                <StatusPill tone="neutral">{features.length}</StatusPill>
+              </div>
+              <div className="studio-report-pill-cloud">
+                {features.map((f) => (
+                  <StatusPill key={f.id} tone={f.tone}>
+                    {formatFeatText(f)}
+                  </StatusPill>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          {adapters.length > 0 ? (
+            <section className="studio-report-card">
+              <div className="studio-report-card-head">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                  <strong>
+                    {t('queue.summary.adaptersTitle', '适配器 ({{active}}/{{total}})', {
+                      active: activeAdapters.length,
+                      total: adapters.length,
+                    })}
+                  </strong>
+                </div>
+                {inactiveAdapters.length > 0 ? (
+                  <button
+                    type="button"
+                    className="studio-summary-link-btn"
+                    onClick={() => setShowSkippedAdapters((v) => !v)}
+                  >
+                    {showSkippedAdapters
+                      ? t('queue.summary.hideSkipped', '收起未触发')
+                      : t('queue.summary.showSkipped', '显示未触发 ({{count}})', {
+                          count: inactiveAdapters.length,
+                        })}
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="studio-report-adapter-list">
+                {visibleAdapters.length === 0 ? (
+                  <div className="studio-report-muted-empty">
+                    {t(
+                      'queue.summary.noActiveAdapters',
+                      '本次转换未触发额外后处理适配器（点击右上角可展开全部 {{count}} 项）',
+                      { count: inactiveAdapters.length },
+                    )}
+                  </div>
+                ) : visibleAdapters.map((ad) => {
+                  const isOpen = expandedAdapter === ad.name;
+                  const hasDetail = ad.highlights.length > 0 || Boolean(ad.reason);
+                  const tone = adapterTone(ad);
+                  return (
+                    <div
+                      key={ad.name}
+                      className="studio-report-adapter-row"
+                      data-status={ad.status}
+                      data-open={isOpen ? '1' : undefined}
+                    >
+                      <button
+                        type="button"
+                        className="studio-report-adapter-btn"
+                        disabled={!hasDetail}
+                        onClick={() =>
+                          setExpandedAdapter((prev) => (prev === ad.name ? '' : ad.name))
+                        }
+                      >
+                        <span className="studio-report-adapter-dot" data-tone={tone} />
+                        <span className="studio-report-adapter-name">
+                          {labelAdapter(ad.name)}
+                        </span>
+                        <span className="studio-report-adapter-right">
+                          <StatusPill tone={tone} style={{ height: 19, fontSize: 10.5, padding: '0 7px' }}>
+                            {ad.status === 'applied'
+                              ? ad.appliedCount > 0
+                                ? `${t('queue.summary.adapterApplied', '已生效')} · ${ad.appliedCount}`
+                                : t('queue.summary.adapterApplied', '已生效')
+                              : ad.status === 'warning'
+                                ? `⚠ ${ad.warningCount || 1}`
+                                : ad.status === 'disabled'
+                                  ? t('queue.summary.disabledShort', '已禁用')
+                                  : t('queue.summary.adapterSkipped', '未触发')}
+                          </StatusPill>
+                          {hasDetail ? (
+                            <span style={{ color: 'var(--studio-text-muted)', display: 'inline-flex' }}>
+                              {isOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+                            </span>
+                          ) : null}
+                        </span>
+                      </button>
+                      {isOpen && hasDetail ? (
+                        <div className="studio-report-adapter-detail">
+                          {ad.highlights.length > 0 ? (
+                            ad.highlights.map((h, i) => (
+                              <div key={i} className="studio-summary-detail-line">
+                                • {h}
+                              </div>
+                            ))
+                          ) : (
+                            <div className="studio-summary-detail-line">{ad.reason || '—'}</div>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+        </div>
+        ) : null}
+
+        {/* Right Column: Diagnostics, Downgrades & Vanilla Retention */}
+        <div className="studio-report-col">
+          <section className="studio-report-card">
+            <div className="studio-report-card-head">
+              <strong>{t('queue.summary.diagCardTitle', '诊断与原版保留')}</strong>
+              {diagnostics.length === 0 && skippedTargets.length === 0 && hiddenTargets.length === 0 ? (
+                <StatusPill tone={status === 'done' ? 'success' : 'neutral'}>
+                  {status === 'done'
+                    ? t('queue.summary.diagCleanBadge', '✓ 无异常')
+                    : t('queue.summary.diagNoneBadge', '0 项')}
+                </StatusPill>
+              ) : (
+                <StatusPill tone={warningCount > 0 || status === 'error' ? 'warning' : 'info'}>
+                  {diagnostics.length + skippedTargets.length + hiddenTargets.length}
+                </StatusPill>
+              )}
+            </div>
+
+            {diagnostics.length === 0 && skippedTargets.length === 0 && hiddenTargets.length === 0 ? (
+              <div className="studio-report-clean-box">
+                {status === 'done'
+                  ? t(
+                      'queue.summary.diagCleanHint',
+                      '导出干净，未检测到着色器降级、未映射部件或原版部件回退。',
+                    )
+                  : t('queue.summary.diagEmptyOnFail', '暂无结构化诊断条目，请查看上方错误详情或运行日志。')}
+              </div>
+            ) : (
+              <div className="studio-report-diag-stack">
+                {diagnostics.map((d, idx) => (
+                  <div key={idx} className="studio-summary-diag-item" data-sev={d.severity}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <StatusPill
+                        tone={d.severity === 'error' ? 'error' : d.severity === 'warning' ? 'warning' : 'info'}
+                        style={{ height: 18, fontSize: 10, padding: '0 6px' }}
+                      >
+                        {d.tier || d.category}
+                      </StatusPill>
+                      <span
+                        style={{
+                          fontFamily: 'Consolas, monospace',
+                          fontSize: 10.5,
+                          color: 'var(--studio-text-muted)',
+                        }}
+                      >
+                        {d.source}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 12, fontWeight: 500, marginTop: 3 }}>{d.title}</div>
+                    {d.detail ? (
+                      <div style={{ fontSize: 11, color: 'var(--studio-text-muted)', marginTop: 2, lineHeight: 1.45 }}>
+                        {d.detail}
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+
+                {skippedTargets.length > 0 ? (
+                  <div className="studio-report-vanilla-block">
+                    <span className="studio-summary-section-title">
+                      {t('queue.summary.skippedVanillaTitle', '保留官方原版部件 ({{count}})', {
+                        count: skippedTargets.length,
+                      })}
+                    </span>
+                    <div className="studio-report-pill-cloud">
+                      {skippedTargets.map((s) => (
+                        <StatusPill key={s.target} tone="neutral">
+                          {s.target} · {Math.round(s.coverage * 100)}%
+                        </StatusPill>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {hiddenTargets.length > 0 ? (
+                  <div className="studio-report-vanilla-block">
+                    <span className="studio-summary-section-title">
+                      {t('queue.summary.hiddenVanillaTitle', '隐藏官方部件 ({{count}})', {
+                        count: hiddenTargets.length,
+                      })}
+                    </span>
+                    <div className="studio-report-pill-cloud">
+                      {hiddenTargets.map((h) => (
+                        <StatusPill key={h} tone="neutral">
+                          {h}
+                        </StatusPill>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            )}
+
+            {isEff && onOpenAiDiagnose && hasAttention ? (
+              <div className="studio-report-ai-callout" data-warn="1">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600 }}>
+                    {t('queue.summary.aiCalloutWarnTitle', '检测到可进一步修复的缺口或降级')}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--studio-text-muted)', marginTop: 2 }}>
+                    {t(
+                      'queue.summary.aiCalloutHint',
+                      'AI 助手可读取 INI 与转换日志，生成经过校验的 efmi2eff.json 补充解析。',
+                    )}
+                  </div>
+                </div>
+                <Button
+                  size="small"
+                  appearance="primary"
+                  icon={<SparklesIcon size={12} />}
+                  onClick={onOpenAiDiagnose}
+                >
+                  {t('queue.summary.aiDiagnoseShort', 'AI 诊断修复')}
+                </Button>
+              </div>
             ) : null}
-          </>
-        ) : null}
-        {status === 'error' || status === 'cancelled' ? (
-          <Button
-            size="small"
-            appearance="primary"
-            icon={<RefreshIcon size={12} />}
-            onClick={onRunSingle}
-          >
-            {t('queue.summary.retryItem', '重新转换')}
-          </Button>
-        ) : null}
-        {outDir ? (
-          <Button
-            size="small"
-            appearance="secondary"
-            icon={<ExternalLinkIcon size={12} />}
-            onClick={() => onOpenPath(outDir)}
-          >
-            {t('workspace.openOutDir', '打开目录')}
-          </Button>
-        ) : null}
-        {summary?.reportPath ? (
-          <Button
-            size="small"
-            appearance="secondary"
-            onClick={() => onOpenPath(summary.reportPath!)}
-          >
-            {t('queue.summary.reportBtn', '报告 JSON')}
-          </Button>
-        ) : null}
-        {status === 'error' ? (
-          <Button
-            size="small"
-            appearance="secondary"
-            icon={<LogsIcon size={12} />}
-            onClick={onOpenFullLogs}
-          >
-            {t('queue.fullLogs', '完整日志')}
-          </Button>
-        ) : null}
+          </section>
+        </div>
       </div>
     </div>
   );

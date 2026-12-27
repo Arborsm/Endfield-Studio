@@ -419,14 +419,19 @@ export function QueuePage({
     toast(t('queue.syncedAll', '已同步参数到其余 {{count}} 项', { count: targets.length }), 'success');
   };
 
-  const runSingleItem = async (item: QueueItemRecord) => {
+  const runSingleItem = async (item: QueueItemRecord, opts?: { forceOut?: boolean }) => {
     setSingleBusy(true);
     try {
       const target = effectiveTargetFor(item);
       if ((item.targetEcosystem || 'eff') !== target) {
         await patchItem(item.queueId, { targetEcosystem: target });
       }
-      await call('queue.start', { queueId: item.queueId });
+      const isReconvert =
+        Boolean(opts?.forceOut) ||
+        item.status === 'done' ||
+        item.status === 'error' ||
+        item.status === 'cancelled';
+      await call('queue.start', { queueId: item.queueId, forceOut: isReconvert });
       setSelectedId(item.queueId);
       toast(t('queue.startedSingle', '已启动转换：{{name}}', { name: item.name }), 'success');
     } catch (err) {
@@ -836,6 +841,7 @@ export function QueuePage({
             onResetDefaults={() => void resetItemDefaults(selectedItem)}
             onSyncAll={() => void syncSelectedToAll(selectedItem)}
             onRunSingle={() => void runSingleItem(selectedItem)}
+            onForceRunSingle={() => void runSingleItem(selectedItem, { forceOut: true })}
             onCancel={() => void call('queue.cancel').catch(() => undefined)}
             onOpenDir={(p) => void openLocalPath(p)}
             onOpenViewer={(p, name) => {

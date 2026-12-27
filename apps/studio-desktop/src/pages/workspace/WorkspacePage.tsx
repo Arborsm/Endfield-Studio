@@ -3,6 +3,7 @@
  * selection & dropzone, inspect + character strip, Essential + Advanced options,
  * full-height Execution Deck with 8-stage timeline & stretched mini log) + left EFMI browser.
  */
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
 import {
@@ -13,6 +14,7 @@ import {
   DrawerHeaderTitle,
   makeStyles,
 } from '@fluentui/react-components';
+import { AiDiagnoseDrawer } from '../../components/AiDiagnoseDrawer';
 import { LogsIcon } from '../../components/Icons';
 import {
   PageContainer,
@@ -50,6 +52,7 @@ export function WorkspacePage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const ctl = useWorkspaceController();
+  const [aiDiagnoseOpen, setAiDiagnoseOpen] = useState(false);
 
   return (
     <PageContainer fullHeight>
@@ -77,6 +80,13 @@ export function WorkspacePage() {
                       total: ctl.envReady.total,
                     })}
             </StatusPill>
+            <Button
+              size="small"
+              disabled={!ctl.selectedMod}
+              onClick={() => setAiDiagnoseOpen(true)}
+            >
+              {t('ai.drawer.triggerBtn', 'AI 诊断与补充解析')}
+            </Button>
             <Button
               size="small"
               icon={<LogsIcon size={14} />}
@@ -168,6 +178,15 @@ export function WorkspacePage() {
           ) : null}
         </DrawerBody>
       </Drawer>
+
+      <AiDiagnoseDrawer
+        open={aiDiagnoseOpen}
+        onClose={() => setAiDiagnoseOpen(false)}
+        modDir={ctl.selectedMod || ctl.modPathInput || ''}
+        modName={ctl.selectedMod ? ctl.selectedMod.split(/[\\/]/).pop() : undefined}
+        character={ctl.options.character || ctl.inspect?.detected_character || undefined}
+        onSavedAndRetry={() => void ctl.startConvert()}
+      />
     </PageContainer>
   );
 }

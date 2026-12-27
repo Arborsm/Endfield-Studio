@@ -482,6 +482,89 @@ def build_conversion_summary(
             ),
         })
 
+    # Surface skin_sanitized (dropped unmapped vertex groups / reassigned vertices)
+    skin_sanitized_raw = report.get('skin_sanitized') if isinstance(report.get('skin_sanitized'), list) else []
+    if not skin_sanitized_raw and log_tail:
+        # Backward-compat parse for older exports that only printed SKIN_SANITIZED.
+        for ln in log_tail:
+            s = str(ln).strip()
+            if s.startswith('SKIN_SANITIZED '):
+                rest = s[len('SKIN_SANITIZED '):]
+                obj_part, _, tail = rest.partition(' removed ')
+                if obj_part and tail:
+                    skin_sanitized_raw.append({
+                        'object': obj_part.strip(),
+                        'removed_groups': [tail.strip()[:120]],
+                        'reassigned_vertices': 0,
+                    })
+    if skin_sanitized_raw and len(diagnostics) < _MAX_DIAGNOSTICS:
+        # Group duplicate __mpassN entries for cleaner display.
+        seen_base: set[str] = set()
+        for entry in skin_sanitized_raw:
+            if not isinstance(entry, dict) or len(diagnostics) >= _MAX_DIAGNOSTICS:
+                break
+            obj_name = str(entry.get('object') or '').strip()
+            base_name = obj_name.split('__mpass', 1)[0]
+            if base_name in seen_base:
+                continue
+            seen_base.add(base_name)
+            removed = entry.get('removed_groups') or []
+            reassigned = _safe_int(entry.get('reassigned_vertices'))
+            diagnostics.append({
+                'severity': 'warning',
+                'category': 'rigging',
+                'source': base_name or 'skinning',
+                'title': (
+                    f'Removed {len(removed)} unmapped vertex group(s), reassigned {reassigned} vertices'
+                    if reassigned > 0
+                    else f'Removed {len(removed)} unmapped vertex group(s)'
+                ),
+                'detail': ', '.join(str(g) for g in removed[:10]) + ('…' if len(removed) > 10 else ''),
+                'tier': 'rigging',
+            })
+
+    # Surface split-mesh vanilla overlaps & unresolved textures from actionable_gaps
+    actionable_gaps = report.get('actionable_gaps') if isinstance(report.get('actionable_gaps'), dict) else {}
+    for overlap in (actionable_gaps.get('split_mesh_overlaps') or ()):
+        if not isinstance(overlap, dict) or len(diagnostics) >= _MAX_DIAGNOSTICS:
+            break
+        cid = overlap.get('component_id', '?')
+        ov_mesh = str(overlap.get('overlapping_vanilla_mesh') or '').strip()
+        mapped = str(overlap.get('mapped_official') or '').strip()
+        if not ov_mesh:
+            continue
+        diagnostics.append({
+            'severity': 'warning',
+            'category': 'component',
+            'source': f'C{cid}',
+            'title': f'Possible duplicate vanilla mesh: {ov_mesh}',
+            'detail': (
+                f'C{cid} ({overlap.get("source_match_index_count")} idx) mapped to {mapped} '
+                f'({overlap.get("official_index_count")} idx); unclaimed {ov_mesh} '
+                f'({overlap.get("overlapping_index_count")} idx) matches the exact delta — '
+                f'add to export.hide_official_targets to avoid duplicate overlap.'
+            ),
+            'tier': 'overlap',
+        })
+
+    unresolved_res = actionable_gaps.get('unresolved_resources') if isinstance(actionable_gaps.get('unresolved_resources'), dict) else {}
+    unresolved_tex = unresolved_res.get('unresolved_textures') if isinstance(unresolved_res.get('unresolved_textures'), list) else []
+    if unresolved_tex and len(diagnostics) < _MAX_DIAGNOSTICS:
+        sample_names = [
+            Path(str(x.get('filename') or x.get('resource') or '')).name
+            for x in unresolved_tex[:5]
+            if isinstance(x, dict)
+        ]
+        suffix = f' (+{len(unresolved_tex) - 5})' if len(unresolved_tex) > 5 else ''
+        diagnostics.append({
+            'severity': 'info',
+            'category': 'texture',
+            'source': 'textures',
+            'title': f'{len(unresolved_tex)} mod texture(s) unresolved against official hashes',
+            'detail': ', '.join(sample_names) + suffix,
+            'tier': 'texture',
+        })
+
     # Exported feature badges ("feats")
     features: list[dict[str, Any]] = []
 

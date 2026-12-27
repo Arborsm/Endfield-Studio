@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@fluentui/react-components": "^9.75.3",
+    "@lobehub/icons-static-svg": "^1.107.0",
     "@tanstack/react-router": "^1.170.46",
     "@tanstack/react-virtual": "^3.14.28",
     "@tauri-apps/api": "^2.13.0",

@@ -115,6 +115,7 @@ def material_decisions_for(
     mod_root: Path,
     parsed: Any,
     adapter_switches: Mapping[str, bool] | None = None,
+    profile: Mapping[str, Any] | None = None,
 ) -> dict[tuple[int, int], Any]:
     """Return the adapters' material decisions for ``parsed``, keyed by draw.
 
@@ -129,6 +130,7 @@ def material_decisions_for(
             package=None,
             official_package=None,
             parsed=parsed,
+            profile=profile,
         ),
         adapter_switches,
     )
@@ -1718,6 +1720,7 @@ def main(argv: list[str] | None = None) -> int:
                         parsed=parsed, shape_keys=endpoint_shape_keys(keys, exclude), endpoint_mesh=bool(exclude),
                         diffuse_variants=diffuse_variants, shape_specs=shape_specs,
                     )
+                    obj['efmi_draw_index'] = int(draw_index)
                     endpoint_draws.record(obj, guards, changes, draw_index, buffers, bindings)
                     texture_meta = resolve_draw_texture_overrides(
                         branch, owner.texture_refs if owner is not comp else comp_fallbacks,

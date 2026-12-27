@@ -117,17 +117,19 @@ def _reconstruct_into_scene(
     manifest_path: Path,
     diffuse_manifest: Any = None,
     adapter_switches: dict[str, bool] | None = None,
-    *, endpoints_enabled: bool = True,
+    *,
+    endpoints_enabled: bool = True,
+    profile: dict[str, Any] | None = None,
 ) -> list[Any]:
     start = time.time()
     scene = bpy.context.scene
     scene.unit_settings.system = 'METRIC'
     scene.unit_settings.scale_length = 1.0
-    parsed = parse_mod(mod_root)
+    parsed = parse_mod(mod_root, profile=profile, adapter_switches=adapter_switches)
     shape_specs = br.extract_shape_control_specs(parsed)
     shapes_by_buffer = br.load_draw_shape_keys(mod_root, parsed)
     diffuse_variants = br.read_diffuse_variants(diffuse_manifest)
-    decisions = br.material_decisions_for(mod_root, parsed, adapter_switches)
+    decisions = br.material_decisions_for(mod_root, parsed, adapter_switches, profile=profile)
     endpoint_draws = br.EndpointDraws(parsed, enabled=endpoints_enabled)
 
     root_col = br.new_collection('EFMI Reconstructed')
@@ -688,6 +690,7 @@ def main() -> int:
         cfg.get('diffuse_manifest'),
         cfg.get('adapters'),
         endpoints_enabled=cfg.get('efmi_switches', True),
+        profile=cfg.get('profile'),
     )
     print(f'[FAST-RECONSTRUCT] reconstructed_objects={len(created_objs)}', flush=True)
     t = _stage_timer('reconstruct', t)
@@ -754,6 +757,8 @@ def main() -> int:
         # The same switches reconstruct got; without them every post-export
         # adapter ran even when ``--adapter NAME=off`` turned it off.
         export_args.extend(['--adapters', json.dumps(cfg['adapters'])])
+    if cfg.get('profile_path'):
+        export_args.extend(['--profile', str(cfg['profile_path'])])
     if cfg.get('force_out'):
         export_args.append('--force-out')
     for installed_root in cfg.get('installed_roots') or []:
