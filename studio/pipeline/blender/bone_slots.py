@@ -1240,6 +1240,12 @@ def build_bone_slot_map(
             entry['boss_rows'] = local_rows
         result['boss_shared_rows'] = shared
 
+    from studio.pipeline.efmi.switch_states import classify_meta_control_switches
+
+    meta_controls = classify_meta_control_switches(parsed)
+    if meta_controls:
+        result['meta_control_switches'] = meta_controls
+
     # Run Stage-2 slot_map adapters (e.g. profile_supplement explicit component
     # targets & drifted texture hash aliases) before LOD deduplication and
     # total-slot accounting.

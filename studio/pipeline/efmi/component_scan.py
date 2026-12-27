@@ -1,9 +1,11 @@
 """Initial TextureOverride component discovery."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 import re
 
 from studio.pipeline.efmi.model import ComponentDef, IniSection
+from studio.pipeline.efmi.visibility import is_runtime_scope_variable
 
 # Shader draw commands: the only INI keys that issue geometry.  A section
 # holding one draws in its own right; anything else only forwards through
@@ -160,6 +162,229 @@ def _callback_is_texture_only(section, section_map) -> bool:
     return not _entry_suppresses_original(section, section_map)
 
 
+_VAR_TOKEN_RE = re.compile(r'\$[\\\w]+')
+_ENTRY_RUNTIME_GUARD_RE = re.compile(
+    r'^\$(?:lod_level|mesh_lod|pass|slot_pass|slot_active|cutout_scope_active|'
+    r'efmi_guard_\w+_pass|velo_\w+_pass|mod_enabled|object_detected|active\d*|'
+    r'gui_\w+|menu\w*|ssmtdrag_\w+|outfit_draw|hair_draw|face_skin_draw|'
+    r'window_\w+|hover\w*|hold\w*|drag|slot\w*|dt|ts|cpx|cpy|ww|wh|mx|my|'
+    r'ui_scale|ui_px|inputmode|nav\w*|'
+    r'\\efmiv\d+\\\w+|\\efmittl\\\w+|ttl_\w+)$',
+    re.IGNORECASE,
+)
+
+
+def _split_top_level_and(expr: str) -> list[str]:
+    """Split ``expr`` on top-level ``&&`` outside parentheses."""
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    i = 0
+    text = str(expr or '').strip()
+    while i < len(text):
+        ch = text[i]
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth = max(0, depth - 1)
+        elif depth == 0 and text.startswith('&&', i):
+            part = text[start:i].strip()
+            if part:
+                parts.append(part)
+            i += 2
+            start = i
+            continue
+        i += 1
+    tail = text[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _strip_outer_parens(expr: str) -> str:
+    text = str(expr or '').strip()
+    while len(text) >= 2 and text[0] == '(' and text[-1] == ')':
+        depth = 0
+        wraps = True
+        for idx, ch in enumerate(text):
+            if ch == '(':
+                depth += 1
+            elif ch == ')':
+                depth -= 1
+                if depth == 0 and idx < len(text) - 1:
+                    wraps = False
+                    break
+        if wraps and depth == 0:
+            text = text[1:-1].strip()
+        else:
+            break
+    return text
+
+
+def _is_entry_runtime_var(
+    var: str,
+    *,
+    runtime_vars_cf: set[str] | None = None,
+    switch_vars_cf: set[str] | None = None,
+) -> bool:
+    v = str(var or '').strip()
+    if not v:
+        return True
+    vcf = v.casefold()
+    leaf_cf = ('$' + v.rsplit('\\', 1)[-1]).casefold() if '\\' in v else vcf
+    if switch_vars_cf and (vcf in switch_vars_cf or leaf_cf in switch_vars_cf):
+        return False
+    if is_runtime_scope_variable(v) or _ENTRY_RUNTIME_GUARD_RE.fullmatch(v):
+        return True
+    if runtime_vars_cf and (vcf in runtime_vars_cf or leaf_cf in runtime_vars_cf):
+        return True
+    return False
+
+
+def _extract_user_guard(
+    conds: Iterable[str],
+    *,
+    runtime_vars_cf: set[str] | None = None,
+    switch_vars_cf: set[str] | None = None,
+) -> tuple[str, ...]:
+    """Filter an active condition stack down to non-runtime user guard conjuncts."""
+    kept: list[str] = []
+    seen: set[str] = set()
+    for raw_cond in conds:
+        for raw_term in _split_top_level_and(_strip_outer_parens(raw_cond)):
+            term = _strip_outer_parens(raw_term)
+            if not term:
+                continue
+            vars_in_term = _VAR_TOKEN_RE.findall(term)
+            if not vars_in_term:
+                continue
+            if any(
+                not _is_entry_runtime_var(
+                    v,
+                    runtime_vars_cf=runtime_vars_cf,
+                    switch_vars_cf=switch_vars_cf,
+                )
+                for v in vars_in_term
+            ):
+                key = term.casefold()
+                if key not in seen:
+                    seen.add(key)
+                    kept.append(term)
+    return tuple(kept)
+
+
+def _entry_skip_guards(
+    section: IniSection,
+    section_map: dict[str, IniSection],
+    *,
+    runtime_vars_cf: set[str] | None = None,
+    switch_vars_cf: set[str] | None = None,
+) -> list[tuple[str, ...]]:
+    """Return the user-guard condition tuples at every ``handling = skip`` site.
+
+    Follows ``if`` / ``elif`` / ``else if`` / ``else`` / ``endif`` blocks both in
+    the entry point and across up to 4 levels of ``run =`` helpers (such as the
+    shared ``CommandList_Component_DrawInstances`` initialiser). An empty tuple
+    ``()`` indicates an unconditional skip (modulo runtime/render-pass guards).
+    """
+    skip_re = re.compile(r'^handling\s*=\s*skip\b', re.IGNORECASE)
+    run_re = re.compile(r'^(?:pre\s+|post\s+)?run\s*=\s*(\S+)', re.IGNORECASE)
+    skip_guards: list[tuple[str, ...]] = []
+
+    def _walk(
+        sec: IniSection,
+        inherited_conds: list[str],
+        depth: int,
+        call_stack: set[int],
+    ) -> None:
+        if depth > 4 or id(sec) in call_stack:
+            return
+        call_stack.add(id(sec))
+        # Each frame is ``(previous_arm_exprs, current_arm_expr_or_None)``.
+        frames: list[tuple[list[str], str | None]] = []
+
+        def _active() -> list[str]:
+            out = list(inherited_conds)
+            for prev_arms, cur in frames:
+                for p in prev_arms:
+                    out.append(f'!({p})')
+                if cur is not None:
+                    out.append(cur)
+            return out
+
+        try:
+            for raw in sec.lines:
+                line = raw.partition(';')[0].strip()
+                if not line:
+                    continue
+                low = line.lower()
+                if low.startswith('if '):
+                    frames.append(([], line[3:].strip()))
+                    continue
+                if low.startswith('elif '):
+                    if frames:
+                        prev, cur = frames[-1]
+                        if cur is not None:
+                            prev.append(cur)
+                        frames[-1] = (prev, line[5:].strip())
+                    continue
+                if low.startswith('else if '):
+                    if frames:
+                        prev, cur = frames[-1]
+                        if cur is not None:
+                            prev.append(cur)
+                        frames[-1] = (prev, line[8:].strip())
+                    continue
+                if low == 'else':
+                    if frames:
+                        prev, cur = frames[-1]
+                        if cur is not None:
+                            prev.append(cur)
+                        frames[-1] = (prev, None)
+                    continue
+                if low == 'endif':
+                    if frames:
+                        frames.pop()
+                    continue
+
+                if skip_re.match(line):
+                    guard = _extract_user_guard(
+                        _active(),
+                        runtime_vars_cf=runtime_vars_cf,
+                        switch_vars_cf=switch_vars_cf,
+                    )
+                    if guard not in skip_guards:
+                        skip_guards.append(guard)
+                    continue
+
+                rm = run_re.match(line)
+                if rm:
+                    resolved = resolve_section_name(section_map, rm.group(1))
+                    if resolved is not None:
+                        _walk(resolved, _active(), depth + 1, call_stack)
+        finally:
+            call_stack.discard(id(sec))
+
+    _walk(section, [], 0, set())
+    return skip_guards
+
+
+def _combine_skip_guards(guards: list[tuple[str, ...]]) -> str:
+    """Combine non-empty guard tuples into a single boolean skip expression."""
+    arms: list[str] = []
+    for tup in guards:
+        if not tup:
+            continue
+        arm = tup[0] if len(tup) == 1 else ' && '.join(f'({c})' for c in tup)
+        if arm not in arms:
+            arms.append(arm)
+    if not arms:
+        return ''
+    if len(arms) == 1:
+        return arms[0]
+    return ' || '.join(f'({a})' for a in arms)
+
+
 def _entry_suppresses_original(section, section_map) -> bool:
     """Return True when ``handling = skip`` suppresses the original draw.
 
@@ -167,27 +392,7 @@ def _entry_suppresses_original(section, section_map) -> bool:
     ``run =`` helper it invokes (object-system initialisers like
     ``CommandList_Component_DrawInstances`` open with ``handling = skip``).
     """
-    skip_re = re.compile(r'^handling\s*=\s*skip\b', re.IGNORECASE)
-    run_re = re.compile(r'^(?:pre\s+|post\s+)?run\s*=\s*(\S+)', re.IGNORECASE)
-    seen = {id(section)}
-    frontier = [section]
-    for _depth in range(4):
-        nxt = []
-        for sec in frontier:
-            for raw in sec.lines:
-                line = raw.partition(';')[0].strip()
-                if skip_re.match(line):
-                    return True
-                rm = run_re.match(line)
-                if rm:
-                    resolved = resolve_section_name(section_map, rm.group(1))
-                    if resolved is not None and id(resolved) not in seen:
-                        seen.add(id(resolved))
-                        nxt.append(resolved)
-        if not nxt:
-            break
-        frontier = nxt
-    return False
+    return bool(_entry_skip_guards(section, section_map))
 
 
 
@@ -245,11 +450,30 @@ def _is_lower_detail_entry(section: IniSection, component: ComponentDef) -> bool
 
 def discover_component_entrypoints(
     sections: list[IniSection],
+    *,
+    runtime_variables: Iterable[str] | None = None,
+    switch_variables: Iterable[str] | None = None,
 ) -> tuple[dict[int, ComponentDef], dict[str, list[int]]]:
     """Discover EFMI component entrypoints and map draw command lists to component IDs."""
     components: dict[int, ComponentDef] = {}
     draw_section_to_cids: dict[str, list[int]] = {}
     taken_over_cids: set[int] = set()
+    conditional_skip_guards: dict[int, list[tuple[str, ...]]] = {}
+
+    runtime_vars_cf: set[str] = set()
+    for v in runtime_variables or ():
+        s = str(v).strip()
+        if s:
+            runtime_vars_cf.add(s.casefold())
+            if '\\' in s:
+                runtime_vars_cf.add(('$' + s.rsplit('\\', 1)[-1]).casefold())
+    switch_vars_cf: set[str] = set()
+    for v in switch_variables or ():
+        s = str(v).strip()
+        if s:
+            switch_vars_cf.add(s.casefold())
+            if '\\' in s:
+                switch_vars_cf.add(('$' + s.rsplit('\\', 1)[-1]).casefold())
     comp_id_assign_re = re.compile(
         r'^\$\\EFMIv1\\component_id\s*=\s*(\d+)', re.IGNORECASE
     )
@@ -544,10 +768,26 @@ def discover_component_entrypoints(
             continue
         cid_tier[cid] = tier
         comp = components.setdefault(cid, ComponentDef(cid))
+        if previous_tier is not None and tier < previous_tier:
+            taken_over_cids.discard(cid)
+            conditional_skip_guards.pop(cid, None)
+            comp.vanilla_fallback_conditions = []
+            comp.entry_conditions = []
         if explicit_cid is not None:
             comp.merged_skeleton_id = explicit_cid
-        if _entry_suppresses_original(section, section_map):
+        skip_guards = _entry_skip_guards(
+            section,
+            section_map,
+            runtime_vars_cf=runtime_vars_cf,
+            switch_vars_cf=switch_vars_cf,
+        )
+        if () in skip_guards:
             taken_over_cids.add(cid)
+        elif skip_guards:
+            bucket = conditional_skip_guards.setdefault(cid, [])
+            for g in skip_guards:
+                if g not in bucket:
+                    bucket.append(g)
         commands = [
             line.partition(';')[0].strip().casefold() for line in section.lines
         ]
@@ -603,6 +843,16 @@ def discover_component_entrypoints(
 
     for cid in taken_over_cids:
         components[cid].taken_over = True
+        components[cid].vanilla_fallback_conditions = []
+        components[cid].entry_conditions = []
+
+    for cid, guards in conditional_skip_guards.items():
+        if cid in taken_over_cids or cid not in components:
+            continue
+        skip_expr = _combine_skip_guards(guards)
+        if skip_expr:
+            components[cid].vanilla_fallback_conditions = [f'!({skip_expr})']
+            components[cid].entry_conditions = [skip_expr]
 
     if components and deferred_named_overrides:
         seen_mc = {
@@ -631,8 +881,19 @@ def discover_component_entrypoints(
             )
             components[next_cid] = comp
             cid_tier[next_cid] = 0
-            if _entry_suppresses_original(section, section_map):
+            def_guards = _entry_skip_guards(
+                section,
+                section_map,
+                runtime_vars_cf=runtime_vars_cf,
+                switch_vars_cf=switch_vars_cf,
+            )
+            if () in def_guards:
                 comp.taken_over = True
+            elif def_guards:
+                skip_expr = _combine_skip_guards(def_guards)
+                if skip_expr:
+                    comp.vanilla_fallback_conditions = [f'!({skip_expr})']
+                    comp.entry_conditions = [skip_expr]
             register_draw_sections(section, next_cid, tier=0)
 
     return components, draw_section_to_cids

@@ -25,6 +25,7 @@ from studio.ai.context import (
     resolve_official_package_for_mod,
 )
 from studio.ai.external_cli import detect_external_clis, diagnose_mod_external_cli
+from studio.ai.trial_convert import run_trial_conversion, simulate_slot_map
 from studio.core.characters import load_mod_profile, save_mod_profile
 from studio.pipeline.supplement import (
     SUPPLEMENT_SCHEMA_VERSION,
@@ -80,6 +81,19 @@ def main(argv: list[str] | None = None) -> int:
     p_val.add_argument('supplement_json', help='Path to JSON file or "-" to read from stdin')
     p_val.add_argument('--character', default=None)
     p_val.add_argument('--eff', default=None)
+
+    p_sim = sub.add_parser('simulate-slot-map', help='Run pure-Python build_bone_slot_map preview with a candidate supplement.')
+    p_sim.add_argument('mod_dir', type=Path)
+    p_sim.add_argument('supplement_json', help='Path to JSON file or "-" to read from stdin')
+    p_sim.add_argument('--character', default=None)
+    p_sim.add_argument('--eff', default=None)
+
+    p_trial = sub.add_parser('trial-convert', help='Run an isolated LOD0 sandbox conversion + analyze.py audit for a candidate supplement.')
+    p_trial.add_argument('mod_dir', type=Path)
+    p_trial.add_argument('supplement_json', help='Path to JSON file or "-" to read from stdin')
+    p_trial.add_argument('--character', default=None)
+    p_trial.add_argument('--eff', default=None)
+    p_trial.add_argument('--timeout', type=int, default=150)
 
     p_save = sub.add_parser('save', help='Validate and save a Supplement v2 JSON into efmi2eff.json.')
     p_save.add_argument('mod_dir', type=Path)
@@ -153,6 +167,29 @@ def main(argv: list[str] | None = None) -> int:
         res = validate_supplement(args.mod_dir, payload, official_package=official)
         _dump_json(res)
         return 0 if res.get('valid') else 2
+
+    if args.cmd == 'simulate-slot-map':
+        payload = _read_json_arg(args.supplement_json)
+        res = simulate_slot_map(
+            args.mod_dir,
+            payload,
+            character=args.character,
+            official_package=args.eff,
+        )
+        _dump_json(res)
+        return 0 if res.get('ok') else 2
+
+    if args.cmd == 'trial-convert':
+        payload = _read_json_arg(args.supplement_json)
+        res = run_trial_conversion(
+            args.mod_dir,
+            payload,
+            character=args.character,
+            official_package=args.eff,
+            timeout_sec=args.timeout,
+        )
+        _dump_json(res)
+        return 0 if res.get('ok') else 2
 
     if args.cmd == 'save':
         raw_payload = _read_json_arg(args.supplement_json)

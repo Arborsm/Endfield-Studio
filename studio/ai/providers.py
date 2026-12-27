@@ -453,8 +453,10 @@ def test_connection(
     *,
     model_override: Any = None,
     data_root: Path | None = None,
+    timeout_sec: float = 25.0,
 ) -> dict[str, Any]:
-    """Send a minimal prompt to verify provider credentials and reachability."""
+    """Send a minimal test message to verify model reachability and non-empty reply."""
+    import asyncio
     from pydantic_ai import Agent
 
     cfg = config.resolved(data_root=data_root)
@@ -466,15 +468,38 @@ def test_connection(
             else build_pydantic_model(cfg, data_root=data_root)
         )
         agent = Agent(model, instructions='Reply with the single word OK.')
-        result = agent.run_sync('Ping')
+
+        async def _ping() -> Any:
+            return await asyncio.wait_for(agent.run('Ping'), timeout=max(3.0, float(timeout_sec)))
+
+        result = asyncio.run(_ping())
         reply = str(result.output or '').strip()
+        latency_ms = int((time.time() - t0) * 1000)
+        if not reply:
+            return {
+                'ok': False,
+                'provider': cfg.provider,
+                'model': cfg.model,
+                'reply': '',
+                'latencyMs': latency_ms,
+                'error': 'Model returned an empty response (no reply)',
+            }
         return {
             'ok': True,
             'provider': cfg.provider,
             'model': cfg.model,
             'reply': reply[:120],
-            'latencyMs': int((time.time() - t0) * 1000),
+            'latencyMs': latency_ms,
             'error': '',
+        }
+    except TimeoutError:
+        return {
+            'ok': False,
+            'provider': cfg.provider,
+            'model': cfg.model,
+            'reply': '',
+            'latencyMs': int((time.time() - t0) * 1000),
+            'error': f'No response within {int(timeout_sec)}s (timeout)',
         }
     except Exception as exc:
         return {

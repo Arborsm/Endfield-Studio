@@ -154,6 +154,11 @@ class ComponentDef:
     # covers taken-over components that *do* carry custom draws.
     taken_over: bool = False
     vanilla_fallback_conditions: list[str] = field(default_factory=list)
+    # Non-runtime user switch guard(s) wrapping a conditional entry-point skip
+    # (e.g. ``if $mod_enabled && DRAW_TYPE == 4 && $draw_short_hair == 1`` ->
+    # ``run = CommandList_Component_DrawInstances``). Propagated onto the
+    # component's draws once ``collect_component_draws`` completes.
+    entry_conditions: list[str] = field(default_factory=list)
     degenerate_draw_count: int = 0
 
 

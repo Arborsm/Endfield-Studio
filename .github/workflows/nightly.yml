@@ -137,7 +137,8 @@ jobs:
           $studioAsset = "release/$pkg-nightly-win64-tauri.zip"
           $switcherAsset = "release/eff-mod-switcher-nightly-win64.zip"
           Copy-Item "release/$pkg-v$verStr-win64-tauri.zip" $studioAsset -Force
-          Compress-Archive -Path "release/switcher-pkg/*" -DestinationPath $switcherAsset -Force
+          python scripts/make_zip.py release/switcher-pkg $switcherAsset
+          if ($LASTEXITCODE -ne 0) { throw "switcher zip packaging failed" }
 
           echo "STUDIO_ZIP=$studioAsset" >> $env:GITHUB_ENV
           echo "SWITCHER_ZIP=$switcherAsset" >> $env:GITHUB_ENV

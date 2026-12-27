@@ -26,6 +26,10 @@ from studio.ai.context import (
     list_ini_sections as list_mod_ini_sections_raw,
     read_ini_sections as read_mod_ini_sections_raw,
 )
+from studio.ai.trial_convert import (
+    run_trial_conversion as run_trial_conversion_raw,
+    simulate_slot_map as simulate_slot_map_raw,
+)
 from studio.core.characters import list_characters, load_mod_profile
 from studio.core.mod_library.efmi_scan import looks_like_efmi_character_mod
 from studio.core.mod_library.importer import discover_eff_packages_in_tree
@@ -521,6 +525,39 @@ class StudioTools:
         payload = supplement if 'supplement' in supplement else {'supplement': supplement}
         return validate_supplement_spec(mod_root, payload, official_package=official)
 
+    def simulate_slot_map(
+        self,
+        import_id: str,
+        supplement: dict,
+        eff_source: str | None = None,
+    ) -> dict:
+        """Run pure-Python build_bone_slot_map preview with a candidate Supplement v2."""
+        if not isinstance(supplement, dict):
+            raise ValueError('supplement must be a JSON object')
+        mod_root = self._efmi_import_dir(import_id)
+        official = self._resolve_optional_eff_source(eff_source)
+        return simulate_slot_map_raw(mod_root, supplement, official_package=official)
+
+    def trial_convert(
+        self,
+        import_id: str,
+        supplement: dict,
+        eff_source: str | None = None,
+        timeout_sec: int = 150,
+    ) -> dict:
+        """Run an isolated LOD0 sandbox conversion + analyze.py audit for a candidate Supplement v2."""
+        if not isinstance(supplement, dict):
+            raise ValueError('supplement must be a JSON object')
+        mod_root = self._efmi_import_dir(import_id)
+        official = self._resolve_optional_eff_source(eff_source)
+        return run_trial_conversion_raw(
+            mod_root,
+            supplement,
+            official_package=official,
+            resource_root=RESOURCE_ROOT,
+            timeout_sec=timeout_sec,
+        )
+
     def save_supplement(
         self,
         import_id: str,
@@ -593,7 +630,7 @@ def main() -> None:
         for name in ('import_mod', 'enqueue_conversion', 'start_conversion', 'list_conversions',
                      'conversion_status', 'diagnose_context', 'list_mod_ini_sections',
                      'read_mod_ini_sections', 'inspect_conversion_report',
-                     'validate_supplement', 'save_supplement',
+                     'validate_supplement', 'simulate_slot_map', 'trial_convert', 'save_supplement',
                      'viewer_load', 'viewer_set', 'viewer_state',
                      'viewer_capture', 'search_characters', 'viewer_load_official'):
             register(getattr(service, name))

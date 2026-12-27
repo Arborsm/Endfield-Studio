@@ -98,7 +98,8 @@ try {
     if (Test-Path $previewAddonSource) {
       $previewZip = "$Output/blender_addons/eff_preview_materials_addon.zip"
       if (Test-Path $previewZip) { Remove-Item -Force $previewZip }
-      Compress-Archive -Path $previewAddonSource -DestinationPath $previewZip -CompressionLevel Optimal
+      & $py scripts/make_zip.py $previewAddonSource $previewZip
+      if ($LASTEXITCODE -ne 0) { throw "make_zip.py failed for $previewZip ($LASTEXITCODE)" }
     }
   }
 
@@ -178,7 +179,8 @@ try {
   if ($Zip) {
     $zipPath = "$Output.zip"
     if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-    Compress-Archive -Path "$Output/*" -DestinationPath $zipPath -CompressionLevel Optimal
+    & $py scripts/make_zip.py $Output $zipPath
+    if ($LASTEXITCODE -ne 0) { throw "make_zip.py failed for $zipPath ($LASTEXITCODE)" }
     Write-Host "ZIP_WRITTEN $zipPath"
   }
   Write-Host "RELEASE_WRITTEN $Output"

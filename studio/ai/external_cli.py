@@ -344,6 +344,7 @@ def build_external_cli_prompt(
     user_note: str = '',
     followup_question: str = '',
     prior_turns: list[dict[str, Any]] | None = None,
+    repair_feedback: dict[str, Any] | None = None,
     language: str = 'zh',
 ) -> str:
     """Build a self-contained diagnostic prompt for an external local AI CLI."""
@@ -370,8 +371,9 @@ def build_external_cli_prompt(
         '3. For unmapped components caused by game-version IB/index drift, map `supplement.slot_map.component_targets[cid]` to an existing `official_mesh` from `official_catalog.lod0_meshes`.',
         '4. CRITICAL: `skipped_unmodified_targets` is a benign optimization (the game still renders vanilla). NEVER add `keep_unmodified_targets` unless the mod actually modified that part or you are overriding its material/textures. If no real defect exists, return `"supplement": {}`.',
         '5. NEVER invent resource names, INI section names, or official mesh names. NEVER emit disallowed EFFMAT keys in `material_props` (only `float.*`, `int.*`, `value4.*`, `color.*`, `texture_scale.*`, `texture_offset.*`, `keyword.*`, `remove.*`, `tag.*`, `texture.*`, `render_queue`).',
-        '6. Preserve still-valid rules from `existing_profile.supplement` when diagnosing incremental symptoms unless superseded.',
-        f'7. Write `summary`, `findings`, and `reason` fields in {lang_hint}.',
+        '6. When gating a replaced component\'s draws on a switch so vanilla geometry should render when the toggle is off, also set `supplement.parse.component_patches[cid].vanilla_fallback_conditions` (e.g. `["!($var == 1)"]`). Prefer canonical variable names from `key_swaps`. Note that `meta_control_switches` (menu batch buttons that only mutate other switches) do not drive draws.',
+        '7. Preserve still-valid rules from `existing_profile.supplement` when diagnosing incremental symptoms unless superseded.',
+        f'8. Write `summary`, `findings`, and `reason` fields in {lang_hint}.',
         '',
         '## Paths',
         f'- Mod directory (CWD): {mod_root}',
@@ -400,6 +402,19 @@ def build_external_cli_prompt(
             '## Current User Follow-up Question',
             followup_question.strip(),
             'Answer the follow-up clearly in `summary`/`findings` and return the complete updated `supplement`.',
+        ])
+
+    if repair_feedback:
+        lines.extend([
+            '',
+            '## Deterministic Validation & Simulation Feedback (Self-Review Pass)',
+            'Your previous proposal triggered validation errors or high-severity semantic warnings during DrawPlan simulation. '
+            'Inspect your previous JSON and the deterministic simulation diff below, fix every error/defect '
+            '(e.g. add `parse.component_patches[cid].vanilla_fallback_conditions` when a replaced part would disappear in default state), '
+            'or confirm with explanation if the behavior is strictly intentional:',
+            '```json',
+            json.dumps(repair_feedback, ensure_ascii=False, indent=2),
+            '```',
         ])
 
     lines.extend([
@@ -502,6 +517,7 @@ def diagnose_mod_external_cli(
     session_id: str = '',
     followup_question: str = '',
     language: str = 'zh',
+    max_repair_rounds: int = 1,
     on_event: Callable[[dict[str, Any]], None] | None = None,
     on_stream: Callable[[dict[str, Any]], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
@@ -561,136 +577,207 @@ def diagnose_mod_external_cli(
     )
 
     started_at = time.monotonic()
-    stdout_chunks: list[str] = []
-    stderr_chunks: list[str] = []
+    deadline = started_at + max(15, int(timeout_sec or 300))
+    all_thinking_parts: list[str] = []
+    last_exit_code = 0
+    last_binary = ''
+    repair_rounds_run = 0
+    repair_feedback: dict[str, Any] | None = None
+    proposal: SupplementProposal | None = None
+    supplement_dict: dict[str, Any] = {}
+    validation: dict[str, Any] = {}
 
-    with tempfile.TemporaryDirectory(prefix='efmi-ext-cli-') as tmp_dir:
-        tmp = Path(tmp_dir)
-        prompt_file = tmp / 'prompt.md'
-        output_file = tmp / 'last_message.txt'
-        prompt_file.write_text(prompt_text, encoding='utf-8')
+    def _run_once(prompt_str: str, pass_label: str) -> tuple[SupplementProposal, int, str, str]:
+        stdout_chunks: list[str] = []
+        stderr_chunks: list[str] = []
+        with tempfile.TemporaryDirectory(prefix='efmi-ext-cli-') as tmp_dir:
+            tmp = Path(tmp_dir)
+            prompt_file = tmp / 'prompt.md'
+            output_file = tmp / 'last_message.txt'
+            prompt_file.write_text(prompt_str, encoding='utf-8')
 
-        argv, use_stdin, uses_output_file = build_cli_command(
-            cli_id,
-            mod_dir=mod_path,
-            prompt_file=prompt_file,
-            output_file=output_file,
-            model=model,
-            custom_command=custom_command,
-            report_path=rep_path,
-            official_package=pkg_dir,
-        )
-        emit(
-            'llm',
-            f'Launching external CLI ({cli_id}): {Path(argv[0]).name}'
-            + (f' [model={model}]' if model else ''),
-            {'argv': argv[:8]},
-        )
+            argv, use_stdin, uses_output_file = build_cli_command(
+                cli_id,
+                mod_dir=mod_path,
+                prompt_file=prompt_file,
+                output_file=output_file,
+                model=model,
+                custom_command=custom_command,
+                report_path=rep_path,
+                official_package=pkg_dir,
+            )
+            emit(
+                'llm',
+                f'Launching external CLI ({cli_id}{pass_label}): {Path(argv[0]).name}'
+                + (f' [model={model}]' if model else ''),
+                {'argv': argv[:8]},
+            )
 
-        creation_flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
-        proc = subprocess.Popen(
-            argv,
-            cwd=str(mod_path),
-            stdin=subprocess.PIPE if use_stdin else subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding='utf-8',
-            errors='replace',
-            env=clean_subprocess_env(),
-            creationflags=creation_flags,
-        )
+            creation_flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0
+            proc = subprocess.Popen(
+                argv,
+                cwd=str(mod_path),
+                stdin=subprocess.PIPE if use_stdin else subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding='utf-8',
+                errors='replace',
+                env=clean_subprocess_env(),
+                creationflags=creation_flags,
+            )
 
-        def _pump(stream: Any, sink: list[str], stream_kind: str) -> None:
-            if stream is None:
-                return
-            try:
-                for line in iter(stream.readline, ''):
-                    sink.append(line)
-                    if on_stream is not None and line:
-                        on_stream({'kind': stream_kind, 'delta': line})
-            finally:
+            def _pump(stream: Any, sink: list[str], stream_kind: str) -> None:
+                if stream is None:
+                    return
                 try:
-                    stream.close()
+                    for line in iter(stream.readline, ''):
+                        sink.append(line)
+                        if on_stream is not None and line:
+                            on_stream({'kind': stream_kind, 'delta': line})
+                finally:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+
+            t_out = threading.Thread(
+                target=_pump,
+                args=(proc.stdout, stdout_chunks, 'thinking'),
+                daemon=True,
+            )
+            t_err = threading.Thread(
+                target=_pump,
+                args=(proc.stderr, stderr_chunks, 'thinking'),
+                daemon=True,
+            )
+            t_out.start()
+            t_err.start()
+
+            if use_stdin and proc.stdin is not None:
+                try:
+                    proc.stdin.write(prompt_str)
+                    proc.stdin.close()
                 except OSError:
                     pass
 
-        t_out = threading.Thread(
-            target=_pump,
-            args=(proc.stdout, stdout_chunks, 'thinking'),
-            daemon=True,
-        )
-        t_err = threading.Thread(
-            target=_pump,
-            args=(proc.stderr, stderr_chunks, 'thinking'),
-            daemon=True,
-        )
-        t_out.start()
-        t_err.start()
+            cancelled = False
+            timed_out = False
+            while proc.poll() is None:
+                if cancel_check is not None and cancel_check():
+                    cancelled = True
+                    proc.terminate()
+                    break
+                if time.monotonic() > deadline:
+                    timed_out = True
+                    proc.terminate()
+                    break
+                time.sleep(0.15)
 
-        if use_stdin and proc.stdin is not None:
-            try:
-                proc.stdin.write(prompt_text)
-                proc.stdin.close()
-            except OSError:
-                pass
+            if cancelled or timed_out:
+                try:
+                    proc.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
 
-        deadline = started_at + max(15, int(timeout_sec or 300))
-        cancelled = False
-        timed_out = False
-        while proc.poll() is None:
-            if cancel_check is not None and cancel_check():
-                cancelled = True
-                proc.terminate()
-                break
-            if time.monotonic() > deadline:
-                timed_out = True
-                proc.terminate()
-                break
-            time.sleep(0.15)
+            t_out.join(timeout=3.0)
+            t_err.join(timeout=3.0)
 
-        if cancelled or timed_out:
-            try:
-                proc.wait(timeout=3.0)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=2.0)
+            if cancelled:
+                raise RuntimeError('AI diagnosis cancelled by user')
+            if timed_out:
+                raise RuntimeError(f'External CLI ({cli_id}) timed out after {int(timeout_sec)}s')
 
-        t_out.join(timeout=3.0)
-        t_err.join(timeout=3.0)
-
-        if cancelled:
-            raise RuntimeError('AI diagnosis cancelled by user')
-        if timed_out:
-            raise RuntimeError(f'External CLI ({cli_id}) timed out after {int(timeout_sec)}s')
-
-        exit_code = int(proc.returncode or 0)
-        stdout_text = ''.join(stdout_chunks)
-        stderr_text = ''.join(stderr_chunks)
-        file_output = (
-            output_file.read_text(encoding='utf-8', errors='replace')
-            if uses_output_file and output_file.is_file()
-            else ''
-        )
-
-        if exit_code != 0 and not file_output.strip() and not stdout_text.strip():
-            err_tail = (stderr_text or stdout_text).strip()[-400:]
-            raise RuntimeError(
-                f'External CLI ({cli_id}) exited with code {exit_code}: {err_tail or "(no output)"}'
+            exit_code = int(proc.returncode or 0)
+            stdout_text = ''.join(stdout_chunks)
+            stderr_text = ''.join(stderr_chunks)
+            file_output = (
+                output_file.read_text(encoding='utf-8', errors='replace')
+                if uses_output_file and output_file.is_file()
+                else ''
             )
 
-        raw_response = file_output.strip() or stdout_text.strip()
-        if exit_code != 0:
-            emit('warning', f'External CLI exited with non-zero code {exit_code}; attempting to parse response')
-        emit('validate', 'Parsing and deterministically validating supplement proposal')
-        proposal = parse_external_cli_proposal(raw_response)
+            if exit_code != 0 and not file_output.strip() and not stdout_text.strip():
+                err_tail = (stderr_text or stdout_text).strip()[-400:]
+                raise RuntimeError(
+                    f'External CLI ({cli_id}) exited with code {exit_code}: {err_tail or "(no output)"}'
+                )
 
-    supplement_dict = _strip_empty(proposal.supplement.model_dump(exclude_none=True))
-    validation = validate_supplement(
-        mod_path,
-        {'supplement': supplement_dict},
-        official_package=pkg_dir,
-    )
+            raw_response = file_output.strip() or stdout_text.strip()
+            if exit_code != 0:
+                emit('warning', f'External CLI exited with non-zero code {exit_code}; attempting to parse response')
+            emit('validate', 'Parsing and deterministically validating supplement proposal')
+            parsed_proposal = parse_external_cli_proposal(raw_response)
+            thinking_part = '\n'.join(
+                part
+                for part in (stderr_text.strip(), stdout_text.strip() if file_output.strip() else '')
+                if part
+            ).strip()
+            return parsed_proposal, exit_code, Path(argv[0]).name, thinking_part
+
+    total_passes = 1 + max(0, int(max_repair_rounds or 0))
+    for attempt in range(total_passes):
+        current_prompt = (
+            prompt_text
+            if attempt == 0
+            else build_external_cli_prompt(
+                mod_path,
+                context_bundle,
+                report_path=rep_path,
+                official_package=pkg_dir,
+                user_note=user_note,
+                followup_question=followup,
+                prior_turns=prior_turns,
+                repair_feedback=repair_feedback,
+                language=language,
+            )
+        )
+        pass_label = '' if attempt == 0 else f', review #{attempt}'
+        proposal, last_exit_code, last_binary, thinking_part = _run_once(current_prompt, pass_label)
+        if thinking_part:
+            all_thinking_parts.append(thinking_part)
+
+        supplement_dict = _strip_empty(proposal.supplement.model_dump(exclude_none=True))
+        validation = validate_supplement(
+            mod_path,
+            {'supplement': supplement_dict},
+            official_package=pkg_dir,
+        )
+        high_warnings = [
+            w
+            for w in (validation.get('semantic_warnings') or ())
+            if isinstance(w, dict) and w.get('severity') == 'high'
+        ]
+        needs_review = (not validation.get('valid')) or (bool(supplement_dict) and bool(high_warnings))
+        remaining_sec = deadline - time.monotonic()
+        if needs_review and attempt + 1 < total_passes and remaining_sec >= 15.0:
+            repair_rounds_run += 1
+            reason_summary = (
+                f'{len(validation.get("errors") or ())} error(s)'
+                if not validation.get('valid')
+                else f'{len(high_warnings)} high-severity semantic warning(s)'
+            )
+            emit(
+                'semantic_review' if validation.get('valid') else 'validation_retry',
+                f'Validation flagged {reason_summary}; running review pass #{repair_rounds_run}',
+                {
+                    'errors': validation.get('errors') or [],
+                    'warnings': [w.get('message', '') for w in high_warnings],
+                },
+            )
+            repair_feedback = {
+                'previous_summary': proposal.summary,
+                'proposed_supplement': supplement_dict,
+                'errors': validation.get('errors') or [],
+                'semantic_warnings': high_warnings,
+                'simulation_diff': validation.get('simulation_diff') or {},
+                'before_after': validation.get('before_after') or {},
+            }
+            continue
+        break
+
+    assert proposal is not None
     duration_sec = round(time.monotonic() - started_at, 2)
     emit(
         'validate',
@@ -713,9 +800,7 @@ def diagnose_mod_external_cli(
         'turnCount': turn_count,
     })
 
-    thinking_combined = '\n'.join(
-        part for part in (stderr_text.strip(), stdout_text.strip() if file_output.strip() else '') if part
-    ).strip()
+    thinking_combined = '\n\n'.join(all_thinking_parts).strip()
 
     preset = _PRESETS_BY_ID.get(str(cli_id).strip().lower())
     display_model = model.strip() or (preset.name if preset else cli_id)
@@ -738,8 +823,9 @@ def diagnose_mod_external_cli(
         'usage': {},
         'externalCli': {
             'id': str(cli_id).strip().lower(),
-            'binary': Path(argv[0]).name,
-            'exitCode': exit_code,
+            'binary': last_binary,
+            'exitCode': last_exit_code,
             'durationSec': duration_sec,
+            'repairRounds': repair_rounds_run,
         },
     }

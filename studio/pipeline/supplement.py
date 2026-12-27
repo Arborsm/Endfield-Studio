@@ -68,6 +68,7 @@ _ALLOWED_TEX_KINDS: frozenset[str] = frozenset({
 })
 
 _HASH_TOKEN_RE = re.compile(r'(?:^|[^0-9a-f])(?:t=)?([0-9a-f]{8})(?:[^0-9a-f]|$)', re.I)
+_VAR_TOKEN_RE = re.compile(r'\$[\\\w]+')
 
 
 def _norm_var(name: str) -> str:
@@ -75,6 +76,68 @@ def _norm_var(name: str) -> str:
     if cleaned and not cleaned.startswith('$'):
         cleaned = '$' + cleaned
     return cleaned
+
+
+def _var_leaf(name: str) -> str:
+    cleaned = _norm_var(name)
+    if '\\' not in cleaned:
+        return cleaned
+    leaf = cleaned.rsplit('\\', 1)[-1].strip()
+    return ('$' + leaf) if leaf else cleaned
+
+
+def _canonicalize_var_name(name: str, parsed: Any) -> str:
+    """Resolve namespaced/short variable aliases to the mod's canonical switch name.
+
+    When an INI declares ``$draw_short_hair`` inside ``namespace = Foo\\Bar``
+    while cross-section conditions write ``$\\Foo\\Bar\\draw_short_hair``,
+    supplement rules referencing either spelling must resolve to the same
+    canonical key in ``parsed.key_swaps`` / ``parsed.defaults`` so the author's
+    original hotkey and switch domain are preserved.
+    """
+    var = _norm_var(name)
+    if not var or parsed is None:
+        return var
+    vcf = var.casefold()
+    leaf_cf = _var_leaf(var).casefold()
+
+    tiers = (
+        list((getattr(parsed, 'key_swaps', None) or {}).keys())
+        + list((getattr(parsed, 'float_key_swaps', None) or {}).keys()),
+        list((getattr(parsed, 'toggle_aliases', None) or {}).keys())
+        + list((getattr(parsed, 'defaults', None) or {}).keys())
+        + list(getattr(parsed, 'persist_variables', None) or ()),
+    )
+    for pool in tiers:
+        if not pool:
+            continue
+        for candidate in pool:
+            if str(candidate).casefold() == vcf:
+                return str(candidate)
+        if '\\' in var:
+            for candidate in pool:
+                if str(candidate).casefold() == leaf_cf:
+                    return str(candidate)
+        leaf_matches = [
+            str(candidate)
+            for candidate in pool
+            if _var_leaf(str(candidate)).casefold() == leaf_cf
+        ]
+        unique_leaf_matches = list(dict.fromkeys(leaf_matches))
+        if len(unique_leaf_matches) == 1:
+            return unique_leaf_matches[0]
+    return var
+
+
+def _canonicalize_condition_vars(expr: str, parsed: Any) -> str:
+    """Rewrite namespace-qualified ``$var`` tokens in ``expr`` to canonical names."""
+    text = str(expr or '').strip()
+    if not text or parsed is None or '$' not in text:
+        return text
+    return _VAR_TOKEN_RE.sub(
+        lambda m: _canonicalize_var_name(m.group(0), parsed),
+        text,
+    )
 
 
 def _norm_hash(raw: str) -> str:
@@ -223,7 +286,7 @@ def apply_parse_supplement(parsed: Any, parse_sup: Mapping[str, Any]) -> list[st
     var_defaults = parse_sup.get('variable_defaults')
     if isinstance(var_defaults, Mapping):
         for raw_var, val in var_defaults.items():
-            var = _norm_var(raw_var)
+            var = _canonicalize_var_name(raw_var, parsed)
             if not var or not isinstance(val, (int, float)):
                 continue
             parsed.defaults[var] = val
@@ -233,7 +296,7 @@ def apply_parse_supplement(parsed: Any, parse_sup: Mapping[str, Any]) -> list[st
     switch_domains = parse_sup.get('switch_domains')
     if isinstance(switch_domains, Mapping):
         for raw_var, spec in switch_domains.items():
-            var = _norm_var(raw_var)
+            var = _canonicalize_var_name(raw_var, parsed)
             if not var:
                 continue
             if isinstance(spec, list):
@@ -263,8 +326,8 @@ def apply_parse_supplement(parsed: Any, parse_sup: Mapping[str, Any]) -> list[st
                     'condition': existing.get('condition', ''),
                     'values': values,
                 }
-                if label:
-                    entry['label'] = label
+                if label or existing.get('label'):
+                    entry['label'] = label or existing.get('label', '')
                 parsed.key_swaps[var] = entry
             else:
                 parsed.float_key_swaps[var] = tuple(float(v) for v in values)
@@ -277,8 +340,8 @@ def apply_parse_supplement(parsed: Any, parse_sup: Mapping[str, Any]) -> list[st
     aliases = parse_sup.get('toggle_aliases')
     if isinstance(aliases, Mapping):
         for raw_var, expr in aliases.items():
-            var = _norm_var(raw_var)
-            expr_str = str(expr or '').strip()
+            var = _canonicalize_var_name(raw_var, parsed)
+            expr_str = _canonicalize_condition_vars(str(expr or '').strip(), parsed)
             if not var or not expr_str:
                 continue
             parsed.toggle_aliases[var] = ['expr', expr_str]
@@ -288,7 +351,7 @@ def apply_parse_supplement(parsed: Any, parse_sup: Mapping[str, Any]) -> list[st
     guards = parse_sup.get('runtime_guards')
     if isinstance(guards, list):
         for raw_var in guards:
-            var = _norm_var(raw_var)
+            var = _canonicalize_var_name(raw_var, parsed)
             if not var:
                 continue
             parsed.dynamic_variables.add(var)
@@ -307,7 +370,7 @@ def apply_parse_supplement(parsed: Any, parse_sup: Mapping[str, Any]) -> list[st
             comp = _ensure_component(parsed, cid)
             changes: list[str] = []
             for attr in ('taken_over', 'ib_skip_only', 'cpu_posed', 'texture_only_passthrough'):
-                if attr in patch:
+                if attr in patch and patch[attr] is not None:
                     setattr(comp, attr, bool(patch[attr]))
                     changes.append(f'{attr}={bool(patch[attr])}')
             for attr in ('match_index_count', 'bone_index_offset', 'merged_skeleton_id'):
@@ -317,6 +380,17 @@ def apply_parse_supplement(parsed: Any, parse_sup: Mapping[str, Any]) -> list[st
             if 'hash' in patch and patch['hash'] is not None:
                 comp.hash = str(patch['hash']).strip().lower()
                 changes.append(f'hash={comp.hash}')
+            if isinstance(patch.get('vanilla_fallback_conditions'), list):
+                fb_list = [
+                    _canonicalize_condition_vars(str(c).strip(), parsed)
+                    for c in patch['vanilla_fallback_conditions']
+                    if str(c).strip()
+                ]
+                comp.vanilla_fallback_conditions = fb_list
+                changes.append(f'vanilla_fallback_conditions={fb_list}')
+                if fb_list and 'taken_over' not in patch and comp.taken_over:
+                    comp.taken_over = False
+                    changes.append('taken_over=False(auto)')
             if isinstance(patch.get('texture_refs'), Mapping):
                 for kind, res in patch['texture_refs'].items():
                     if str(kind).strip() and str(res).strip():
@@ -396,7 +470,7 @@ def apply_parse_supplement(parsed: Any, parse_sup: Mapping[str, Any]) -> list[st
             if sec is None:
                 continue
             pre_conds = [
-                str(c).strip()
+                _canonicalize_condition_vars(str(c).strip(), parsed)
                 for c in (item.get('pre_conditions') or ())
                 if str(c).strip()
             ]
@@ -491,10 +565,19 @@ def apply_parse_supplement(parsed: Any, parse_sup: Mapping[str, Any]) -> list[st
             for cid, idx, draw in hits:
                 ops: list[str] = []
                 if isinstance(item.get('set_conditions'), list):
-                    draw.conditions = [str(c).strip() for c in item['set_conditions'] if str(c).strip()]
+                    draw.conditions = [
+                        _canonicalize_condition_vars(str(c).strip(), parsed)
+                        for c in item['set_conditions']
+                        if str(c).strip()
+                    ]
                     ops.append('set_conditions')
                 if isinstance(item.get('remove_conditions'), list):
-                    rem = {str(c).strip().casefold() for c in item['remove_conditions'] if str(c).strip()}
+                    rem = set()
+                    for raw_rc in item['remove_conditions']:
+                        rc = str(raw_rc).strip()
+                        if rc:
+                            rem.add(rc.casefold())
+                            rem.add(_canonicalize_condition_vars(rc, parsed).casefold())
                     draw.conditions = [
                         c for c in draw.conditions
                         if str(c).strip().casefold() not in rem
@@ -503,7 +586,7 @@ def apply_parse_supplement(parsed: Any, parse_sup: Mapping[str, Any]) -> list[st
                     ops.append('remove_conditions')
                 if isinstance(item.get('add_conditions'), list):
                     for cond in item['add_conditions']:
-                        c_str = str(cond).strip()
+                        c_str = _canonicalize_condition_vars(str(cond).strip(), parsed)
                         if c_str and c_str not in draw.conditions:
                             draw.conditions.append(c_str)
                     ops.append('add_conditions')
@@ -520,7 +603,8 @@ def apply_parse_supplement(parsed: Any, parse_sup: Mapping[str, Any]) -> list[st
 
                     for cond_key, tex_map in item['set_color_bindings'].items():
                         if isinstance(tex_map, Mapping):
-                            draw.color_bindings[ConditionExpr(str(cond_key))] = {
+                            canon_ck = _canonicalize_condition_vars(str(cond_key), parsed)
+                            draw.color_bindings[ConditionExpr(canon_ck)] = {
                                 str(k): str(v) for k, v in tex_map.items()
                             }
                     ops.append('set_color_bindings')
@@ -566,7 +650,11 @@ def apply_parse_supplement(parsed: Any, parse_sup: Mapping[str, Any]) -> list[st
                 count = int(item.get('count', template.count))
                 mesh_name = str(item.get('mesh_name') or f'{template.mesh_name}_sup')
                 conditions = (
-                    [str(c).strip() for c in item['conditions'] if str(c).strip()]
+                    [
+                        _canonicalize_condition_vars(str(c).strip(), parsed)
+                        for c in item['conditions']
+                        if str(c).strip()
+                    ]
                     if isinstance(item.get('conditions'), list)
                     else list(template.conditions)
                 )
@@ -582,7 +670,7 @@ def apply_parse_supplement(parsed: Any, parse_sup: Mapping[str, Any]) -> list[st
                 count = int(item['count'])
                 mesh_name = str(item.get('mesh_name') or f'Component{cid}_Supplement_{len(comp.draws)}')
                 conditions = [
-                    str(c).strip()
+                    _canonicalize_condition_vars(str(c).strip(), parsed)
                     for c in (item.get('conditions') or ())
                     if str(c).strip()
                 ]
@@ -1502,6 +1590,141 @@ def _count_always_hidden(parsed: Any, plan: Any) -> int:
     return hidden
 
 
+def _evaluate_fallback_active_in_default(
+    fallback_conds: list[str],
+    parsed: Any,
+    plan: Any,
+) -> bool:
+    """Return True when ``fallback_conds`` holds in the mod's default state."""
+    if not fallback_conds:
+        return False
+    from studio.pipeline.blender.export.conditions import (
+        combine_conditions,
+        switch_condition_alternatives,
+    )
+    from studio.pipeline.efmi.draw_plan import expand_condition, expand_toggle_aliases
+    from studio.pipeline.efmi.visibility import default_condition_visible
+
+    alias_sources = expand_toggle_aliases(parsed)
+    fb_expr = expand_condition(combine_conditions(fallback_conds), alias_sources)
+    if not fb_expr:
+        return False
+
+    int_domains: dict[str, list[int]] = {}
+    float_domains: dict[str, list[float]] = {}
+    for var, vals in (plan.switch_domains or {}).items():
+        if vals and all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
+            int_domains[var] = [int(v) for v in vals]
+        elif vals:
+            float_domains[var] = [float(v) for v in vals]
+    for var, meta in (getattr(parsed, 'key_swaps', None) or {}).items():
+        vals = (meta or {}).get('values') or ()
+        if vals and var not in int_domains:
+            try:
+                int_domains[var] = [int(v) for v in vals]
+            except (TypeError, ValueError):
+                pass
+    for var, fvals in (getattr(parsed, 'float_key_swaps', None) or {}).items():
+        if fvals and var not in float_domains:
+            float_domains[var] = [float(v) for v in fvals]
+
+    try:
+        fb_alts = switch_condition_alternatives(
+            {'efmi_conditions': fb_expr},
+            getattr(parsed, 'toggle_aliases', None) or {},
+            int_domains,
+            getattr(parsed, 'defaults', None) or {},
+            getattr(parsed, 'dynamic_variables', None) or set(),
+            compact_boxes=True,
+            persist_variables=getattr(parsed, 'persist_variables', None) or set(),
+            time_variables=getattr(parsed, 'time_variables', None) or set(),
+            float_switch_domains=float_domains,
+        )
+    except Exception:
+        return default_condition_visible(
+            fallback_conds,
+            getattr(parsed, 'defaults', None) or {},
+            getattr(parsed, 'dynamic_variables', None) or set(),
+        )
+
+    if fb_alts is None:
+        return default_condition_visible(
+            fallback_conds,
+            getattr(parsed, 'defaults', None) or {},
+            getattr(parsed, 'dynamic_variables', None) or set(),
+        )
+    if not fb_alts:
+        return False
+    defaults = getattr(parsed, 'defaults', None) or {}
+    defaults_cf = {str(k).casefold(): v for k, v in defaults.items()}
+
+    def _default_val_for(var: str) -> int:
+        raw = defaults.get(var)
+        if raw is None:
+            raw = defaults_cf.get(var.casefold())
+        if raw is None and '\\' in var:
+            raw = defaults_cf.get(_var_leaf(var).casefold())
+        dom = int_domains.get(var)
+        if dom:
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                if int(raw) in dom:
+                    return int(raw)
+                return min(dom, key=lambda d: abs(float(d) - float(raw)))
+            return dom[0]
+        if var in float_domains and float_domains[var]:
+            fdom = float_domains[var]
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                return min(range(len(fdom)), key=lambda i: abs(fdom[i] - float(raw)))
+            return 0
+        return int(raw) if isinstance(raw, (int, float)) and not isinstance(raw, bool) else 0
+
+    for arm in fb_alts:
+        if not arm:
+            return True
+        pairs = arm.items() if isinstance(arm, Mapping) else arm
+        matched = True
+        for var, allowed in pairs:
+            allowed_vals = (
+                {int(v) for v in allowed}
+                if isinstance(allowed, (tuple, list, set, frozenset))
+                else {int(allowed)}
+            )
+            if _default_val_for(str(var)) not in allowed_vals:
+                matched = False
+                break
+        if matched:
+            return True
+    return False
+
+
+def _compute_plan_unmapped_switches(
+    parsed: Any,
+    plan: Any,
+) -> tuple[list[str], dict[str, list[str]]]:
+    """Estimate ``(switches_unmapped, meta_control_switches)`` from ``parsed`` + ``plan``."""
+    from studio.pipeline.blender.export.switches import collect_unmapped_switches
+    from studio.pipeline.efmi.switch_states import classify_meta_control_switches
+
+    meta_controls = classify_meta_control_switches(parsed)
+    consumed: set[str] = set(meta_controls.keys())
+    for sk, sv in (getattr(parsed, 'shape_controls', None) or {}).items():
+        if isinstance(sk, str) and sk.startswith('$'):
+            consumed.add(sk)
+        driver = getattr(sv, 'driver_var', None)
+        if driver:
+            consumed.add(str(driver))
+
+    mapped = set((plan.switch_domains or {}).keys())
+    unmapped = collect_unmapped_switches(
+        getattr(parsed, 'key_swaps', None) or {},
+        mapped,
+        (),
+        consumed_variables=consumed,
+        use_efmi_switches=True,
+    )
+    return unmapped, meta_controls
+
+
 def validate_supplement(
     mod_root: Path | str,
     profile_or_supplement: Mapping[str, Any],
@@ -1512,7 +1735,8 @@ def validate_supplement(
 
     Runs in pure Python (< 200ms): validates boolean expression ASTs, draw
     selectors, IB bounds, resource names, official meshes/textures, EFFMAT key
-    whitelists, and simulates a ``DrawPlan`` before/after diff.
+    whitelists, and simulates a ``DrawPlan`` before/after diff including
+    default-state visibility and switch-binding diagnostics.
     """
     from studio.pipeline.blender.export.conditions import _parse_boolean_ast
     from studio.pipeline.efmi.buffers import decode_indices
@@ -1531,14 +1755,17 @@ def validate_supplement(
 
     errors: list[str] = []
     warnings: list[str] = []
+    semantic_warnings: list[dict[str, Any]] = []
 
     if not mod_path.is_dir():
         return {
             'valid': False,
             'errors': [f'mod directory not found: {mod_path}'],
             'warnings': [],
+            'semantic_warnings': [],
             'items': summarize_supplement_items(sup),
             'before_after': {},
+            'simulation_diff': {},
         }
 
     # Parse clean baseline without auto-applying saved supplement.
@@ -1546,6 +1773,7 @@ def validate_supplement(
     before_plan = build_draw_plan(base_parsed)
     before_draws = sum(len(c.draws) for c in base_parsed.components.values())
     before_hidden = _count_always_hidden(base_parsed, before_plan)
+    before_unmapped, before_meta = _compute_plan_unmapped_switches(base_parsed, before_plan)
 
     patched = parse_mod(mod_path, apply_supplement=False)
     parse_sup = sup['parse']
@@ -1558,6 +1786,24 @@ def validate_supplement(
             _parse_boolean_ast(str(expr))
         except Exception as exc:
             errors.append(f'toggle_aliases[{var}]: invalid boolean expression {expr!r}: {exc}')
+
+    for cid_raw, patch in (parse_sup.get('component_patches') or {}).items():
+        if not isinstance(patch, Mapping):
+            continue
+        for cond in patch.get('vanilla_fallback_conditions') or ():
+            try:
+                parsed_ast = _parse_boolean_ast(str(cond))
+            except Exception as exc:
+                errors.append(
+                    f'component_patches[{cid_raw}].vanilla_fallback_conditions: '
+                    f'invalid condition {cond!r}: {exc}'
+                )
+            else:
+                if parsed_ast is None:
+                    errors.append(
+                        f'component_patches[{cid_raw}].vanilla_fallback_conditions: '
+                        f'invalid condition {cond!r}'
+                    )
 
     for i, entry in enumerate(parse_sup.get('extra_entry_runs') or ()):
         if not isinstance(entry, Mapping):
@@ -1641,6 +1887,7 @@ def validate_supplement(
     after_plan = build_draw_plan(patched)
     after_draws = sum(len(c.draws) for c in patched.components.values())
     after_hidden = _count_always_hidden(patched, after_plan)
+    after_unmapped, after_meta = _compute_plan_unmapped_switches(patched, after_plan)
 
     new_unknown = sorted(set(after_plan.unknown_variables) - set(before_plan.unknown_variables))
     if new_unknown:
@@ -1648,9 +1895,157 @@ def validate_supplement(
             f'supplement introduced unknown condition variable(s) with no domain or default: {new_unknown}'
         )
     if after_hidden > before_hidden:
-        warnings.append(
-            f'always-hidden draws increased from {before_hidden} to {after_hidden} after applying parse supplement'
+        msg = (
+            f'always-hidden draws increased from {before_hidden} to {after_hidden} '
+            'after applying parse supplement'
         )
+        warnings.append(msg)
+        semantic_warnings.append({
+            'code': 'always_hidden_draws_increased',
+            'severity': 'high',
+            'message': msg,
+        })
+
+    # Semantic simulation diff: inspect default-state visibility and vanilla fallback
+    # per component so patches that accidentally hide a replaced part by default
+    # (e.g. a hair toggle with no vanilla_fallback_conditions) are caught cleanly.
+    affected_components: list[dict[str, Any]] = []
+    all_cids = sorted(set(base_parsed.components.keys()) | set(patched.components.keys()))
+    for cid in all_cids:
+        b_comp = base_parsed.components.get(cid)
+        a_comp = patched.components.get(cid)
+        if a_comp is None:
+            continue
+        b_cplan = before_plan.components.get(cid)
+        a_cplan = after_plan.components.get(cid)
+        b_def = (
+            len(b_cplan.states.get(before_plan.default_state_key, ()))
+            if b_cplan is not None
+            else 0
+        )
+        a_def = (
+            len(a_cplan.states.get(after_plan.default_state_key, ()))
+            if a_cplan is not None
+            else 0
+        )
+        b_tot = len(b_comp.draws) if b_comp is not None else 0
+        a_tot = len(a_comp.draws)
+        b_fb = list(getattr(b_comp, 'vanilla_fallback_conditions', ()) or ()) if b_comp else []
+        a_fb = list(getattr(a_comp, 'vanilla_fallback_conditions', ()) or ())
+        b_fb_active = (
+            bool(b_fb)
+            and not bool(getattr(b_comp, 'taken_over', False))
+            and _evaluate_fallback_active_in_default(b_fb, base_parsed, before_plan)
+        ) if b_comp else False
+        a_fb_active = (
+            bool(a_fb)
+            and not bool(a_comp.taken_over)
+            and _evaluate_fallback_active_in_default(a_fb, patched, after_plan)
+        )
+        changed = (
+            b_def != a_def
+            or b_tot != a_tot
+            or b_fb != a_fb
+            or bool(getattr(b_comp, 'taken_over', False)) != bool(a_comp.taken_over)
+        )
+        replaces_target = (
+            a_tot > 0
+            and not bool(a_comp.ib_skip_only)
+            and not bool(a_comp.texture_only_passthrough)
+            and not bool(a_comp.cpu_posed)
+        )
+        empty_in_default = replaces_target and a_def == 0 and not a_fb_active
+        was_empty_in_default = (
+            b_comp is not None
+            and b_tot > 0
+            and not bool(b_comp.ib_skip_only)
+            and not bool(b_comp.texture_only_passthrough)
+            and not bool(b_comp.cpu_posed)
+            and b_def == 0
+            and not b_fb_active
+        )
+        if changed or (empty_in_default and bool(applied_parse)):
+            affected_components.append({
+                'component_id': int(cid),
+                'default_draws_before': b_def,
+                'default_draws_after': a_def,
+                'total_draws_before': b_tot,
+                'total_draws_after': a_tot,
+                'taken_over': bool(a_comp.taken_over),
+                'vanilla_fallback_conditions': a_fb,
+                'vanilla_fallback_active_in_default': a_fb_active,
+            })
+        if empty_in_default and (changed or not was_empty_in_default):
+            reason_hint = (
+                'taken_over=True suppresses vanilla_fallback_conditions'
+                if (a_fb and a_comp.taken_over)
+                else (
+                    'vanilla_fallback_conditions is False in default state'
+                    if a_fb
+                    else 'no vanilla_fallback_conditions declared'
+                )
+            )
+            msg = (
+                f'Component {cid} replaces its target mesh but has 0 visible draws '
+                f'in the default state ({reason_hint}); the character part will be '
+                f'missing by default unless parse.component_patches[{cid}].'
+                'vanilla_fallback_conditions restores vanilla.'
+            )
+            warnings.append(msg)
+            semantic_warnings.append({
+                'code': 'default_state_empty_target',
+                'severity': 'high',
+                'component': int(cid),
+                'message': msg,
+            })
+
+    # Inspect switch bindings introduced/removed by the supplement.
+    before_sw = set(before_plan.switch_domains.keys())
+    after_sw = set(after_plan.switch_domains.keys())
+    added_switches: list[dict[str, Any]] = []
+    base_key_swaps_leaf_cf = {
+        _var_leaf(k).casefold(): k for k in (base_parsed.key_swaps or {})
+    }
+    for svar in sorted(after_sw - before_sw):
+        meta = patched.key_swaps.get(svar) or {}
+        key_str = str(meta.get('key') or '').strip()
+        section_str = str(meta.get('section') or '').strip()
+        added_switches.append({
+            'variable': svar,
+            'values': list(after_plan.switch_domains.get(svar) or ()),
+            'key': key_str,
+            'section': section_str,
+            'fallback_hotkey': not bool(key_str),
+        })
+        if not key_str and svar not in (base_parsed.key_swaps or {}):
+            leaf_match = base_key_swaps_leaf_cf.get(_var_leaf(svar).casefold())
+            if leaf_match and leaf_match.casefold() != svar.casefold():
+                msg = (
+                    f'Switch {svar!r} has no INI [Key*] binding and appears to be a '
+                    f'namespace variant of existing switch {leaf_match!r}; it will '
+                    'receive an auto-generated fallback hotkey instead of the mod hotkey.'
+                )
+                warnings.append(msg)
+                semantic_warnings.append({
+                    'code': 'namespace_split_switch',
+                    'severity': 'high',
+                    'variable': svar,
+                    'existing_variable': leaf_match,
+                    'message': msg,
+                })
+            else:
+                msg = (
+                    f'Switch {svar!r} added by supplement has no [Key*] hotkey '
+                    'binding and will receive an auto-generated fallback hotkey.'
+                )
+                warnings.append(msg)
+                semantic_warnings.append({
+                    'code': 'fallback_hotkey_switch',
+                    'severity': 'medium',
+                    'variable': svar,
+                    'message': msg,
+                })
+    removed_switches = sorted(before_sw - after_sw)
 
     # Validate slot_map targets and texture hash aliases against official package.
     official_meshes = _inspect_official_meshes_light(pkg_path)
@@ -1755,6 +2150,7 @@ def validate_supplement(
         'valid': not errors,
         'errors': errors,
         'warnings': warnings,
+        'semantic_warnings': semantic_warnings,
         'items': summarize_supplement_items(sup),
         'applied_preview': applied_parse,
         'before_after': {
@@ -1768,5 +2164,15 @@ def validate_supplement(
                 'before': len(before_plan.switch_domains),
                 'after': len(after_plan.switch_domains),
             },
+            'switches_unmapped': {
+                'before': before_unmapped,
+                'after': after_unmapped,
+            },
+            'meta_control_switches': after_meta or before_meta,
+        },
+        'simulation_diff': {
+            'affected_components': affected_components,
+            'added_switches': added_switches,
+            'removed_switches': removed_switches,
         },
     }
