@@ -1,5 +1,7 @@
 # Endfield Studio MCP（Windows）
 
+[文档导航](README.md) · [安装与连接](#安装与连接) · [本地验收](#本地验收) · [补充解析](conversion/adapters.md)
+
 Windows 本机 stdio MCP。用 Codex 查看原生 EFF Format 3 Mod，按中英文名称查找离线原版角色，并保存全景或部件特写。
 
 ## 安装与连接

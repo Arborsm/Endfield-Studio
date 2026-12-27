@@ -170,6 +170,8 @@ pnpm --dir apps/studio-installer run installer:build
 
 ## Technical Documentation
 
+[Documentation index](docs/README.md) · [Windows MCP guide](docs/mcp.md)
+
 - **Architecture & Installer**: [Multi-Ecosystem Architecture](docs/ecosystem-architecture.md) · [Windows Custom Installer](docs/installer.md)
 - **Conversion**: [EFMI → EFF Pipeline](docs/conversion-pipeline.md) · [EFMI Input Format](docs/efmi-input-format.md) · [BEM Pure-Python Pipeline](docs/bem-pipeline.md)
 - **Viewer & Platform**: [3D Viewer Guide](docs/viewer.md) · [Linux & Wine Guide](docs/linux.md) · [Sample Status](docs/sample-status.md)

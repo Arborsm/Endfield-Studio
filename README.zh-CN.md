@@ -170,6 +170,8 @@ pnpm --dir apps/studio-installer run installer:build
 
 ## 技术文档
 
+[文档导航](docs/README.md) · [Windows MCP 指南](docs/mcp.md)
+
 - **架构与安装器**：[多生态架构说明](docs/ecosystem-architecture.md) · [Windows 自定义安装器](docs/installer.md)
 - **转换管线**：[EFMI → EFF 转换流程](docs/conversion-pipeline.md) · [EFMI 输入格式说明](docs/efmi-input-format.md) · [BEM 纯 Python 管线](docs/bem-pipeline.md)
 - **查看器与平台**：[3D 查看器指南](docs/viewer.md) · [Linux 与 Wine 指南](docs/linux.md) · [样例验证状态](docs/sample-status.md)

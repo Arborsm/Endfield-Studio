@@ -1,5 +1,7 @@
 # Running the EFMI → EFF export flow on Linux
 
+[Documentation](README.md) · [Quick start](#quick-start) · [Desktop GUI](#desktop-gui-tauri) · [Troubleshooting](#troubleshooting)
+
 The conversion pipeline is orchestrated by native Python, but three of its tools
 are Windows programs:
 
@@ -206,6 +208,8 @@ already set:
   installs) inherit it. `wine_binary` (env `EFMI_WINE`) can pin a specific Wine
   build. "自动检测" clears the setting and falls back to `WINEPREFIX` or the
   automatic prefix discovery.
+#### Wine and host .NET runtimes
+
 * **AnimeStudio needs the .NET 10 desktop runtime** (`net10.0-windows`). A prefix
   with only .NET Framework 4.x, Wine Mono or an older .NET (6/8) cannot run it,
   so the card marks such a prefix as "缺少 .NET 10" and reports the runtimes it
@@ -232,6 +236,8 @@ already set:
   `studio/native/libAnimeStudio.ACL.DB.so` if missing before freezing the
   backend. When either host `.NET 10` or `libAnimeStudio.ACL.DB.so` is absent,
   the 3D Viewer cleanly falls back to online Warfarin clips without failing.
+#### Mesh and texture optimization
+
 * **Auto-LOD generation** (the `Mods` library batch tool and the 3D Viewer LOD
   panel) needs the native meshoptimizer library
   `studio/native/libeff_meshopt.so`; without it the operation fails with
@@ -254,6 +260,8 @@ already set:
 * **UV atlas repacking** is not available on Linux: it rewrites meshes with the
   same author DLLs in-process and reports `UV atlas repacking is not available
   on this host`. Texture-only optimization and Auto-LOD are unaffected.
+#### Native tools and offline packaging
+
 * The shared native-tools install is handled **on the host** by
   `studio/deps/native_tools.py`: it fetches the release manifest, downloads the
   ~93 MB archive with HTTP Range resume, exponential-backoff retries, a
@@ -271,6 +279,8 @@ already set:
   `packaging/build_tauri_release.sh --seed-native-tools <zip>` bundles the
   archive next to the app and the launcher exports both variables, so a release
   can install the tools without any network access.
+
+#### Overlay and desktop integration
 
 * The in-game overlay `plugins/eff-mod-switcher/bin/eff_mod_switcher.dll` is a
   Windows binary loaded by the game process; it ships as-is and works under

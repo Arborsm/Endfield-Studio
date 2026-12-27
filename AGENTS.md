@@ -6,12 +6,14 @@
 ## 不可破坏的边界
 
 - `inputs/`、`outputs/`、`work/` 和 `dependencies/` 下的本地素材、产物与缓存不要提交。取消跟踪只改 Git 索引，不删本地文件或历史基线。
-- 停用 EFF 包要移到 `plugin/disabled_mods/`。`plugin/mods/` 的子目录（包括 `_disabled`）仍会被扫描。
+- 停用 EFF 包时，将它移到 `plugin/disabled_mods/` 目录。不要放到 `plugin/mods/_disabled/`，EFF 仍会扫描该目录。
 - `reference/upstream/` 默认只读，除非任务明确要求修改上游。`scripts/legacy/` 是历史实验，不是格式规范。
 - 产品逻辑放在 `studio/`；`tools/convert_mod.py` 只保留冻结 CLI 兼容入口。转换器和查看器统一通过 `studio/core/official_sources.py` 解析官方源。
 - 数据目录由 `studio/paths.py` 管理。保留 `studio/version.py` 的 `LEGACY_PACKAGE_NAME` 和旧用户数据的非破坏性迁移。
 
 ## 按任务查阅与维护
+
+从[文档导航](docs/README.md)进入专题。转换与输入格式的入口页只写流程和索引，具体规则更新到对应子页。
 
 | 任务 | 入口与要求 |
 | --- | --- |
