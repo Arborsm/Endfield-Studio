@@ -193,6 +193,9 @@ class ParsedMod:
     # Primary + secondary INI sections (shape key shaders/pools live in sibling
     # files like KatModular/ShapekeyCtrl.ini); `sections` keeps primary-only.
     all_sections: list[IniSection] = field(default_factory=list)
+    # Full controller section list (`backup_constants + external_ns + all_sections`)
+    # used for toggle/alias expansion across sibling/ancestor namespaces.
+    controller_sections: list[IniSection] = field(default_factory=list)
     # Parsed backup/original copies of the primary INI (`mod.ini.bak`,
     # `mod.backup.ini`, `mod.ini.persistbak`, ...). They are metadata only and
     # never participate in draw/resource collection; consumers can inspect the

@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 
 from studio.ai.catalog import get_provider_entry
+from studio.ai.deepseek_account import get_deepseek_account_balance, has_deepseek_account_token
 from studio.ai.secrets import get_provider_secret
 from studio.paths import data_root as default_data_root
 
@@ -318,8 +319,17 @@ def fetch_deepseek_balance(
     base_url: str = '',
     timeout: float = 10.0,
 ) -> dict[str, Any]:
-    """Query the official DeepSeek Developer API ``GET /user/balance`` endpoint."""
+    """Query DeepSeek balance via either signed-in account wallets or Developer API key."""
     entry = get_provider_entry('deepseek', data_root=data_root) or {}
+    if (
+        not str(api_key or '').strip()
+        and has_deepseek_account_token(data_root=data_root)
+        and (entry.get('authMode') == 'account' or not entry.get('hasApiKey'))
+    ):
+        acc_bal = get_deepseek_account_balance(data_root=data_root, force_refresh=True)
+        if acc_bal is not None:
+            return acc_bal
+
     eff_base = str(base_url or entry.get('baseUrl') or 'https://api.deepseek.com').strip().rstrip('/')
     env_var = str(entry.get('envVar') or 'DEEPSEEK_API_KEY')
     secret, _src, _det = get_provider_secret(

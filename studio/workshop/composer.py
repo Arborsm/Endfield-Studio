@@ -404,9 +404,42 @@ def _compile_workshop_sections(
             off = inter.get('offset') or [0, 0, 0]
             lines.append(f'offset={off[0]:.3f}, {off[1]:.3f}, {off[2]:.3f}')
             lines.append(f"radius={float(inter.get('radius') or 0.12):.3f}")
+        trigger_key = str(inter.get('triggerKey') or inter.get('key') or '').strip()
+        if trigger_key:
+            lines.append(f'key={trigger_key}')
+        else:
+            lines.append(f"button={inter.get('button') or 'left'}")
+
+        cursor_mode = str(inter.get('cursorMode') or '').strip().lower()
+        if cursor_mode in ('cursor', 'crosshair', 'any'):
+            lines.append(f'cursor_mode={cursor_mode}')
+        elif not trigger_key:
+            lines.append('cursor_mode=cursor')
+
+        allow_in = str(inter.get('allowIn') or 'world, ui').strip()
+        if allow_in:
+            lines.append(f'allow_in={allow_in}')
+
+        block_over_ui = str(inter.get('blockOverUi') or 'false').strip().lower()
+        if block_over_ui in ('false', 'true', 'auto'):
+            lines.append(f'block_over_ui={block_over_ui}')
+
+        modifier_match = str(inter.get('modifierMatch') or '').strip().lower()
+        if modifier_match in ('auto', 'exact', 'strict', 'loose', 'subset'):
+            lines.append(f'modifier_match={modifier_match}')
+
+        if inter.get('maxHitDistance') is not None:
+            max_hit = max(0.2, min(100.0, float(inter.get('maxHitDistance') or 12.0)))
+            lines.append(f'max_hit_distance={max_hit:.1f}')
+        else:
+            lines.append('max_hit_distance=12.0')
+
+        if inter.get('dragSensitivity') is not None:
+            sens = max(0.1, min(5.0, float(inter.get('dragSensitivity') or 1.0)))
+            if abs(sens - 1.0) > 1e-3:
+                lines.append(f'drag_sensitivity={sens:.2f}')
+
         lines.extend([
-            f"button={inter.get('button') or 'left'}",
-            'require_cursor=true',
             f"capture={inter.get('capture') or 'drag'}",
             f"drag_space={inter.get('dragSpace') or 'actor'}",
             f"max_distance={float(inter.get('maxDistance') or 0.18):.3f}",
@@ -415,6 +448,9 @@ def _compile_workshop_sections(
             f"stroke_decay={float(inter.get('strokeDecay') or 1.0):.2f}",
             f'enabled={cond_en}',
         ])
+        disable_in_combat = inter.get('disableInCombat')
+        if disable_in_combat is True or (disable_in_combat is None and '!game.in_combat' not in inter_when):
+            lines.append('when=!game.in_combat')
         blocks.append('\n'.join(lines) + '\n')
 
         if inter.get('pullEnabled', True):

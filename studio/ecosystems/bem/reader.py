@@ -236,6 +236,33 @@ def extract_target_character_id(manifest: dict[str, Any]) -> str:
     return str(target.get('id') or '')
 
 
+def _read_zip_root_preview_and_ui(path: Path) -> tuple[bytes | None, bool]:
+    """Read BEM-ZIP root ``preview.png`` (<= 8 MiB) and detect ``ui/index.html``."""
+    preview_bytes: bytes | None = None
+    has_web_ui = False
+    try:
+        with zipfile.ZipFile(path, 'r') as zf:
+            prefix = _zip_package_prefix(zf)
+            if prefix is None:
+                return None, False
+            want_preview = (prefix + 'preview.png').lower()
+            want_ui = (prefix + 'ui/index.html').lower()
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                norm = info.filename.replace('\\', '/').lower()
+                if norm == want_preview and preview_bytes is None:
+                    if 0 < info.file_size <= 8 * 1024 * 1024:
+                        raw = zf.read(info)
+                        if raw.startswith(b'\x89PNG\r\n\x1a\n'):
+                            preview_bytes = raw
+                elif norm == want_ui and info.file_size > 0:
+                    has_web_ui = True
+    except (OSError, zipfile.BadZipFile, KeyError):
+        return None, False
+    return preview_bytes, has_web_ui
+
+
 def read_bem_summary(path: Path, *, include_preview_bytes: bool = False) -> dict[str, Any]:
     """Fast metadata summary of a ``.bem`` or BEM-ZIP package."""
     p = Path(path).resolve()
@@ -246,17 +273,38 @@ def read_bem_summary(path: Path, *, include_preview_bytes: bool = False) -> dict
     parameters = manifest.get('parameters') or []
     drivers = manifest.get('drivers') or []
 
+    is_bin = is_bem_binary(p)
+    top_preview_pid = manifest.get('preview')
+    has_top_preview = isinstance(top_preview_pid, int) and not isinstance(top_preview_pid, bool) and top_preview_pid >= 0
+    has_web_ui = (
+        isinstance(manifest.get('ui'), int)
+        and not isinstance(manifest.get('ui'), bool)
+        and int(manifest['ui']) >= 0
+    )
+
     preview_bytes: bytes | None = None
-    if include_preview_bytes:
-        preview_pid: int | None = None
-        for app in appearances:
-            if isinstance(app, dict) and isinstance(app.get('preview'), int):
-                preview_pid = int(app['preview'])
-                break
+    has_zip_preview = False
+    if not is_bin and p.suffix.lower() == '.zip':
+        zip_prev, zip_ui = _read_zip_root_preview_and_ui(p)
+        has_web_ui = has_web_ui or zip_ui
+        has_zip_preview = zip_prev is not None
+        if include_preview_bytes and zip_prev is not None:
+            preview_bytes = zip_prev
+
+    if include_preview_bytes and preview_bytes is None:
+        preview_pid: int | None = int(top_preview_pid) if has_top_preview else None
+        if preview_pid is None:
+            # Backward-compatible fallback for historical pre-v4.4 packages.
+            for app in appearances:
+                if isinstance(app, dict):
+                    raw_pid = app.get('preview')
+                    if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) and raw_pid >= 0:
+                        preview_pid = int(raw_pid)
+                        break
         if preview_pid is not None:
             try:
                 raw = read_bem_payload(p, preview_pid)
-                if raw.startswith(b'\x89PNG\r\n\x1a\n'):
+                if len(raw) <= 8 * 1024 * 1024 and raw.startswith(b'\x89PNG\r\n\x1a\n'):
                     preview_bytes = raw
             except (BemFormatError, OSError, KeyError, zipfile.BadZipFile):
                 preview_bytes = None
@@ -278,6 +326,8 @@ def read_bem_summary(path: Path, *, include_preview_bytes: bool = False) -> dict
         'mesh_count': len(manifest.get('meshes') or []),
         'texture_count': len(manifest.get('textures') or []),
         'payload_count': len(entries),
+        'has_preview': has_top_preview or has_zip_preview or (preview_bytes is not None),
+        'has_web_ui': has_web_ui,
         'default_appearance_id': str(manifest.get('default_appearance_id') or ''),
         'appearances': [
             {'id': str(a.get('id') or ''), 'name': str(a.get('name') or a.get('id') or '')}

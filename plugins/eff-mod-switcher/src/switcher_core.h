@@ -91,6 +91,7 @@ struct ModEntry {
   std::string charKey;       // e.g. "zhuangfangyi" or "other"
   std::wstring charDisplay;  // e.g. L"庄方宜" or L"其他 / 特效"
   bool inMods = false;       // physically located in plugin/mods (vs mod_library)
+  bool isJunction = false;   // top-level NTFS directory junction in plugin/mods (EFF v2.0.41+)
   bool live = false;         // has at least one live mod.ini in its tree
   bool active = false;       // inMods && live (visible to EFF right now)
   bool keySwitchEnabled = true;

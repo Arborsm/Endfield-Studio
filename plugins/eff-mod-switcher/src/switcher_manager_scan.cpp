@@ -95,6 +95,71 @@ bool IsExcludedFolderName(const std::wstring& name) {
   return false;
 }
 
+namespace {
+
+bool IsReparsePointPath(const fs::path& p) {
+  DWORD attrs = GetFileAttributesW(p.c_str());
+  return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+}
+
+// Match EFF v2.0.41 PR #33: allow only NTFS mount-point directory junctions,
+// rejecting symlinks and other reparse points.
+bool IsTopLevelNtfsJunction(const fs::path& p) {
+  WIN32_FIND_DATAW fd{};
+  HANDLE h = FindFirstFileW(p.c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  FindClose(h);
+  if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) return false;
+  if ((fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) return false;
+  return fd.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT;
+}
+
+bool ReadAllowModJunctions(const fs::path& pluginDir) {
+  std::ifstream ifs(pluginDir / L"eff.ini", std::ios::binary);
+  if (!ifs) return false;
+  bool inCompat = false;
+  std::string line;
+  while (std::getline(ifs, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    size_t s = 0;
+    while (s < line.size() && (line[s] == ' ' || line[s] == '\t')) ++s;
+    std::string trimmed = line.substr(s);
+    if (trimmed.empty() || trimmed[0] == ';' || trimmed[0] == '#') continue;
+    if (trimmed.front() == '[' && trimmed.back() == ']') {
+      std::string sec = trimmed.substr(1, trimmed.size() - 2);
+      for (char& c : sec) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+      }
+      inCompat = (sec == "compatibility");
+      continue;
+    }
+    if (!inCompat) continue;
+    size_t eq = trimmed.find('=');
+    if (eq == std::string::npos) continue;
+    std::string key = trimmed.substr(0, eq);
+    while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
+    for (char& c : key) {
+      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    if (key != "allow_mod_junctions") continue;
+    std::string val = trimmed.substr(eq + 1);
+    size_t comment = val.find_first_of(";#");
+    if (comment != std::string::npos) val.resize(comment);
+    size_t vs = 0;
+    while (vs < val.size() && (val[vs] == ' ' || val[vs] == '\t')) ++vs;
+    size_t ve = val.size();
+    while (ve > vs && (val[ve - 1] == ' ' || val[ve - 1] == '\t')) --ve;
+    val = val.substr(vs, ve - vs);
+    for (char& c : val) {
+      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return val == "1" || val == "true" || val == "yes" || val == "on";
+  }
+  return false;
+}
+
+}  // namespace
+
 FolderInfo ScanFolderInfo(const fs::path& folder) {
   FolderInfo info;
   uint64_t total = 0;
@@ -104,6 +169,12 @@ FolderInfo ScanFolderInfo(const fs::path& folder) {
   fs::recursive_directory_iterator end;
   while (!ec && it != end) {
     const fs::path p = it->path();
+    // Never follow nested reparse points inside a Mod resource tree (EFF PR #33).
+    if (IsReparsePointPath(p)) {
+      if (it->is_directory(ec)) it.disable_recursion_pending();
+      it.increment(ec);
+      continue;
+    }
     if (it->is_directory(ec)) {
       const std::wstring fn = p.filename().wstring();
       if (!fn.empty() && fn[0] == L'.') it.disable_recursion_pending();
@@ -143,10 +214,17 @@ const CharacterGroup* Manager::FindGroupLocked(const std::string& key) const {
 
 void Manager::ScanLocked() {
   std::map<std::string, CharacterGroup> byChar;
+  const bool allowModJunctions = ReadAllowModJunctions(modsDir.parent_path());
   auto scanOneRoot = [&](const fs::path& root, bool inMods) {
     std::error_code ec;
     if (!fs::is_directory(root, ec)) return;
     for (const auto& ent : fs::directory_iterator(root, ec)) {
+      const bool reparse = IsReparsePointPath(ent.path());
+      bool isJunction = false;
+      if (reparse) {
+        if (!inMods || !allowModJunctions || !IsTopLevelNtfsJunction(ent.path())) continue;
+        isJunction = true;
+      }
       if (!ent.is_directory(ec)) continue;
       std::wstring fn = ent.path().filename().wstring();
       if (!fn.empty() && fn[0] == L'.') continue;
@@ -156,6 +234,7 @@ void Manager::ScanLocked() {
       ModEntry m;
       m.folderName = fn;
       m.inMods = inMods;
+      m.isJunction = isJunction;
       m.live = info.hasLive;
       m.active = inMods && info.hasLive;
       m.sizeMb = info.sizeMb;
@@ -262,6 +341,7 @@ void Manager::ReconcileLibraryPlacementLocked() {
   if (!fs::is_directory(modsDir, ec)) return;
   std::vector<std::wstring> strays;
   for (const auto& ent : fs::directory_iterator(modsDir, ec)) {
+    if (IsReparsePointPath(ent.path())) continue;  // Never move external NTFS junctions into mod_library.
     if (!ent.is_directory(ec)) continue;
     std::wstring fn = ent.path().filename().wstring();
     if (!fn.empty() && fn[0] == L'.') continue;

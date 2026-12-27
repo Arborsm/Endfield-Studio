@@ -7,6 +7,7 @@ import shutil
 from typing import Any
 
 from studio.core.mod_library.importer import unique_dest
+from studio.core.mod_library.junctions import is_mod_junction, remove_mod_junction
 from studio.core.mod_library.prefs import is_folder_ignored
 from studio.core.mod_library.scanner import (
     MANAGED_MARKER,
@@ -63,6 +64,10 @@ def archive_mods_to_library(
         if not src.is_dir():
             continue
         try:
+            if is_mod_junction(src):
+                remove_mod_junction(src)
+                moved.append(name)
+                continue
             (src / MANAGED_MARKER).unlink(missing_ok=True)
             set_folder_inis_live(src, make_live=False)
             dst = unique_dest(lib_dir, name)
@@ -116,6 +121,13 @@ def activate_mod_in_library(
             other_src = Path(dent.path)
             if detect_mod_folder_char(root, other_src, token_map) != target_char:
                 continue
+            if is_mod_junction(other_src):
+                try:
+                    remove_mod_junction(other_src)
+                except OSError:
+                    pass
+                disabled.append(dent.name)
+                continue
             (other_src / MANAGED_MARKER).unlink(missing_ok=True)
             set_folder_inis_live(other_src, make_live=False)
             try:
@@ -159,8 +171,12 @@ def deactivate_mod_to_library(
     src = plugin_dir / 'mods' / folder_name
     lib_dir = plugin_dir / 'mod_library'
     lib_dir.mkdir(parents=True, exist_ok=True)
-    if not src.is_dir():
+    if not src.is_dir() and not is_mod_junction(src):
         raise RuntimeError(tr('library.errors.mods_not_found', folder=folder_name))
+    if is_mod_junction(src):
+        # Detach top-level NTFS junction safely without modifying external library target.
+        remove_mod_junction(src)
+        return folder_name
     (src / MANAGED_MARKER).unlink(missing_ok=True)
     set_folder_inis_live(src, make_live=False)
     dst = unique_dest(lib_dir, folder_name)
@@ -180,5 +196,8 @@ def delete_eff_mod(
         raise ValueError(tr('library.errors.ignored_mod', folder=folder_name))
     sub = 'mods' if in_mods else 'mod_library'
     target = plugin_dir / sub / folder_name
+    if is_mod_junction(target):
+        remove_mod_junction(target)
+        return
     if target.is_dir():
         shutil.rmtree(target)

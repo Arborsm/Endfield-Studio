@@ -83,7 +83,7 @@ class TestSharedToolsOutdatedHint(unittest.TestCase):
     def test_shared_tools_enforces_minimum_release_floor_gracefully(self):
         self._probe('0.50.44', 3, release='v2.0.31')
         self._probe('0.50.44', None, release='v2.0.36')
-        self._probe('0.50.44', 3, release='v2.0.37')
+        self._probe('0.50.44', 3, release='v2.0.41')
         self._probe('0.50.44', None, release='unknown')
         self._probe('0.50.44', 3, release='')
 

@@ -36,6 +36,8 @@ EXPECTED_METHODS = {
     'ai.saveRoles', 'ai.syncModelsDev', 'ai.fetchModels', 'ai.importOmp',
     'ai.testConnection', 'ai.collectContext', 'ai.diagnose',
     'ai.usage', 'ai.resetUsage', 'ai.deepseekBalance',
+    'ai.deepseekAccountStatus', 'ai.deepseekAccountSignIn',
+    'ai.deepseekAccountCancelSignIn', 'ai.deepseekAccountSignOut',
     'queue.list', 'queue.add', 'queue.ingest', 'queue.update', 'queue.clear', 'queue.retryFailed', 'queue.remove', 'queue.reorder', 'queue.start', 'queue.cancel',
     'logs.list', 'logs.read', 'logs.export', 'logs.exportDiagnostic',
     'job.status', 'job.cancel', 'job.clearFinished',

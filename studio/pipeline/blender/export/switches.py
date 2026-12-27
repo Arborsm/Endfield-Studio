@@ -1,6 +1,7 @@
 """EFF switch collection construction for reconstructed EFMI exports."""
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 import json
 import re
 from typing import Any
@@ -205,3 +206,84 @@ def create_efmi_switch_collections(
             },
         })
     return switch_info
+
+
+def _var_tail(var: str) -> str:
+    text = str(var or '').strip()
+    if '\\' not in text:
+        return text
+    leaf = text.rsplit('\\', 1)[-1].strip()
+    return ('$' + leaf) if leaf else text
+
+
+def collect_unmapped_switches(
+    key_swaps: Mapping[str, Any],
+    switch_variables: Iterable[str],
+    used_switch_variables: Iterable[str] = (),
+    *,
+    consumed_variables: Iterable[str] = (),
+    use_efmi_switches: bool = True,
+) -> list[str]:
+    """Return declared switch variables that failed to map to any EFF KeySwitch.
+
+    Catches both:
+    1. Variables referenced directly by component draws that never reached
+       ``switch_info``.
+    2. Authored multi-state ``[Key*]`` toggles (enabled section starting with
+       ``Key`` and at least 2 cycle values) that produced no EFF switch at all
+       (for instance when an intermediate variable chain was not resolved),
+       excluding runtime/GUI helpers, variables consumed by shape/endpoint
+       controls, and tail-alias duplicates of already-mapped switches.
+    """
+    from studio.pipeline.blender.export.conditions import _is_runtime_guard_var
+
+    mapped_cf = {str(v).casefold() for v in switch_variables if v}
+    mapped_tails_cf = {_var_tail(str(v)).casefold() for v in switch_variables if v}
+    consumed_cf = {str(v).casefold() for v in consumed_variables if v}
+    consumed_tails_cf = {_var_tail(str(v)).casefold() for v in consumed_variables if v}
+    used_cf = {str(v).casefold() for v in used_switch_variables if v}
+
+    mapped_sections_cf: set[str] = set()
+    for var, meta in key_swaps.items():
+        if str(var).casefold() in mapped_cf and isinstance(meta, dict):
+            sec = str(meta.get('section') or '').strip()
+            if sec:
+                mapped_sections_cf.add(sec.casefold())
+
+    unmapped: list[str] = []
+    for variable, meta in key_swaps.items():
+        var_str = str(variable)
+        vcf = var_str.casefold()
+        tail_cf = _var_tail(var_str).casefold()
+        if vcf in mapped_cf or vcf in consumed_cf:
+            continue
+        if '\\' in var_str and (tail_cf in mapped_cf or tail_cf in consumed_cf):
+            continue
+        if tail_cf in mapped_tails_cf and isinstance(meta, dict):
+            sec = str(meta.get('section') or '').strip()
+            if sec and sec.casefold() in mapped_sections_cf:
+                continue
+        if tail_cf in consumed_tails_cf:
+            continue
+        if isinstance(meta, dict):
+            sec = str(meta.get('section') or '').strip()
+            if sec and sec.casefold() in mapped_sections_cf:
+                continue
+
+        if vcf in used_cf:
+            unmapped.append(var_str)
+            continue
+
+        if use_efmi_switches and isinstance(meta, dict):
+            sec = str(meta.get('section') or '').strip()
+            vals = meta.get('values') or ()
+            enabled = meta.get('enabled', True)
+            if (
+                enabled
+                and sec.casefold().startswith('key')
+                and len(vals) >= 2
+                and not _is_runtime_guard_var(var_str)
+            ):
+                unmapped.append(var_str)
+
+    return sorted(set(unmapped))

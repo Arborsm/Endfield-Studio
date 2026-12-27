@@ -145,9 +145,9 @@ def _derived_flags(sections, domains, defaults):
             if selected != domain
         ]
         if len(terms) == 1:
-            yield flag, terms[0]
+            yield flag, terms[0], owner.namespace
         elif terms:
-            yield flag, ['joint', terms]
+            yield flag, ['joint', terms], owner.namespace
 
 
 def _strip_outer_parens(text: str) -> str:
@@ -293,6 +293,46 @@ def _collect_qaqm_persistbak_defaults(
                     defaults[qvar] = backup_by_leaf[leaf_cf]
 
 
+def _ns_qualify_var(var: str, namespace: str) -> str | None:
+    """Return ``$\\<namespace>\\<leaf>`` for a bare ``$var`` inside ``namespace``."""
+    ns = str(namespace or '').strip().strip('\\')
+    if not ns or '\\' in var or not var.startswith('$'):
+        return None
+    return f'$\\{ns}\\{var[1:]}'
+
+
+def _record_default(
+    defaults: dict[str, int | float],
+    var: str,
+    value: int | float,
+    namespace: str = '',
+) -> None:
+    defaults[var] = value
+    qualified = _ns_qualify_var(var, namespace)
+    if qualified:
+        defaults[qualified] = value
+
+
+def _record_alias(
+    toggle_aliases: dict[str, list[Any]],
+    alias_var: str,
+    rule: list[Any],
+    namespace: str = '',
+    *,
+    only_if_absent: bool = False,
+) -> None:
+    if only_if_absent:
+        toggle_aliases.setdefault(alias_var, rule)
+        qualified = _ns_qualify_var(alias_var, namespace)
+        if qualified:
+            toggle_aliases.setdefault(qualified, rule)
+    else:
+        toggle_aliases[alias_var] = rule
+        qualified = _ns_qualify_var(alias_var, namespace)
+        if qualified:
+            toggle_aliases[qualified] = rule
+
+
 def collect_defaults_and_toggle_aliases(
     pre_kv: dict[str, str], sections: list[IniSection]
 ) -> tuple[dict[str, int | float], dict[str, list[Any]]]:
@@ -319,13 +359,12 @@ def collect_defaults_and_toggle_aliases(
                 )
                 if run:
                     initializers.append(run[1])
-    for raw, ns in declarations:
+    for raw, _ns in declarations:
         match = global_re.fullmatch(raw)
         if match:
             value = float(match[2])
             coerced: int | float = int(value) if value.is_integer() else value
-            var = match[1]
-            defaults[var] = coerced
+            defaults[match[1]] = coerced
     _collect_qaqm_persistbak_defaults(sections, global_re, defaults)
     by_name = {s.name.casefold(): s for s in sections}
     for name in initializers:
@@ -334,17 +373,27 @@ def collect_defaults_and_toggle_aliases(
     apply_command_defaults(sections, 'CommandListProcessToggles', defaults)
 
     domains = dict(panel_cycle_domains(sections))
+    key_var_namespaces: dict[str, set[str]] = {}
+    for section in sections:
+        if section.namespace and section.name.casefold().startswith('key'):
+            for k in section.kv:
+                if k.startswith('$') and '\\' not in k:
+                    key_var_namespaces.setdefault(k, set()).add(section.namespace)
     for sw_var, sw_meta in collect_key_swaps(sections).items():
         vals = [int(v) for v in (sw_meta.get('values') or ())]
         if vals and max(vals) - min(vals) + 1 == len(set(vals)):
-            domains.setdefault(sw_var, (min(vals), max(vals)))
+            dom = (min(vals), max(vals))
+            domains.setdefault(sw_var, dom)
+            for ns in key_var_namespaces.get(sw_var, ()):
+                qualified = _ns_qualify_var(sw_var, ns)
+                if qualified:
+                    domains.setdefault(qualified, dom)
 
     toggle_aliases: dict[str, list[Any]] = {}
-    pt_sec = next(
-        (s for s in sections if s.name.casefold() == 'commandlistprocesstoggles'),
-        None,
-    )
-    if pt_sec is not None:
+    pt_sections = [
+        s for s in sections if s.name.casefold() == 'commandlistprocesstoggles'
+    ]
+    if pt_sections:
         alias_eq_re = re.compile(
             r'^(\$[\\\w]+)\s*=\s*\(?\s*(\$[\\\w]+)\s*==\s*(-?\d+)\s*\)?$'
         )
@@ -396,58 +445,68 @@ def collect_defaults_and_toggle_aliases(
                     break
             return any_true
 
-        compound_entries: list[tuple[str, tuple[str, ...], str, bool]] = []
-        for raw in pt_sec.lines:
-            s = raw.partition(';')[0].strip()
-            if not s:
-                continue
-            am = alias_eq_re.fullmatch(s)
-            if am:
-                alias_var, src_var, target_val = (
-                    am.group(1),
-                    am.group(2),
-                    int(am.group(3)),
-                )
-                toggle_aliases[alias_var] = [src_var, target_val]
-                defaults[alias_var] = (
-                    1 if int(defaults.get(src_var, 0)) == target_val else 0
-                )
-                continue
-            gm = assign_re.fullmatch(s)
-            if gm:
-                alias_var, rhs = gm.group(1), gm.group(2).strip()
-                if (
-                    '&&' in rhs
-                    or '||' in rhs
-                    or '!=' in rhs
-                    or '!' in rhs
-                ) and '$' in rhs:
-                    ev = _eval_toggle_rhs(rhs)
-                    if ev is not None:
-                        defaults[alias_var] = 1 if ev else 0
-                        vars_used = tuple(
-                            sorted(set(re.findall(r'\$[\\\w]+', rhs)))
-                        )
-                        rhs_norm = re.sub(r'\s+', '', rhs)
-                        single = _single_variable_or_values(rhs_norm)
-                        if (
-                            single is not None
-                            and len(vars_used) == 1
-                            and single[0] == vars_used[0]
-                        ):
-                            toggle_aliases[alias_var] = [single[0], single[1]]
-                        elif not set(vars_used).issubset(domains):
-                            compound_entries.append(
-                                (alias_var, vars_used, rhs_norm, ev)
+        compound_entries: list[tuple[str, str, tuple[str, ...], str, bool]] = []
+        for pt_sec in pt_sections:
+            pt_ns = pt_sec.namespace
+            for raw in pt_sec.lines:
+                s = raw.partition(';')[0].strip()
+                if not s:
+                    continue
+                am = alias_eq_re.fullmatch(s)
+                if am:
+                    alias_var, src_var, target_val = (
+                        am.group(1),
+                        am.group(2),
+                        int(am.group(3)),
+                    )
+                    _record_alias(toggle_aliases, alias_var, [src_var, target_val], pt_ns)
+                    _record_default(
+                        defaults,
+                        alias_var,
+                        1 if int(defaults.get(src_var, 0)) == target_val else 0,
+                        pt_ns,
+                    )
+                    continue
+                gm = assign_re.fullmatch(s)
+                if gm:
+                    alias_var, rhs = gm.group(1), gm.group(2).strip()
+                    if (
+                        '&&' in rhs
+                        or '||' in rhs
+                        or '!=' in rhs
+                        or '!' in rhs
+                    ) and '$' in rhs:
+                        ev = _eval_toggle_rhs(rhs)
+                        if ev is not None:
+                            _record_default(defaults, alias_var, 1 if ev else 0, pt_ns)
+                            vars_used = tuple(
+                                sorted(set(re.findall(r'\$[\\\w]+', rhs)))
                             )
+                            rhs_norm = re.sub(r'\s+', '', rhs)
+                            single = _single_variable_or_values(rhs_norm)
+                            if (
+                                single is not None
+                                and len(vars_used) == 1
+                                and single[0] == vars_used[0]
+                            ):
+                                _record_alias(
+                                    toggle_aliases,
+                                    alias_var,
+                                    [single[0], single[1]],
+                                    pt_ns,
+                                )
+                            elif not set(vars_used).issubset(domains):
+                                compound_entries.append(
+                                    (alias_var, pt_ns, vars_used, rhs_norm, ev)
+                                )
 
         by_var_group: dict[
-            tuple[str, ...], dict[str, tuple[list[str], bool]]
+            tuple[str, ...], dict[str, tuple[list[tuple[str, str]], bool]]
         ] = {}
-        for alias_var, vars_used, rhs_norm, ev in compound_entries:
+        for alias_var, pt_ns, vars_used, rhs_norm, ev in compound_entries:
             grp = by_var_group.setdefault(vars_used, {})
             entry = grp.setdefault(rhs_norm, ([], ev))
-            entry[0].append(alias_var)
+            entry[0].append((alias_var, pt_ns))
 
         for vars_used, expr_map in by_var_group.items():
             clean_parts = [
@@ -470,21 +529,20 @@ def collect_defaults_and_toggle_aliases(
                 ):
                     if ev:
                         default_state = state_idx
-                    for a in aliases:
-                        toggle_aliases[a] = [synth_var, state_idx]
+                    for a, a_ns in aliases:
+                        _record_alias(toggle_aliases, a, [synth_var, state_idx], a_ns)
                 defaults[synth_var] = default_state
             else:
                 _rhs_norm, (aliases, ev) = next(iter(expr_map.items()))
-                for a in aliases:
-                    toggle_aliases[a] = [synth_var, 1]
+                for a, a_ns in aliases:
+                    _record_alias(toggle_aliases, a, [synth_var, 1], a_ns)
                 defaults[synth_var] = 1 if ev else 0
 
-    for flag, alias in _derived_flags(sections, domains, defaults):
-        toggle_aliases.setdefault(flag, alias)
+    for flag, alias, flag_ns in _derived_flags(sections, domains, defaults):
+        _record_alias(toggle_aliases, flag, alias, flag_ns, only_if_absent=True)
 
-    for section in sections:
-        if section.name.casefold() != 'commandlistprocesstoggles':
-            continue
+    for section in pt_sections:
+        sec_ns = section.namespace
         for raw in section.lines:
             assignment = re.fullmatch(
                 r'(\$[\\\w]+)\s*=\s*(.+)', raw.partition(';')[0].strip()
@@ -510,9 +568,12 @@ def collect_defaults_and_toggle_aliases(
                     value for value, result in zip(states, results) if result
                 ]
                 if visible and len(visible) < len(states):
-                    toggle_aliases[alias] = [variable, visible, states]
-                    defaults[alias] = int(
-                        defaults.get(variable, first) in visible
+                    _record_alias(toggle_aliases, alias, [variable, visible, states], sec_ns)
+                    _record_default(
+                        defaults,
+                        alias,
+                        int(defaults.get(variable, first) in visible),
+                        sec_ns,
                     )
                 continue
 
@@ -553,18 +614,18 @@ def collect_defaults_and_toggle_aliases(
                     if selected != dom
                 ]
                 if len(terms) == 1:
-                    toggle_aliases[alias] = terms[0]
+                    _record_alias(toggle_aliases, alias, terms[0], sec_ns)
                 elif terms:
-                    toggle_aliases[alias] = ['joint', terms]
+                    _record_alias(toggle_aliases, alias, ['joint', terms], sec_ns)
             elif len(visible_rows) < prod(map(len, states_by_axis)):
-                toggle_aliases[alias] = ['expr', expr]
+                _record_alias(toggle_aliases, alias, ['expr', expr], sec_ns)
                 cur_env = {
                     var_tokens[v]: defaults.get(v, domains[v][0])
                     for v in variables
                 }
                 cur_res = eval_condition_default(predicate, cur_env)
                 if isinstance(cur_res, bool):
-                    defaults[alias] = int(cur_res)
+                    _record_default(defaults, alias, int(cur_res), sec_ns)
 
     # Generated draw flags declared but never written are static visibility guards.
     draw_flags = {
@@ -619,7 +680,7 @@ def collect_defaults_and_toggle_aliases(
         r'^(?:post\s+|pre\s+)?(\$[\\\w]+)\s*=(?!=)\s*(.+)$', re.IGNORECASE
     )
     bool_op_re = re.compile(r'==|!=|&&|\|\||<=|>=|<|>|!')
-    writes_detail: dict[str, list[tuple[bool, str]]] = {}
+    writes_detail: dict[str, list[tuple[bool, str, str]]] = {}
     for section in sections:
         low = section.name.casefold()
         if low != 'present' and not low.startswith('commandlist'):
@@ -641,7 +702,7 @@ def collect_defaults_and_toggle_aliases(
             m = assign_scan.match(line)
             if m:
                 writes_detail.setdefault(m.group(1), []).append(
-                    (depth > 0, m.group(2).strip())
+                    (depth > 0, m.group(2).strip(), section.namespace)
                 )
 
     expr_token_re = re.compile(
@@ -655,9 +716,9 @@ def collect_defaults_and_toggle_aliases(
             vcf = var.casefold()
             if vcf in alias_names or vcf in domain_names:
                 continue
-            if any(cond for cond, _ in writes):
+            if any(cond for cond, _, _ in writes):
                 continue
-            rhss = {rhs for _, rhs in writes}
+            rhss = {rhs for _, rhs, _ in writes}
             if len(rhss) != 1:
                 continue
             rhs_norm = re.sub(r'\s+', '', next(iter(rhss)))
@@ -674,11 +735,22 @@ def collect_defaults_and_toggle_aliases(
             ):
                 continue
             rhs_display = next(iter(rhss))
-            toggle_aliases[var] = ['expr', rhs_display]
-            alias_names.add(vcf)
             ev = eval_condition_default(rhs_display, defaults)
-            if ev is not None:
-                defaults[var] = 1 if ev else 0
+            write_nss = {ns for _, _, ns in writes if ns}
+            if not write_nss:
+                _record_alias(toggle_aliases, var, ['expr', rhs_display], '')
+                alias_names.add(vcf)
+                if ev is not None:
+                    _record_default(defaults, var, 1 if ev else 0, '')
+            else:
+                for ns in sorted(write_nss):
+                    _record_alias(toggle_aliases, var, ['expr', rhs_display], ns)
+                    alias_names.add(vcf)
+                    q = _ns_qualify_var(var, ns)
+                    if q:
+                        alias_names.add(q.casefold())
+                    if ev is not None:
+                        _record_default(defaults, var, 1 if ev else 0, ns)
             progress = True
         if not progress:
             break

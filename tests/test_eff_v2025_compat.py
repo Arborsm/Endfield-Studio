@@ -120,7 +120,7 @@ class EffV2025CompatTests(unittest.TestCase):
                 mixin.update_eff_addon()
             install.assert_called_once()
             with mock.patch.object(native_tools, 'script_version', return_value=3), \
-                 mock.patch.object(native_tools, 'installed_release', return_value='v2.0.37'), \
+                 mock.patch.object(native_tools, 'installed_release', return_value='v2.0.41'), \
                  mock.patch.object(native_tools, 'install_native_tools') as install, \
                  mock.patch.object(native_tools, 'cleanup_staging'):
                 mixin.update_eff_addon()
@@ -169,7 +169,7 @@ class EffV2025CompatTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         install.assert_called_once()
 
-        rc, install, reused = self._cli_shared_tools(3, release='v2.0.37')
+        rc, install, reused = self._cli_shared_tools(3, release='v2.0.41')
         self.assertEqual(rc, 0)
         install.assert_not_called()
         self.assertEqual(reused, '/data/other/tools')
@@ -357,14 +357,14 @@ class EffV2025CompatTests(unittest.TestCase):
             EFF_MIN_RUNTIME_VERSION,
         )
         self.assertEqual(EFF_ADDON_INI_SCRIPT_VERSION, 3)
-        self.assertEqual(EFF_MIN_RUNTIME_VERSION, 'v2.0.37')
-        self.assertEqual(EFF_MIN_NATIVE_TOOLS_VERSION, 'v2.0.37')
+        self.assertEqual(EFF_MIN_RUNTIME_VERSION, 'v2.0.41')
+        self.assertEqual(EFF_MIN_NATIVE_TOOLS_VERSION, 'v2.0.41')
         # ``deps/detection.py`` calls it as is_newer_version(installed, floor):
         # the floor being newer than the install means "runtime too old".
-        for installed in ('v2.0.37', 'v2.0.38'):
+        for installed in ('v2.0.41', 'v2.0.42'):
             self.assertFalse(uc.is_newer_version(installed, EFF_MIN_RUNTIME_VERSION), installed)
             self.assertFalse(native_tools.release_is_older_than(installed, EFF_MIN_NATIVE_TOOLS_VERSION), installed)
-        for outdated in ('v2.0.31', 'v2.0.36'):
+        for outdated in ('v2.0.31', 'v2.0.37', 'v2.0.40'):
             self.assertTrue(uc.is_newer_version(outdated, EFF_MIN_RUNTIME_VERSION), outdated)
             self.assertTrue(native_tools.release_is_older_than(outdated, EFF_MIN_NATIVE_TOOLS_VERSION), outdated)
         for unknown in ('', 'unknown', 'UNKNOWN', None):

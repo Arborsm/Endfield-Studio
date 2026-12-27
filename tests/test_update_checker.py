@@ -38,7 +38,7 @@ class SharedToolsScriptVersionTests(unittest.TestCase):
         self.assertIsNone(self._required(addon, None))
 
     def test_release_floor_flags_old_release_but_accepts_unknown(self):
-        def check(shared_tools_env: dict, remote_ok: bool = True, remote_tag: str = 'v2.0.37'):
+        def check(shared_tools_env: dict, remote_ok: bool = True, remote_tag: str = 'v2.0.41'):
             def release(repo, timeout=10.0):
                 if repo == 'ssice-a/EFF' and remote_ok:
                     return {'ok': True, 'repo': repo, 'tag': remote_tag, 'url': '', 'published_at': '', 'notes': '', 'error': ''}
@@ -64,7 +64,7 @@ class SharedToolsScriptVersionTests(unittest.TestCase):
         self.assertTrue(old_offline['has_update'])
 
         # Current floor does not flag update.
-        current = check({'ok': True, 'path': '/tools/abc', 'version': 'v2.0.37', 'script_version': 3})
+        current = check({'ok': True, 'path': '/tools/abc', 'version': 'v2.0.41', 'script_version': 3})
         self.assertFalse(current['has_update'])
 
         # Missing or 'unknown' release receipt without outdated script_version never falsely flags.

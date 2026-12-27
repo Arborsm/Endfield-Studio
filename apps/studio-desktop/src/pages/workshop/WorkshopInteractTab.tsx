@@ -74,6 +74,12 @@ export function WorkshopInteractTab({
       offset: [0, 0.04, 0],
       radius: 0.12,
       button: 'left',
+      triggerKey: '',
+      cursorMode: 'auto',
+      allowIn: 'world, ui',
+      blockOverUi: 'false',
+      maxHitDistance: 12.0,
+      disableInCombat: true,
       capture: 'drag',
       dragSpace: 'actor',
       maxDistance: 0.18,
@@ -350,6 +356,74 @@ export function WorkshopInteractTab({
                     onChange={(_e, d) => patchInteract(it.id, { pullMaxAngle: d.value })}
                   />
                 </div>
+              </div>
+
+              <div className="ws-two-col">
+                <div>
+                  <span className="ws-field-label">{t('workshop.interact.triggerKey', '触发键 (EFF v2.0.39+)')}</span>
+                  <Input
+                    size="small"
+                    style={{ width: '100%' }}
+                    value={it.triggerKey ?? ''}
+                    placeholder={t('workshop.interact.triggerKeyHint', '留空=左键，可填 MOUSE4 / G / Ctrl+MOUSE4')}
+                    onChange={(_e, d) => patchInteract(it.id, { triggerKey: d.value })}
+                  />
+                </div>
+                <div>
+                  <span className="ws-field-label">{t('workshop.interact.cursorMode', '光标 / 准星模式')}</span>
+                  <StudioSelect
+                    value={it.cursorMode || 'auto'}
+                    onChange={(v) =>
+                      patchInteract(it.id, {
+                        cursorMode: v as 'auto' | 'cursor' | 'crosshair' | 'any',
+                      })
+                    }
+                    options={[
+                      { value: 'auto', label: t('workshop.interact.cursorAuto', '智能默认') },
+                      { value: 'any', label: t('workshop.interact.cursorAny', '光标 + 准星均可') },
+                      { value: 'cursor', label: t('workshop.interact.cursorOnly', '仅可见光标') },
+                      { value: 'crosshair', label: t('workshop.interact.crosshairOnly', '仅大世界准星') },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div className="ws-two-col">
+                <div>
+                  <span className="ws-field-label">{t('workshop.interact.allowIn', '生效场景')}</span>
+                  <StudioSelect
+                    value={it.allowIn || 'world, ui'}
+                    onChange={(v) => patchInteract(it.id, { allowIn: v })}
+                    options={[
+                      { value: 'world, ui', label: t('workshop.interact.allowWorldUi', '大世界 + 界面') },
+                      { value: 'world', label: t('workshop.interact.allowWorld', '仅大世界') },
+                      { value: 'ui', label: t('workshop.interact.allowUi', '仅角色界面') },
+                      { value: 'all', label: t('workshop.interact.allowAll', '全场景（含剧情）') },
+                    ]}
+                  />
+                </div>
+                <div className="ws-slider-block">
+                  <div className="ws-field-row">
+                    <span className="ws-field-label">{t('workshop.interact.maxHitDist', '最大命中距离')}</span>
+                    <code className="ws-num-tag">{(it.maxHitDistance ?? 12).toFixed(0)}m</code>
+                  </div>
+                  <Slider
+                    size="small"
+                    min={1}
+                    max={30}
+                    step={1}
+                    value={it.maxHitDistance ?? 12}
+                    onChange={(_e, d) => patchInteract(it.id, { maxHitDistance: d.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="ws-field-row">
+                <span className="ws-field-label">{t('workshop.interact.disableInCombat', '战斗中自动禁用 (防误触 + 零开销剪枝)')}</span>
+                <Switch
+                  checked={it.disableInCombat !== false}
+                  onChange={(_e, d) => patchInteract(it.id, { disableInCombat: d.checked })}
+                />
               </div>
 
               {(info?.keys.length ?? 0) > 0 ? (

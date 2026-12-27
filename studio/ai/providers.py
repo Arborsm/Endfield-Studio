@@ -14,6 +14,11 @@ from studio.ai.catalog import (
     resolve_model_limits,
     resolve_model_thinking_spec,
 )
+from studio.ai.deepseek_account import (
+    INFERENCE_BASE_URL as DEEPSEEK_ACCOUNT_BASE_URL,
+    get_deepseek_account_token,
+    inference_auth_headers as deepseek_account_headers,
+)
 from studio.ai.secrets import get_provider_secret
 
 __all__ = [
@@ -99,10 +104,12 @@ class LlmConfig:
     temperature: float = 0.1
     max_retries: int = 3
     requires_api_key: bool | None = None
+    auth_mode: str = ''  # '' | 'api_key' | 'deepseek-account'
 
     def resolved(self, *, data_root: Path | None = None) -> 'LlmConfig':
-        entry = get_provider_entry(self.provider, data_root=data_root)
-        preset = get_provider_preset(self.provider)
+        pid = str(self.provider or 'deepseek').strip().lower()
+        entry = get_provider_entry(pid, data_root=data_root)
+        preset = get_provider_preset(pid)
         eff_proto = (
             str(self.protocol or '').strip()
             or (str(entry.get('protocol') or '') if entry else '')
@@ -119,15 +126,15 @@ class LlmConfig:
             or preset.default_model
         )
         env_var = str(entry.get('envVar') or '') if entry else ''
-        eff_key = str(self.api_key or '').strip()
-        if not eff_key:
+        raw_explicit_key = str(self.api_key or '').strip()
+        if not raw_explicit_key:
             resolved_key, _src, _det = get_provider_secret(
-                self.provider, env_var=env_var, data_root=data_root
+                pid, env_var=env_var, data_root=data_root
             )
             eff_key = resolved_key
         else:
             resolved_key, _src, _det = get_provider_secret(
-                self.provider, env_var=env_var, raw_override=eff_key, data_root=data_root
+                pid, env_var=env_var, raw_override=raw_explicit_key, data_root=data_root
             )
             eff_key = resolved_key
 
@@ -136,6 +143,34 @@ class LlmConfig:
             eff_headers.update({str(k): str(v) for k, v in entry['headers'].items()})
         if self.headers:
             eff_headers.update({str(k): str(v) for k, v in self.headers.items()})
+
+        eff_auth_mode = str(self.auth_mode or '').strip().lower()
+        if pid == 'deepseek' and not raw_explicit_key:
+            want_account = (
+                eff_auth_mode in ('account', 'deepseek-account')
+                or (
+                    not eff_auth_mode
+                    and (
+                        (entry and entry.get('authMode') == 'account')
+                        or not eff_key
+                    )
+                )
+            )
+            if want_account:
+                acc_tok, _asrc, _adet = get_deepseek_account_token(data_root=data_root)
+                if acc_tok:
+                    eff_auth_mode = 'deepseek-account'
+                    eff_key = acc_tok
+                    eff_proto = 'anthropic-messages'
+                    if (
+                        not str(self.base_url or '').strip()
+                        or eff_base.rstrip('/') in ('https://api.deepseek.com', 'https://api.deepseek.com/v1')
+                    ):
+                        eff_base = DEEPSEEK_ACCOUNT_BASE_URL
+                    eff_headers.update(deepseek_account_headers(acc_tok))
+                elif eff_auth_mode in ('account', 'deepseek-account'):
+                    eff_auth_mode = 'deepseek-account'
+                    eff_key = ''
 
         req_key = (
             self.requires_api_key
@@ -147,7 +182,7 @@ class LlmConfig:
             effort = ''
 
         return LlmConfig(
-            provider=str(self.provider or 'deepseek').strip().lower(),
+            provider=pid,
             api_key=eff_key,
             base_url=eff_base,
             model=eff_model,
@@ -157,6 +192,7 @@ class LlmConfig:
             temperature=float(self.temperature),
             max_retries=max(1, min(6, int(self.max_retries))),
             requires_api_key=req_key,
+            auth_mode=eff_auth_mode,
         )
 
 
@@ -196,6 +232,7 @@ def config_from_settings(
         ov['baseUrl'] if 'baseUrl' in ov else (ov.get('base_url') if 'base_url' in ov else '')
     ).strip()
     protocol = str(ov.get('protocol') or '').strip()
+    auth_mode = str(ov.get('authMode') or ov.get('auth_mode') or '').strip().lower()
     headers = dict(ov.get('headers')) if isinstance(ov.get('headers'), Mapping) else {}
     effort = str(
         ov.get('reasoningEffort')
@@ -226,6 +263,7 @@ def config_from_settings(
         reasoning_effort=effort,
         temperature=temp,
         max_retries=max_retries,
+        auth_mode=auth_mode,
     ).resolved(data_root=data_root)
 
 
@@ -270,6 +308,17 @@ def build_model_settings(
         return {'max_tokens': eff_max_tokens}
 
     if wire == 'deepseek_effort':
+        is_anthropic_wire = str(config.protocol or '').lower() in ('anthropic', 'anthropic-messages')
+        if is_anthropic_wire:
+            if effort == 'off':
+                settings['extra_body'] = {'thinking': {'type': 'disabled'}}
+            else:
+                settings.pop('temperature', None)
+                settings['extra_body'] = {
+                    'thinking': {'type': 'enabled'},
+                    'output_config': {'effort': effort},
+                }
+            return settings
         if effort == 'off':
             settings['extra_body'] = {
                 'thinking': {'type': 'disabled'},
@@ -349,6 +398,23 @@ def build_pydantic_model(config: LlmConfig, *, data_root: Path | None = None) ->
     if proto in ('anthropic', 'anthropic-messages'):
         from pydantic_ai.models.anthropic import AnthropicModel
         from pydantic_ai.providers.anthropic import AnthropicProvider
+
+        if cfg.auth_mode == 'deepseek-account':
+            import anthropic
+
+            # DeepSeek Account route authenticates strictly via ``x-dsh-auth-token``
+            # (omit Anthropic's default ``x-api-key`` / ``authorization`` headers).
+            ds_headers: dict[str, Any] = {
+                **cfg.headers,
+                'x-api-key': anthropic.omit,
+                'authorization': anthropic.omit,
+            }
+            client = anthropic.AsyncAnthropic(
+                api_key='deepseek-account',
+                base_url=cfg.base_url or DEEPSEEK_ACCOUNT_BASE_URL,
+                default_headers=ds_headers,
+            )
+            return AnthropicModel(cfg.model, provider=AnthropicProvider(anthropic_client=client))
 
         kwargs = {'api_key': cfg.api_key}
         if cfg.base_url and cfg.base_url.rstrip('/') != 'https://api.anthropic.com':

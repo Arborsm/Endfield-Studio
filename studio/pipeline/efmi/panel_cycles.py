@@ -425,11 +425,12 @@ def _propagate_namespace_aliases(
                 )
     for name, domains in list(bounds.items()):
         parts = name.split('\\')
-        if len(parts) == 3 and parts[0] == '$':
-            ns_cf = parts[1].casefold()
-            leaf_cf = parts[2].casefold()
+        if len(parts) >= 3 and parts[0] == '$':
+            ns_cf = '\\'.join(parts[1:-1]).casefold()
+            leaf = parts[-1]
+            leaf_cf = leaf.casefold()
             if owners.get(leaf_cf) == {ns_cf}:
-                bounds.setdefault('$' + parts[2], set()).update(domains)
+                bounds.setdefault('$' + leaf, set()).update(domains)
         elif '\\' not in name and name.startswith('$'):
             leaf = name[1:]
             leaf_owners = owners.get(leaf.casefold(), set())

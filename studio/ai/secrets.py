@@ -27,6 +27,8 @@ __all__ = [
     'SERVICE_NAME',
     'delete_provider_secret',
     'get_provider_secret',
+    'get_provider_secret_metadata',
+    'is_os_keyring_locked',
     'keyring_status',
     'mask_secret',
     'migrate_legacy_plaintext_key',
@@ -45,8 +47,73 @@ def _vault_path(data_root: Path | None = None) -> Path:
     return root / 'work' / 'ai-credentials.vault.json'
 
 
+def _meta_path(data_root: Path | None = None) -> Path:
+    """Non-secret presence/mask index so UI never blocks on OS keyring unlock."""
+    root = Path(data_root) if data_root is not None else default_data_root()
+    return root / 'work' / 'ai-credentials.meta.json'
+
+
+_KEYRING_DETECT_CACHE: tuple[bool, str, str] | None = None
+
+
+def _read_meta(data_root: Path | None = None) -> dict[str, dict[str, Any]]:
+    path = _meta_path(data_root)
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding='utf-8'))
+        if isinstance(raw, dict):
+            return {
+                str(k): dict(v)
+                for k, v in raw.items()
+                if isinstance(v, dict) and v.get('stored')
+            }
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _write_meta(data: dict[str, dict[str, Any]], data_root: Path | None = None) -> None:
+    path = _meta_path(data_root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+    tmp.replace(path)
+
+
+def _record_meta_entry(
+    pid: str,
+    *,
+    masked: str,
+    source: str,
+    detail: str,
+    data_root: Path | None = None,
+) -> None:
+    try:
+        meta = _read_meta(data_root)
+        entry = {'stored': True, 'masked': masked, 'source': source, 'detail': detail}
+        if meta.get(pid) != entry:
+            meta[pid] = entry
+            _write_meta(meta, data_root)
+    except OSError:
+        pass
+
+
+def _delete_meta_entry(pid: str, *, data_root: Path | None = None) -> None:
+    try:
+        meta = _read_meta(data_root)
+        if pid in meta:
+            del meta[pid]
+            _write_meta(meta, data_root)
+    except OSError:
+        pass
+
+
 def _detect_os_keyring() -> tuple[bool, str, str]:
-    """Return ``(is_native, backend_class, human_label)``."""
+    """Return ``(is_native, backend_class, human_label)`` (cached per process)."""
+    global _KEYRING_DETECT_CACHE
+    if _KEYRING_DETECT_CACHE is not None:
+        return _KEYRING_DETECT_CACHE
     try:
         import keyring
 
@@ -58,7 +125,8 @@ def _detect_os_keyring() -> tuple[bool, str, str]:
             or 'null' in cls_name.lower()
             or getattr(kr, 'priority', 0) <= 0
         ):
-            return False, cls_name, short
+            _KEYRING_DETECT_CACHE = (False, cls_name, short)
+            return _KEYRING_DETECT_CACHE
         if 'winvault' in cls_name.lower():
             label = 'Windows Credential Manager'
         elif 'mac' in cls_name.lower() or 'keychain' in cls_name.lower():
@@ -69,9 +137,38 @@ def _detect_os_keyring() -> tuple[bool, str, str]:
             label = 'KDE KWallet'
         else:
             label = short
-        return True, cls_name, label
+        _KEYRING_DETECT_CACHE = (True, cls_name, label)
+        return _KEYRING_DETECT_CACHE
     except Exception:
-        return False, 'unavailable', 'Unavailable'
+        _KEYRING_DETECT_CACHE = (False, 'unavailable', 'Unavailable')
+        return _KEYRING_DETECT_CACHE
+
+
+def is_os_keyring_locked() -> bool:
+    """Best-effort non-interactive check for whether Linux keyring would prompt for a password."""
+    is_native, cls_name, _label = _detect_os_keyring()
+    if not is_native:
+        return False
+    low = cls_name.lower()
+    if 'secretservice' in low:
+        try:
+            import secretstorage
+
+            conn = secretstorage.dbus_init()
+            try:
+                coll = secretstorage.get_default_collection(conn)
+                return bool(coll.is_locked())
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        except Exception:
+            return True
+    if 'kwallet' in low:
+        # KWallet prompts interactively on read if the wallet is closed; avoid probing on UI mount.
+        return True
+    return False
 
 
 def keyring_status() -> dict[str, Any]:
@@ -162,11 +259,15 @@ def set_provider_secret(
             if pid in vault:
                 del vault[pid]
                 _write_vault(vault, data_root)
+            masked = mask_secret(cleaned)
+            _record_meta_entry(
+                pid, masked=masked, source='keyring', detail=label, data_root=data_root
+            )
             return {
                 'stored': True,
                 'backend': 'os-keyring',
                 'backendName': label,
-                'masked': mask_secret(cleaned),
+                'masked': masked,
             }
         except Exception:
             pass
@@ -174,11 +275,19 @@ def set_provider_secret(
     vault = _read_vault(data_root)
     vault[pid] = cleaned
     _write_vault(vault, data_root)
+    masked = mask_secret(cleaned)
+    _record_meta_entry(
+        pid,
+        masked=masked,
+        source='vault',
+        detail='Local Vault (0600)',
+        data_root=data_root,
+    )
     return {
         'stored': True,
         'backend': 'local-vault-fallback',
         'backendName': 'Local Vault (0600)',
-        'masked': mask_secret(cleaned),
+        'masked': masked,
     }
 
 
@@ -203,6 +312,45 @@ def delete_provider_secret(
     if pid in vault:
         del vault[pid]
         _write_vault(vault, data_root)
+    _delete_meta_entry(pid, data_root=data_root)
+
+
+def get_provider_secret_metadata(
+    provider_id: str,
+    *,
+    env_var: str = '',
+    data_root: Path | None = None,
+) -> tuple[bool, str, str, str]:
+    """Non-blocking credential presence check: ``(has_secret, masked, source, detail)``.
+
+    Reads only the local non-secret metadata index, local ``0600`` vault, and
+    process environment variables — NEVER calls ``keyring.get_password()``, so
+    rendering the Settings UI never triggers an OS keyring unlock dialog.
+    """
+    pid = str(provider_id or '').strip().lower()
+    if pid:
+        meta = _read_meta(data_root).get(pid)
+        if isinstance(meta, dict) and meta.get('stored'):
+            return (
+                True,
+                str(meta.get('masked') or '••••••••'),
+                str(meta.get('source') or 'keyring'),
+                str(meta.get('detail') or ''),
+            )
+        vault = _read_vault(data_root)
+        stored_vault = vault.get(pid, '').strip()
+        if stored_vault:
+            val, ref_env = _resolve_env_reference(stored_vault)
+            if ref_env:
+                return bool(val), (ref_env if val else ''), ('env' if val else 'none'), f'ENV:{ref_env}'
+            return True, mask_secret(val), 'vault', 'Local Vault (0600)'
+
+    if env_var:
+        env_val = os.environ.get(env_var, '').strip()
+        if env_val:
+            return True, mask_secret(env_val), 'env', f'ENV:{env_var}'
+
+    return False, '', 'none', ''
 
 
 def get_provider_secret(
@@ -236,6 +384,13 @@ def get_provider_secret(
                     val, ref_env = _resolve_env_reference(stored)
                     if ref_env:
                         return val, ('env' if val else 'none'), f'ENV:{ref_env}'
+                    _record_meta_entry(
+                        pid,
+                        masked=mask_secret(val),
+                        source='keyring',
+                        detail=label,
+                        data_root=data_root,
+                    )
                     return val, 'keyring', label
             except Exception:
                 pass

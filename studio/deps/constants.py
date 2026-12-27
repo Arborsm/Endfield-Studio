@@ -16,23 +16,23 @@ MIN_CHARACTER_SOURCE_ANIMESTUDIO_VERSION = '1.9.9'
 EFF_REPO = 'ssice-a/EFF'
 EFF_ADDON_REPO = 'ssice-a/EFF-blender'
 EFF_ADDON_VERSION = '0.50.44'
-EFF_ADDON_REVISION = '30ca8c492620a019e3eb09f03677ac089fe294c8'
-EFF_ADDON_URL = f'https://github.com/{EFF_ADDON_REPO}/releases/download/v{EFF_ADDON_VERSION}/EFF_Blender_v{EFF_ADDON_VERSION}.zip'
+EFF_ADDON_REVISION = '44973f793f2662b7eebe98e28076d7d0ffcd2c2d'
 EFF_ADDON_CONTINUOUS_URL = f'https://github.com/{EFF_ADDON_REPO}/releases/download/continuous/EFF_Blender_main-{EFF_ADDON_REVISION}.zip'
-EFF_ADDON_SHA256 = '85c9bb12213adce2b3021385ce3efd438339898bad4c3186b93fc85ca76fb628'
+EFF_ADDON_URL = EFF_ADDON_CONTINUOUS_URL
+EFF_ADDON_SHA256 = 'a6207c2241e59771fd9d15cda86ca23bee97321ddb3320eda5176d87b7cde181'
 #: Highest INI script version this pipeline can emit (per-package: packages
 #: that only use v2 material bindings stay at ``script_version=2``; surface
 #: rules, spring dissolve and extended renderer rules upgrade to 3).  The
 #: shared native tools must support the v3 syntax Studio can write.
 EFF_ADDON_INI_SCRIPT_VERSION = 3
-#: Minimum EFF runtime release.  v2.0.37 carries EFFMESH v7, LZ4 128KiB,
-#: ACL morph compression, binary ``controls.effres`` wire-value fixes, and
-#: ``script_version`` 1/2/3 support.
-EFF_MIN_RUNTIME_VERSION = 'v2.0.37'
-#: Minimum EFF shared native tools framework release (v2.0.33+ adds EFFMESH v7,
-#: LZ4 128KiB, ACL morph compression & binary ``controls.effres`` wire-value
-#: fix; v2.0.37 is the current target).
-EFF_MIN_NATIVE_TOOLS_VERSION = 'v2.0.37'
+#: Minimum EFF runtime release.  v2.0.41 carries EFFMESH v7, LZ4 128KiB,
+#: ACL morph compression, v2.0.39 INI-driven 3D [Interact*] triggers & culling,
+#: v2.0.40 combat micro-stutter fixes, and v2.0.41 WARP panel recovery + opt-in
+#: top-level NTFS mod junction support.
+EFF_MIN_RUNTIME_VERSION = 'v2.0.41'
+#: Minimum EFF shared native tools framework release (v2.0.41 matches runtime
+#: v2.0.41 and carries updated script_version=3 [Interact*] validation).
+EFF_MIN_NATIVE_TOOLS_VERSION = 'v2.0.41'
 BEM_TOOLS_REPO = 'Dr-hydra/Better-Endfield'
 BEM_TOOLS_VERSION = '1.7.5'
 BEM_TOOLS_WIN64_SHA256 = '523a5a36aaf8b58b770cd3e548fe73be2054bb2b6bad13881559f462a9e6c41c'

@@ -347,20 +347,27 @@ def expand_toggle_aliases(parsed: ParsedMod) -> dict[str, str]:
     before solving; the solver itself is unchanged.
     """
     sources: dict[str, str] = {}
-    for section in parsed.all_sections:
+    scan_sections = getattr(parsed, 'controller_sections', None) or parsed.all_sections
+    for section in scan_sections:
         if section.name.casefold() != 'commandlistprocesstoggles':
             continue
+        ns = str(getattr(section, 'namespace', '') or '').strip().strip('\\')
         for raw in section.lines:
             line = raw.partition(';')[0].strip()
             paren = _PAREN_EXPR_RE.fullmatch(line)
             if paren:
-                sources.setdefault(paren.group(1), paren.group(2))
+                alias, expr = paren.group(1), paren.group(2)
+                sources.setdefault(alias, expr)
+                if ns and '\\' not in alias and alias.startswith('$'):
+                    sources.setdefault(f'$\\{ns}\\{alias[1:]}', expr)
                 continue
             equals = _EQ_EXPR_RE.fullmatch(line)
             if equals:
-                sources.setdefault(
-                    equals.group(1), f'({equals.group(2)} == {equals.group(3)})'
-                )
+                alias = equals.group(1)
+                expr = f'({equals.group(2)} == {equals.group(3)})'
+                sources.setdefault(alias, expr)
+                if ns and '\\' not in alias and alias.startswith('$'):
+                    sources.setdefault(f'$\\{ns}\\{alias[1:]}', expr)
     return sources
 
 
@@ -381,11 +388,15 @@ def expand_condition(text: str, sources: Mapping[str, str]) -> str:
 def _expand(text: str, sources: Mapping[str, str], depth: int = 0) -> str:
     if depth > 8 or not sources:
         return text
+    sources_cf = {str(k).casefold(): v for k, v in sources.items()}
 
     def replace(match: re.Match[str]) -> str:
         token = match.group(0)
-        if token in sources:
-            return '(' + _expand(sources[token], sources, depth + 1) + ')'
+        expr = sources.get(token)
+        if expr is None:
+            expr = sources_cf.get(token.casefold())
+        if expr is not None:
+            return '(' + _expand(expr, sources, depth + 1) + ')'
         return token
 
     return _VAR_RE.sub(replace, text)

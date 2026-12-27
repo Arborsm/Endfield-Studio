@@ -724,8 +724,11 @@ def activate_material_alpha_cutout(
     else:
         if not already_cutout:
             material['eiem_float._AlphaClipThreshold'] = '0.5'
-        material['eiem_render_queue'] = '2450'
-        material['eiem_tag.RenderType'] = 'Opaque'
+            # Only stamp cutout render_queue when flipping a non-cutout material;
+            # preserve authored native queues (e.g. 2015/2460/2985) on already-cutout
+            # baselines (aligned with EFF-blender commit 7a27cd4).
+            material['eiem_render_queue'] = '2450'
+            material['eiem_tag.RenderType'] = 'Opaque'
 
 
 def _eff_transcode_target(prop: str, fmt_tag: str) -> str:

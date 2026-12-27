@@ -16,6 +16,13 @@ from studio.ai.catalog import (
     sync_models_dev,
 )
 from studio.ai.context import build_ai_context
+from studio.ai.deepseek_account import (
+    cancel_deepseek_sign_in,
+    fetch_deepseek_account_models,
+    get_deepseek_account_status,
+    sign_out_deepseek_account,
+    start_deepseek_sign_in,
+)
 from studio.ai.providers import config_from_settings, list_provider_presets, test_connection
 from studio.ai.usage import (
     fetch_deepseek_balance,
@@ -64,7 +71,12 @@ def register(registry: dict) -> None:
 
     def ai_catalog(ctx: ServerContext, params):
         _migrate_if_needed(ctx)
-        return load_ai_registry_state(ctx.settings(), data_root=ctx.data_root)
+        p = params if isinstance(params, dict) else {}
+        return load_ai_registry_state(
+            ctx.settings(),
+            data_root=ctx.data_root,
+            probe_keyring=bool(p.get('probeKeyring', False)),
+        )
 
     def ai_save_provider(ctx: ServerContext, params):
         if not isinstance(params, dict) or not str(params.get('id') or '').strip():
@@ -85,6 +97,8 @@ def register(registry: dict) -> None:
                 entry['envVar'] = str(params['envVar'] or '').strip()
             if 'requiresApiKey' in params and params['requiresApiKey'] is not None:
                 entry['requiresApiKey'] = bool(params['requiresApiKey'])
+            if 'authMode' in params and str(params.get('authMode') or '').strip().lower() in ('account', 'api_key'):
+                entry['authMode'] = str(params['authMode']).strip().lower()
             if 'headers' in params and isinstance(params['headers'], dict):
                 entry['headers'] = {
                     str(k).strip(): str(v).strip()
@@ -446,6 +460,92 @@ def register(registry: dict) -> None:
             base_url=str(p.get('baseUrl') or ''),
         )
 
+    def _emit_ds_account(ctx: ServerContext, snapshot: dict[str, Any]) -> None:
+        try:
+            ctx.notify('ai.deepseekAccount', snapshot)
+        except Exception:
+            pass
+
+    def ai_deepseek_account_status(ctx: ServerContext, params):
+        _migrate_if_needed(ctx)
+        p = params if isinstance(params, dict) else {}
+        locale = str(p.get('locale') or ctx.settings().get('language') or 'zh_CN')
+        return get_deepseek_account_status(
+            data_root=ctx.data_root,
+            fetch_details=bool(p.get('fetchDetails', False)),
+            force_refresh=bool(p.get('forceRefresh', False)),
+            locale=locale,
+        )
+
+    def ai_deepseek_account_sign_in(ctx: ServerContext, params):
+        _migrate_if_needed(ctx)
+        p = params if isinstance(params, dict) else {}
+        locale = str(p.get('locale') or ctx.settings().get('language') or 'zh_CN')
+        open_browser = bool(p.get('openBrowser', True))
+
+        def _on_signed_in() -> None:
+            with ctx.lock_for('ai-config'):
+                cfg = load_user_ai_config(ctx.data_root)
+                ds_entry = dict(cfg['providers'].get('deepseek') or {})
+                ds_entry['authMode'] = 'account'
+                acc_models = fetch_deepseek_account_models(data_root=ctx.data_root)
+                if acc_models.get('ok') and acc_models.get('models'):
+                    ds_entry['remoteModels'] = list(acc_models['models'])
+                cfg['providers']['deepseek'] = ds_entry
+                # Ensure default role points to a usable DeepSeek account model if currently on deepseek.
+                def_role = dict(cfg['roles'].get('default') or {})
+                if not def_role.get('provider') or def_role.get('provider') == 'deepseek':
+                    available_ids = [m['id'] for m in (ds_entry.get('remoteModels') or []) if isinstance(m, dict) and m.get('id')]
+                    if available_ids and def_role.get('model') not in available_ids:
+                        def_role['provider'] = 'deepseek'
+                        def_role['model'] = 'deepseek-flash' if 'deepseek-flash' in available_ids else available_ids[0]
+                        cfg['roles']['default'] = def_role
+                save_user_ai_config(cfg, ctx.data_root)
+            # Hydrate profile & wallets right after sign-in so the push event carries full details.
+            status_full = get_deepseek_account_status(
+                data_root=ctx.data_root,
+                fetch_details=True,
+                force_refresh=True,
+                locale=locale,
+            )
+            _emit_ds_account(ctx, status_full)
+
+        return start_deepseek_sign_in(
+            data_root=ctx.data_root,
+            locale=locale,
+            open_browser=open_browser,
+            on_update=lambda snap: _emit_ds_account(ctx, snap),
+            on_signed_in=_on_signed_in,
+        )
+
+    def ai_deepseek_account_cancel_sign_in(ctx: ServerContext, params):
+        p = params if isinstance(params, dict) else {}
+        return cancel_deepseek_sign_in(
+            attempt_id=str(p.get('attemptId') or ''),
+            data_root=ctx.data_root,
+            on_update=lambda snap: _emit_ds_account(ctx, snap),
+        )
+
+    def ai_deepseek_account_sign_out(ctx: ServerContext, params):
+        p = params if isinstance(params, dict) else {}
+        locale = str(p.get('locale') or ctx.settings().get('language') or 'zh_CN')
+        status = sign_out_deepseek_account(
+            data_root=ctx.data_root,
+            locale=locale,
+            on_update=lambda snap: _emit_ds_account(ctx, snap),
+        )
+        with ctx.lock_for('ai-config'):
+            cfg = load_user_ai_config(ctx.data_root)
+            ds_entry = dict(cfg['providers'].get('deepseek') or {})
+            if ds_entry.get('authMode') == 'account':
+                ds_entry['authMode'] = 'api_key'
+                cfg['providers']['deepseek'] = ds_entry
+                save_user_ai_config(cfg, ctx.data_root)
+        return {
+            **status,
+            'catalog': load_ai_registry_state(ctx.settings(), data_root=ctx.data_root),
+        }
+
     registry['ai.providers'] = ai_providers
     registry['ai.catalog'] = ai_catalog
     registry['ai.saveProvider'] = ai_save_provider
@@ -460,3 +560,7 @@ def register(registry: dict) -> None:
     registry['ai.usage'] = ai_usage
     registry['ai.resetUsage'] = ai_reset_usage
     registry['ai.deepseekBalance'] = ai_deepseek_balance
+    registry['ai.deepseekAccountStatus'] = ai_deepseek_account_status
+    registry['ai.deepseekAccountSignIn'] = ai_deepseek_account_sign_in
+    registry['ai.deepseekAccountCancelSignIn'] = ai_deepseek_account_cancel_sign_in
+    registry['ai.deepseekAccountSignOut'] = ai_deepseek_account_sign_out

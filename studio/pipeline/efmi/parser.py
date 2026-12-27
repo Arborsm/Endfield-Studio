@@ -232,12 +232,12 @@ def _collect_external_namespace_sections(
     declared_ns = {
         s.namespace.casefold() for s in existing_sections if s.namespace
     }
-    root_ns = str(pre_kv.get('namespace', '')).strip().casefold()
+    root_ns = str(pre_kv.get('namespace', '')).strip().strip('\\').casefold()
     if root_ns:
         declared_ns.add(root_ns)
 
     referenced_ns: set[str] = set()
-    ns_var_re = re.compile(r'\$\\([A-Za-z_]\w*)\\\w+')
+    ns_var_re = re.compile(r'\$\\([A-Za-z_]\w*(?:\\[A-Za-z_]\w*)*)\\\w+')
     for sec in existing_sections:
         for raw in sec.lines:
             line = raw.partition(';')[0]
@@ -271,7 +271,7 @@ def _collect_external_namespace_sections(
             cand_pk, cand_secs = parse_ini(cand)
         except (OSError, UnicodeError, ValueError):
             continue
-        ns = str(cand_pk.get('namespace', '')).strip()
+        ns = str(cand_pk.get('namespace', '')).strip().strip('\\')
         if not ns or ns.casefold() not in referenced_ns:
             continue
         for sec in cand_secs:
@@ -1018,6 +1018,7 @@ def parse_mod(
         toggle_aliases=toggle_aliases,
         parse_path=parse_path,
         all_sections=all_sections,
+        controller_sections=controller_sections,
         backup_ini_sections=backup_ini_sections,
         dynamic_variables=dynamic_variables,
         persist_variables=persist_variables,

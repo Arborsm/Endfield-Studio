@@ -23,9 +23,17 @@ from pathlib import Path
 import time
 from typing import Any
 
+from studio.ai.deepseek_account import (
+    ACCOUNT_BUILTIN_MODELS,
+    fetch_deepseek_account_models,
+    has_deepseek_account_cached,
+    has_deepseek_account_token,
+)
 from studio.ai.secrets import (
     delete_provider_secret,
     get_provider_secret,
+    get_provider_secret_metadata,
+    is_os_keyring_locked,
     keyring_status,
     mask_secret,
     set_provider_secret,
@@ -665,11 +673,19 @@ def load_ai_registry_state(
     settings: Mapping[str, Any] | None = None,
     *,
     data_root: Path | None = None,
+    probe_keyring: bool = False,
 ) -> dict[str, Any]:
-    """Assemble the complete provider & model catalog for UI and backend runtime."""
+    """Assemble the complete provider & model catalog for UI and backend runtime.
+
+    By default (``probe_keyring=False``), reads only non-blocking local metadata,
+    the ``0600`` vault, and environment variables — NEVER calling
+    ``keyring.get_password()`` — so opening the AI tab renders immediately without
+    triggering an OS keyring unlock password prompt on Linux/macOS.
+    """
     user_cfg = load_user_ai_config(data_root)
     genai_models = _load_genai_prices_models()
     models_dev_models, models_dev_updated = _load_models_dev_cache(data_root)
+    can_probe_keyring = probe_keyring and not is_os_keyring_locked()
 
     # Sync legacy flat settings into default role if user hasn't configured ai-providers.json yet.
     if settings and not _config_path(data_root).is_file():
@@ -694,13 +710,39 @@ def load_ai_registry_state(
         is_custom: bool,
     ) -> dict[str, Any]:
         env_var = str(user_override.get('envVar') or base_spec.get('envVar') or '')
-        secret, source, detail = get_provider_secret(
-            pid, env_var=env_var, data_root=data_root
-        )
+        if can_probe_keyring:
+            secret_val, source, detail = get_provider_secret(
+                pid, env_var=env_var, data_root=data_root
+            )
+            has_key = bool(secret_val)
+            masked_key = mask_secret(secret_val) if secret_val else ''
+        else:
+            has_key, masked_key, source, detail = get_provider_secret_metadata(
+                pid, env_var=env_var, data_root=data_root
+            )
         genai_key = str(base_spec.get('genaiId') or pid).lower()
         mdev_key = str(base_spec.get('modelsDevId') or pid).lower()
+        account_signed_in = (
+            (
+                has_deepseek_account_token(data_root=data_root)
+                if can_probe_keyring
+                else has_deepseek_account_cached(data_root=data_root)
+            )
+            if pid == 'deepseek'
+            else False
+        )
+        raw_auth_mode = str(user_override.get('authMode') or '').strip().lower()
+        if pid == 'deepseek':
+            if raw_auth_mode in ('account', 'api_key'):
+                auth_mode = raw_auth_mode
+            else:
+                auth_mode = 'account' if (account_signed_in and not has_key) else 'api_key'
+        else:
+            auth_mode = 'api_key'
+
         models = _merge_model_lists(
             list(base_spec.get('fallbackModels') or ()),
+            list(ACCOUNT_BUILTIN_MODELS) if (pid == 'deepseek' and account_signed_in) else [],
             genai_models.get(genai_key, []),
             models_dev_models.get(mdev_key, []),
             list(user_override.get('remoteModels') or ()),
@@ -752,11 +794,17 @@ def load_ai_registry_state(
             'requiresApiKey': requires_key,
             'isCustom': is_custom,
             'headers': headers,
-            'hasApiKey': bool(secret),
-            'apiKeyMasked': mask_secret(secret) if secret else '',
+            'hasApiKey': has_key,
+            'apiKeyMasked': masked_key,
             'apiKeySource': source,
             'apiKeyDetail': detail,
-            'configured': bool(secret) or (not requires_key and bool(base_url)),
+            'authMode': auth_mode,
+            'accountSignedIn': account_signed_in,
+            'configured': (
+                has_key
+                or (pid == 'deepseek' and account_signed_in)
+                or (not requires_key and bool(base_url))
+            ),
             'models': models,
             'modelCount': len(models),
         }
@@ -894,6 +942,20 @@ def fetch_remote_models(
     import urllib.request
 
     entry = get_provider_entry(provider_id, data_root=data_root) or {}
+    if (
+        str(provider_id or '').strip().lower() == 'deepseek'
+        and not str(api_key or '').strip()
+        and entry.get('authMode') == 'account'
+        and entry.get('accountSignedIn')
+    ):
+        acc_res = fetch_deepseek_account_models(data_root=data_root, timeout=timeout)
+        if acc_res.get('ok') and acc_res.get('models'):
+            cfg = load_user_ai_config(data_root)
+            pentry = cfg['providers'].setdefault('deepseek', {})
+            pentry['remoteModels'] = list(acc_res['models'])
+            save_user_ai_config(cfg, data_root)
+        return acc_res
+
     eff_url = str(base_url or entry.get('baseUrl') or '').strip().rstrip('/')
     eff_proto = str(protocol or entry.get('protocol') or 'openai-completions').strip()
     env_var = str(entry.get('envVar') or '')

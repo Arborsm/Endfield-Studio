@@ -820,13 +820,17 @@ def emit_interaction_pull_rules(
                 f'bone={leaf}',
                 'radius=0.075',
                 'button=left',
-                'require_cursor=true',
+                'cursor_mode=cursor',
+                'allow_in=world, ui',
+                'block_over_ui=false',
+                'max_hit_distance=8.0',
                 'capture=drag',
                 'drag_space=actor',
                 'max_distance=0.10',
                 f'spring_stiffness={stiffness:g}',
                 f'spring_damping={damping:g}',
                 f'enabled={en_var}',
+                'when=!game.in_combat',
             ])
             emitted_interacts.append(interact_sec)
             item_interacts.append(interact_sec)

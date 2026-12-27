@@ -178,6 +178,22 @@ export interface WorkshopInteractSpec {
   radius: number;
   radiusB?: number;
   button: 'left' | 'right' | 'middle';
+  /** EFF v2.0.39+ unified trigger key/chord (e.g. MOUSE4, MOUSE5, G, Ctrl+MOUSE4); overrides button when set. */
+  triggerKey?: string;
+  /** EFF v2.0.39+ cursor visibility mode: auto (smart default), cursor, crosshair, or any. */
+  cursorMode?: 'auto' | 'cursor' | 'crosshair' | 'any';
+  /** EFF v2.0.39+ allowed scene scope (e.g. "world, ui", "world", "ui", "all"). */
+  allowIn?: string;
+  /** EFF v2.0.39+ UI hover blocking behavior. */
+  blockOverUi?: 'false' | 'true' | 'auto';
+  /** EFF v2.0.39+ max ray hit distance in meters (0.2..100). */
+  maxHitDistance?: number;
+  /** EFF v2.0.39+ hidden-cursor crosshair drag sensitivity (0.1..5.0). */
+  dragSensitivity?: number;
+  /** EFF v2.0.39+ modifier matching mode. */
+  modifierMatch?: 'auto' | 'exact' | 'loose';
+  /** EFF v2.0.39+ early-cull combat guard (emits when=!game.in_combat). */
+  disableInCombat?: boolean;
   capture: 'none' | 'hover' | 'drag';
   dragSpace: 'actor' | 'bone' | 'camera' | 'screen';
   maxDistance: number;

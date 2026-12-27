@@ -345,7 +345,7 @@ class EffAddonIntegrityTests(unittest.TestCase):
             self.assertEqual(meta['tag'], 'v0.50.44')
             self.assertEqual(meta['revision'], deps_constants.EFF_ADDON_REVISION)
             self.assertEqual(meta['channel'], 'release')
-            self.assertEqual(meta['asset'], 'EFF_Blender_v0.50.44.zip')
+            self.assertEqual(meta['asset'], Path(deps_constants.EFF_ADDON_URL).name)
             download.assert_called_once_with(
                 'EFF_Blender v0.50.44 (%s)' % deps_constants.EFF_ADDON_REVISION[:8],
                 deps_constants.EFF_ADDON_URL,
@@ -357,7 +357,9 @@ class EffAddonIntegrityTests(unittest.TestCase):
             base = Path(tmp)
             archive = self._make_addon_archive(base / 'EFF_Blender_main.zip')
             resolver = DependencyResolver(base / 'data', interactive=False, assume_yes=True, allow_download=True)
+            rel_url = 'https://github.com/ssice-a/EFF-blender/releases/download/v0.50.44/EFF_Blender_v0.50.44.zip'
             with (
+                mock.patch('studio.deps.addon.EFF_ADDON_URL', rel_url),
                 mock.patch.object(
                     DependencyResolver,
                     'download',
@@ -373,7 +375,7 @@ class EffAddonIntegrityTests(unittest.TestCase):
             label = 'EFF_Blender v0.50.44 (%s)' % deps_constants.EFF_ADDON_REVISION[:8]
             self.assertEqual(
                 download.call_args_list[0],
-                mock.call(label, deps_constants.EFF_ADDON_URL, sha256=deps_constants.EFF_ADDON_SHA256),
+                mock.call(label, rel_url, sha256=deps_constants.EFF_ADDON_SHA256),
             )
             self.assertEqual(
                 download.call_args_list[1],
@@ -389,11 +391,15 @@ class EffAddonIntegrityTests(unittest.TestCase):
     def test_pinned_addon_refuses_mismatched_sha256_from_both_urls(self):
         with tempfile.TemporaryDirectory() as tmp:
             resolver = DependencyResolver(Path(tmp) / 'data', interactive=False, assume_yes=True, allow_download=True)
-            with mock.patch.object(
-                DependencyResolver,
-                'download',
-                side_effect=RuntimeError('download sha256 mismatch'),
-            ) as download:
+            rel_url = 'https://github.com/ssice-a/EFF-blender/releases/download/v0.50.44/EFF_Blender_v0.50.44.zip'
+            with (
+                mock.patch('studio.deps.addon.EFF_ADDON_URL', rel_url),
+                mock.patch.object(
+                    DependencyResolver,
+                    'download',
+                    side_effect=RuntimeError('download sha256 mismatch'),
+                ) as download,
+            ):
                 with self.assertRaisesRegex(RuntimeError, 'sha256 mismatch'):
                     resolver.download_pinned_eff_addon(
                         resolver.deps_dir / 'addon-scripts' / 'addons' / 'EFF_Blender'

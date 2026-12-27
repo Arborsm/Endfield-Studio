@@ -242,11 +242,9 @@ export function TitleBar() {
           data-tauri-drag-region
           onDoubleClick={onToggleMaximize}
         >
-          <div className="studio-tb-brand" data-tauri-drag-region>
+          <div className="studio-tb-brand" data-tauri-drag-region title="Endfield Studio">
             <span className="studio-brand-mark">E</span>
-            <strong style={{ fontSize: 13.5, fontWeight: 700, letterSpacing: '-0.015em' }}>
-              Endfield Studio
-            </strong>
+            <strong className="studio-tb-brand-name">Endfield Studio</strong>
           </div>
           <div className="studio-tb-drag" data-tauri-drag-region />
         </div>

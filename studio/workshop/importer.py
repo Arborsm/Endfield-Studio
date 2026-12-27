@@ -104,6 +104,13 @@ def import_existing_effects_from_ini(
             shape = 'sphere'
         bone = str(sec.kv.get('bone') or sec.kv.get('bone_a') or 'Bip001_Head').strip()
         bone_b = str(sec.kv.get('bone_b') or '').strip()
+        raw_key = str(sec.kv.get('key') or sec.kv.get('trigger') or '').strip()
+        raw_cursor = str(sec.kv.get('cursor_mode') or '').strip().lower()
+        if raw_cursor not in ('cursor', 'crosshair', 'any'):
+            req_cur = str(sec.kv.get('require_cursor') or '').strip().lower()
+            raw_cursor = 'cursor' if req_cur in ('1', 'true', 'yes') else ('any' if req_cur in ('0', 'false', 'no') else 'auto')
+        raw_when = str(sec.kv.get('when') or '').strip()
+        disable_in_combat = '!game.in_combat' in raw_when
         item: dict[str, Any] = {
             'id': iid,
             'label': str(sec.kv.get('label') or iid).strip(),
@@ -118,6 +125,14 @@ def import_existing_effects_from_ini(
             'radius': _float(sec.kv.get('radius') or sec.kv.get('radius_a'), 0.12),
             'radiusB': _float(sec.kv.get('radius_b'), 0.10),
             'button': str(sec.kv.get('button') or 'left').strip().lower(),
+            'triggerKey': raw_key,
+            'cursorMode': raw_cursor,
+            'allowIn': str(sec.kv.get('allow_in') or 'world, ui').strip(),
+            'blockOverUi': str(sec.kv.get('block_over_ui') or 'false').strip().lower(),
+            'maxHitDistance': _float(sec.kv.get('max_hit_distance'), 12.0),
+            'dragSensitivity': _float(sec.kv.get('drag_sensitivity'), 1.0),
+            'modifierMatch': str(sec.kv.get('modifier_match') or 'auto').strip().lower(),
+            'disableInCombat': disable_in_combat,
             'capture': str(sec.kv.get('capture') or 'drag').strip().lower(),
             'dragSpace': str(sec.kv.get('drag_space') or 'actor').strip().lower(),
             'maxDistance': _float(sec.kv.get('max_distance'), 0.18),

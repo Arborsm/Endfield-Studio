@@ -326,6 +326,8 @@ export interface AiCatalogProvider {
   apiKeyMasked: string;
   apiKeySource: 'keyring' | 'vault' | 'env' | 'override' | 'none' | string;
   apiKeyDetail?: string;
+  authMode?: 'account' | 'api_key' | string;
+  accountSignedIn?: boolean;
   configured: boolean;
   models: AiModelRecord[];
   modelCount: number;
@@ -524,8 +526,52 @@ export interface DeepSeekBalanceResult {
   ok: boolean;
   isAvailable: boolean;
   balances: DeepSeekBalanceInfo[];
+  rechargeWallets?: Array<{ currency: string; balance: string }>;
+  bonusWallets?: Array<{ currency: string; balance: string }>;
   fetchedAt: number;
   error: string;
+}
+
+export interface DeepSeekAccountProfile {
+  id: string;
+  name: string;
+  contact: string;
+  avatarUrl: string;
+}
+
+export interface DeepSeekSignInAttempt {
+  id: string;
+  phase:
+    | 'initializing'
+    | 'waiting-browser'
+    | 'exchanging'
+    | 'succeeded'
+    | 'cancelled'
+    | 'expired'
+    | 'failed'
+    | string;
+  authorizeUrl: string;
+  expiresAt: number;
+  error: string;
+  errorCode: string;
+  browserOpened: boolean;
+}
+
+export interface DeepSeekAccountStatus {
+  signedIn: boolean;
+  sessionExpired: boolean;
+  keyringLocked?: boolean;
+  tokenMasked: string;
+  tokenSource: string;
+  tokenDetail: string;
+  profile: DeepSeekAccountProfile | null;
+  balance: DeepSeekBalanceResult | null;
+  attempt: DeepSeekSignInAttempt | null;
+  links: {
+    usageUrl: string;
+    topUpUrl: string;
+    apiKeysUrl: string;
+  };
 }
 
 export interface BackendJobSummary {
@@ -1290,7 +1336,7 @@ export interface RpcMethodMap {
     void,
     { providers: AiProviderPreset[]; current: AiCurrentConfig }
   >;
-  'ai.catalog': RpcEndpoint<void, AiCatalogState>;
+  'ai.catalog': RpcEndpoint<{ probeKeyring?: boolean } | void, AiCatalogState>;
   'ai.saveProvider': RpcEndpoint<
     {
       id: string;
@@ -1300,6 +1346,7 @@ export interface RpcMethodMap {
       defaultModel?: string;
       envVar?: string;
       requiresApiKey?: boolean;
+      authMode?: 'account' | 'api_key';
       headers?: Record<string, string>;
       customModels?: AiModelRecord[];
       isCustom?: boolean;
@@ -1417,6 +1464,22 @@ export interface RpcMethodMap {
   'ai.deepseekBalance': RpcEndpoint<
     { apiKey?: string; baseUrl?: string } | void,
     DeepSeekBalanceResult
+  >;
+  'ai.deepseekAccountStatus': RpcEndpoint<
+    { fetchDetails?: boolean; forceRefresh?: boolean; locale?: string } | void,
+    DeepSeekAccountStatus
+  >;
+  'ai.deepseekAccountSignIn': RpcEndpoint<
+    { locale?: string; openBrowser?: boolean } | void,
+    DeepSeekAccountStatus
+  >;
+  'ai.deepseekAccountCancelSignIn': RpcEndpoint<
+    { attemptId?: string } | void,
+    DeepSeekAccountStatus
+  >;
+  'ai.deepseekAccountSignOut': RpcEndpoint<
+    { locale?: string } | void,
+    DeepSeekAccountStatus & { catalog: AiCatalogState }
   >;
 
   // Dependencies

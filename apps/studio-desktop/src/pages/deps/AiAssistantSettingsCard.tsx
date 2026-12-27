@@ -1,14 +1,14 @@
 /**
- * Multi-provider AI Model & Credential Workbench (Cherry Studio / Cursor / omp UX).
+ * Modern LLM Provider, Account & Model Settings Page (Cherry Studio / Cursor / Raycast UX).
  *
- * UX highlights:
- * - Interactive top Role Bar: pick Default & Fast models directly from configured
- *   providers + per-model adaptive reasoning control (zero dead pills)
- * - Strictly fixed-height 2-column split (600px) with zero layout jumping
- * - Compact inline credential bar: API Key stored in OS native keyring with inline
- *   show/clear/save actions & Enter-to-save; Base URL auto-saves on blur/Enter
- * - Click any model row to set as Default; per-model instant ping test with latency
- *   badge; capability filter chips (All / Reasoning / Vision / Custom)
+ * Key architectural & UX pillars:
+ * - Instant non-blocking mount: reads non-secret local metadata & DeepSeek cache first,
+ *   never freezing the UI on an OS keyring password prompt.
+ * - Clean single-row Hero Summary Bar: active default model + inline reasoning control +
+ *   clickable compact Usage/Spend chip (opens full AiUsageModal) + Params & Sync modal.
+ * - Cherry Studio Master-Detail layout: grouped Left Rail (Enabled vs Directory) +
+ *   spacious Right Canvas with dedicated DeepSeek SSO Account Card and family-grouped
+ *   typographic Model List.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -22,62 +22,76 @@ import {
 import { AiProviderIcon } from '../../components/AiProviderIcon';
 import { CloseIcon, ExternalLinkIcon, PlusIcon, RefreshIcon, SearchIcon } from '../../components/Icons';
 import { StatusPill, StudioCard, StudioSelect } from '../../components/StudioPrimitives';
-import { call } from '../../rpc/client';
+import { call, onNotification } from '../../rpc/client';
 import type {
   AiCatalogProvider,
   AiCatalogState,
   AiModelRecord,
   AiThinkingLevel,
   AiUsageSummary,
+  DeepSeekAccountStatus,
   DeepSeekBalanceResult,
 } from '../../rpc/schema';
+import {
+  AiAddModelModal,
+  AiAdvancedParamsModal,
+  AiCustomProviderModal,
+  AiProviderAdvancedModal,
+} from './AiModals';
+import { AiUsageModal } from './AiUsageModal';
 
 const useStyles = makeStyles({
   root: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '10px',
+    gap: '12px',
     position: 'relative',
   },
-  topCard: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '10px',
-  },
-  topRow: {
+  heroBar: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: '10px',
+    gap: '12px',
     flexWrap: 'wrap',
   },
-  roleBar: {
-    display: 'grid',
-    gridTemplateColumns: 'minmax(220px, 1.3fr) auto minmax(180px, 1fr)',
-    gap: '10px',
+  heroLeft: {
+    display: 'flex',
     alignItems: 'center',
-    padding: '8px 10px',
-    borderRadius: '8px',
-    backgroundColor: 'var(--studio-card-subtle)',
-    border: '1px solid var(--studio-border)',
+    gap: '10px',
+    flexWrap: 'wrap',
+    flex: 1,
+    minWidth: '280px',
   },
-  roleCell: {
+  heroRight: {
     display: 'flex',
     alignItems: 'center',
     gap: '8px',
-    minWidth: 0,
-  },
-  roleLabel: {
-    fontSize: '12px',
-    color: 'var(--studio-text-muted)',
-    whiteSpace: 'nowrap',
+    flexWrap: 'wrap',
     flexShrink: 0,
+  },
+  usageChip: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '7px',
+    padding: '5px 11px',
+    borderRadius: '999px',
+    border: '1px solid var(--studio-border)',
+    backgroundColor: 'var(--studio-card-subtle)',
+    color: 'inherit',
+    fontFamily: 'inherit',
+    fontSize: '12px',
+    cursor: 'pointer',
+    fontVariantNumeric: 'tabular-nums',
+    transition: 'border-color 0.14s ease, background-color 0.14s ease',
+    ':hover': {
+      border: '1px solid var(--studio-border-strong, var(--studio-accent))',
+    },
   },
   split: {
     display: 'grid',
-    gridTemplateColumns: '256px minmax(0, 1fr)',
-    gap: '10px',
-    height: '600px',
+    gridTemplateColumns: '240px minmax(0, 1fr)',
+    gap: '12px',
+    height: 'clamp(540px, calc(100vh - 205px), 740px)',
     alignItems: 'stretch',
   },
   paneCard: {
@@ -90,25 +104,34 @@ const useStyles = makeStyles({
   sidebar: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '8px',
+    gap: '10px',
     height: '100%',
     minHeight: 0,
   },
   providerList: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '3px',
+    gap: '2px',
     flex: 1,
     minHeight: 0,
     overflowY: 'auto',
     paddingRight: '2px',
   },
+  groupTitle: {
+    fontSize: '11px',
+    fontWeight: 600,
+    color: 'var(--studio-text-muted)',
+    letterSpacing: '0.02em',
+    padding: '8px 8px 4px',
+    userSelect: 'none',
+  },
   providerItem: {
     display: 'flex',
     alignItems: 'center',
-    gap: '8px',
+    gap: '9px',
     width: '100%',
-    padding: '6px 8px',
+    height: '36px',
+    padding: '0 10px',
     borderRadius: '8px',
     border: '1px solid transparent',
     backgroundColor: 'transparent',
@@ -118,6 +141,9 @@ const useStyles = makeStyles({
     fontFamily: 'inherit',
     flexShrink: 0,
     transition: 'background-color 0.12s ease, border-color 0.12s ease',
+    ':hover': {
+      backgroundColor: 'var(--studio-card-subtle)',
+    },
   },
   providerItemActive: {
     backgroundColor: 'var(--studio-card-subtle)',
@@ -132,21 +158,42 @@ const useStyles = makeStyles({
   detailWrap: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '10px',
+    gap: '16px',
     height: '100%',
     minHeight: 0,
     overflow: 'hidden',
   },
+  accountCard: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '16px',
+    flexWrap: 'wrap',
+    padding: '14px 16px',
+    borderRadius: '10px',
+    backgroundColor: 'var(--studio-card-subtle)',
+    border: '1px solid var(--studio-border)',
+    flexShrink: 0,
+  },
+  credCard: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '12px',
+    padding: '14px 16px',
+    borderRadius: '10px',
+    backgroundColor: 'var(--studio-card-subtle)',
+    border: '1px solid var(--studio-border)',
+    flexShrink: 0,
+  },
   credGrid: {
     display: 'grid',
     gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)',
-    gap: '10px',
-    flexShrink: 0,
+    gap: '14px',
   },
   fieldCol: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '4px',
+    gap: '6px',
     minWidth: 0,
   },
   fieldHead: {
@@ -159,9 +206,7 @@ const useStyles = makeStyles({
   modelSection: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '8px',
-    paddingTop: '10px',
-    borderTop: '1px solid var(--studio-border)',
+    gap: '10px',
     flex: 1,
     minHeight: 0,
     overflow: 'hidden',
@@ -169,28 +214,43 @@ const useStyles = makeStyles({
   modelList: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '5px',
+    gap: '6px',
     flex: 1,
     minHeight: 0,
     overflowY: 'auto',
     paddingRight: '2px',
   },
+  modelFamilyHead: {
+    fontSize: '11px',
+    fontWeight: 600,
+    color: 'var(--studio-text-muted)',
+    padding: '6px 4px 2px',
+    userSelect: 'none',
+  },
   modelRow: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: '10px',
-    padding: '7px 10px',
-    borderRadius: '8px',
+    gap: '14px',
+    padding: '10px 14px',
+    borderRadius: '9px',
     border: '1px solid var(--studio-border)',
     backgroundColor: 'var(--studio-card-subtle)',
     cursor: 'pointer',
     flexShrink: 0,
-    transition: 'border-color 0.12s ease, background-color 0.12s ease',
+    transition: 'border-color 0.14s ease, background-color 0.14s ease',
+    ':hover': {
+      border: '1px solid var(--studio-border-strong, var(--studio-accent))',
+    },
   },
   modelRowActive: {
     border: '1px solid var(--studio-accent, var(--studio-border-strong))',
     boxShadow: 'inset 3px 0 0 var(--studio-accent, #d4a72c)',
+  },
+  skeletonLine: {
+    height: '14px',
+    borderRadius: '6px',
+    backgroundColor: 'var(--studio-card-subtle)',
   },
   toastFloat: {
     position: 'fixed',
@@ -200,7 +260,7 @@ const useStyles = makeStyles({
     display: 'flex',
     alignItems: 'center',
     gap: '8px',
-    padding: '8px 12px',
+    padding: '9px 14px',
     borderRadius: '10px',
     backgroundColor: 'var(--studio-card-bg)',
     border: '1px solid var(--studio-border-strong, var(--studio-border))',
@@ -218,11 +278,24 @@ function formatCtx(ctx?: number | null): string {
   return String(ctx);
 }
 
+function formatCompactTokens(n: number): string {
+  if (!n || n <= 0) return '0';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
+  return String(n);
+}
+
 function formatPrice(inp?: number | null, out?: number | null): string {
   if (inp == null && out == null) return '';
   const i = inp != null ? `$${inp}` : '-';
   const o = out != null ? `$${out}` : '-';
   return `${i} / ${o}`;
+}
+
+function shortId(raw?: string | null): string {
+  const s = String(raw || '').trim();
+  if (s.length <= 12) return s;
+  return `${s.slice(0, 8)}…${s.slice(-4)}`;
 }
 
 function roleKey(provider: string, model: string): string {
@@ -235,36 +308,54 @@ function parseRoleKey(val: string): { provider: string; model: string } {
   return { provider: val.slice(0, idx), model: val.slice(idx + 2) };
 }
 
+function classifyModelFamily(providerId: string, model: AiModelRecord): string {
+  const low = `${model.id} ${model.name}`.toLowerCase();
+  if (providerId === 'deepseek') {
+    if (low.includes('v4') || low.includes('deepseek-flash')) return 'DeepSeek V4';
+    if (low.includes('r1') || low.includes('reasoner')) return 'DeepSeek Reasoning';
+    if (low.includes('v3') || low.includes('deepseek-chat')) return 'DeepSeek V3';
+    return 'Other';
+  }
+  if (providerId === 'openai') {
+    if (low.includes('gpt-5')) return 'GPT-5';
+    if (/\bo[134]\b|o1-|o3-|o4-/.test(low)) return 'o-Series Reasoning';
+    if (low.includes('gpt-4.1') || low.includes('gpt-4o')) return 'GPT-4o / 4.1';
+    return 'Other';
+  }
+  if (providerId === 'anthropic') {
+    if (low.includes('claude-4') || low.includes('-4-') || low.includes('4.5') || low.includes('4.6')) return 'Claude 4';
+    if (low.includes('3.7') || low.includes('3-7') || low.includes('3.5') || low.includes('3-5')) return 'Claude 3.5 / 3.7';
+    return 'Other';
+  }
+  if (providerId === 'google') {
+    if (low.includes('gemini-3') || low.includes('gemini-2.5')) return 'Gemini 2.5 / 3';
+    if (low.includes('gemini-2.0')) return 'Gemini 2.0';
+    return 'Other';
+  }
+  return '';
+}
+
 export function AiAssistantSettingsCard() {
   const styles = useStyles();
   const { t } = useTranslation();
 
   const [catalog, setCatalog] = useState<AiCatalogState | null>(null);
-  const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string>('deepseek');
   const [providerQuery, setProviderQuery] = useState('');
-  const [providerFilter, setProviderFilter] = useState<'all' | 'configured'>('all');
   const [modelQuery, setModelQuery] = useState('');
   const [capFilter, setCapFilter] = useState<CapFilter>('all');
 
-  // Selected provider drafts
-  const [draftName, setDraftName] = useState('');
-  const [draftProtocol, setDraftProtocol] = useState('openai-completions');
+  // Modals
+  const [usageModalOpen, setUsageModalOpen] = useState(false);
+  const [paramsModalOpen, setParamsModalOpen] = useState(false);
+  const [customProvModalOpen, setCustomProvModalOpen] = useState(false);
+  const [provAdvModalOpen, setProvAdvModalOpen] = useState(false);
+  const [addModelModalOpen, setAddModelModalOpen] = useState(false);
+
+  // Selected provider inline drafts
   const [draftBaseUrl, setDraftBaseUrl] = useState('');
   const [draftApiKey, setDraftApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
-  const [headersOpen, setHeadersOpen] = useState(false);
-  const [draftHeadersText, setDraftHeadersText] = useState('');
-
-  // Inline create forms
-  const [addingProvider, setAddingProvider] = useState(false);
-  const [newProvId, setNewProvId] = useState('');
-  const [newProvName, setNewProvName] = useState('');
-  const [newProvUrl, setNewProvUrl] = useState('');
-  const [newProvProto, setNewProvProto] = useState('openai-completions');
-  const [addingModel, setAddingModel] = useState(false);
-  const [newModelId, setNewModelId] = useState('');
-  const [newModelName, setNewModelName] = useState('');
 
   // Async action states
   const [saving, setSaving] = useState(false);
@@ -272,6 +363,11 @@ export function AiAssistantSettingsCard() {
   const [resettingUsage, setResettingUsage] = useState(false);
   const [dsBalance, setDsBalance] = useState<DeepSeekBalanceResult | null>(null);
   const [loadingDsBalance, setLoadingDsBalance] = useState(false);
+  const [dsAccount, setDsAccount] = useState<DeepSeekAccountStatus | null>(null);
+  const [loadingDsAccount, setLoadingDsAccount] = useState(false);
+  const [dsSigningIn, setDsSigningIn] = useState(false);
+  const [dsSigningOut, setDsSigningOut] = useState(false);
+  const [dsAvatarFailed, setDsAvatarFailed] = useState(false);
   const [testingModelKey, setTestingModelKey] = useState<string | null>(null);
   const [modelPingMap, setModelPingMap] = useState<Record<string, { ok: boolean; ms: number; err?: string }>>({});
   const [syncingDev, setSyncingDev] = useState(false);
@@ -283,7 +379,7 @@ export function AiAssistantSettingsCard() {
   const showToast = (tone: 'success' | 'warning' | 'error' | 'info', text: string) => {
     setToast({ tone, text });
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 4500);
+    toastTimer.current = window.setTimeout(() => setToast(null), 4200);
   };
 
   useEffect(() => {
@@ -292,18 +388,18 @@ export function AiAssistantSettingsCard() {
     };
   }, []);
 
-  const loadCatalog = async () => {
-    setLoading(true);
+  const loadCatalog = async (probeKeyring = false) => {
     try {
-      const state = await call('ai.catalog');
+      const state = await call('ai.catalog', { probeKeyring });
       setCatalog(state);
       if (state.roles?.default?.provider) {
         setSelectedId((cur) =>
           state.providers.some((p) => p.id === cur) ? cur : state.roles.default.provider,
         );
       }
-    } finally {
-      setLoading(false);
+      return state;
+    } catch {
+      return null;
     }
   };
 
@@ -342,10 +438,159 @@ export function AiAssistantSettingsCard() {
     }
   };
 
+  const refreshDeepSeekAccount = async (opts?: {
+    fetchDetails?: boolean;
+    forceRefresh?: boolean;
+    silent?: boolean;
+  }) => {
+    const fetchDetails = Boolean(opts?.fetchDetails);
+    const forceRefresh = Boolean(opts?.forceRefresh);
+    const silent = opts?.silent !== false;
+    setLoadingDsAccount(true);
+    try {
+      const status = await call('ai.deepseekAccountStatus', {
+        fetchDetails,
+        forceRefresh,
+      });
+      setDsAccount(status);
+      setDsAvatarFailed(false);
+      if (status.balance) setDsBalance(status.balance);
+      if (forceRefresh) void loadCatalog(false);
+      if (!silent && status.sessionExpired) {
+        showToast('warning', t('ai.settings.dsSessionExpired', 'DeepSeek 登录会话已过期，请重新登录'));
+      }
+      return status;
+    } catch (err) {
+      if (!silent) showToast('error', String(err));
+      return null;
+    } finally {
+      setLoadingDsAccount(false);
+    }
+  };
+
+  const handleDeepSeekAuthMode = async (mode: 'account' | 'api_key') => {
+    setSaving(true);
+    try {
+      const res = await call('ai.saveProvider', { id: 'deepseek', authMode: mode });
+      setCatalog(res.catalog);
+      if (mode === 'account') {
+        void refreshDeepSeekAccount({ fetchDetails: false, forceRefresh: false, silent: true });
+      }
+    } catch (err) {
+      showToast('error', String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeepSeekSignIn = async () => {
+    setDsSigningIn(true);
+    try {
+      const status = await call('ai.deepseekAccountSignIn', { openBrowser: true });
+      setDsAccount(status);
+      if (status.attempt?.phase === 'waiting-browser') {
+        showToast(
+          'info',
+          status.attempt.browserOpened
+            ? t('ai.settings.dsBrowserOpened', '已在系统浏览器中打开 DeepSeek 授权页，请在浏览器中确认登录')
+            : t('ai.settings.dsBrowserFallback', '请点击下方「打开授权页」完成 DeepSeek 登录'),
+        );
+      } else if (status.attempt?.phase === 'failed') {
+        showToast('error', status.attempt.error || t('ai.settings.dsSignInFailed', '发起 DeepSeek 登录失败'));
+      }
+    } catch (err) {
+      showToast('error', String(err));
+    } finally {
+      setDsSigningIn(false);
+    }
+  };
+
+  const handleDeepSeekCancelSignIn = async () => {
+    try {
+      const status = await call('ai.deepseekAccountCancelSignIn', {
+        attemptId: dsAccount?.attempt?.id || undefined,
+      });
+      setDsAccount(status);
+      showToast('info', t('ai.settings.dsSignInCancelled', '已取消 DeepSeek 登录'));
+    } catch (err) {
+      showToast('error', String(err));
+    }
+  };
+
+  const handleDeepSeekSignOut = async () => {
+    setDsSigningOut(true);
+    try {
+      const res = await call('ai.deepseekAccountSignOut', {});
+      setDsAccount(res);
+      setCatalog(res.catalog);
+      setDsBalance(null);
+      showToast('success', t('ai.settings.dsSignedOutOk', '已退出 DeepSeek 账号并清除本地凭据'));
+    } catch (err) {
+      showToast('error', String(err));
+    } finally {
+      setDsSigningOut(false);
+    }
+  };
+
+  // Non-blocking mount: reads instant local metadata & DeepSeek cache without unlocking OS keyring.
   useEffect(() => {
-    void loadCatalog();
-    void loadUsage();
+    let alive = true;
+    void (async () => {
+      const [, accSnap] = await Promise.all([
+        loadCatalog(false),
+        refreshDeepSeekAccount({ fetchDetails: false, forceRefresh: false, silent: true }),
+        loadUsage(),
+      ]);
+      if (alive && accSnap && !accSnap.keyringLocked) {
+        void refreshDeepSeekAccount({ fetchDetails: true, forceRefresh: false, silent: true });
+      }
+    })();
+    return () => {
+      alive = false;
+    };
   }, []);
+
+  useEffect(() => {
+    return onNotification('ai.deepseekAccount', (payload) => {
+      if (!payload || typeof payload !== 'object') return;
+      const snap = payload as DeepSeekAccountStatus;
+      setDsAccount((prev) => {
+        const justSignedIn = !prev?.signedIn && snap.signedIn;
+        if (justSignedIn) {
+          setDsAvatarFailed(false);
+          void loadCatalog(false);
+          showToast('success', t('ai.settings.dsSignInSuccess', 'DeepSeek 账号登录成功，已同步头像、余额与账号模型'));
+        } else if (snap.attempt?.phase === 'failed' && snap.attempt.error) {
+          showToast('error', snap.attempt.error);
+        } else if (snap.attempt?.phase === 'expired') {
+          showToast('warning', t('ai.settings.dsSignInExpired', 'DeepSeek 授权已超时，请重试'));
+        }
+        return snap;
+      });
+      if (snap.balance) setDsBalance(snap.balance);
+    });
+  }, [t]);
+
+  const dsAttemptActive =
+    dsAccount?.attempt?.phase === 'initializing' ||
+    dsAccount?.attempt?.phase === 'waiting-browser' ||
+    dsAccount?.attempt?.phase === 'exchanging';
+  useEffect(() => {
+    if (!dsAttemptActive) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const snap = await call('ai.deepseekAccountStatus', { fetchDetails: false });
+        setDsAccount(snap);
+        if (snap.signedIn) {
+          void refreshDeepSeekAccount({ fetchDetails: true, forceRefresh: true, silent: true });
+          void loadCatalog(false);
+        }
+      } catch {
+        // Ignore transient poll errors.
+      }
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [dsAttemptActive]);
 
   const selectedProvider: AiCatalogProvider | undefined = useMemo(
     () => catalog?.providers.find((p) => p.id === selectedId) || catalog?.providers[0],
@@ -354,36 +599,23 @@ export function AiAssistantSettingsCard() {
 
   useEffect(() => {
     if (!selectedProvider) return;
-    setDraftName(selectedProvider.name);
-    setDraftProtocol(selectedProvider.protocol);
     setDraftBaseUrl(selectedProvider.baseUrl);
     setDraftApiKey('');
     setShowKey(false);
-    setHeadersOpen(false);
-    if (selectedProvider.id === 'deepseek' && selectedProvider.configured) {
-      void refreshDeepSeekBalance(true);
-    }
-    setAddingModel(false);
     setCapFilter('all');
-    const headerLines = Object.entries(selectedProvider.headers || {})
-      .map(([k, v]) => `${k}: ${v}`)
-      .join('\n');
-    setDraftHeadersText(headerLines);
-  }, [selectedProvider?.id, selectedProvider?.baseUrl, selectedProvider?.protocol]);
+  }, [selectedProvider?.id, selectedProvider?.baseUrl]);
 
-  // Sort configured providers first so ready ones are always effortless to reach.
-  const filteredProviders = useMemo(() => {
+  const { enabledProviders, directoryProviders } = useMemo(() => {
     const q = providerQuery.trim().toLowerCase();
     const list = (catalog?.providers || []).filter((p) => {
-      if (providerFilter === 'configured' && !p.configured) return false;
       if (!q) return true;
       return p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q);
     });
-    return [...list].sort((a, b) => {
-      if (a.configured !== b.configured) return a.configured ? -1 : 1;
-      return 0;
-    });
-  }, [catalog, providerQuery, providerFilter]);
+    return {
+      enabledProviders: list.filter((p) => p.configured),
+      directoryProviders: list.filter((p) => !p.configured),
+    };
+  }, [catalog, providerQuery]);
 
   const filteredModels = useMemo(() => {
     const q = modelQuery.trim().toLowerCase();
@@ -396,7 +628,22 @@ export function AiAssistantSettingsCard() {
     });
   }, [selectedProvider, modelQuery, capFilter]);
 
-  // Build interactive role dropdown options from all configured providers (+ current role fallback).
+  const groupedModels = useMemo(() => {
+    const pid = selectedProvider?.id || '';
+    const slice = filteredModels.slice(0, 120);
+    if (slice.length < 6 || modelQuery.trim()) {
+      return [{ group: '', items: slice }];
+    }
+    const map = new Map<string, AiModelRecord[]>();
+    for (const m of slice) {
+      const g = classifyModelFamily(pid, m);
+      if (!map.has(g)) map.set(g, []);
+      map.get(g)!.push(m);
+    }
+    if (map.size <= 1) return [{ group: '', items: slice }];
+    return [...map.entries()].map(([group, items]) => ({ group, items }));
+  }, [selectedProvider?.id, filteredModels, modelQuery]);
+
   const roleSelectOptions = useMemo(() => {
     if (!catalog) return [];
     const seen = new Set<string>();
@@ -411,11 +658,8 @@ export function AiAssistantSettingsCard() {
     const configured = catalog.providers.filter((p) => p.configured);
     const pool = configured.length > 0 ? configured : catalog.providers.slice(0, 4);
     for (const p of pool) {
-      for (const m of p.models.slice(0, 25)) {
-        pushModel(p, m);
-      }
+      for (const m of p.models.slice(0, 25)) pushModel(p, m);
     }
-    // Guarantee currently assigned roles remain selectable even if their provider isn't configured yet.
     for (const r of [catalog.roles.default, catalog.roles.fast]) {
       if (r.provider && r.model) {
         const k = roleKey(r.provider, r.model);
@@ -428,30 +672,24 @@ export function AiAssistantSettingsCard() {
     return opts;
   }, [catalog]);
 
-  const parseHeaders = (): Record<string, string> => {
-    const out: Record<string, string> = {};
-    for (const raw of draftHeadersText.split('\n')) {
-      const idx = raw.indexOf(':');
-      if (idx <= 0) continue;
-      const k = raw.slice(0, idx).trim();
-      const v = raw.slice(idx + 1).trim();
-      if (k && v) out[k] = v;
-    }
-    return out;
-  };
-
-  const persistProvider = async (opts?: { clearKey?: boolean; silent?: boolean; protocolOverride?: string }) => {
+  const persistProvider = async (opts?: {
+    clearKey?: boolean;
+    silent?: boolean;
+    name?: string;
+    protocol?: string;
+    headers?: Record<string, string>;
+    baseUrlOverride?: string;
+  }) => {
     if (!selectedProvider) return;
     const clearKey = Boolean(opts?.clearKey);
-    const proto = opts?.protocolOverride || draftProtocol;
     setSaving(true);
     try {
       const res = await call('ai.saveProvider', {
         id: selectedProvider.id,
-        name: selectedProvider.isCustom ? draftName.trim() || selectedProvider.id : undefined,
-        protocol: proto,
-        baseUrl: draftBaseUrl.trim(),
-        headers: parseHeaders(),
+        name: opts?.name,
+        protocol: opts?.protocol ?? selectedProvider.protocol,
+        baseUrl: opts?.baseUrlOverride !== undefined ? opts.baseUrlOverride : draftBaseUrl.trim(),
+        headers: opts?.headers ?? selectedProvider.headers,
         apiKey: clearKey ? undefined : draftApiKey.trim() || undefined,
         clearApiKey: clearKey,
         isCustom: selectedProvider.isCustom,
@@ -460,7 +698,7 @@ export function AiAssistantSettingsCard() {
       setDraftApiKey('');
       if (selectedProvider.id === 'deepseek') {
         if (clearKey) setDsBalance(null);
-        else void refreshDeepSeekBalance(true);
+        else if (selectedProvider.authMode !== 'account') void refreshDeepSeekBalance(true);
       }
       if (!opts?.silent) {
         showToast(
@@ -487,28 +725,27 @@ export function AiAssistantSettingsCard() {
     }
   };
 
-  const handleCreateCustomProvider = async () => {
-    const slug = newProvId
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '-');
-    if (!slug || !newProvUrl.trim()) return;
+  const handleCreateCustomProvider = async (payload: {
+    id: string;
+    name: string;
+    baseUrl: string;
+    protocol: string;
+  }) => {
+    const slug = payload.id.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+    if (!slug || !payload.baseUrl.trim()) return;
     setSaving(true);
     try {
       const res = await call('ai.saveProvider', {
         id: slug,
-        name: newProvName.trim() || slug,
-        protocol: newProvProto,
-        baseUrl: newProvUrl.trim(),
+        name: payload.name.trim() || slug,
+        protocol: payload.protocol,
+        baseUrl: payload.baseUrl.trim(),
         requiresApiKey: false,
         isCustom: true,
       });
       setCatalog(res.catalog);
       setSelectedId(slug);
-      setAddingProvider(false);
-      setNewProvId('');
-      setNewProvName('');
-      setNewProvUrl('');
+      setCustomProvModalOpen(false);
       showToast('success', t('ai.settings.customAdded', '已添加自定义提供方 {{id}}', { id: slug }));
     } catch (err) {
       showToast('error', String(err));
@@ -523,6 +760,7 @@ export function AiAssistantSettingsCard() {
     try {
       const res = await call('ai.deleteProvider', { id: selectedProvider.id });
       setCatalog(res.catalog);
+      setProvAdvModalOpen(false);
       setSelectedId('deepseek');
       showToast('info', t('ai.settings.customDeleted', '已删除自定义提供方并清除密钥'));
     } finally {
@@ -555,18 +793,29 @@ export function AiAssistantSettingsCard() {
     }
   };
 
+  const handleSaveGlobalParams = async (temperature: number, maxRetries: number) => {
+    try {
+      const res = await call('ai.saveRoles', { temperature, maxRetries });
+      setCatalog(res.catalog);
+      showToast('success', t('ai.paramsModal.saved', '已更新采样温度与重试参数'));
+    } catch (err) {
+      showToast('error', String(err));
+    }
+  };
+
   const handlePingModel = async (providerId: string, modelId: string, saveIfNewKey = false) => {
     const k = roleKey(providerId, modelId);
     setTestingModelKey(k);
     try {
       const isCurrentSelected = selectedProvider?.id === providerId;
+      const isDeepSeekAccount = providerId === 'deepseek' && selectedProvider?.authMode === 'account';
       const res = await call('ai.testConnection', {
         provider: providerId,
         model: modelId,
-        baseUrl: isCurrentSelected ? draftBaseUrl.trim() || undefined : undefined,
-        protocol: isCurrentSelected ? draftProtocol : undefined,
-        apiKey: isCurrentSelected ? draftApiKey.trim() || undefined : undefined,
-        headers: isCurrentSelected ? parseHeaders() : undefined,
+        baseUrl: isCurrentSelected && !isDeepSeekAccount ? draftBaseUrl.trim() || undefined : undefined,
+        protocol: isCurrentSelected && !isDeepSeekAccount ? selectedProvider?.protocol : undefined,
+        apiKey: isCurrentSelected && !isDeepSeekAccount ? draftApiKey.trim() || undefined : undefined,
+        headers: isCurrentSelected && !isDeepSeekAccount ? selectedProvider?.headers : undefined,
       });
       setModelPingMap((prev) => ({
         ...prev,
@@ -584,10 +833,7 @@ export function AiAssistantSettingsCard() {
         showToast('error', `${providerId}/${modelId}: ${res.error}`);
       }
     } catch (err) {
-      setModelPingMap((prev) => ({
-        ...prev,
-        [k]: { ok: false, ms: 0, err: String(err) },
-      }));
+      setModelPingMap((prev) => ({ ...prev, [k]: { ok: false, ms: 0, err: String(err) } }));
       showToast('error', String(err));
     } finally {
       setTestingModelKey(null);
@@ -642,12 +888,13 @@ export function AiAssistantSettingsCard() {
     if (!selectedProvider) return;
     setFetchingModels(true);
     try {
+      const isDeepSeekAcc = selectedProvider.id === 'deepseek' && selectedProvider.authMode === 'account';
       const res = await call('ai.fetchModels', {
         id: selectedProvider.id,
-        baseUrl: draftBaseUrl.trim() || undefined,
-        protocol: draftProtocol,
-        apiKey: draftApiKey.trim() || undefined,
-        headers: parseHeaders(),
+        baseUrl: isDeepSeekAcc ? undefined : draftBaseUrl.trim() || undefined,
+        protocol: isDeepSeekAcc ? undefined : selectedProvider.protocol,
+        apiKey: isDeepSeekAcc ? undefined : draftApiKey.trim() || undefined,
+        headers: isDeepSeekAcc ? undefined : selectedProvider.headers,
       });
       setCatalog(res.catalog);
       showToast(
@@ -661,43 +908,22 @@ export function AiAssistantSettingsCard() {
     }
   };
 
-  const handleAddManualModel = async () => {
-    if (!selectedProvider || !newModelId.trim()) return;
+  const handleAddManualModel = async (modelId: string, displayName: string) => {
+    if (!selectedProvider || !modelId.trim()) return;
     const existingCustom: AiModelRecord[] = selectedProvider.models.filter((m) => m.source === 'custom');
     const nextCustom: AiModelRecord[] = [
       ...existingCustom,
-      {
-        id: newModelId.trim(),
-        name: newModelName.trim() || newModelId.trim(),
-        toolCall: true,
-        source: 'custom',
-      },
+      { id: modelId.trim(), name: displayName.trim() || modelId.trim(), toolCall: true, source: 'custom' },
     ];
-    const res = await call('ai.saveProvider', {
-      id: selectedProvider.id,
-      customModels: nextCustom,
-    });
+    const res = await call('ai.saveProvider', { id: selectedProvider.id, customModels: nextCustom });
     setCatalog(res.catalog);
-    setNewModelId('');
-    setNewModelName('');
-    setAddingModel(false);
-    showToast('success', `${selectedProvider.name}: +${newModelId.trim()}`);
+    setAddModelModalOpen(false);
+    showToast('success', `${selectedProvider.name}: +${modelId.trim()}`);
   };
 
-  if (loading || !catalog) {
-    return (
-      <StudioCard padding="24px">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Spinner size="tiny" />
-          <Text size={300}>{t('ai.settings.loadingCatalog', '正在加载模型目录与系统凭据库…')}</Text>
-        </div>
-      </StudioCard>
-    );
-  }
-
-  const defRole = catalog.roles.default;
-  const fastRole = catalog.roles.fast;
-  const defProvider = catalog.providers.find((p) => p.id === defRole.provider);
+  const defRole = catalog?.roles.default ?? { provider: '', model: '', effort: '' as AiThinkingLevel };
+  const fastRole = catalog?.roles.fast ?? { provider: '', model: '', effort: '' as AiThinkingLevel };
+  const defProvider = catalog?.providers.find((p) => p.id === defRole.provider);
   const defModel = defProvider?.models.find((m) => m.id === defRole.model);
   const defThinking = defModel?.thinking ?? {
     mode: 'none' as const,
@@ -705,9 +931,9 @@ export function AiAssistantSettingsCard() {
     default: '' as AiThinkingLevel,
   };
   const activeEffort: AiThinkingLevel = defThinking.options.includes(
-    (defRole.effort || catalog.reasoningEffort) as AiThinkingLevel,
+    (defRole.effort || catalog?.reasoningEffort || '') as AiThinkingLevel,
   )
-    ? ((defRole.effort || catalog.reasoningEffort) as AiThinkingLevel)
+    ? ((defRole.effort || catalog?.reasoningEffort || '') as AiThinkingLevel)
     : defThinking.default;
 
   const labelEffort = (lvl: AiThinkingLevel): string => {
@@ -718,193 +944,145 @@ export function AiAssistantSettingsCard() {
 
   const defKey = roleKey(defRole.provider, defRole.model);
   const fastKey = roleKey(fastRole.provider, fastRole.model);
+  const dsPrimaryBalance = dsAccount?.balance?.balances?.[0];
+  const isDeepSeekAccountMode = selectedProvider?.id === 'deepseek' && selectedProvider.authMode === 'account';
+
+  const renderProviderRow = (prov: AiCatalogProvider) => {
+    const active = selectedProvider?.id === prov.id;
+    const tag =
+      prov.id === 'deepseek' && prov.authMode === 'account' && prov.accountSignedIn
+        ? 'SSO'
+        : prov.configured && !prov.requiresApiKey
+          ? 'Local'
+          : '';
+    return (
+      <button
+        key={prov.id}
+        type="button"
+        className={`${styles.providerItem} ${active ? styles.providerItemActive : ''}`}
+        onClick={() => setSelectedId(prov.id)}
+      >
+        <AiProviderIcon icon={prov.icon} name={prov.name} size={18} />
+        <span
+          style={{
+            flex: 1,
+            minWidth: 0,
+            fontSize: 13,
+            fontWeight: active ? 600 : prov.configured ? 500 : 400,
+            color: prov.configured || active ? 'inherit' : 'var(--studio-text-muted)',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {prov.name}
+        </span>
+        {tag ? (
+          <span style={{ fontSize: 10.5, color: 'var(--studio-text-muted)', fontWeight: 500 }}>
+            {tag}
+          </span>
+        ) : null}
+        {prov.configured ? (
+          <span className={styles.dot} style={{ backgroundColor: 'var(--studio-success, #22c55e)' }} />
+        ) : null}
+      </button>
+    );
+  };
 
   return (
     <div className={styles.root}>
-      {/* Compact Header + Interactive Role & Reasoning Bar (zero height jump) */}
-      <StudioCard padding="12px 14px">
-        <div className={styles.topCard}>
-          <div className={styles.topRow}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              {defProvider ? (
-                <AiProviderIcon icon={defProvider.icon} name={defProvider.name} size={20} />
-              ) : null}
-              <Text weight="semibold" size={400}>
-                {t('ai.settings.title', 'AI 模型与凭据工作台')}
-              </Text>
-              <StatusPill tone={catalog.keyring.isOsNative ? 'success' : 'info'}>
-                🔒 {catalog.keyring.backendName}
-              </StatusPill>
-              <Text size={100} style={{ color: 'var(--studio-text-muted)' }}>
-                {catalog.genaiPricesCount} catalog
-              </Text>
+      {/* Single Clean Hero Summary Bar (Cherry Studio / Cursor style) */}
+      <StudioCard padding="12px 16px">
+        <div className={styles.heroBar}>
+          <div className={styles.heroLeft}>
+            {defProvider ? (
+              <AiProviderIcon icon={defProvider.icon} name={defProvider.name} size={22} />
+            ) : null}
+            <div style={{ width: 'min(320px, 100%)', minWidth: 200 }}>
+              <StudioSelect
+                value={defKey}
+                disabled={!catalog}
+                onChange={(val) => {
+                  const parsed = parseRoleKey(val);
+                  if (parsed.provider && parsed.model) {
+                    void handleAssignRole('default', parsed.provider, parsed.model);
+                  }
+                }}
+                options={roleSelectOptions}
+              />
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <Button
-                size="small"
-                appearance="subtle"
-                icon={syncingDev ? <Spinner size="tiny" /> : <RefreshIcon size={12} />}
-                disabled={syncingDev}
-                onClick={() => void handleSyncModelsDev()}
-              >
-                {t('ai.settings.syncModelsDev', '同步 models.dev')}
-              </Button>
-              <Button
-                size="small"
-                appearance="subtle"
-                disabled={importingOmp}
-                onClick={() => void handleImportOmp()}
-              >
-                {importingOmp ? t('ai.settings.importing', '导入中…') : t('ai.settings.importOmp', '导入 ~/.omp')}
-              </Button>
-              <Button
-                size="small"
-                appearance="primary"
-                disabled={testingModelKey !== null || !defKey}
-                onClick={() => void handlePingModel(defRole.provider, defRole.model)}
-              >
-                {testingModelKey === defKey
-                  ? t('ai.settings.testing', '测试中…')
-                  : t('ai.settings.testActive', '测试默认模型')}
-              </Button>
-            </div>
-          </div>
-
-          {/* Interactive Role Selectors + Adaptive Per-Model Reasoning Control */}
-          <div className={styles.roleBar}>
-            <div className={styles.roleCell}>
-              <span className={styles.roleLabel}>{t('ai.settings.roleDefault', '默认诊断')}</span>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <StudioSelect
-                  value={defKey}
-                  onChange={(val) => {
-                    const parsed = parseRoleKey(val);
-                    if (parsed.provider && parsed.model) {
-                      void handleAssignRole('default', parsed.provider, parsed.model);
+            {defThinking.mode === 'effort' || defThinking.mode === 'toggle' ? (
+              <div className="studio-seg-group" title={t('ai.settings.reasoningEffort', '推理强度')}>
+                {defThinking.options.map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    className={
+                      activeEffort === lvl ? 'studio-seg-btn studio-seg-btn-active' : 'studio-seg-btn'
                     }
-                  }}
-                  options={roleSelectOptions}
-                />
-              </div>
-            </div>
-
-            <div className={styles.roleCell}>
-              <span className={styles.roleLabel}>{t('ai.settings.reasoningEffort', '推理')}</span>
-              {defThinking.mode === 'none' || defThinking.options.length === 0 ? (
-                <StatusPill tone="neutral">
-                  {t('ai.settings.thinkingNone', '无档位')}
-                </StatusPill>
-              ) : defThinking.mode === 'always_on' ? (
-                <StatusPill tone="accent">
-                  {t('ai.settings.thinkingAlwaysOn', '固定深度推理')}
-                </StatusPill>
-              ) : (
-                <div className="studio-seg-group">
-                  {defThinking.options.map((lvl) => (
-                    <button
-                      key={lvl}
-                      type="button"
-                      className={
-                        activeEffort === lvl
-                          ? 'studio-seg-btn studio-seg-btn-active'
-                          : 'studio-seg-btn'
-                      }
-                      style={{ padding: '3px 8px', fontSize: 11.5 }}
-                      onClick={() => void handleEffortChange(lvl)}
-                    >
-                      {labelEffort(lvl)}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className={styles.roleCell}>
-              <span className={styles.roleLabel}>{t('ai.settings.roleFast', '快速模型')}</span>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <StudioSelect
-                  value={fastKey}
-                  onChange={(val) => {
-                    if (!val) {
-                      void handleAssignRole('fast', '', '');
-                      return;
-                    }
-                    const parsed = parseRoleKey(val);
-                    if (parsed.provider && parsed.model) {
-                      void handleAssignRole('fast', parsed.provider, parsed.model);
-                    }
-                  }}
-                  options={[
-                    { value: '', label: t('ai.settings.followDefault', '跟随默认模型') },
-                    ...roleSelectOptions,
-                  ]}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Local Usage & Cost Estimation Strip */}
-          {usageSummary ? (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-                flexWrap: 'wrap',
-                padding: '7px 10px',
-                borderRadius: 8,
-                backgroundColor: 'var(--studio-card-subtle)',
-                border: '1px solid var(--studio-border)',
-                fontSize: 12,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <Text weight="semibold" size={200}>
-                  {t('ai.settings.usageTitle', '本地用量与计费估算')}
-                </Text>
-                <span style={{ color: 'var(--studio-text-muted)' }}>
-                  {t('ai.settings.usageSummaryLine', '诊断 {{runs}} 次 · 请求 {{reqs}} 次 · 输入 {{in}} / 输出 {{out}} (合计 {{total}} tokens)', {
-                    runs: usageSummary.runs,
-                    reqs: usageSummary.requests,
-                    in: usageSummary.inputTokens.toLocaleString(),
-                    out: usageSummary.outputTokens.toLocaleString(),
-                    total: usageSummary.totalTokens.toLocaleString(),
-                  })}
-                </span>
-                <StatusPill tone={usageSummary.costUsd > 0 ? 'info' : 'neutral'}>
-                  {`≈ $${usageSummary.costUsd.toFixed(4)} (¥${usageSummary.costCny.toFixed(3)})`}
-                </StatusPill>
-                {usageSummary.byModel.slice(0, 3).map((m) => (
-                  <StatusPill key={`${m.provider}::${m.model}`} tone="neutral">
-                    {`${m.model || m.provider}: ${formatCtx(m.totalTokens) || m.totalTokens} · ¥${m.costCny.toFixed(3)}`}
-                  </StatusPill>
+                    style={{ padding: '4px 10px', fontSize: 11.5 }}
+                    onClick={() => void handleEffortChange(lvl)}
+                  >
+                    {labelEffort(lvl)}
+                  </button>
                 ))}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                <Button size="small" appearance="subtle" onClick={() => void loadUsage()}>
-                  {t('common.refresh', '刷新')}
-                </Button>
-                {usageSummary.runs > 0 ? (
-                  <Button
-                    size="small"
-                    appearance="subtle"
-                    disabled={resettingUsage}
-                    onClick={() => void handleResetUsage()}
-                  >
-                    {t('ai.settings.resetUsage', '重置统计')}
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
+            ) : defThinking.mode === 'always_on' ? (
+              <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
+                {t('ai.settings.thinkingAlwaysOn', '深度推理')}
+              </Text>
+            ) : null}
+          </div>
+
+          <div className={styles.heroRight}>
+            {/* Compact Clickable Spend/Usage Chip → Opens Full Analytics Modal */}
+            <button
+              type="button"
+              className={styles.usageChip}
+              onClick={() => {
+                void loadUsage();
+                setUsageModalOpen(true);
+              }}
+              title={t('ai.usageModal.openHint', '点击查看完整用量统计与调用账单')}
+            >
+              <span
+                className={styles.dot}
+                style={{
+                  backgroundColor:
+                    usageSummary && usageSummary.runs > 0
+                      ? 'var(--studio-accent, #4d6bfe)'
+                      : 'var(--studio-text-muted)',
+                }}
+              />
+              <span>
+                {usageSummary && usageSummary.runs > 0
+                  ? `${t('ai.settings.usageBtn', '用量')} ¥${usageSummary.costCny.toFixed(3)} · ${formatCompactTokens(usageSummary.totalTokens)}`
+                  : `${t('ai.settings.usageBtn', '用量')} · ¥0.00`}
+              </span>
+            </button>
+
+            <Button size="small" appearance="subtle" onClick={() => setParamsModalOpen(true)}>
+              {t('ai.settings.paramsAndSync', '参数与同步')}
+            </Button>
+
+            <Button
+              size="small"
+              appearance="primary"
+              disabled={testingModelKey !== null || !defKey}
+              onClick={() => void handlePingModel(defRole.provider, defRole.model)}
+            >
+              {testingModelKey === defKey
+                ? t('ai.settings.testing', '测试中…')
+                : t('ai.settings.testActive', '测试连接')}
+            </Button>
+          </div>
         </div>
       </StudioCard>
 
-      {/* Main 2-Column Strictly Fixed-Height Workbench */}
+      {/* Cherry Studio / Cursor Master-Detail Provider Workspace */}
       <div className={styles.split}>
-        {/* Left Fixed-Height Provider Directory */}
+        {/* Left Grouped Provider Rail */}
         <StudioCard padding="10px" className={styles.paneCard}>
           <div className={styles.sidebar}>
             <Input
@@ -924,86 +1102,37 @@ export function AiAssistantSettingsCard() {
               placeholder={t('ai.settings.searchProviders', '搜索提供方…')}
               onChange={(_e, d) => setProviderQuery(d.value)}
             />
-            <div className="studio-seg-group" style={{ width: '100%', flexShrink: 0, display: 'flex' }}>
-              <button
-                type="button"
-                className={providerFilter === 'all' ? 'studio-seg-btn studio-seg-btn-active' : 'studio-seg-btn'}
-                style={{
-                  flex: 1,
-                  fontSize: 11.5,
-                  padding: '4px 6px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  textAlign: 'center',
-                }}
-                onClick={() => setProviderFilter('all')}
-              >
-                {t('ai.settings.filterAll', '全部 ({{n}})', { n: catalog.providers.length })}
-              </button>
-              <button
-                type="button"
-                className={providerFilter === 'configured' ? 'studio-seg-btn studio-seg-btn-active' : 'studio-seg-btn'}
-                style={{
-                  flex: 1,
-                  fontSize: 11.5,
-                  padding: '4px 6px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  textAlign: 'center',
-                }}
-                onClick={() => setProviderFilter('configured')}
-              >
-                {t('ai.settings.filterConfigured', '已配置 ({{n}})', {
-                  n: catalog.providers.filter((p) => p.configured).length,
-                })}
-              </button>
-            </div>
 
             <div className={styles.providerList}>
-              {filteredProviders.map((prov) => {
-                const active = !addingProvider && selectedProvider?.id === prov.id;
-                return (
-                  <button
-                    key={prov.id}
-                    type="button"
-                    className={`${styles.providerItem} ${active ? styles.providerItemActive : ''}`}
-                    onClick={() => {
-                      setAddingProvider(false);
-                      setSelectedId(prov.id);
-                    }}
-                  >
-                    <AiProviderIcon icon={prov.icon} name={prov.name} size={18} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontSize: 12.5,
-                          fontWeight: active ? 600 : 500,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {prov.name}
+              {!catalog ? (
+                Array.from({ length: 8 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className={styles.skeletonLine}
+                    style={{ height: 34, marginBottom: 4, opacity: 0.65 - idx * 0.05 }}
+                  />
+                ))
+              ) : (
+                <>
+                  {enabledProviders.length > 0 ? (
+                    <>
+                      <div className={styles.groupTitle}>
+                        {t('ai.settings.groupEnabled', '已启用 ({{n}})', { n: enabledProviders.length })}
                       </div>
-                      <div style={{ fontSize: 10.5, color: 'var(--studio-text-muted)', display: 'flex', gap: 4 }}>
-                        <span>{prov.modelCount}</span>
-                        {prov.apiKeySource === 'env' ? <span>· ENV</span> : null}
-                        {prov.isCustom ? <span>· Custom</span> : null}
+                      {enabledProviders.map(renderProviderRow)}
+                    </>
+                  ) : null}
+
+                  {directoryProviders.length > 0 ? (
+                    <>
+                      <div className={styles.groupTitle}>
+                        {t('ai.settings.groupDirectory', '更多提供方 ({{n}})', { n: directoryProviders.length })}
                       </div>
-                    </div>
-                    <span
-                      className={styles.dot}
-                      style={{
-                        backgroundColor: prov.configured
-                          ? 'var(--studio-success, #22c55e)'
-                          : 'var(--studio-border-strong, rgba(128,128,128,0.35))',
-                      }}
-                    />
-                  </button>
-                );
-              })}
+                      {directoryProviders.map(renderProviderRow)}
+                    </>
+                  ) : null}
+                </>
+              )}
             </div>
 
             <Button
@@ -1011,83 +1140,77 @@ export function AiAssistantSettingsCard() {
               appearance="secondary"
               style={{ flexShrink: 0 }}
               icon={<PlusIcon size={12} />}
-              onClick={() => setAddingProvider(true)}
+              onClick={() => setCustomProvModalOpen(true)}
             >
-              {t('ai.settings.addCustomProvider', '添加自定义提供方 / 中转站')}
+              {t('ai.settings.addCustomProvider', '添加自定义提供方')}
             </Button>
           </div>
         </StudioCard>
 
-        {/* Right Fixed-Height Provider Detail + Rich Model List */}
-        <StudioCard padding="12px 14px" className={styles.paneCard}>
-          {addingProvider ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, overflowY: 'auto' }}>
-              <Text size={400} weight="semibold">
-                {t('ai.settings.newCustomTitle', '新增自定义提供方 / API 网关')}
-              </Text>
-              <div className={styles.credGrid}>
-                <div className={styles.fieldCol}>
-                  <span className={styles.fieldHead}>{t('ai.settings.customId', '唯一 ID（英文/数字）')}</span>
-                  <Input size="small" value={newProvId} placeholder="my-gateway" onChange={(_e, d) => setNewProvId(d.value)} />
-                </div>
-                <div className={styles.fieldCol}>
-                  <span className={styles.fieldHead}>{t('ai.settings.customName', '显示名称')}</span>
-                  <Input size="small" value={newProvName} placeholder="My OpenAI Relay" onChange={(_e, d) => setNewProvName(d.value)} />
-                </div>
-              </div>
-              <div className={styles.credGrid}>
-                <div className={styles.fieldCol}>
-                  <span className={styles.fieldHead}>{t('ai.settings.baseUrl', 'API Base URL')}</span>
-                  <Input size="small" value={newProvUrl} placeholder="https://api.example.com/v1" onChange={(_e, d) => setNewProvUrl(d.value)} />
-                </div>
-                <div className={styles.fieldCol}>
-                  <span className={styles.fieldHead}>{t('ai.settings.protocol', '接口协议')}</span>
-                  <StudioSelect
-                    value={newProvProto}
-                    onChange={setNewProvProto}
-                    options={[
-                      { value: 'openai-completions', label: 'OpenAI Completions' },
-                      { value: 'anthropic-messages', label: 'Anthropic Messages' },
-                      { value: 'google-generative-ai', label: 'Google Gemini' },
-                      { value: 'deepseek', label: 'DeepSeek Native' },
-                    ]}
-                  />
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <Button
-                  size="small"
-                  appearance="primary"
-                  disabled={saving || !newProvId.trim() || !newProvUrl.trim()}
-                  onClick={() => void handleCreateCustomProvider()}
-                >
-                  {t('ai.settings.createProvider', '创建提供方')}
-                </Button>
-                <Button size="small" appearance="subtle" onClick={() => setAddingProvider(false)}>
-                  {t('common.cancel', '取消')}
-                </Button>
-              </div>
+        {/* Right Spacious Provider Detail Canvas */}
+        <StudioCard padding="18px 20px" className={styles.paneCard}>
+          {!catalog ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className={styles.skeletonLine} style={{ width: '32%', height: 24 }} />
+              <div className={styles.skeletonLine} style={{ width: '100%', height: 76 }} />
+              <div className={styles.skeletonLine} style={{ width: '100%', height: 54 }} />
+              <div className={styles.skeletonLine} style={{ width: '100%', height: 54 }} />
             </div>
           ) : selectedProvider ? (
             <div className={styles.detailWrap}>
-              {/* Compact Provider Header */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexShrink: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  <AiProviderIcon icon={selectedProvider.icon} name={selectedProvider.name} size={22} />
-                  <Text size={400} weight="semibold" style={{ whiteSpace: 'nowrap' }}>
-                    {selectedProvider.name}
-                  </Text>
-                  <StatusPill tone="neutral">{selectedProvider.protocol}</StatusPill>
-                  {selectedProvider.envVar ? (
-                    <Text size={100} style={{ color: 'var(--studio-text-muted)', fontFamily: 'Consolas, monospace' }}>
-                      ${selectedProvider.envVar}
+              {/* Provider Title Header */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexShrink: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                  <AiProviderIcon icon={selectedProvider.icon} name={selectedProvider.name} size={26} />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <Text size={500} weight="semibold">
+                      {selectedProvider.name}
                     </Text>
-                  ) : null}
+                    {selectedProvider.id === 'deepseek' ? (
+                      <div className="studio-seg-group">
+                        <button
+                          type="button"
+                          className={
+                            isDeepSeekAccountMode
+                              ? 'studio-seg-btn studio-seg-btn-active'
+                              : 'studio-seg-btn'
+                          }
+                          style={{ padding: '3px 10px', fontSize: 11.5 }}
+                          disabled={saving}
+                          onClick={() => void handleDeepSeekAuthMode('account')}
+                        >
+                          {t('ai.settings.dsModeAccount', '账号登录 (SSO)')}
+                        </button>
+                        <button
+                          type="button"
+                          className={
+                            !isDeepSeekAccountMode
+                              ? 'studio-seg-btn studio-seg-btn-active'
+                              : 'studio-seg-btn'
+                          }
+                          style={{ padding: '3px 10px', fontSize: 11.5 }}
+                          disabled={saving}
+                          onClick={() => void handleDeepSeekAuthMode('api_key')}
+                        >
+                          {t('ai.settings.dsModeApiKey', 'API Key')}
+                        </button>
+                      </div>
+                    ) : (
+                      <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
+                        {selectedProvider.configured
+                          ? t('ai.settings.configured', '已就绪')
+                          : t('ai.settings.unconfigured', '未配置')}
+                      </Text>
+                    )}
+                  </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                  <Button size="small" appearance="subtle" onClick={() => setHeadersOpen((v) => !v)}>
-                    {headersOpen ? t('ai.settings.hideAdvanced', '收起高级') : t('ai.settings.showAdvanced', '协议/Headers')}
-                  </Button>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  {!isDeepSeekAccountMode ? (
+                    <Button size="small" appearance="subtle" onClick={() => setProvAdvModalOpen(true)}>
+                      {t('ai.settings.providerAdvanced', '高级设置')}
+                    </Button>
+                  ) : null}
                   {selectedProvider.docsUrl ? (
                     <Button
                       size="small"
@@ -1098,265 +1221,407 @@ export function AiAssistantSettingsCard() {
                       Docs
                     </Button>
                   ) : null}
-                  {selectedProvider.isCustom ? (
-                    <Button size="small" appearance="subtle" onClick={() => void handleDeleteCustomProvider()}>
-                      {t('common.delete', '删除')}
-                    </Button>
-                  ) : null}
                 </div>
               </div>
 
-              {/* Ultra-Compact Credential & Base URL Row (Enter or blur saves directly) */}
-              <div className={styles.credGrid}>
-                <div className={styles.fieldCol}>
-                  <div className={styles.fieldHead}>
-                    <span style={{ fontWeight: 500 }}>{t('ai.settings.apiKey', 'API Key')}</span>
-                    {selectedProvider.hasApiKey ? (
-                      <span style={{ fontSize: 11, color: 'var(--studio-success, #22c55e)' }}>
-                        🔒 {selectedProvider.apiKeyMasked} ({selectedProvider.apiKeyDetail || selectedProvider.apiKeySource})
-                      </span>
-                    ) : (
-                      <span style={{ fontSize: 11, color: 'var(--studio-text-muted)' }}>
-                        {selectedProvider.requiresApiKey
-                          ? t('ai.settings.unconfigured', '未填写')
-                          : t('ai.settings.apiKeyOptional', '可选')}
-                      </span>
-                    )}
-                  </div>
-                  <div style={{ display: 'flex', gap: 4 }}>
-                    <Input
-                      size="small"
-                      style={{ flex: 1, minWidth: 0 }}
-                      type={showKey ? 'text' : 'password'}
-                      value={draftApiKey}
-                      placeholder={
-                        selectedProvider.hasApiKey
-                          ? t('ai.settings.replaceKeyPlaceholder', '输入新 Key 替换，回车保存…')
-                          : selectedProvider.envVar
-                            ? `sk-... / $${selectedProvider.envVar}`
-                            : 'sk-...'
-                      }
-                      onChange={(_e, d) => setDraftApiKey(d.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && draftApiKey.trim()) {
-                          void persistProvider();
-                        }
-                      }}
-                      contentAfter={
-                        <button
-                          type="button"
-                          onClick={() => setShowKey((v) => !v)}
-                          style={{
-                            border: 'none',
-                            background: 'transparent',
-                            color: 'var(--studio-text-muted)',
-                            cursor: 'pointer',
-                            fontSize: 11,
-                            padding: '0 2px',
+              {/* Connection / Account Card */}
+              {isDeepSeekAccountMode ? (
+                <div className={styles.accountCard}>
+                  {dsAccount?.signedIn ? (
+                    <>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0, flex: 1 }}>
+                        {dsAccount.profile?.avatarUrl && !dsAvatarFailed ? (
+                          <img
+                            src={dsAccount.profile.avatarUrl}
+                            alt={dsAccount.profile.name || 'DeepSeek'}
+                            referrerPolicy="no-referrer"
+                            onError={() => setDsAvatarFailed(true)}
+                            style={{
+                              width: 44,
+                              height: 44,
+                              borderRadius: '50%',
+                              objectFit: 'cover',
+                              border: '2px solid var(--studio-border)',
+                              flexShrink: 0,
+                            }}
+                          />
+                        ) : (
+                          <div
+                            style={{
+                              width: 44,
+                              height: 44,
+                              borderRadius: '50%',
+                              backgroundColor: 'var(--studio-accent, #4d6bfe)',
+                              color: '#fff',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontWeight: 700,
+                              fontSize: 17,
+                              flexShrink: 0,
+                            }}
+                          >
+                            {(dsAccount.profile?.name || dsAccount.profile?.contact || 'D').slice(0, 1).toUpperCase()}
+                          </div>
+                        )}
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <Text weight="semibold" size={400}>
+                              {dsAccount.profile?.name || dsAccount.profile?.contact || 'DeepSeek Account'}
+                            </Text>
+                            <StatusPill tone="success">
+                              {t('ai.settings.dsSignedInPill', '已登录')}
+                            </StatusPill>
+                          </div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              fontSize: 12,
+                              color: 'var(--studio-text-muted)',
+                            }}
+                          >
+                            {dsAccount.profile?.contact ? <span>{dsAccount.profile.contact}</span> : null}
+                            {dsAccount.profile?.contact && dsAccount.profile?.id ? <span>·</span> : null}
+                            {dsAccount.profile?.id ? (
+                              <button
+                                type="button"
+                                title={dsAccount.profile.id}
+                                onClick={() => {
+                                  void navigator.clipboard?.writeText(dsAccount.profile!.id);
+                                  showToast('info', t('ai.settings.dsCopiedId', '已复制账号 ID'));
+                                }}
+                                style={{
+                                  border: 'none',
+                                  background: 'transparent',
+                                  color: 'inherit',
+                                  padding: 0,
+                                  cursor: 'pointer',
+                                  fontFamily: 'Consolas, monospace',
+                                  fontSize: 11.5,
+                                }}
+                              >
+                                ID {shortId(dsAccount.profile.id)}
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexShrink: 0 }}>
+                        {dsPrimaryBalance ? (
+                          <div style={{ textAlign: 'right', lineHeight: 1.3 }}>
+                            <div style={{ fontSize: 19, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                              {`${dsPrimaryBalance.currency === 'CNY' ? '¥' : dsPrimaryBalance.currency === 'USD' ? '$' : `${dsPrimaryBalance.currency} `}${dsPrimaryBalance.totalBalance}`}
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--studio-text-muted)' }}>
+                              {`${t('ai.settings.deepseekTopUp', '充值')} ${dsPrimaryBalance.toppedUpBalance} · ${t('ai.settings.deepseekGranted', '赠金')} ${dsPrimaryBalance.grantedBalance}`}
+                            </div>
+                          </div>
+                        ) : loadingDsAccount ? (
+                          <Spinner size="tiny" />
+                        ) : null}
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <Button
+                            size="small"
+                            appearance="subtle"
+                            icon={loadingDsAccount ? <Spinner size="extra-tiny" /> : <RefreshIcon size={12} />}
+                            disabled={loadingDsAccount}
+                            onClick={() => void refreshDeepSeekAccount({ fetchDetails: true, forceRefresh: true, silent: false })}
+                          >
+                            {t('common.refresh', '刷新')}
+                          </Button>
+                          <Button
+                            size="small"
+                            appearance="subtle"
+                            icon={<ExternalLinkIcon size={11} />}
+                            onClick={() => window.open(dsAccount.links?.topUpUrl || 'https://platform.deepseek.com/top_up', '_blank')}
+                          >
+                            {t('ai.settings.deepseekTopUpLink', '充值')}
+                          </Button>
+                          <Button
+                            size="small"
+                            appearance="subtle"
+                            disabled={dsSigningOut}
+                            onClick={() => void handleDeepSeekSignOut()}
+                          >
+                            {t('ai.settings.dsSignOut', '退出')}
+                          </Button>
+                        </div>
+                      </div>
+                    </>
+                  ) : dsAttemptActive ? (
+                    <>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <Spinner size="tiny" />
+                        <Text size={200}>
+                          {dsAccount?.attempt?.phase === 'exchanging'
+                            ? t('ai.settings.dsPhaseExchanging', '正在交换登录凭据并同步资料…')
+                            : t('ai.settings.dsPhaseWaiting', '等待系统浏览器完成 DeepSeek 账号授权…')}
+                        </Text>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {dsAccount?.attempt?.authorizeUrl ? (
+                          <>
+                            <Button
+                              size="small"
+                              appearance="secondary"
+                              icon={<ExternalLinkIcon size={11} />}
+                              onClick={() => window.open(dsAccount.attempt!.authorizeUrl, '_blank')}
+                            >
+                              {t('ai.settings.dsOpenAuthPage', '打开授权页')}
+                            </Button>
+                            <Button
+                              size="small"
+                              appearance="subtle"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(dsAccount.attempt!.authorizeUrl);
+                                showToast('info', t('ai.settings.dsCopiedUrl', '已复制授权链接'));
+                              }}
+                            >
+                              {t('ai.settings.dsCopyUrl', '复制链接')}
+                            </Button>
+                          </>
+                        ) : null}
+                        <Button size="small" appearance="subtle" onClick={() => void handleDeepSeekCancelSignIn()}>
+                          {t('common.cancel', '取消')}
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minWidth: 200 }}>
+                        <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
+                          {dsAccount?.keyringLocked
+                            ? t('ai.settings.dsUnlockHint', '系统密钥库当前已锁定，点击下方按钮解锁并同步 DeepSeek 账号，或重新登录。')
+                            : t('ai.settings.dsSsoHint', '通过系统浏览器登录 DeepSeek 官方账号（DSH PKCE 协议），免填 API Key，自动显示头像、账号 ID 与充值/赠金余额。')}
+                        </Text>
+                        {dsAccount?.sessionExpired ? (
+                          <Text size={200} style={{ color: 'var(--studio-warning, #d97706)' }}>
+                            {t('ai.settings.dsSessionExpired', 'DeepSeek 登录会话已过期，请重新登录')}
+                          </Text>
+                        ) : null}
+                        {dsAccount?.attempt?.phase === 'failed' && dsAccount.attempt.error ? (
+                          <Text size={200} style={{ color: 'var(--studio-danger, #ef4444)' }}>
+                            {dsAccount.attempt.error}
+                          </Text>
+                        ) : null}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                        {dsAccount?.keyringLocked ? (
+                          <Button
+                            size="small"
+                            appearance="secondary"
+                            disabled={loadingDsAccount}
+                            onClick={() => void refreshDeepSeekAccount({ fetchDetails: true, forceRefresh: true, silent: false })}
+                          >
+                            {t('ai.settings.dsUnlockBtn', '解锁并同步')}
+                          </Button>
+                        ) : null}
+                        <Button
+                          size="small"
+                          appearance="primary"
+                          disabled={dsSigningIn}
+                          onClick={() => void handleDeepSeekSignIn()}
+                        >
+                          {dsSigningIn
+                            ? t('ai.settings.dsSigningInBtn', '正在打开浏览器…')
+                            : t('ai.settings.dsSignInBtn', '使用 DeepSeek 账号登录')}
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div className={styles.credCard}>
+                  <div className={styles.credGrid}>
+                    <div className={styles.fieldCol}>
+                      <div className={styles.fieldHead}>
+                        <span style={{ fontWeight: 600 }}>{t('ai.settings.apiKey', 'API Key')}</span>
+                        {selectedProvider.hasApiKey ? (
+                          <span style={{ fontSize: 11.5, color: 'var(--studio-success, #22c55e)' }}>
+                            {selectedProvider.apiKeyMasked}
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: 11.5, color: 'var(--studio-text-muted)' }}>
+                            {selectedProvider.requiresApiKey
+                              ? t('ai.settings.unconfigured', '未填写')
+                              : t('ai.settings.apiKeyOptional', '可选')}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <Input
+                          size="small"
+                          style={{ flex: 1, minWidth: 0 }}
+                          type={showKey ? 'text' : 'password'}
+                          value={draftApiKey}
+                          placeholder={
+                            selectedProvider.hasApiKey
+                              ? t('ai.settings.replaceKeyPlaceholder', '输入新 Key 替换，回车保存…')
+                              : selectedProvider.envVar
+                                ? `sk-... / $${selectedProvider.envVar}`
+                                : 'sk-...'
+                          }
+                          onChange={(_e, d) => setDraftApiKey(d.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && draftApiKey.trim()) void persistProvider();
+                          }}
+                          contentAfter={
+                            <button
+                              type="button"
+                              onClick={() => setShowKey((v) => !v)}
+                              style={{
+                                border: 'none',
+                                background: 'transparent',
+                                color: 'var(--studio-text-muted)',
+                                cursor: 'pointer',
+                                fontSize: 11,
+                                padding: '0 2px',
+                              }}
+                            >
+                              {showKey ? t('ai.settings.hide', '隐藏') : t('ai.settings.show', '显示')}
+                            </button>
+                          }
+                        />
+                        <Button
+                          size="small"
+                          appearance={draftApiKey.trim() ? 'primary' : 'secondary'}
+                          disabled={saving || !draftApiKey.trim()}
+                          onClick={() => void persistProvider()}
+                        >
+                          {t('common.save', '保存')}
+                        </Button>
+                        {selectedProvider.apiKeySource === 'keyring' || selectedProvider.apiKeySource === 'vault' ? (
+                          <Button
+                            size="small"
+                            appearance="subtle"
+                            disabled={saving}
+                            onClick={() => void persistProvider({ clearKey: true })}
+                          >
+                            {t('ai.settings.clearKey', '清除')}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className={styles.fieldCol}>
+                      <div className={styles.fieldHead}>
+                        <span style={{ fontWeight: 600 }}>{t('ai.settings.baseUrl', 'API Base URL')}</span>
+                        <span style={{ fontSize: 11.5, color: 'var(--studio-text-muted)' }}>
+                          {t('ai.settings.autoSaveHint', '失焦自动保存')}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <Input
+                          size="small"
+                          style={{ flex: 1, minWidth: 0 }}
+                          value={draftBaseUrl}
+                          placeholder={selectedProvider.defaultBaseUrl || 'https://api.example.com/v1'}
+                          onChange={(_e, d) => setDraftBaseUrl(d.value)}
+                          onBlur={handleBaseUrlBlur}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleBaseUrlBlur();
+                          }}
+                        />
+                        <Button
+                          size="small"
+                          appearance="secondary"
+                          disabled={testingModelKey !== null}
+                          onClick={() => {
+                            const targetM =
+                              defRole.provider === selectedProvider.id
+                                ? defRole.model
+                                : selectedProvider.defaultModel || selectedProvider.models[0]?.id || '';
+                            if (targetM) void handlePingModel(selectedProvider.id, targetM, true);
                           }}
                         >
-                          {showKey ? t('ai.settings.hide', '隐藏') : t('ai.settings.show', '显示')}
-                        </button>
-                      }
-                    />
-                    <Button
-                      size="small"
-                      appearance={draftApiKey.trim() ? 'primary' : 'secondary'}
-                      disabled={saving || !draftApiKey.trim()}
-                      onClick={() => void persistProvider()}
-                    >
-                      {t('common.save', '保存')}
-                    </Button>
-                    {selectedProvider.apiKeySource === 'keyring' || selectedProvider.apiKeySource === 'vault' ? (
-                      <Button
-                        size="small"
-                        appearance="subtle"
-                        disabled={saving}
-                        onClick={() => void persistProvider({ clearKey: true })}
-                      >
-                        {t('ai.settings.clearKey', '清除')}
-                      </Button>
-                    ) : null}
+                          {t('ai.settings.testBtn', '检测')}
+                        </Button>
+                      </div>
+                    </div>
                   </div>
-                </div>
 
-                <div className={styles.fieldCol}>
-                  <div className={styles.fieldHead}>
-                    <span style={{ fontWeight: 500 }}>{t('ai.settings.baseUrl', 'API Base URL')}</span>
-                    <span style={{ fontSize: 11, color: 'var(--studio-text-muted)' }}>
-                      {t('ai.settings.autoSaveHint', '回车或失焦自动保存')}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', gap: 4 }}>
-                    <Input
-                      size="small"
-                      style={{ flex: 1, minWidth: 0 }}
-                      value={draftBaseUrl}
-                      placeholder={selectedProvider.defaultBaseUrl || 'https://api.example.com/v1'}
-                      onChange={(_e, d) => setDraftBaseUrl(d.value)}
-                      onBlur={handleBaseUrlBlur}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleBaseUrlBlur();
-                      }}
-                    />
-                    <Button
-                      size="small"
-                      appearance="secondary"
-                      disabled={testingModelKey !== null}
-                      onClick={() => {
-                        const targetM =
-                          defRole.provider === selectedProvider.id
-                            ? defRole.model
-                            : selectedProvider.defaultModel || selectedProvider.models[0]?.id || '';
-                        if (targetM) void handlePingModel(selectedProvider.id, targetM, true);
-                      }}
-                    >
-                      {t('ai.settings.testBtn', '检测')}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-
-              {/* DeepSeek Official Account Balance & Console Quick Actions */}
-              {selectedProvider.id === 'deepseek' ? (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    flexWrap: 'wrap',
-                    padding: '7px 10px',
-                    borderRadius: 8,
-                    backgroundColor: 'var(--studio-card-subtle)',
-                    border: '1px solid var(--studio-border)',
-                    fontSize: 12,
-                    flexShrink: 0,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <Text weight="semibold" size={200}>
-                      {t('ai.settings.deepseekBalanceTitle', 'DeepSeek 官方账户余额')}
-                    </Text>
-                    {loadingDsBalance ? (
-                      <Spinner size="extra-tiny" />
-                    ) : !selectedProvider.configured ? (
-                      <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
-                        {t('ai.settings.deepseekNeedKey', '填写 API Key 后自动查询官方余额（DeepSeek 开放平台仅支持 API Key 鉴权）')}
-                      </Text>
-                    ) : dsBalance?.ok ? (
-                      <>
-                        <StatusPill tone={dsBalance.isAvailable ? 'success' : 'warning'}>
-                          {dsBalance.isAvailable
-                            ? t('ai.settings.deepseekAvailable', '余额可用')
-                            : t('ai.settings.deepseekUnavailable', '余额不足')}
-                        </StatusPill>
-                        {dsBalance.balances.map((b, i) => (
-                          <StatusPill key={i} tone="info">
-                            {`${b.currency === 'CNY' ? '¥' : b.currency === 'USD' ? '$' : `${b.currency} `}${b.totalBalance}`}
-                            {` (${t('ai.settings.deepseekTopUp', '充值')} ${b.toppedUpBalance} + ${t('ai.settings.deepseekGranted', '赠金')} ${b.grantedBalance})`}
-                          </StatusPill>
-                        ))}
-                      </>
-                    ) : dsBalance?.error ? (
-                      <Text size={200} style={{ color: 'var(--studio-danger, #ef4444)' }}>
-                        {dsBalance.error}
-                      </Text>
-                    ) : null}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                    {selectedProvider.configured ? (
-                      <Button
-                        size="small"
-                        appearance="subtle"
-                        icon={<RefreshIcon size={11} />}
-                        disabled={loadingDsBalance}
-                        onClick={() => void refreshDeepSeekBalance(false)}
-                      >
-                        {t('ai.settings.refreshBalance', '刷新余额')}
-                      </Button>
-                    ) : null}
-                    <Button
-                      size="small"
-                      appearance="subtle"
-                      icon={<ExternalLinkIcon size={11} />}
-                      onClick={() => window.open('https://platform.deepseek.com/api_keys', '_blank')}
-                    >
-                      {t('ai.settings.deepseekKeysLink', '获取 Key')}
-                    </Button>
-                    <Button
-                      size="small"
-                      appearance="subtle"
-                      icon={<ExternalLinkIcon size={11} />}
-                      onClick={() => window.open('https://platform.deepseek.com/top_up', '_blank')}
-                    >
-                      {t('ai.settings.deepseekTopUpLink', '充值')}
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
-
-              {/* Collapsible Protocol & Custom Headers */}
-              {headersOpen ? (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '190px 1fr auto',
-                    gap: 8,
-                    alignItems: 'end',
-                    padding: 8,
-                    borderRadius: 8,
-                    backgroundColor: 'var(--studio-card-subtle)',
-                    border: '1px solid var(--studio-border)',
-                    flexShrink: 0,
-                  }}
-                >
-                  <div className={styles.fieldCol}>
-                    <span className={styles.fieldHead}>{t('ai.settings.protocol', '接口协议')}</span>
-                    <StudioSelect
-                      value={draftProtocol}
-                      onChange={(nextProto) => {
-                        setDraftProtocol(nextProto);
-                        void persistProvider({ protocolOverride: nextProto });
-                      }}
-                      options={[
-                        { value: 'deepseek', label: 'DeepSeek Native' },
-                        { value: 'openai-completions', label: 'OpenAI Completions' },
-                        { value: 'anthropic-messages', label: 'Anthropic Messages' },
-                        { value: 'google-generative-ai', label: 'Google Gemini' },
-                      ]}
-                    />
-                  </div>
-                  <div className={styles.fieldCol}>
-                    <span className={styles.fieldHead}>{t('ai.settings.customHeaders', '自定义 Headers (Key: Value)')}</span>
-                    <textarea
-                      rows={2}
-                      value={draftHeadersText}
-                      placeholder="HTTP-Referer: https://endfield.studio"
-                      onChange={(e) => setDraftHeadersText(e.target.value)}
+                  {selectedProvider.id === 'deepseek' ? (
+                    <div
                       style={{
-                        width: '100%',
-                        resize: 'none',
-                        padding: '4px 8px',
-                        borderRadius: 6,
-                        fontSize: 11.5,
-                        fontFamily: 'Consolas, monospace',
-                        backgroundColor: 'var(--studio-card-bg)',
-                        color: 'inherit',
-                        border: '1px solid var(--studio-border)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        paddingTop: 8,
+                        borderTop: '1px solid var(--studio-border)',
+                        fontSize: 12,
                       }}
-                    />
-                  </div>
-                  <Button size="small" appearance="primary" disabled={saving} onClick={() => void persistProvider()}>
-                    {t('common.save', '保存')}
-                  </Button>
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                        <Text weight="semibold" size={200}>
+                          {t('ai.settings.deepseekBalanceTitle', 'DeepSeek 官方余额')}
+                        </Text>
+                        {loadingDsBalance ? (
+                          <Spinner size="extra-tiny" />
+                        ) : !selectedProvider.hasApiKey ? (
+                          <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
+                            {t('ai.settings.deepseekNeedKey', '填写 API Key 后查询余额，或切换上方「账号登录 (SSO)」')}
+                          </Text>
+                        ) : dsBalance?.ok ? (
+                          dsBalance.balances.map((b, i) => (
+                            <span key={i} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                              <strong>
+                                {`${b.currency === 'CNY' ? '¥' : b.currency === 'USD' ? '$' : `${b.currency} `}${b.totalBalance}`}
+                              </strong>
+                              <span style={{ color: 'var(--studio-text-muted)', marginLeft: 6 }}>
+                                {`${t('ai.settings.deepseekTopUp', '充值')} ${b.toppedUpBalance} · ${t('ai.settings.deepseekGranted', '赠金')} ${b.grantedBalance}`}
+                              </span>
+                            </span>
+                          ))
+                        ) : dsBalance?.error ? (
+                          <Text size={200} style={{ color: 'var(--studio-danger, #ef4444)' }}>
+                            {dsBalance.error}
+                          </Text>
+                        ) : null}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        {selectedProvider.hasApiKey ? (
+                          <Button
+                            size="small"
+                            appearance="subtle"
+                            icon={<RefreshIcon size={11} />}
+                            disabled={loadingDsBalance}
+                            onClick={() => void refreshDeepSeekBalance(false)}
+                          >
+                            {t('common.refresh', '刷新')}
+                          </Button>
+                        ) : null}
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          icon={<ExternalLinkIcon size={11} />}
+                          onClick={() => window.open('https://platform.deepseek.com/api_keys', '_blank')}
+                        >
+                          {t('ai.settings.deepseekKeysLink', '获取 Key')}
+                        </Button>
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          icon={<ExternalLinkIcon size={11} />}
+                          onClick={() => window.open('https://platform.deepseek.com/top_up', '_blank')}
+                        >
+                          {t('ai.settings.deepseekTopUpLink', '充值')}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
-              ) : null}
+              )}
 
-              {/* Rich Model Directory (takes all remaining height cleanly) */}
+              {/* Grouped Model Catalog */}
               <div className={styles.modelSection}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, flexShrink: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, flexShrink: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <Text weight="semibold" size={300}>
                       {t('ai.settings.modelsTitle', '模型 ({{count}})', { count: filteredModels.length })}
                     </Text>
@@ -1373,7 +1638,7 @@ export function AiAssistantSettingsCard() {
                           key={id}
                           type="button"
                           className={capFilter === id ? 'studio-seg-btn studio-seg-btn-active' : 'studio-seg-btn'}
-                          style={{ padding: '2px 7px', fontSize: 11 }}
+                          style={{ padding: '2px 8px', fontSize: 11.5 }}
                           onClick={() => setCapFilter(id)}
                         >
                           {label}
@@ -1382,10 +1647,10 @@ export function AiAssistantSettingsCard() {
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <Input
                       size="small"
-                      style={{ width: 150 }}
+                      style={{ width: 164 }}
                       contentBefore={<SearchIcon size={12} />}
                       value={modelQuery}
                       placeholder={t('ai.settings.searchModels', '筛选模型…')}
@@ -1393,7 +1658,7 @@ export function AiAssistantSettingsCard() {
                     />
                     <Button
                       size="small"
-                      appearance="secondary"
+                      appearance="subtle"
                       icon={fetchingModels ? <Spinner size="tiny" /> : <RefreshIcon size={12} />}
                       disabled={fetchingModels}
                       onClick={() => void handleFetchRemoteModels()}
@@ -1404,129 +1669,117 @@ export function AiAssistantSettingsCard() {
                       size="small"
                       appearance="subtle"
                       icon={<PlusIcon size={12} />}
-                      onClick={() => setAddingModel((v) => !v)}
+                      onClick={() => setAddModelModalOpen(true)}
                     >
                       {t('ai.settings.addModel', '添加')}
                     </Button>
                   </div>
                 </div>
 
-                {addingModel ? (
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
-                    <Input
-                      size="small"
-                      style={{ flex: 1 }}
-                      value={newModelId}
-                      placeholder="model-id (e.g. deepseek-flash)"
-                      onChange={(_e, d) => setNewModelId(d.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && newModelId.trim()) void handleAddManualModel();
-                      }}
-                    />
-                    <Input
-                      size="small"
-                      style={{ flex: 1 }}
-                      value={newModelName}
-                      placeholder={t('ai.settings.modelDisplayName', '显示名（可选）')}
-                      onChange={(_e, d) => setNewModelName(d.value)}
-                    />
-                    <Button size="small" appearance="primary" disabled={!newModelId.trim()} onClick={() => void handleAddManualModel()}>
-                      {t('common.add', '添加')}
-                    </Button>
-                  </div>
-                ) : null}
-
                 <div className={styles.modelList}>
                   {filteredModels.length === 0 ? (
-                    <Text size={200} style={{ color: 'var(--studio-text-muted)', padding: '16px 4px' }}>
-                      {t('ai.settings.noModels', '暂无匹配模型，可点击「拉取 /models」或「同步 models.dev」。')}
+                    <Text size={200} style={{ color: 'var(--studio-text-muted)', padding: '24px 4px', textAlign: 'center' }}>
+                      {t('ai.settings.noModels', '暂无匹配模型，可点击「拉取 /models」或进入「参数与同步」同步 models.dev。')}
                     </Text>
                   ) : (
-                    filteredModels.slice(0, 100).map((m) => {
-                      const mk = roleKey(selectedProvider.id, m.id);
-                      const isDef = defKey === mk;
-                      const isFast = fastKey === mk;
-                      const ping = modelPingMap[mk];
-                      const pinging = testingModelKey === mk;
-                      const ctxStr = formatCtx(m.contextWindow);
-                      const priceStr = formatPrice(m.inputCost, m.outputCost);
-                      return (
-                        <div
-                          key={m.id}
-                          className={`${styles.modelRow} ${isDef ? styles.modelRowActive : ''}`}
-                          onClick={() => void handleAssignRole('default', selectedProvider.id, m.id)}
-                          title={t('ai.settings.clickToDefault', '点击设为默认诊断模型')}
-                        >
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                              <Text weight="semibold" size={200}>
-                                {m.name}
-                              </Text>
-                              <Text
-                                size={100}
-                                style={{ fontFamily: 'Consolas, monospace', color: 'var(--studio-text-muted)' }}
-                              >
-                                {m.id}
-                              </Text>
-                              {isDef ? <StatusPill tone="accent">{t('ai.settings.isDefault', '默认')}</StatusPill> : null}
-                              {isFast ? <StatusPill tone="info">{t('ai.settings.isFast', '快速')}</StatusPill> : null}
-                              {ping ? (
-                                <StatusPill tone={ping.ok ? 'success' : 'error'}>
-                                  {ping.ok ? `${ping.ms}ms` : 'ERR'}
-                                </StatusPill>
-                              ) : null}
-                            </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', marginTop: 3 }}>
-                              {ctxStr ? <StatusPill tone="neutral">{ctxStr}</StatusPill> : null}
-                              {m.thinking?.mode === 'toggle' ? (
-                                <StatusPill tone="accent">{t('ai.settings.capToggleThink', '可切换思考')}</StatusPill>
-                              ) : m.thinking?.mode === 'effort' ? (
-                                <StatusPill tone="accent">
-                                  {t('ai.settings.capEffort', '推理 {{n}}档', { n: m.thinking.options.length })}
-                                </StatusPill>
-                              ) : m.thinking?.mode === 'always_on' ? (
-                                <StatusPill tone="accent">{t('ai.settings.capReasoning', '推理')}</StatusPill>
-                              ) : null}
-                              {m.toolCall ? <StatusPill tone="info">{t('ai.settings.capTools', '工具')}</StatusPill> : null}
-                              {m.vision ? <StatusPill tone="success">{t('ai.settings.capVision', '视觉')}</StatusPill> : null}
-                              {priceStr ? (
-                                <Text size={100} style={{ color: 'var(--studio-text-muted)', fontFamily: 'Consolas, monospace' }}>
-                                  {priceStr} / 1M
-                                </Text>
-                              ) : null}
-                            </div>
-                          </div>
+                    groupedModels.map((sec) => (
+                      <div key={sec.group || '_all'} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {sec.group ? <div className={styles.modelFamilyHead}>{sec.group}</div> : null}
+                        {sec.items.map((m) => {
+                          const mk = roleKey(selectedProvider.id, m.id);
+                          const isDef = defKey === mk;
+                          const isFast = fastKey === mk;
+                          const ping = modelPingMap[mk];
+                          const pinging = testingModelKey === mk;
+                          const ctxStr = formatCtx(m.contextWindow);
+                          const priceStr = formatPrice(m.inputCost, m.outputCost);
+                          const metaParts: string[] = [];
+                          if (ctxStr) metaParts.push(t('ai.settings.contextShort', '{{ctx}} 上下文', { ctx: ctxStr }));
+                          if (m.thinking?.mode === 'effort') {
+                            metaParts.push(t('ai.settings.capEffort', '推理 {{n}}档', { n: m.thinking.options.length }));
+                          } else if (m.thinking?.mode === 'toggle') {
+                            metaParts.push(t('ai.settings.capToggleThink', '可切换思考'));
+                          } else if (m.thinking?.mode === 'always_on') {
+                            metaParts.push(t('ai.settings.capReasoning', '推理'));
+                          }
+                          if (m.vision) metaParts.push(t('ai.settings.capVision', '视觉'));
+                          if (priceStr) metaParts.push(`${priceStr} / 1M`);
 
-                          <div
-                            style={{ display: 'flex', gap: 4, flexShrink: 0 }}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <Button
-                              size="small"
-                              appearance="subtle"
-                              disabled={pinging}
-                              onClick={() => void handlePingModel(selectedProvider.id, m.id)}
-                              title={t('ai.settings.pingModel', '测试此模型连通性')}
+                          return (
+                            <div
+                              key={m.id}
+                              className={`${styles.modelRow} ${isDef ? styles.modelRowActive : ''}`}
+                              onClick={() => void handleAssignRole('default', selectedProvider.id, m.id)}
+                              title={t('ai.settings.clickToDefault', '点击设为默认诊断模型')}
                             >
-                              {pinging ? <Spinner size="tiny" /> : t('ai.settings.pingShort', '测通')}
-                            </Button>
-                            <Button
-                              size="small"
-                              appearance={isFast ? 'secondary' : 'subtle'}
-                              onClick={() =>
-                                void handleAssignRole(
-                                  'fast',
-                                  isFast ? '' : selectedProvider.id,
-                                  isFast ? '' : m.id,
-                                )
-                              }
-                            >
-                              {isFast ? t('ai.settings.unsetFast', '取消快速') : t('ai.settings.setFast', '设为快速')}
-                            </Button>
-                          </div>
-                        </div>
-                      );
-                    })
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                  <Text weight="semibold" size={300}>
+                                    {m.name}
+                                  </Text>
+                                  {m.name !== m.id ? (
+                                    <Text
+                                      size={200}
+                                      style={{ fontFamily: 'Consolas, monospace', color: 'var(--studio-text-muted)' }}
+                                    >
+                                      {m.id}
+                                    </Text>
+                                  ) : null}
+                                  {isDef ? <StatusPill tone="accent">{t('ai.settings.isDefault', '默认')}</StatusPill> : null}
+                                  {isFast ? <StatusPill tone="info">{t('ai.settings.isFast', '快速')}</StatusPill> : null}
+                                  {ping ? (
+                                    <StatusPill tone={ping.ok ? 'success' : 'error'}>
+                                      {ping.ok ? `${ping.ms}ms` : 'ERR'}
+                                    </StatusPill>
+                                  ) : null}
+                                </div>
+                                {metaParts.length > 0 ? (
+                                  <div
+                                    style={{
+                                      marginTop: 3,
+                                      fontSize: 11.5,
+                                      color: 'var(--studio-text-muted)',
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {metaParts.join(' · ')}
+                                  </div>
+                                ) : null}
+                              </div>
+
+                              <div
+                                style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <Button
+                                  size="small"
+                                  appearance="subtle"
+                                  disabled={pinging}
+                                  onClick={() => void handlePingModel(selectedProvider.id, m.id)}
+                                >
+                                  {pinging ? <Spinner size="tiny" /> : t('ai.settings.pingShort', '测通')}
+                                </Button>
+                                <Button
+                                  size="small"
+                                  appearance={isFast ? 'secondary' : 'subtle'}
+                                  onClick={() =>
+                                    void handleAssignRole(
+                                      'fast',
+                                      isFast ? '' : selectedProvider.id,
+                                      isFast ? '' : m.id,
+                                    )
+                                  }
+                                >
+                                  {isFast ? t('ai.settings.unsetFast', '取消快速') : t('ai.settings.fastShort', '快速')}
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ))
                   )}
                 </div>
               </div>
@@ -1535,7 +1788,71 @@ export function AiAssistantSettingsCard() {
         </StudioCard>
       </div>
 
-      {/* Non-intrusive floating toast (never shifts page height) */}
+      {/* Rich Full-Featured Usage & Billing Modal */}
+      <AiUsageModal
+        open={usageModalOpen}
+        onClose={() => setUsageModalOpen(false)}
+        usage={usageSummary}
+        dsAccount={dsAccount}
+        onRefresh={loadUsage}
+        onReset={handleResetUsage}
+        resetting={resettingUsage}
+      />
+
+      {/* Advanced Model Parameters, Fast Role & Catalog Sync Modal */}
+      <AiAdvancedParamsModal
+        open={paramsModalOpen}
+        onClose={() => setParamsModalOpen(false)}
+        catalog={catalog}
+        fastKey={fastKey}
+        roleSelectOptions={roleSelectOptions}
+        onAssignFast={async (val) => {
+          if (!val) {
+            await handleAssignRole('fast', '', '');
+            return;
+          }
+          const parsed = parseRoleKey(val);
+          if (parsed.provider && parsed.model) {
+            await handleAssignRole('fast', parsed.provider, parsed.model);
+          }
+        }}
+        onSaveParams={handleSaveGlobalParams}
+        onSyncModelsDev={handleSyncModelsDev}
+        syncingDev={syncingDev}
+        onImportOmp={handleImportOmp}
+        importingOmp={importingOmp}
+      />
+
+      {/* Custom Provider Modal */}
+      <AiCustomProviderModal
+        open={customProvModalOpen}
+        onClose={() => setCustomProvModalOpen(false)}
+        saving={saving}
+        onCreate={handleCreateCustomProvider}
+      />
+
+      {/* Provider Protocol & Headers Modal */}
+      <AiProviderAdvancedModal
+        open={provAdvModalOpen}
+        onClose={() => setProvAdvModalOpen(false)}
+        provider={selectedProvider}
+        saving={saving}
+        onSave={async (payload) => {
+          await persistProvider(payload);
+          setProvAdvModalOpen(false);
+        }}
+        onDelete={handleDeleteCustomProvider}
+      />
+
+      {/* Manual Add Model Modal */}
+      <AiAddModelModal
+        open={addModelModalOpen}
+        onClose={() => setAddModelModalOpen(false)}
+        providerName={selectedProvider?.name || ''}
+        onAdd={handleAddManualModel}
+      />
+
+      {/* Floating Toast */}
       {toast ? (
         <div className={styles.toastFloat}>
           <StatusPill tone={toast.tone}>{toast.tone.toUpperCase()}</StatusPill>

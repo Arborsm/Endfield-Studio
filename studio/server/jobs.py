@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import itertools
 import os
+import re
 import subprocess
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Callable
 
@@ -25,6 +27,55 @@ NotifyFn = Callable[[str, Any], None]
 
 _LOG_BATCH_INTERVAL = 0.08
 _LOG_RING_LIMIT = 500
+
+_NOISE_ERROR_LINE_RE = re.compile(
+    r'^(?:'
+    r'\[progress\](?:\s|$)'
+    r'|RESULT\s'
+    r'|Blender\s+\d+\.\d+'
+    r'|Blender\s+quit\b'
+    r'|Read\s+(?:blend|prefs):'
+    r'|Saved\s+session\s+recovery'
+    r'|Writing:\s'
+    r'|Traceback\s+\(most\s+recent\s+call\s+last\):'
+    r'|File\s+"[^"]+",\s+line\s+\d+'
+    r')',
+    re.IGNORECASE,
+)
+_EXPLICIT_ERROR_LINE_RE = re.compile(
+    r'(?:'
+    r'^(?:[A-Za-z_][\w.]*(?:Error|Exception)|Error)\s*:\s*.+'
+    r'|^\[(?:error|fail|fatal)\]\s*.+'
+    r'|^(?:ERROR|FATAL|FAILED)\b.*'
+    r')',
+    re.IGNORECASE,
+)
+_GENERIC_WRAPPER_ERROR_RE = re.compile(
+    r'(?:CalledProcessError|returned\s+non-zero\s+exit\s+status)',
+    re.IGNORECASE,
+)
+
+
+def _pick_job_error_line(log_lines: Sequence[str]) -> str:
+    """Extract the most informative failure line from a job's trailing log output.
+
+    Blender often flushes banner/shutdown lines (``Blender 5.2.2 LTS ...``,
+    ``Blender quit``) after a Python script raises ``RuntimeError: ...``, so
+    blindly picking the last log line hides the root cause from JSON-RPC callers.
+    """
+    tail = [str(ln).strip() for ln in log_lines[-80:] if str(ln).strip()]
+    if not tail:
+        return ''
+    meaningful = [ln for ln in tail if not _NOISE_ERROR_LINE_RE.match(ln)]
+    explicit = [ln for ln in meaningful if _EXPLICIT_ERROR_LINE_RE.match(ln)]
+    specific = [ln for ln in explicit if not _GENERIC_WRAPPER_ERROR_RE.search(ln)]
+    if specific:
+        return specific[-1]
+    if explicit:
+        return explicit[-1]
+    if meaningful:
+        return meaningful[-1]
+    return tail[-1]
 
 
 class Job:
@@ -260,14 +311,7 @@ class JobManager:
             job.exit_code = -1 if job.cancel_requested else code
             job.status = 'cancelled' if job.cancel_requested else ('done' if code == 0 else 'error')
             if code != 0 and not job.cancel_requested:
-                meaningful = [
-                    ln.strip()
-                    for ln in job.log_ring[-30:]
-                    if ln.strip()
-                    and not ln.lstrip().startswith('[progress]')
-                    and not ln.lstrip().startswith('RESULT ')
-                ]
-                err_line = meaningful[-1] if meaningful else (job.log_ring[-1] if job.log_ring else '')
+                err_line = _pick_job_error_line(job.log_ring)
                 job.error = f'exit code {code}' + ((': ' + err_line[:200]) if err_line else '')
         except Exception as exc:  # noqa: BLE001 - Broad catch: job worker isolation boundary
             job.exit_code = -1 if job.cancel_requested else 1

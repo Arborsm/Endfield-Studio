@@ -14,6 +14,11 @@ from studio.core.export_manifest import (
     mod_export_status,
     read_export_manifest,
 )
+from studio.core.mod_library.junctions import (
+    is_mod_junction,
+    read_allow_mod_junctions,
+    resolve_mod_junction_target,
+)
 from studio.core.mod_library.prefs import is_folder_ignored, list_ignored_folders
 from studio.i18n import current_language, tr
 
@@ -341,6 +346,7 @@ def scan_eff_library(
     mods_dir = plugin_dir / 'mods'
     lib_dir = plugin_dir / 'mod_library'
     ignored_folders = list_ignored_folders(data_root, plugin_dir)
+    allow_junctions = read_allow_mod_junctions(plugin_dir)
     token_map: list[tuple[str, str, str]] | None = None
     roster: list[dict[str, Any]] | None = None
     switcher_selected = load_switcher_selected_folders(plugin_dir)
@@ -357,14 +363,24 @@ def scan_eff_library(
             continue
         for dent in sub_entries:
             try:
-                if dent.name.startswith('.') or not dent.is_dir():
+                if dent.name.startswith('.'):
+                    continue
+                ent = Path(dent.path)
+                entry_is_junction = in_mods and is_mod_junction(ent)
+                junction_target: Path | None = None
+                if entry_is_junction:
+                    if not allow_junctions:
+                        continue
+                    junction_target = resolve_mod_junction_target(ent)
+                    if junction_target is None:
+                        continue
+                elif dent.is_symlink() or not dent.is_dir(follow_symlinks=False):
                     continue
                 if is_folder_ignored(data_root, plugin_dir, dent.name):
                     continue
-                ent = Path(dent.path)
-                resolved_path = str(ent.resolve())
+                resolved_path = str(junction_target if junction_target is not None else ent.resolve())
                 seen_cache_keys.add(resolved_path)
-                dir_mtime_ns = dent.stat().st_mtime_ns
+                dir_mtime_ns = (junction_target or ent).stat().st_mtime_ns
                 manifest_mtime_ns = _safe_mtime_ns(ent / EXPORT_MANIFEST_NAME)
                 marker_mtime_ns = _safe_mtime_ns(ent / MANAGED_MARKER) if in_mods else 0
             except OSError:
@@ -406,6 +422,8 @@ def scan_eff_library(
                 cached_entry['in_mods'] = in_mods
                 cached_entry['managed'] = is_managed
                 cached_entry['active'] = bool(in_mods and is_live)
+                cached_entry['is_junction'] = entry_is_junction
+                cached_entry['junction_target'] = str(junction_target) if junction_target else ''
                 entries.append(cached_entry)
                 continue
 
@@ -436,6 +454,8 @@ def scan_eff_library(
                 'managed': is_managed,
                 'live': bool(live),
                 'active': bool(in_mods and live),
+                'is_junction': entry_is_junction,
+                'junction_target': str(junction_target) if junction_target else '',
                 'char_id': char_id,
                 'char_display': char_disp,
                 'switch_count': sw_cnt,
@@ -482,6 +502,7 @@ def scan_eff_library(
         'conflict_chars': list(conflicts.keys()),
         'conflict_count': sum(len(v) - 1 for v in conflicts.values()),
         'ignored_folders': ignored_folders,
+        'allow_mod_junctions': allow_junctions,
     }
 
 _build_char_token_map = build_char_token_map

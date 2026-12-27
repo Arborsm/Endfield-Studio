@@ -83,6 +83,7 @@ from studio.pipeline.blender.export.materials import transfer_author_channels  #
 from studio.pipeline.blender.export.shape_bindings import bind_switch_driven_shapes_in_ini  # noqa: E402
 from studio.pipeline.blender.export.shape_bake import bake_shape_positions  # noqa: E402
 from studio.pipeline.blender.export.shape_bake import resolve_shape_default  # noqa: E402
+from studio.pipeline.blender.export.switches import collect_unmapped_switches
 from studio.pipeline.blender.export.switches import create_efmi_switch_collections  # noqa: E402
 from studio.pipeline.blender.export.switches import object_switch_membership  # noqa: E402
 from studio.pipeline.blender.export.textures import _TRANSCODED_REPORT  # noqa: E402
@@ -3713,16 +3714,26 @@ def main(argv: list[str] | None = None) -> int:
         used_switch_variables.update(
             component_entry.get('switch_variables') or []
         )
-    switches_unmapped = sorted(
-        variable
-        for variable in key_swaps
-        if variable in used_switch_variables and variable not in switch_variables
+    consumed_switch_vars: set[str] = set(endpoint_controls)
+    for spec_key, spec_val in shape_specs.items():
+        if isinstance(spec_key, str) and spec_key.startswith('$'):
+            consumed_switch_vars.add(spec_key)
+        if isinstance(spec_val, dict):
+            driver_var = str(spec_val.get('driver_var') or '').strip()
+            if driver_var:
+                consumed_switch_vars.add(driver_var)
+    switches_unmapped = collect_unmapped_switches(
+        key_swaps,
+        switch_variables,
+        used_switch_variables,
+        consumed_variables=consumed_switch_vars,
+        use_efmi_switches=use_efmi_switches,
     )
     if switches_unmapped:
         print(
             'SWITCHES_UNMAPPED',
             switches_unmapped,
-            '(components draw native geometry only or were filtered)',
+            '(components draw native geometry only, were filtered, or had unresolved toggle links)',
         )
 
     skin_sanitized_reports = sanitize_vertex_groups(bound, arm, official_by_component)

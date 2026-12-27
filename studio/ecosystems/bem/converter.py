@@ -311,6 +311,59 @@ def remap_vb2_to_bem(
     return out_buf.tobytes(), 12, palette
 
 
+_BEM_MAX_PREVIEW_BYTES = 8 * 1024 * 1024
+
+
+def _find_and_encode_bem_preview_png(mod_path: Path) -> bytes | None:
+    """Locate a source mod preview image and encode it as a BEM §3.1 PNG (<= 8 MiB)."""
+    candidates = (
+        'preview.png', 'preview.jpg', 'preview.jpeg', 'preview.webp',
+        '1.png', '1.jpg', '1.jpeg', 'cover.png', 'cover.jpg', 'thumb.png', 'thumb.jpg',
+    )
+    chosen: Path | None = None
+    for name in candidates:
+        cand = mod_path / name
+        if cand.is_file():
+            chosen = cand
+            break
+    if chosen is None:
+        return None
+    try:
+        raw = chosen.read_bytes()
+    except OSError:
+        return None
+    if raw.startswith(b'\x89PNG\r\n\x1a\n') and len(raw) <= _BEM_MAX_PREVIEW_BYTES:
+        return raw
+    try:
+        import io
+        from PIL import Image
+
+        with Image.open(io.BytesIO(raw)) as img:
+            if img.mode not in ('RGB', 'RGBA'):
+                img = img.convert('RGBA')
+            for max_dim in (1280, 1024, 768, 512):
+                work = img.copy()
+                work.thumbnail((max_dim, max_dim))
+                buf = io.BytesIO()
+                work.save(buf, format='PNG', optimize=True)
+                encoded = buf.getvalue()
+                if len(encoded) <= _BEM_MAX_PREVIEW_BYTES:
+                    return encoded
+    except Exception:
+        return None
+    return None
+
+
+def _pack_bem_package_preview(mod_path: Path, manifest: dict[str, Any], pool: Any) -> bool:
+    """Attach optional BEM §3.1 top-level ``preview`` PNG payload (never in ``appearances[]``)."""
+    png_bytes = _find_and_encode_bem_preview_png(mod_path)
+    if not png_bytes:
+        return False
+    preview_pid = pool.add(png_bytes)
+    manifest['preview'] = preview_pid
+    return True
+
+
 def write_bem_binary(
     output_path: Path,
     manifest: dict[str, Any],
@@ -1139,6 +1192,8 @@ def convert_efmi_to_bem(
         ]
     if isinstance(catalog.get('game'), dict):
         manifest['game_baseline'] = dict(catalog['game'])
+
+    _pack_bem_package_preview(mod_path, manifest, pool)
 
     _emit_stage('pack', f'Validating and packing BEM 1.{minor} package', 80)
     packer_used = 'python-native'
