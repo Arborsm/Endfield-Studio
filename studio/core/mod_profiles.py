@@ -15,6 +15,11 @@ def _norm_char(value: str | None) -> str:
     s = str(value or '').strip()
     if not s or s in ('-', '—', '未知', 'Unknown', 'unknown'):
         return ''
+    # The synthetic bucket for unclassified/other mods (e.g. MMD motion
+    # libraries, logic-only helper packs) is not a character and must never
+    # participate in same-character conflict detection.
+    if s.casefold() in ('其他 / 未分组', '其他/未分组', 'other / ungrouped', '未归类', '未分组', 'other'):
+        return ''
     return s.casefold()
 
 
@@ -24,15 +29,21 @@ def compute_character_conflicts(
     id_key: str = 'folder_name',
     active_key: str = 'active',
     char_key: str = 'char_display',
+    char_id_key: str = 'char_id',
     other_active_by_char: dict[str, list[tuple[str, str]]] | None = None,
 ) -> dict[str, Any]:
     """Detect same-character multi-active conflicts (and optional cross-ecosystem conflicts).
+
+    Entries whose ``char_id`` is ``'other'`` (unclassified/MMD logic mods) are
+    ignored: the shared "其他 / 未分组" display bucket is not a character.
 
     Returns ``{'byCharacter': {...}, 'byModId': {...}, 'totalConflicts': int}``.
     """
     active_by_char: dict[str, list[dict[str, Any]]] = {}
     for entry in entries:
         if not entry.get(active_key):
+            continue
+        if char_id_key and str(entry.get(char_id_key) or '').strip().casefold() == 'other':
             continue
         ck = _norm_char(entry.get(char_key))
         if not ck:

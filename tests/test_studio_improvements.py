@@ -61,6 +61,20 @@ class TestModProfilesAndConflicts(unittest.TestCase):
         self.assertFalse(res['byCharacter']['艾尔黛拉']['sameEcosystem'])
         self.assertEqual(res['byCharacter']['艾尔黛拉']['crossEcosystems'], ['efmi'])
 
+    def test_other_unclassified_mods_do_not_count_as_character_conflict(self):
+        # Two active MMD motion/logic libraries: both resolve to char_id=other and
+        # share the "其他 / 未分组" display bucket, which must not be a conflict.
+        entries = [
+            {'folder_name': 'Dance_MotionPack', 'active': True, 'char_id': 'other', 'char_display': '其他 / 未分组'},
+            {'folder_name': 'TougenRenka3P', 'active': True, 'char_id': 'other', 'char_display': '其他 / 未分组'},
+            {'folder_name': 'ModA', 'active': True, 'char_id': 'zhuangfangyi', 'char_display': '庄方宜'},
+            {'folder_name': 'ModB', 'active': True, 'char_id': 'zhuangfangyi', 'char_display': '庄方宜'},
+        ]
+        res = compute_character_conflicts(entries)
+        self.assertEqual(res['totalConflicts'], 1)
+        self.assertNotIn('其他 / 未分组', res['byCharacter'])
+        self.assertIn('庄方宜', res['byCharacter'])
+
     def test_mod_profile_save_list_get_delete_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

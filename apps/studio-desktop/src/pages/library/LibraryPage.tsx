@@ -27,7 +27,9 @@ import { BemModOptionsDialog } from './BemModOptionsDialog';
 import { EffHeaderActions, EffImportCard } from './EffModActions';
 import { KeybindEditor } from './KeybindEditor';
 import './library.css';
-import { LibraryCoverBatchDialog, LibraryDeleteDialog, LibraryGroupsDialog, LibraryIgnoreDialog, LibraryLightboxDialog, LibraryNewGroupDialog, LibraryRenameDialog, LibraryTrashDialog } from './LibraryDialogs';
+import { LibraryCoverBatchDialog, LibraryDeleteDialog, LibraryGroupsDialog, LibraryIgnoreDialog, LibraryLightboxDialog, LibraryNewGroupDialog, LibraryRenameDialog, LibraryTrashDialog, LibraryAssignGroupDialog } from './LibraryDialogs';
+import type { GroupAssignTarget } from './libraryGroupAssign';
+import { applyGroupAssignment } from './libraryGroupAssign';
 import { ModInfoDialog } from './ModInfoDialog';
 import { LibraryGridCard } from './LibraryGridCard';
 import { LibraryListRow } from './LibraryListRow';
@@ -69,14 +71,23 @@ export function LibraryPage({
     open: false,
     target: null,
   });
+  const [assignDialog, setAssignDialog] = useState<{ open: boolean; items: LibraryItem[] }>({
+    open: false,
+    items: [],
+  });
   const [newGroupOpen, setNewGroupOpen] = useState(false);
-  const selectedCount = useMemo(
-    () => ctl.entries.filter((e) => ctl.checkedIds[e.id]).length,
+  const selectedItems = useMemo(
+    () => ctl.entries.filter((e) => ctl.checkedIds[e.id]),
     [ctl.entries, ctl.checkedIds],
   );
+  const selectedCount = selectedItems.length;
   const activeGroupName = ctl.groupFilter
     ? ctl.groups.find((g) => g.id === ctl.groupFilter)?.name ?? ''
     : '';
+  const conflictChars = useMemo(
+    () => Object.keys(ctl.conflicts?.byCharacter ?? {}),
+    [ctl.conflicts],
+  );
 
   const switchEcosystem = (eco: EcosystemId) => {
     const dest =
@@ -101,6 +112,24 @@ export function LibraryPage({
     } finally {
       ctl.setBusy(false);
     }
+  };
+
+  const handleAssignGroup = async (target: GroupAssignTarget) => {
+    const items = assignDialog.items;
+    if (!items.length) {
+      return;
+    }
+    const result = applyGroupAssignment(items, target, ctl.groups, {
+      overrides: ctl.charOverrides,
+      ungrouped: ctl.ungroupedKeys,
+    });
+    await ctl.handleSaveGroups(result.groups, result.charAssignments);
+    ctl.setNotice(
+      t('library.assignGroupAssigned', '已将 {{count}} 个模组分组到 {{name}}', {
+        count: items.length,
+        name: target.label,
+      }),
+    );
   };
 
   const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
@@ -224,11 +253,11 @@ export function LibraryPage({
           <div className="lib-head-bar">
             <LibraryProfileBar
               ecosystem={ecosystem}
-              conflicts={ctl.scan?.conflicts}
+              conflicts={ctl.conflicts}
               exclusive={ctl.exclusivePerChar}
               onChangeExclusive={ctl.setExclusivePerChar}
               onApplied={() => ctl.refresh(true)}
-              onSelectConflictChar={(ch) => ctl.setCharFilter(ch)}
+              onSelectConflictChar={(ch) => ctl.selectConflictChar(ch)}
             />
             <span className="lib-head-sep" aria-hidden="true" />
             <div className="lib-head-group">
@@ -353,11 +382,11 @@ export function LibraryPage({
         }
       />
 
-      {ctl.scan && ctl.scan.conflictChars.length > 0 ? (
+      {ctl.scan && conflictChars.length > 0 ? (
         <StudioCard tone="warn" padding="9px 14px" style={{ marginBottom: 10, flexShrink: 0 }}>
           <Text size={200}>
             {t('library.conflictNotice', '检测到同角色多模组同时激活：{{chars}}', {
-              chars: ctl.scan.conflictChars.join('、'),
+              chars: conflictChars.join('、'),
             })}
           </Text>
         </StudioCard>
@@ -392,6 +421,7 @@ export function LibraryPage({
         }}
         selectedCount={selectedCount}
         onGenerateSelectedCovers={ctl.startCoverForSelected}
+        onAssignSelectedGroups={() => setAssignDialog({ open: true, items: selectedItems })}
         onClearSelected={ctl.clearChecked}
       />
 
@@ -549,7 +579,7 @@ export function LibraryPage({
                           }
                           onAssignGroup={
                             ecosystem === 'eff'
-                              ? () => setGroupsDialog({ open: true, target: item })
+                              ? () => setAssignDialog({ open: true, items: [item] })
                               : undefined
                           }
                           onIgnore={
@@ -625,7 +655,7 @@ export function LibraryPage({
                         }
                         onAssignGroup={
                           ecosystem === 'eff'
-                            ? () => setGroupsDialog({ open: true, target: item })
+                            ? () => setAssignDialog({ open: true, items: [item] })
                             : undefined
                         }
                         onIgnore={
@@ -697,6 +727,16 @@ export function LibraryPage({
         targetKey={groupsDialog.target ? modLogicalKey(groupsDialog.target) : undefined}
         onClose={() => setGroupsDialog({ open: false, target: null })}
         onSave={ctl.handleSaveGroups}
+      />
+
+      <LibraryAssignGroupDialog
+        open={assignDialog.open}
+        items={assignDialog.items}
+        groups={ctl.groups}
+        mods={ctl.entries}
+        currentLabelOf={ctl.displayCharOf}
+        onClose={() => setAssignDialog({ open: false, items: [] })}
+        onAssign={handleAssignGroup}
       />
 
       <LibraryNewGroupDialog

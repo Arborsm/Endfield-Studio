@@ -612,7 +612,15 @@
     "railList": "List",
     "scopeAll": "All",
     "scopeInstalled": "Owned",
-    "scopeWeapons": "Weapons"
+    "scopeWeapons": "Weapons",
+    "currentGroupCustom": "Custom group - {{name}}",
+    "assignGroupTitle": "Assign to group…: {{name}}",
+    "assignGroupTitleMany": "Batch assign ({{count}} mods)",
+    "assignGroupHint": "Choose a group; the {{count}} selected mods will be moved into it.",
+    "assignGroupCurrent": "Current group",
+    "assignGroupCurrentLabel": "Current group: {{name}}",
+    "assignGroupAssigned": "Assigned {{count}} mods to {{name}}",
+    "assignGroupBatch": "Batch assign"
   },
   "queue": {
     "empty": "Queue is empty — click Add Folder / Add Archive / Scan EFMI above, or add from the Convert page",

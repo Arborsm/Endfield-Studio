@@ -26,6 +26,7 @@ import {
   type StatusFilter,
 } from './libraryTypes';
 import { withModInfo, modInfoStore, infoKey, modLogicalKey, type ModInfo } from './libraryModInfo';
+import { remapConflictsForDisplay } from './libraryConflicts';
 
 const LIBRARY_SCAN_CACHE = new Map<string, NormalizedLibraryScan>();
 
@@ -255,6 +256,14 @@ export function useLibraryController(ecosystem: EcosystemId) {
       return item.charDisplay || t('library.otherChar', '未归类');
     },
     [groupNameByKey, charOverrides, charDisplayById, ungroupedSet, otherDisplay, t],
+  );
+
+  // The backend conflict list is keyed by the raw char_display. Custom group
+  // membership (and character-assignment overrides) changes the effective
+  // group shown in the library, so remap conflicts to the effective labels.
+  const conflicts = useMemo(
+    () => remapConflictsForDisplay(scan?.conflicts, entries, displayCharOf, otherDisplay),
+    [scan?.conflicts, entries, displayCharOf, otherDisplay],
   );
 
   const charStats = useMemo(() => {
@@ -830,6 +839,16 @@ export function useLibraryController(ecosystem: EcosystemId) {
     setGroupFilter((cur) => (cur === groupId ? '' : groupId));
   };
 
+  const selectConflictChar = (display: string) => {
+    const group = groups.find((g) => g.name === display);
+    if (group) {
+      setCharFilter('');
+      setGroupFilter(group.id);
+    } else {
+      selectChar(display);
+    }
+  };
+
   const setCoverBatchRequest = useAppStore((s) => s.setCoverBatchRequest);
   const [coverPromptOpen, setCoverPromptOpen] = useState(false);
 
@@ -977,6 +996,8 @@ export function useLibraryController(ecosystem: EcosystemId) {
     hasActiveFilters,
     resetFilters,
     displayCharOf,
+    conflicts,
+    selectConflictChar,
     refresh,
     runEffAction,
     handleToggleItem,

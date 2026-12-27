@@ -553,8 +553,12 @@ export function LibraryGroupsDialog({
   }, [open, groups, charOverridesIn, ungroupedIn]);
 
   const customAssigned = new Set<string>();
+  const customGroupNameByKey = new Map<string, string>();
   for (const g of draft) {
-    for (const m of g.members) customAssigned.add(m);
+    for (const m of g.members) {
+      customAssigned.add(m);
+      customGroupNameByKey.set(m, g.name);
+    }
   }
   const ungroupedDraftSet = new Set(draftChar.ungrouped);
   const effectiveCharId = (item: LibraryItem): string | null => {
@@ -589,18 +593,27 @@ export function LibraryGroupsDialog({
     .sort((a, b) => a.charDisplay.localeCompare(b.charDisplay));
 
   const toggleCustomMember = (groupId: string, key: string) => {
-    setDraft((prev) =>
-      prev.map((g) => {
-        if (g.id !== groupId) {
-          return g;
+    setDraft((prev) => {
+      const target = prev.find((g) => g.id === groupId);
+      const has = target?.members.includes(key) ?? false;
+      if (has) {
+        return prev.map((g) =>
+          g.id === groupId
+            ? { ...g, members: g.members.filter((m) => m !== key) }
+            : g,
+        );
+      }
+      // A mod can belong to at most one custom group: move it out of any
+      // other custom group before adding it here.
+      return prev.map((g) => {
+        if (g.id === groupId) {
+          return { ...g, members: [...g.members.filter((m) => m !== key), key] };
         }
-        const has = g.members.includes(key);
-        return {
-          ...g,
-          members: has ? g.members.filter((m) => m !== key) : [...g.members, key],
-        };
-      }),
-    );
+        return g.members.includes(key)
+          ? { ...g, members: g.members.filter((m) => m !== key) }
+          : g;
+      });
+    });
     // Entering or leaving a custom group resets explicit character overrides
     // so leaving returns the mod to its original automatic character group.
     setDraftChar((prev) => {
@@ -615,6 +628,18 @@ export function LibraryGroupsDialog({
 
   const toggleCharMember = (charId: string, item: LibraryItem) => {
     const key = modLogicalKey(item);
+    const inCustom = customAssigned.has(key);
+    if (inCustom) {
+      // Checking a mod that currently lives in a custom group moves it back
+      // into this character group (remove it from its custom group first).
+      setDraft((prev) =>
+        prev.map((g) =>
+          g.members.includes(key)
+            ? { ...g, members: g.members.filter((m) => m !== key) }
+            : g,
+        ),
+      );
+    }
     const isMember = effectiveCharId(item) === charId;
     setDraftChar((prev) => {
       const overrides = { ...prev.overrides };
@@ -756,10 +781,27 @@ export function LibraryGroupsDialog({
                             {(() => {
                               const candidates = mods.filter((m) => {
                                 const key = modLogicalKey(m);
-                                if (customAssigned.has(key)) return false;
+                                const inCustom = customAssigned.has(key);
                                 const eff = effectiveCharId(m);
-                                if (eff !== cg.charId && eff !== 'other') return false;
-                                if (q && !`${m.name} ${m.charDisplay}`.toLowerCase().includes(q)) {
+                                // Custom-group members are still this character's
+                                // mods: keep them searchable here and show where
+                                // they currently live (e.g. 自定义分组-katsu).
+                                const matchesChar =
+                                  eff === cg.charId ||
+                                  eff === 'other' ||
+                                  (inCustom && m.charId === cg.charId);
+                                if (!matchesChar) return false;
+                                const currentGroup = inCustom
+                                  ? t('library.currentGroupCustom', '自定义分组-{{name}}', {
+                                      name: customGroupNameByKey.get(key) ?? '',
+                                    })
+                                  : m.charDisplay;
+                                if (
+                                  q &&
+                                  !`${m.name} ${m.charDisplay} ${currentGroup}`
+                                    .toLowerCase()
+                                    .includes(q)
+                                ) {
                                   return false;
                                 }
                                 return true;
@@ -774,7 +816,14 @@ export function LibraryGroupsDialog({
                               return (
                                 <div style={{ display: 'grid', gap: 2, maxHeight: 200, overflow: 'auto' }}>
                                   {candidates.map((m) => {
+                                    const key = modLogicalKey(m);
+                                    const inCustom = customAssigned.has(key);
                                     const checked = effectiveCharId(m) === cg.charId;
+                                    const currentGroup = inCustom
+                                      ? t('library.currentGroupCustom', '自定义分组-{{name}}', {
+                                          name: customGroupNameByKey.get(key) ?? '',
+                                        })
+                                      : m.charDisplay;
                                     return (
                                       <label
                                         key={`char-${cg.charId}:${m.ecosystem}:${m.id}:${m.inActiveDir ? 'mods' : 'library'}`}
@@ -802,7 +851,7 @@ export function LibraryGroupsDialog({
                                           {m.name}
                                         </span>
                                         <span style={{ color: 'var(--studio-text-muted)' }}>
-                                          {m.charDisplay}
+                                          {currentGroup}
                                         </span>
                                       </label>
                                     );
@@ -986,6 +1035,177 @@ export function LibraryGroupsDialog({
             </Button>
             <Button appearance="primary" disabled={busy} onClick={() => void save()}>
               {busy ? <Spinner size="extra-tiny" /> : t('common.save', '保存')}
+            </Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+export type GroupAssignTarget = {
+  kind: 'char' | 'custom';
+  id: string;
+  label: string;
+};
+
+export interface LibraryAssignGroupDialogProps {
+  open: boolean;
+  items: LibraryItem[];
+  groups: LibraryGroup[];
+  mods: LibraryItem[];
+  currentLabelOf: (item: LibraryItem) => string;
+  onClose: () => void;
+  onAssign: (target: GroupAssignTarget) => Promise<void>;
+}
+
+/**
+ * Single-choice "assign to a group" dialog for one or many selected mods.
+ *
+ * Candidates are character groups and custom groups. Assigning to a custom
+ * group removes the mods from any other custom group; assigning to a character
+ * group clears custom-group membership and sets a character override.
+ */
+export function LibraryAssignGroupDialog({
+  open,
+  items,
+  groups,
+  mods,
+  currentLabelOf,
+  onClose,
+  onAssign,
+}: LibraryAssignGroupDialogProps) {
+  const { t } = useTranslation();
+  const [selected, setSelected] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setSelected('');
+      setError('');
+      setBusy(false);
+    }
+  }, [open, items]);
+
+  const charDisplayById = new Map<string, string>();
+  for (const m of mods) {
+    if (m.charId && m.charId !== 'other' && m.charDisplay && !charDisplayById.has(m.charId)) {
+      charDisplayById.set(m.charId, m.charDisplay);
+    }
+  }
+  const charChoices = [...charDisplayById.entries()]
+    .map(([id, label]) => ({ value: `char:${id}`, kind: 'char' as const, id, label }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const customChoices = groups.map((g) => ({
+    value: `custom:${g.id}`,
+    kind: 'custom' as const,
+    id: g.id,
+    label: g.name,
+  }));
+  const currentLabel = items.length === 1 ? currentLabelOf(items[0]) : '';
+
+  const submit = async () => {
+    const picked =
+      charChoices.find((c) => c.value === selected) ??
+      customChoices.find((c) => c.value === selected);
+    if (!picked) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await onAssign({ kind: picked.kind, id: picked.id, label: picked.label });
+      onClose();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const optionLabel = (value: string, label: string) => (
+    <label
+      style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, padding: '3px 4px' }}
+    >
+      <input
+        type="radio"
+        name="library-assign-group"
+        checked={selected === value}
+        disabled={busy}
+        onChange={() => setSelected(value)}
+      />
+      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        {label}
+      </span>
+      {items.length === 1 && label === currentLabel ? (
+        <span style={{ color: 'var(--studio-text-muted)', fontSize: 11.5 }}>
+          {t('library.assignGroupCurrent', '当前分组')}
+        </span>
+      ) : null}
+    </label>
+  );
+
+  return (
+    <Dialog open={open} onOpenChange={(_ev, d) => !d.open && !busy && onClose()}>
+      <DialogSurface style={{ maxWidth: 520 }}>
+        <DialogBody>
+          <DialogTitle>
+            {items.length > 1
+              ? t('library.assignGroupTitleMany', '批量分组（{{count}} 个模组）', {
+                  count: items.length,
+                })
+              : items.length === 1
+                ? t('library.assignGroupTitle', '分组到…：{{name}}', { name: items[0].name })
+                : t('library.assignGroupTitle', '分组到…')}
+          </DialogTitle>
+          <DialogContent style={{ display: 'grid', gap: 10 }}>
+            <div style={{ fontSize: 12, color: 'var(--studio-text-muted)' }}>
+              {t('library.assignGroupHint', '选择一个分组，所选的 {{count}} 个模组将移入该分组。', {
+                count: items.length,
+              })}
+            </div>
+            {currentLabel ? (
+              <div style={{ fontSize: 12, color: 'var(--studio-text-muted)' }}>
+                {t('library.assignGroupCurrentLabel', '当前分组：{{name}}', {
+                  name: currentLabel,
+                })}
+              </div>
+            ) : null}
+            <div style={{ display: 'grid', gap: 2 }}>
+              <div style={{ fontWeight: 600, fontSize: 12.5 }}>
+                {t('library.charGroupsSection', '角色分组')}
+              </div>
+              {charChoices.length === 0 ? (
+                <div style={{ fontSize: 12, color: 'var(--studio-text-muted)' }}>
+                  {t('library.charGroupsEmpty', '暂无角色分组')}
+                </div>
+              ) : (
+                charChoices.map((c) => <div key={c.value}>{optionLabel(c.value, c.label)}</div>)
+              )}
+            </div>
+            <div style={{ display: 'grid', gap: 2 }}>
+              <div style={{ fontWeight: 600, fontSize: 12.5 }}>
+                {t('library.customGroups', '自定义分组')}
+              </div>
+              {customChoices.length === 0 ? (
+                <div style={{ fontSize: 12, color: 'var(--studio-text-muted)' }}>
+                  {t('library.groupsEmpty', '还没有自定义分组')}
+                </div>
+              ) : (
+                customChoices.map((c) => <div key={c.value}>{optionLabel(c.value, c.label)}</div>)
+              )}
+            </div>
+            {error ? (
+              <div style={{ color: 'var(--colorPaletteRedForeground1)', fontSize: 12 }}>{error}</div>
+            ) : null}
+          </DialogContent>
+          <DialogActions>
+            <Button disabled={busy} onClick={onClose}>
+              {t('common.cancel', '取消')}
+            </Button>
+            <Button appearance="primary" disabled={busy || !selected} onClick={() => void submit()}>
+              {busy ? <Spinner size="extra-tiny" /> : t('common.confirm', '确定')}
             </Button>
           </DialogActions>
         </DialogBody>

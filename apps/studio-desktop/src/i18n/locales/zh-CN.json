@@ -612,7 +612,15 @@
     "railList": "列表",
     "scopeAll": "全部",
     "scopeInstalled": "已有",
-    "scopeWeapons": "武器"
+    "scopeWeapons": "武器",
+    "currentGroupCustom": "自定义分组-{{name}}",
+    "assignGroupTitle": "分组到…：{{name}}",
+    "assignGroupTitleMany": "批量分组（{{count}} 个模组）",
+    "assignGroupHint": "选择一个分组，所选的 {{count}} 个模组将移入该分组。",
+    "assignGroupCurrent": "当前分组",
+    "assignGroupCurrentLabel": "当前分组：{{name}}",
+    "assignGroupAssigned": "已将 {{count}} 个模组分组到 {{name}}",
+    "assignGroupBatch": "批量分组"
   },
   "queue": {
     "empty": "队列为空 — 可点击上方「添加目录 / 添加压缩包 / 扫描加入」，或从转换工作区添加任务",
