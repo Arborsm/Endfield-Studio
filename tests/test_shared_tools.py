@@ -158,6 +158,41 @@ class ManifestTests(unittest.TestCase):
         with mock.patch.object(native_tools, 'urlopen', side_effect=OSError('offline')):
             self.assertIsNone(native_tools.latest_manifest())
 
+    def test_prefers_api_asset_endpoint_and_records_archive_api_url(self) -> None:
+        release = {
+            'tag_name': 'v2.0.41',
+            'assets': [
+                {
+                    'name': native_tools.TOOLS_ASSET,
+                    'url': 'https://api.github.com/repos/ssice-a/EFF/releases/assets/1',
+                    'browser_download_url': 'https://github.com/ssice-a/EFF/releases/download/v2.0.41/eff-native-tools.json',
+                },
+                {
+                    'name': 'EFF_Shared_Native_Tools_v2.0.41.zip',
+                    'url': 'https://api.github.com/repos/ssice-a/EFF/releases/assets/2',
+                    'browser_download_url': 'https://github.com/ssice-a/EFF/releases/download/v2.0.41/EFF_Shared_Native_Tools_v2.0.41.zip',
+                },
+            ],
+        }
+        manifest = {
+            **self.MANIFEST,
+            'url': 'https://github.com/ssice-a/EFF/releases/download/v2.0.41/EFF_Shared_Native_Tools_v2.0.41.zip',
+        }
+        seen: list[tuple[str, str | None]] = []
+        responses = [FakeResponse(release), FakeResponse(manifest)]
+
+        def _open(request, timeout=0):
+            seen.append((request.full_url, request.get_header('Accept')))
+            return responses.pop(0)
+
+        with mock.patch.object(native_tools, 'urlopen', side_effect=_open):
+            result = native_tools.latest_manifest()
+        self.assertEqual(seen[0][0], native_tools.TOOLS_API)
+        self.assertEqual(seen[1][0], 'https://api.github.com/repos/ssice-a/EFF/releases/assets/1')
+        self.assertEqual(seen[1][1], 'application/octet-stream')
+        self.assertEqual(result['framework'], 'v2.0.41')
+        self.assertEqual(result['api_url'], 'https://api.github.com/repos/ssice-a/EFF/releases/assets/2')
+
 
 class StagingTests(unittest.TestCase):
     def test_staging_bytes_sum_archives(self) -> None:

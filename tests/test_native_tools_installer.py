@@ -226,6 +226,20 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(manifest['bytes'], 1234)
         self.assertEqual(manifest['sha256'], 'a' * 64)
 
+    def test_prefers_api_asset_endpoint_when_manifest_provides_it(self) -> None:
+        api_server, api_thread = _start_server(self.payload)
+        self.addCleanup(api_thread.join, 2)
+        self.addCleanup(api_server.shutdown)
+        self.addCleanup(api_server.server_close)
+        manifest = dict(
+            self.manifest,
+            api_url=f'http://127.0.0.1:{api_server.server_address[1]}/asset',
+        )
+        installed = native_tools.install_native_tools(self.tools, manifest=manifest, timeout=5)
+        self.assertEqual(installed, (self.tools / self.digest).resolve())
+        self.assertEqual(self.server.requests, [])
+        self.assertGreaterEqual(len(api_server.requests), 1)
+
 
 class ExtractTests(unittest.TestCase):
     def test_rejects_path_traversal_and_wrong_root(self) -> None:

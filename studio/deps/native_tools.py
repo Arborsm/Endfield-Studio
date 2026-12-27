@@ -236,13 +236,14 @@ def legacy_toolchains(roots: Iterable[Path] | Path | str | None = None) -> list[
 def latest_manifest(timeout: float = 20.0) -> dict[str, Any] | None:
     """Fetch the current shared-tools manifest (best effort).
 
-    Returns ``{'url', 'bytes', 'sha256', 'framework'}`` or ``None`` when the
-    release is unreachable or the payload is not a supported tools manifest.
-    ``EFMI2EFF_NATIVE_TOOLS_MANIFEST`` overrides the source with a manifest URL
-    or a local JSON file (offline/CI packaging).
+    Returns ``{'url', 'bytes', 'sha256', 'framework', 'api_url'}`` or ``None``
+    when the release is unreachable or the payload is not a supported tools
+    manifest. ``EFMI2EFF_NATIVE_TOOLS_MANIFEST`` overrides the source with a
+    manifest URL or a local JSON file (offline/CI packaging).
     """
     override = (os.environ.get(MANIFEST_ENV) or '').strip()
     framework = ''
+    release_assets: list[dict[str, Any]] = []
     try:
         if override:
             if override.startswith(('http://', 'https://')):
@@ -258,16 +259,36 @@ def latest_manifest(timeout: float = 20.0) -> dict[str, Any] | None:
             })
             with urlopen(request, timeout=timeout) as response:
                 release = json.loads(response.read(4 * 1024 * 1024 + 1).decode('utf-8-sig'))
-            assets = [item for item in release.get('assets') or () if item.get('name') == TOOLS_ASSET]
+            release_assets = [item for item in release.get('assets') or () if isinstance(item, dict)]
+            assets = [item for item in release_assets if item.get('name') == TOOLS_ASSET]
             if release.get('draft') or len(assets) != 1:
                 return None
             framework = str(release.get('tag_name') or '')
-            request = Request(str(assets[0].get('browser_download_url') or ''), headers={
-                'Accept': 'application/vnd.github+json',
-                'User-Agent': 'EFF-Shared-Tools/1',
-            })
-            with urlopen(request, timeout=timeout) as response:
-                manifest = json.loads(response.read(1024 * 1024 + 1).decode('utf-8-sig'))
+            manifest_asset = assets[0]
+            # github.com/releases/download/... is unreachable on some networks;
+            # the API asset endpoint serves the same JSON with an octet-stream
+            # Accept header, so try it first and keep the browser URL as fallback.
+            candidates: list[tuple[str, str]] = []
+            asset_api_url = str(manifest_asset.get('url') or '').strip()
+            browser_url = str(manifest_asset.get('browser_download_url') or '').strip()
+            if asset_api_url:
+                candidates.append((asset_api_url, 'application/octet-stream'))
+            if browser_url and browser_url != asset_api_url:
+                candidates.append((browser_url, 'application/json'))
+            manifest = None
+            for candidate_url, accept in candidates:
+                request = Request(candidate_url, headers={
+                    'Accept': accept,
+                    'User-Agent': 'EFF-Shared-Tools/1',
+                })
+                try:
+                    with urlopen(request, timeout=timeout) as response:
+                        manifest = json.loads(response.read(1024 * 1024 + 1).decode('utf-8-sig'))
+                    break
+                except (OSError, ValueError, TypeError):
+                    manifest = None
+            if manifest is None:
+                return None
     except (OSError, ValueError, TypeError, AttributeError):
         return None
     if not isinstance(manifest, dict) or manifest.get('format') != TOOLS_FORMAT:
@@ -281,12 +302,23 @@ def latest_manifest(timeout: float = 20.0) -> dict[str, Any] | None:
     digest = str(manifest.get('sha256') or '').lower()
     if len(digest) != 64:
         return None
-    return {
-        'url': str(manifest.get('url') or ''),
+    manifest_url = str(manifest.get('url') or '')
+    api_url = ''
+    if release_assets and manifest_url:
+        archive_name = PurePosixPath(manifest_url.split('?', 1)[0]).name
+        for item in release_assets:
+            if str(item.get('name') or '') == archive_name:
+                api_url = str(item.get('url') or '').strip()
+                break
+    result: dict[str, Any] = {
+        'url': manifest_url,
         'bytes': total,
         'sha256': digest,
         'framework': framework or str(manifest.get('framework') or manifest.get('release') or ''),
     }
+    if api_url:
+        result['api_url'] = api_url
+    return result
 
 
 def cleanup_staging(tools_root: Path | str, max_age: float = 3600.0) -> int:
@@ -485,6 +517,7 @@ def download_archive(
     destination: Path,
     total_bytes: int | None,
     *,
+    api_url: str = '',
     emit: Callable[..., None] | None = None,
     name: str = 'EFF shared tools package',
     timeout: float = 30.0,
@@ -497,12 +530,20 @@ def download_archive(
     GitHub release assets advertise ``accept-ranges: bytes``; a stalled or
     interrupted transfer therefore only costs the bytes already written instead
     of restarting the whole ~93 MB package (the addon's installer has no
-    resume).
+    resume). When the GitHub API asset endpoint (*api_url*) is known it is tried
+    first, because ``github.com/releases/download/...`` can be unreachable on
+    some networks while ``api.github.com`` still serves the same bytes.
     """
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
+    candidates: list[str] = []
+    if api_url and api_url != url:
+        candidates.append(api_url)
+    candidates.append(url)
     attempt = 0
+    candidate_index = 0
     while True:
+        request_url = candidates[candidate_index]
         offset = destination.stat().st_size if destination.exists() else 0
         if total_bytes and offset > total_bytes:
             destination.unlink(missing_ok=True)
@@ -514,7 +555,7 @@ def download_archive(
             headers['Range'] = f'bytes={offset}-'
         failure: Exception
         try:
-            request = Request(url, headers=headers)
+            request = Request(request_url, headers=headers)
             with urlopen(request, timeout=timeout) as response:
                 status = getattr(response, 'status', 200)
                 if offset and status != 206:
@@ -540,8 +581,14 @@ def download_archive(
             if exc.code == 416 and total_bytes and offset == total_bytes:
                 return destination
             failure = exc
+            if candidate_index + 1 < len(candidates):
+                candidate_index += 1
+                continue
         except (OSError, http.client.HTTPException) as exc:
             failure = exc
+            if candidate_index + 1 < len(candidates):
+                candidate_index += 1
+                continue
         attempt += 1
         if attempt > max_retries:
             raise NativeToolsError(
@@ -551,6 +598,8 @@ def download_archive(
         if log is not None:
             log(f'[deps] shared-tools download interrupted ({failure}); retry {attempt}/{max_retries} in {wait:.0f}s')
         time.sleep(wait)
+        if len(candidates) > 1:
+            candidate_index = (candidate_index + 1) % len(candidates)
 
 
 def extract_archive(archive: Path, destination: Path, *, max_total_bytes: int = 1024 * 1024 * 1024) -> None:
@@ -662,6 +711,11 @@ def install_native_tools(
         current_sha = str(_read_receipt(tools_root).get('sha256') or '')
         installed_offline = _valid_install(tools_root, current_sha)
         if installed_offline is not None:
+            if log is not None:
+                log(
+                    '[deps] shared-tools manifest unavailable; keeping the existing '
+                    f'installation at {installed_offline}'
+                )
             if emit is not None:
                 emit(
                     stage='shared_tools', name=f'{name} 100%', name_key='deps.progress.shared_tools_ready',
@@ -702,6 +756,7 @@ def install_native_tools(
             assert manifest is not None
             download_archive(
                 str(manifest['url']), archive, expected_bytes,
+                api_url=str(manifest.get('api_url') or ''),
                 emit=emit, name=name, timeout=timeout, max_retries=max_retries, log=log,
             )
         size = archive.stat().st_size

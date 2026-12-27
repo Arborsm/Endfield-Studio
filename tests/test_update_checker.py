@@ -282,6 +282,48 @@ class UpdateCheckerTests(unittest.TestCase):
         unknown = self._switcher_check('')
         self.assertTrue(unknown['has_update'])
 
+    def test_bem_tools_remote_version_comes_from_asset_name_not_framework_tag(self):
+        def release(repo, timeout=10.0):
+            if repo == uc.BEM_TOOLS_REPO:
+                return {
+                    'ok': True,
+                    'repo': repo,
+                    'tag': 'v4.4.4',
+                    'url': 'https://github.com/Dr-hydra/Better-Endfield/releases/tag/v4.4.4',
+                    'published_at': '2026-12-25',
+                    'notes': '',
+                    'assets': [
+                        {'name': 'BEM-Tools-1.7.5-android-arm64.tar.gz', 'url': '', 'size': 1, 'digest': ''},
+                        {'name': 'BEM-Tools-1.7.5-win-x64.zip', 'url': '', 'size': 1, 'digest': 'sha256:' + 'a' * 64},
+                        {'name': 'BetterEndfieldNext-4.4.4-Setup.exe', 'url': '', 'size': 1, 'digest': ''},
+                    ],
+                    'error': '',
+                }
+            return {'ok': False, 'repo': repo, 'tag': '', 'url': '', 'error': 'offline'}
+
+        env = {
+            'bem_tools': {'installed': True, 'version': '1.7.5'},
+            'be_runtime': {'installed': True, 'version': 'v4.4.2'},
+        }
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(uc, '_fetch_latest_github_release', side_effect=release):
+                report = uc.check_all_updates(Path(td), env_info=env, force=True)
+        bt = next(m for m in report['modules'] if m['key'] == 'bem_tools')
+        self.assertEqual(bt['remote_version'], 'v1.7.5')
+        self.assertFalse(bt['has_update'])
+        # The BEM runtime still tracks the framework release tag.
+        be = next(m for m in report['modules'] if m['key'] == 'be_runtime')
+        self.assertEqual(be['remote_version'], 'v4.4.4')
+        self.assertTrue(be['has_update'])
+
+        older = dict(env, bem_tools={'installed': True, 'version': '1.7.4'})
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(uc, '_fetch_latest_github_release', side_effect=release):
+                report = uc.check_all_updates(Path(td), env_info=older, force=True)
+        bt_old = next(m for m in report['modules'] if m['key'] == 'bem_tools')
+        self.assertTrue(bt_old['has_update'])
+        self.assertIn('v1.7.5', bt_old['status_text'])
+
     def test_pick_studio_installer_asset(self):
         sha = 'a' * 64
         assets = [

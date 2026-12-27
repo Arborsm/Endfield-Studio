@@ -35,6 +35,10 @@ EFF_MIN_RUNTIME_VERSION = 'v2.0.41'
 EFF_MIN_NATIVE_TOOLS_VERSION = 'v2.0.41'
 BEM_TOOLS_REPO = 'Dr-hydra/Better-Endfield'
 BEM_TOOLS_VERSION = '1.7.5'
-BEM_TOOLS_WIN64_SHA256 = '523a5a36aaf8b58b770cd3e548fe73be2054bb2b6bad13881559f462a9e6c41c'
+#: Digest of the current upstream ``BEM-Tools-1.7.5-win-x64.zip`` asset. The
+#: installer prefers the digest GitHub advertises per release asset, because
+#: upstream rebuilds the same BEM-Tools version with different bytes; this
+#: constant is only the fallback when asset metadata is unavailable.
+BEM_TOOLS_WIN64_SHA256 = 'f0990161b82f5daa81686ff9d6df1bffb81e9575329f75b49662b9a7889f2a59'
 BE_RUNTIME_REPO = 'Dr-hydra/Better-Endfield'
 XXMI_REPO = 'SpectrumQT/XXMI-Launcher'

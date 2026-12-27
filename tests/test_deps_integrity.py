@@ -434,10 +434,48 @@ class BemToolsIntegrityTests(unittest.TestCase):
             ):
                 resolver.install_bem_tools()
             download.assert_called_once_with(
-                'BEM-Tools v4.3.5',
+                'BEM-Tools v1.7.5',
                 'https://example.invalid/BEM-Tools-1.7.5-win-x64.zip',
                 sha256=deps_constants.BEM_TOOLS_WIN64_SHA256,
             )
+            meta = json.loads((bem_dir / '.version.json').read_text(encoding='utf-8'))
+            self.assertEqual(meta['version'], '1.7.5')
+            self.assertEqual(meta['tag'], '1.7.5')
+
+    def test_bem_tools_release_version_comes_from_asset_name_and_uses_asset_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            resolver = DependencyResolver(base / 'data', interactive=False, assume_yes=True, allow_download=True)
+            url = 'https://github.com/Dr-hydra/Better-Endfield/releases/download/v4.4.4/BEM-Tools-1.7.5-win-x64.zip'
+            info = {
+                'tag': 'v4.4.4',
+                'asset_name': 'BEM-Tools-1.7.5-win-x64.zip',
+                'url': url,
+                'api_url': 'https://api.github.com/repos/Dr-hydra/Better-Endfield/releases/assets/945628836',
+                'digest': 'a' * 64,
+                'size': 16_211_244,
+            }
+            with mock.patch.object(DependencyResolver, 'fetch_latest_github_asset_info', return_value=info):
+                version, asset_name, download_url = resolver.fetch_latest_bem_tools_release()
+            self.assertEqual(version, '1.7.5')
+            self.assertEqual(asset_name, 'BEM-Tools-1.7.5-win-x64.zip')
+            self.assertEqual(download_url, url)
+
+            archive = base / 'BEM-Tools-1.7.5-win-x64.zip'
+            _write_zip(archive, {'BEM-Tools/catalog/chr.json': b'{}'})
+            with (
+                mock.patch.object(DependencyResolver, 'fetch_latest_github_asset_info', return_value=info),
+                mock.patch.object(DependencyResolver, 'download', return_value=archive) as download,
+            ):
+                dst, version = resolver.install_bem_tools()
+            self.assertEqual(version, '1.7.5')
+            download.assert_called_once_with('BEM-Tools v1.7.5', url, sha256='a' * 64)
+            self.assertEqual(dst, (resolver.bem_tools_dir() / 'catalog').resolve())
+            meta = json.loads((resolver.bem_tools_dir() / '.version.json').read_text(encoding='utf-8'))
+            self.assertEqual(meta['version'], '1.7.5')
+            self.assertEqual(meta['release'], 'v4.4.4')
+            _exe, _cat, detected = resolver.find_bem_tools()
+            self.assertEqual(detected, '1.7.5')
 
 
 if __name__ == '__main__':
