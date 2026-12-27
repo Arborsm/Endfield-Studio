@@ -51,6 +51,7 @@ class Work:
     DOWNLOADS = ROOT / 'downloads'
     CORPUS = ROOT / 'corpus'
     ARCHIVE = ROOT / 'archive'
+    LIBRARY_TRASH = ARCHIVE / 'trash' / 'library'
     SCRATCH = ROOT / 'scratch'
     RESEARCH = ROOT / 'research'
 
@@ -110,6 +111,7 @@ class Work:
 
 # Old locations are only used at the upgrade boundary. Unknown user files stay put.
 _LEGACY_WORK = {
+    Path('trash/library'): Work.LIBRARY_TRASH,
     Path('work/gui-settings.json'): Work.SETTINGS,
     Path('work/mod-profiles'): Work.MOD_PROFILES,
     Path('work/mod-loadouts.json'): Work.LOADOUTS,

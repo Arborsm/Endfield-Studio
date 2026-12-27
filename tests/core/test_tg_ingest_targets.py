@@ -238,9 +238,10 @@ class MultiModNamespaceAndScanTests(unittest.TestCase):
                     'drawindexed = 10434, 0, 0\n',
                 )
 
+            from tests.ecosystems.context import make_context
+
             mods_dir = td_path / 'EFMI_Mods'
-            ctx = mock.Mock()
-            ctx.settings.return_value = {'efmi_mods_dir': str(mods_dir)}
+            ctx = make_context(td_path / 'data', {'efmi_mods_dir': str(mods_dir)})
             imported = import_efmi_mod(ctx, arc, explicit_dir=str(mods_dir))
             self.assertEqual(len(imported), 2)
             ult_dir = next(Path(p) for p in imported if Path(p).name == 'UltForm')

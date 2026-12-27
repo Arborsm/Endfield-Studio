@@ -9,14 +9,32 @@ from typing import Any
 from studio.core.mod_library.importer import unique_dest
 from studio.core.mod_library.junctions import is_mod_junction, remove_mod_junction
 from studio.core.mod_library.prefs import is_folder_ignored
+from studio.core.mod_profiles import normalized_character
 from studio.core.mod_library.scanner import (
     MANAGED_MARKER,
     build_char_token_map,
     detect_mod_folder_char,
+    find_mod_inis,
     scan_eff_library,
     set_folder_inis_live,
 )
 from studio.i18n import tr
+
+
+def _check_folder_name(name: str) -> None:
+    if (not name or name.startswith('.') or name != name.strip() or name.endswith('.')
+            or any(c in name for c in ('/', '\\', ':', '\x00'))):
+        raise ValueError(tr('library.errors.mod_not_found', folder=name))
+
+
+def checked_eff_mod_folder(plugin_dir: Path, name: str, in_mods: bool) -> Path:
+    """Only delete real packages; junction detachment is handled separately."""
+    _check_folder_name(name)
+    path = plugin_dir / ('mods' if in_mods else 'mod_library') / name
+    if path.is_symlink() or is_mod_junction(path) or not any(find_mod_inis(path)):
+        raise ValueError(tr('library.errors.mod_not_found', folder=name))
+    return path
+
 
 def archive_mods_to_library(
     root: Path,
@@ -91,6 +109,7 @@ def activate_mod_in_library(
     lib_dir = plugin_dir / 'mod_library'
     mods_dir.mkdir(parents=True, exist_ok=True)
     lib_dir.mkdir(parents=True, exist_ok=True)
+    _check_folder_name(folder_name)
     if is_folder_ignored(data_root, plugin_dir, folder_name):
         raise ValueError(tr('library.errors.ignored_mod', folder=folder_name))
 
@@ -108,7 +127,7 @@ def activate_mod_in_library(
 
     # Disable & move other active mods of the same character into mod_library (scanning only mods_dir, never mod_library).
     disabled: list[str] = []
-    if target_char != 'other':
+    if normalized_character(target_char):
         try:
             candidates = sorted(os.scandir(mods_dir), key=lambda d: d.name.lower())
         except OSError:
@@ -166,6 +185,7 @@ def deactivate_mod_to_library(
     data_root: Path | None = None,
 ) -> str:
     plugin_dir = Path(plugin_dir).resolve()
+    _check_folder_name(folder_name)
     if is_folder_ignored(data_root, plugin_dir, folder_name):
         raise ValueError(tr('library.errors.ignored_mod', folder=folder_name))
     src = plugin_dir / 'mods' / folder_name
@@ -192,6 +212,7 @@ def delete_eff_mod(
     data_root: Path | None = None,
 ) -> None:
     plugin_dir = Path(plugin_dir).resolve()
+    _check_folder_name(folder_name)
     if is_folder_ignored(data_root, plugin_dir, folder_name):
         raise ValueError(tr('library.errors.ignored_mod', folder=folder_name))
     sub = 'mods' if in_mods else 'mod_library'
@@ -199,5 +220,4 @@ def delete_eff_mod(
     if is_mod_junction(target):
         remove_mod_junction(target)
         return
-    if target.is_dir():
-        shutil.rmtree(target)
+    shutil.rmtree(checked_eff_mod_folder(plugin_dir, folder_name, in_mods))

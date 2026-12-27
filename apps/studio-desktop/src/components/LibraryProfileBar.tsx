@@ -50,14 +50,14 @@ export function LibraryProfileBar({
   exclusive,
   onChangeExclusive,
   onApplied,
-  onSelectConflictChar,
+  onSelectConflict,
 }: {
   ecosystem: 'eff' | 'efmi' | 'bem';
   conflicts?: LibraryConflicts | null;
   exclusive: boolean;
   onChangeExclusive: (next: boolean) => void;
   onApplied: () => void;
-  onSelectConflictChar?: (charDisplay: string) => void;
+  onSelectConflict?: (conflict: ModConflictInfo) => void;
 }) {
   const { t } = useTranslation();
   const [profiles, setProfiles] = useState<ModProfileRecord[]>([]);
@@ -121,11 +121,15 @@ export function LibraryProfileBar({
     }
   };
 
-  const conflictEntries = Object.values(conflicts?.byCharacter ?? {});
+  const conflictEntries = Object.entries(conflicts?.byCharacter ?? {}).map(([key, info]) => ({
+    ...info,
+    key: info.key ?? key,
+  }));
+  const conflictCount = conflicts?.totalConflicts ?? conflictEntries.length;
 
   return (
     <div className="lib-head-group">
-      {conflictEntries.length > 0 ? (
+      {conflictCount > 0 ? (
         <Menu>
           <MenuTrigger disableButtonEnhancement>
             <button
@@ -138,8 +142,8 @@ export function LibraryProfileBar({
               <span className="lib-head-dot is-warn" aria-hidden="true" />
               <span>
                 {t('library.conflictCount', {
-                  count: conflictEntries.length,
-                  defaultValue: `${conflictEntries.length} 角色冲突`,
+                  count: conflictCount,
+                  defaultValue: `${conflictCount} 角色冲突`,
                 })}
               </span>
             </button>
@@ -147,10 +151,7 @@ export function LibraryProfileBar({
           <MenuPopover>
             <MenuList>
               {conflictEntries.map((c) => (
-                <MenuItem
-                  key={c.character}
-                  onClick={() => onSelectConflictChar?.(c.character)}
-                >
+                <MenuItem key={c.key} onClick={() => onSelectConflict?.(c)}>
                   <div>
                     <Text weight="semibold" size={200}>
                       {c.character}

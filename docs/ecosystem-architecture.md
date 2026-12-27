@@ -33,6 +33,10 @@ Endfield Studio 通过共享内核和三套生态适配器管理 EFF、EFMI/XXMI
 | **EFMI (XXMI)**（实验可选） | `studio/ecosystems/efmi/` | 启动方式选择（原版 vs `XXMI Launcher.exe --nogui --xxmi EFMI`），单模组用 `DISABLED ` 目录前缀 | 源生态管理与 3D 查看器预览，提供一键送往 EFF 转换队列或 BEM 秒转出口 |
 | **BEM (BE Next)**（实验可选） | `studio/ecosystems/bem/` | `runtime.ini` `[CustomModel]` + `[Mod.<id>]`（同角色互斥单包、1.1 选项组与 1.5 驱动热键预设）+ `xinput1_4.dll` 归属校验 | 纯 Python 缓冲直通 + `vb2` 重映射 + BEM 1.0/1.1/1.3 打包（`BemConverter.exe` 校验或原生 Zstd 写入，免 Blender） |
 
+**模组库管理**：EFF 支持角色分组与自定义分组。分组只影响展示，不能消除同角色已启用模组间的冲突；未分类模组不参与角色互斥。EFMI 支持目录和压缩包导入，忽略名单按 Mods 的顶层目录匹配（包括 `DISABLED ` 前缀），扫描和批量转换跳过忽略项。
+
+EFF 与 EFMI 的软删除内容位于数据根下的 `work/archive/trash/library/`，按生态与原库隔离。切换库后，需切回原库才能恢复或彻底删除该库的条目；同名目的目录不会被覆盖。此目录不属于可清理缓存。
+
 ### 3. 三格式全离线优先 3D 查看器与 LOD 工作室
 
 `viewer.describe` 自动识别 EFF 目录、`.bem` / BEM-ZIP 文件、EFMI 模组目录以及官方解包预制体（动态发现全部可操作干员、武器、NPC 与基建设施）：

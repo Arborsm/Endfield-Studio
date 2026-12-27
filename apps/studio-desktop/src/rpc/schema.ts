@@ -151,6 +151,12 @@ export interface ModConflictInfo {
   otherMods?: string[];
   crossEcosystems?: string[];
   crossMods?: string[];
+  /** Client-side stable identity of the backend conflict group (display remap). */
+  key?: string;
+  /** Effective custom group every conflicted mod belongs to, when shared. */
+  groupId?: string;
+  /** Effective character label every conflicted mod is shown under, when shared. */
+  charLabel?: string;
 }
 
 export interface LibraryConflicts {
@@ -1684,7 +1690,7 @@ export interface RpcMethodMap {
       inMods?: boolean;
       confirm?: boolean;
       permanent?: boolean;
-      ecosystem?: EcosystemId;
+      ecosystem?: 'eff' | 'efmi';
       modId?: string;
     },
     { scan?: EffLibraryScanResult | EcosystemLibraryScanResult; trashed?: LibraryTrashItem | null }
@@ -1701,23 +1707,23 @@ export interface RpcMethodMap {
     }
   >;
   'library.trash.list': RpcEndpoint<
-    { ecosystem?: EcosystemId } | void | Record<string, never>,
+    { ecosystem?: 'eff' | 'efmi' } | void | Record<string, never>,
     { items: LibraryTrashItem[] }
   >;
   'library.restore': RpcEndpoint<
-    { id: string; ecosystem?: EcosystemId },
+    { id: string; ecosystem?: 'eff' | 'efmi' },
     { restored?: LibraryTrashItem; scan?: EffLibraryScanResult | EcosystemLibraryScanResult }
   >;
   'library.purge': RpcEndpoint<
-    { id?: string; ecosystem?: EcosystemId } | void,
+    { id?: string; ecosystem?: 'eff' | 'efmi' } | void,
     { purged: string[]; scan?: EffLibraryScanResult | EcosystemLibraryScanResult }
   >;
   'library.ignore': RpcEndpoint<
-    { folder?: string; pattern?: string; ecosystem?: EcosystemId },
+    { folder?: string; pattern?: string; ecosystem?: 'eff' | 'efmi' },
     { ignored_folders: string[]; scan?: EffLibraryScanResult | EcosystemLibraryScanResult }
   >;
   'library.unignore': RpcEndpoint<
-    { folder?: string; pattern?: string; ecosystem?: EcosystemId },
+    { folder?: string; pattern?: string; ecosystem?: 'eff' | 'efmi' },
     { ignored_folders: string[]; scan?: EffLibraryScanResult | EcosystemLibraryScanResult }
   >;
   'library.groups.list': RpcEndpoint<
@@ -1725,7 +1731,11 @@ export interface RpcMethodMap {
     { groups: LibraryGroup[]; char_assignments?: LibraryCharAssignments }
   >;
   'library.groups.save': RpcEndpoint<
-    { groups: LibraryGroup[]; char_assignments?: LibraryCharAssignments },
+    {
+      groups: LibraryGroup[];
+      char_assignments?: LibraryCharAssignments;
+      ecosystem?: 'eff';
+    },
     { groups: LibraryGroup[]; char_assignments?: LibraryCharAssignments }
   >;
   'library.import': RpcEndpoint<

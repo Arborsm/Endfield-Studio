@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from studio.core.mod_profiles import character_key
 from studio.ecosystems.registry import all_adapters, get_adapter, probe_all_runtimes
 from studio.server.context import ServerContext
 from studio.server.rpc import invalid_params
@@ -83,16 +84,7 @@ def register(registry: dict) -> None:
         force = bool(params.get('force')) if isinstance(params, dict) else False
         try:
             adapter = get_adapter(eco)
-            res = adapter.scan_mods(ctx, force=force)
-            if isinstance(res, dict) and isinstance(res.get('entries'), list):
-                from studio.core.mod_profiles import compute_character_conflicts
-                res['conflicts'] = compute_character_conflicts(
-                    res['entries'],
-                    id_key='id' if (res['entries'] and 'id' in res['entries'][0]) else 'name',
-                    active_key='enabled',
-                    char_key='char_display',
-                )
-            return res
+            return adapter.scan_mods(ctx, force=force)
         except (ValueError, FileNotFoundError) as exc:
             raise invalid_params(str(exc)) from exc
 
@@ -106,16 +98,16 @@ def register(registry: dict) -> None:
         enabled = params['enabled']
         try:
             adapter = get_adapter(eco)
-            if exclusive and enabled:
+            if exclusive and enabled and eco != 'bem':
                 scan = adapter.scan_mods(ctx, force=False)
                 entries = (scan or {}).get('entries') or []
                 target = next((e for e in entries if str(e.get('id') or e.get('name') or '') == mod_id), None)
-                tchar = str((target or {}).get('char_display') or '').strip().casefold()
-                if tchar and tchar not in ('-', '—', '未知', 'unknown'):
+                tchar = character_key(target or {})
+                if tchar:
                     for e in entries:
                         eid = str(e.get('id') or e.get('name') or '')
                         if eid and eid != mod_id and e.get('enabled'):
-                            if str(e.get('char_display') or '').strip().casefold() == tchar:
+                            if character_key(e) == tchar:
                                 try:
                                     adapter.set_mod_enabled(ctx, eid, False, in_active_dir=bool(e.get('in_active_dir', True)))
                                 except (OSError, ValueError, RuntimeError) as exc:

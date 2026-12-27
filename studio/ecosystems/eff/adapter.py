@@ -80,6 +80,7 @@ class EffAdapter:
             'active_count': int(raw.get('active_count') or 0),
             'library_count': int(raw.get('library_count') or 0),
             'conflict_chars': list(raw.get('conflict_chars') or []),
+            'conflicts': raw['conflicts'],
             'root_id': raw.get('pluginRootId'),
             'raw': raw,
         }

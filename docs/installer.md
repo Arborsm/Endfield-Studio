@@ -42,6 +42,8 @@
 
 ## 数据保留与升级语义
 
+迁移数据根时，模组回收站随工作目录保留；旧版 `trash/library/` 的条目迁入 `work/archive/trash/library/`，不覆盖目标中已有文件。
+
 安装器优先读取 `work/config/gui-settings.json`。仅在新文件不存在时沿用旧的 `work/gui-settings.json`，首次保存时保留原有字段。其余工作数据由 Studio 启动时按[工作目录布局](conversion/setup.md#工作目录布局)迁移。
 
 - 程序文件与用户数据严格分离：程序位于自选安装目录，用户数据位于 `%APPDATA%/Endfield-Studio/data` 或 `data-root.json` 指向的自定义目录。

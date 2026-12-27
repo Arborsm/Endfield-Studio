@@ -13,16 +13,21 @@ from studio.paths import Work
 _PROFILES_VERSION = 1
 
 
-def _norm_char(value: str | None) -> str:
-    s = str(value or '').strip()
-    if not s or s in ('-', '—', '未知', 'Unknown', 'unknown'):
+def normalized_character(value: str | None) -> str:
+    """Exclude synthetic buckets from both warnings and exclusive activation."""
+    key = str(value or '').strip().casefold()
+    if key in ('-', '—', '未知', 'unknown', '其他 / 未分组', '其他/未分组',
+               'other / ungrouped', 'other/ungrouped', '未归类', '未分组', 'other'):
         return ''
-    # The synthetic bucket for unclassified/other mods (e.g. MMD motion
-    # libraries, logic-only helper packs) is not a character and must never
-    # participate in same-character conflict detection.
-    if s.casefold() in ('其他 / 未分组', '其他/未分组', 'other / ungrouped', '未归类', '未分组', 'other'):
+    return key
+
+
+def character_key(entry: dict[str, Any], char_key: str = 'char_display', char_id_key: str = 'char_id') -> str:
+    cid = str(entry.get(char_id_key) or '').strip()
+    if cid and not normalized_character(cid):
         return ''
-    return s.casefold()
+    display = normalized_character(entry.get(char_key))
+    return (normalized_character(cid) or display) if display else ''
 
 
 def compute_character_conflicts(
@@ -45,9 +50,7 @@ def compute_character_conflicts(
     for entry in entries:
         if not entry.get(active_key):
             continue
-        if char_id_key and str(entry.get(char_id_key) or '').strip().casefold() == 'other':
-            continue
-        ck = _norm_char(entry.get(char_key))
+        ck = character_key(entry, char_key, char_id_key)
         if not ck:
             continue
         active_by_char.setdefault(ck, []).append(entry)
@@ -58,10 +61,10 @@ def compute_character_conflicts(
 
     for ck, group in active_by_char.items():
         same_eco = len(group) > 1
-        cross = other_map.get(ck) or []
+        display = str(group[0].get(char_key) or ck)
+        cross = other_map.get(normalized_character(display)) or []
         if not same_eco and not cross:
             continue
-        display = str(group[0].get(char_key) or ck)
         mod_ids = [str(e.get(id_key) or '') for e in group]
         cross_ecos = sorted({eco for eco, _ in cross})
         cross_mods = [f'{eco.upper()}: {name}' for eco, name in cross]
@@ -73,7 +76,8 @@ def compute_character_conflicts(
             'crossEcosystems': cross_ecos,
             'crossMods': cross_mods,
         }
-        by_char[display] = info
+        key = display if display not in by_char else f'{display} ({ck})'
+        by_char[key] = info
         for mid in mod_ids:
             others = [m for m in mod_ids if m != mid]
             by_mod[mid] = {

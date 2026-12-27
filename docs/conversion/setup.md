@@ -43,7 +43,7 @@
 | `downloads/` | `gamebanana/` 下载记录与文件、`updates/` 更新安装包 |
 | `corpus/` | 回归样本、清单、基线和批量验证结果 |
 | `research/` | 本地研究资料和开发用参考仓库 |
-| `archive/` | 已结束的实验、旧报告及迁移冲突副本 |
+| `archive/` | 模组回收站（`trash/library/`）、已结束的实验、旧报告及迁移冲突副本 |
 | `scratch/` | 按任务隔离的临时实验 |
 
 升级前先退出旧版。Studio 启动时按已知名称就地迁移；目标已存在时保留目标，冲突的旧文件另存到 `work/archive/legacy-conflicts/`。不识别的文件留在原位。更换数据根并选择迁移时执行合并复制，不删除源目录。显式指定的 `--work` 和 `--reports` 路径仍由调用方控制。

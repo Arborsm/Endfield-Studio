@@ -5,52 +5,44 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
-import threading
 from typing import Any
 
 from studio.core.characters import auto_detect_character
 from studio.core.characters import list_characters
 from studio.core.mod_library.efmi_scan import clean_efmi_folder_name
 from studio.core.mod_library.efmi_scan import is_disabled_rel_path
+from studio.core.mod_library.efmi_scan import is_scanned_efmi_mod
 from studio.core.mod_library.efmi_scan import looks_like_efmi_character_mod
 from studio.core.mod_library.efmi_scan import meaningful_efmi_mod_name
 from studio.core.mod_library.efmi_scan import preserve_shared_namespace_assets
 from studio.core.mod_library.efmi_scan import scan_efmi_mods_dir
 from studio.core.mod_library.importer import safe_extract_archive
 from studio.core.mod_library.importer import unique_dest
-from studio.core.mod_library.prefs import is_folder_ignored
+from studio.core.mod_library.prefs import matches_ignored_folder
 from studio.core.mod_library.prefs import list_ignored_folders
 from studio.core.mod_library.scanner import dir_size_mb
 from studio.core.mod_library.scanner import find_preview_in_dir
+from studio.core.mod_library.service import LIBRARY_MUTATION_LOCK
+from studio.core.mod_profiles import compute_character_conflicts, normalized_character
 from studio.ecosystems.base import ModRecord
 from studio.ecosystems.base import make_thumbnail
 from studio.ecosystems.efmi.runtime import resolve_efmi_mods_dir
 from studio.i18n import tr
 from studio.paths import Work
 
-_EFMI_MUTATION_LOCK = threading.Lock()
 _DISABLED_PREFIX_RE = re.compile(r'^disabled[\s_-]*', re.IGNORECASE)
 
 
-def _efmi_ignore_name(rel_or_name: str) -> str:
-    """Return the scan-root-level folder name for an EFMI mod path/id."""
-    raw = str(rel_or_name or '').replace('\\', '/').strip('/')
-    return raw.split('/', 1)[0].strip() if raw else ''
-
-
-def is_efmi_folder_ignored(data_root: Path | None, mods_root: Path, rel_or_name: str) -> bool:
-    """True when the top-level folder under ``mods_root`` is in the EFMI ignore list.
-
-    EFMI folders may carry a ``DISABLED `` prefix that is toggled when a mod is
-    enabled/disabled, so matching is done against both the raw and cleaned name.
-    """
-    name = _efmi_ignore_name(rel_or_name)
-    if not name:
+def matches_efmi_ignore(patterns: list[str], rel_id: str) -> bool:
+    top = rel_id.replace('\\', '/').split('/', 1)[0].strip()
+    if not patterns:
         return False
-    if is_folder_ignored(data_root, mods_root, name):
-        return True
-    cleaned = clean_efmi_folder_name(name)
-    return bool(cleaned) and cleaned != name and is_folder_ignored(data_root, mods_root, cleaned)
+    cleaned = clean_efmi_folder_name(top)
+    return matches_ignored_folder(patterns, top) or (cleaned != top and matches_ignored_folder(patterns, cleaned))
+
+
+def is_efmi_folder_ignored(data_root: Path | None, mods_root: Path, rel_id: str) -> bool:
+    return matches_efmi_ignore(list_ignored_folders(data_root, mods_root), rel_id)
 
 
 def _is_disabled_rel(rel: Path) -> bool:
@@ -61,15 +53,19 @@ def _clean_display_name(folder_name: str) -> str:
     return clean_efmi_folder_name(folder_name)
 
 
-def _resolve_mod_path(mods_root: Path, mod_id: str) -> Path:
-    raw = str(mod_id or '').strip().replace('\\', '/')
-    if not raw or raw.startswith('/') or '..' in Path(raw).parts or ':' in raw:
-        raise ValueError(f'invalid EFMI mod id: {mod_id}')
-    target = (mods_root / raw).resolve()
-    try:
-        target.relative_to(mods_root.resolve())
-    except ValueError as exc:
-        raise ValueError('EFMI mod path escapes mods directory') from exc
+def validated_efmi_mod_path(data_root: Path | None, mods_root: Path, mod_id: str) -> Path:
+    """Only a canonical ID for a mod discoverable in this root may be mutated."""
+    raw = str(mod_id or '')
+    rel = Path(raw)
+    root = mods_root.resolve()
+    if (not rel.parts or rel.anchor or '\x00' in raw or ':' in raw or '\\' in raw or '..' in rel.parts
+            or rel.as_posix() != raw or raw != raw.strip()):
+        raise ValueError(tr('library.errors.mod_not_found', folder=raw))
+    target = root / rel
+    if target.resolve() != target or not is_scanned_efmi_mod(root, rel):
+        raise ValueError(tr('library.errors.mod_not_found', folder=raw))
+    if is_efmi_folder_ignored(data_root, root, raw):
+        raise ValueError(tr('library.errors.ignored_mod', folder=raw))
     return target
 
 
@@ -90,6 +86,7 @@ def scan_efmi_library(
             'active_count': 0,
             'library_count': 0,
             'conflict_chars': [],
+            'conflicts': compute_character_conflicts([]),
             'root_id': None,
             'ignored_folders': [],
         }
@@ -114,7 +111,7 @@ def scan_efmi_library(
             rel = mod_path.relative_to(mods_root)
         except ValueError:
             continue
-        if is_efmi_folder_ignored(data_root, mods_root, rel.as_posix()):
+        if matches_efmi_ignore(ignored_folders, rel.as_posix()):
             continue
         rel_id = rel.as_posix()
         enabled = not _is_disabled_rel(rel)
@@ -129,7 +126,7 @@ def scan_efmi_library(
             char_id, det_reason = None, ''
         char_id = char_id or ''
         char_display = roster.get(char_id, char_id) if char_id else ''
-        if enabled and char_id and char_id != 'other':
+        if enabled and normalized_character(char_id):
             active_by_char[char_id] = active_by_char.get(char_id, 0) + 1
 
         preview_src = find_preview_in_dir(mod_path)
@@ -185,6 +182,7 @@ def scan_efmi_library(
         'active_count': active_count,
         'library_count': disabled_count,
         'conflict_chars': conflict_chars,
+        'conflicts': compute_character_conflicts(entries, id_key='id', active_key='enabled'),
         'root_id': mods_root_id,
         'ignored_folders': ignored_folders,
     }
@@ -201,13 +199,9 @@ def set_efmi_mod_enabled(
     mods_root = resolve_efmi_mods_dir(ctx, explicit_dir)
     if mods_root is None or not mods_root.is_dir():
         raise ValueError('EFMI Mods directory is not configured')
-    with _EFMI_MUTATION_LOCK:
-        target = _resolve_mod_path(mods_root, mod_id)
-        if not target.is_dir():
-            raise FileNotFoundError(f'EFMI mod folder not found: {mod_id}')
+    with LIBRARY_MUTATION_LOCK:
+        target = validated_efmi_mod_path(ctx.data_root, mods_root, mod_id)
         rel = target.relative_to(mods_root)
-        if is_efmi_folder_ignored(getattr(ctx, 'data_root', None), mods_root, rel.as_posix()):
-            raise ValueError(tr('library.errors.ignored_mod', folder=rel.as_posix()))
         parent_disabled = any(bool(_DISABLED_PREFIX_RE.match(p)) for p in rel.parts[:-1])
         if enabled and parent_disabled:
             raise ValueError(
@@ -216,12 +210,16 @@ def set_efmi_mod_enabled(
             )
 
         base_name = _clean_display_name(target.name)
+        if base_name in ('.', '..'):
+            raise ValueError(tr('library.errors.mod_not_found', folder=mod_id))
         desired_name = base_name if enabled else f'DISABLED {base_name}'
         if target.name == desired_name:
             return {'id': rel.as_posix(), 'enabled': enabled, 'path': str(target)}
         dest = target.with_name(desired_name)
         if dest.exists():
             dest = unique_dest(target.parent, desired_name)
+        if is_efmi_folder_ignored(ctx.data_root, mods_root, dest.relative_to(mods_root).as_posix()):
+            raise ValueError(tr('library.errors.ignored_mod', folder=dest.name))
         try:
             target.rename(dest)
         except PermissionError as exc:
@@ -240,13 +238,8 @@ def delete_efmi_mod(ctx: Any, mod_id: str, *, explicit_dir: str | None = None) -
     mods_root = resolve_efmi_mods_dir(ctx, explicit_dir)
     if mods_root is None or not mods_root.is_dir():
         raise ValueError('EFMI Mods directory is not configured')
-    with _EFMI_MUTATION_LOCK:
-        target = _resolve_mod_path(mods_root, mod_id)
-        if not target.is_dir() or target == mods_root:
-            raise FileNotFoundError(f'EFMI mod folder not found: {mod_id}')
-        rel = target.relative_to(mods_root)
-        if is_efmi_folder_ignored(getattr(ctx, 'data_root', None), mods_root, rel.as_posix()):
-            raise ValueError(tr('library.errors.ignored_mod', folder=rel.as_posix()))
+    with LIBRARY_MUTATION_LOCK:
+        target = validated_efmi_mod_path(ctx.data_root, mods_root, mod_id)
         shutil.rmtree(target)
         return mod_id
 
@@ -270,19 +263,28 @@ def import_efmi_mod(
         raise FileNotFoundError(f'EFMI import source not found: {src}')
 
     imported: list[str] = []
-    with _EFMI_MUTATION_LOCK:
+    with LIBRARY_MUTATION_LOCK:
         def _install_dir(
             mod_dir: Path,
             preferred_name: str | None = None,
             tree_root: Path | None = None,
         ) -> Path:
             name = _clean_display_name(preferred_name or mod_dir.name)
+            if not name or name in ('.', '..') or Path(name).name != name or ':' in name or '\\' in name:
+                raise ValueError(tr('library.errors.mod_not_found', folder=name))
             dest = mods_root / name
+            if is_efmi_folder_ignored(ctx.data_root, mods_root, name):
+                raise ValueError(tr('library.errors.ignored_mod', folder=name))
             if dest.exists():
                 if overwrite:
+                    validated_efmi_mod_path(ctx.data_root, mods_root, name)
+                    if mod_dir.is_relative_to(dest):
+                        raise ValueError(f'Cannot overwrite the import source: {mod_dir}')
                     shutil.rmtree(dest)
                 else:
                     dest = unique_dest(mods_root, name)
+                    if is_efmi_folder_ignored(ctx.data_root, mods_root, dest.name):
+                        raise ValueError(tr('library.errors.ignored_mod', folder=dest.name))
             shutil.copytree(mod_dir, dest)
             if tree_root is not None and not find_preview_in_dir(dest):
                 cur_anc = mod_dir.parent

@@ -185,6 +185,22 @@ class BemContainerAndLibraryTests(unittest.TestCase):
             self.assertEqual(scan['active_count'], 1)
             self.assertEqual(scan['conflict_chars'], [])
 
+    def test_unclassified_bem_packages_can_be_enabled_together(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            be_root = base / 'be-root'
+            (be_root / 'packages').mkdir(parents=True)
+            (be_root / 'runtime.ini').write_text('[CustomModel]\nenabled=true\n', encoding='utf-8')
+            ctx = make_context(base, {'bem_dir': str(be_root)})
+            for pkg in ('motion-a', 'motion-b'):
+                source = _make_minimal_bem(base / f'{pkg}.bem', package_id=pkg, char_id='other')
+                import_bem_source(ctx, source, overwrite=True)
+                self.assertEqual(set_bem_mod_enabled(ctx, pkg, True)['disabledPeers'], [])
+            scan = scan_bem_library(ctx)
+            self.assertEqual(scan['active_count'], 2)
+            self.assertEqual(scan['conflicts']['totalConflicts'], 0)
+            self.assertEqual(scan['conflict_chars'], [])
+
     def test_foreign_xinput_proxy_is_flagged_not_owned(self):
         with tempfile.TemporaryDirectory() as td:
             gdir = Path(td)

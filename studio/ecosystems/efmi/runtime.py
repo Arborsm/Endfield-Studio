@@ -99,8 +99,8 @@ def resolve_efmi_mods_dir(ctx: Any, explicit: str | None = None) -> Path | None:
     raw = str(explicit or ctx.settings().get('efmi_mods_dir') or '').strip()
     if raw:
         p = Path(raw).expanduser()
-        if p.is_dir():
-            return p.resolve()
+        # A disconnected configured drive must not redirect mutations to another installation.
+        return p.resolve() if p.is_dir() else None
     detected = detect_efmi_mods_dirs(ctx.data_root)
     # Check Studio-managed XXMI Launcher EFMI/Mods folder first if present
     from studio.paths import resolve_deps_dir

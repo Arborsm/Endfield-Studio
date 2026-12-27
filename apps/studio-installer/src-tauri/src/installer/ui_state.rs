@@ -160,6 +160,13 @@ pub(crate) fn migrate_data_directory(source: &Path, target: &Path) -> (usize, us
         total_copied += c;
         total_skipped += s;
     }
+    let old_trash = source.join("trash/library");
+    if old_trash.is_dir() {
+        let trash = work.join("archive/trash/library");
+        let (copied, skipped) = copy_dir_non_destructive(&old_trash, &trash, None);
+        total_copied += copied;
+        total_skipped += skipped;
+    }
     let prefs = source.join("library-prefs.json");
     let destination = work.join("config/library-prefs.json");
     if prefs.is_file() && !destination.exists() && !target.join("library-prefs.json").exists() {
@@ -754,6 +761,27 @@ mod tests {
         let saved = load_settings(&target.settings(), &target.legacy()).unwrap();
         assert_eq!(saved["theme"], "light");
         assert!(!target.settings().exists());
+    }
+
+    #[test]
+    fn migration_preserves_legacy_trash_and_skips_existing_files() {
+        let source = TempTree::new("old-trash");
+        let target = TempTree::new("new-trash");
+        let old = source.root.join("trash/library/eff/entry");
+        let new = target.root.join("work/archive/trash/library/eff/entry");
+        write_json(&old.join("meta.json"), "old");
+        write_json(&old.join("Mod/mod.ini"), "payload");
+        write_json(&new.join("meta.json"), "new");
+        migrate_data_directory(&source.root, &target.root);
+        assert_eq!(
+            std::fs::read_to_string(new.join("meta.json")).unwrap(),
+            "new"
+        );
+        assert_eq!(
+            std::fs::read_to_string(new.join("Mod/mod.ini")).unwrap(),
+            "payload"
+        );
+        assert!(old.join("Mod/mod.ini").is_file());
     }
 
     #[test]

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from studio.core.characters import list_characters
+from studio.core.mod_profiles import compute_character_conflicts, normalized_character
 from studio.ecosystems.base import ModRecord, make_thumbnail_from_bytes
 from studio.ecosystems.bem.reader import (
     BemFormatError,
@@ -62,6 +63,7 @@ def scan_bem_library(ctx: Any, *, explicit_dir: str | None = None, force: bool =
             'active_count': 0,
             'library_count': 0,
             'conflict_chars': [],
+            'conflicts': compute_character_conflicts([]),
             'root_id': None,
         }
 
@@ -113,7 +115,7 @@ def scan_bem_library(ctx: Any, *, explicit_dir: str | None = None, force: bool =
 
         raw_chr = summary.get('character_id') or ''
         char_id, char_display = char_map.get(raw_chr.casefold(), (raw_chr, raw_chr))
-        if enabled and char_id:
+        if enabled and normalized_character(char_id):
             active_by_char[char_id] = active_by_char.get(char_id, 0) + 1
 
         preview_ref = None
@@ -182,6 +184,7 @@ def scan_bem_library(ctx: Any, *, explicit_dir: str | None = None, force: bool =
         'active_count': active_count,
         'library_count': disabled_count,
         'conflict_chars': conflict_chars,
+        'conflicts': compute_character_conflicts(entries, id_key='id', active_key='enabled'),
         'root_id': bem_root_id,
     }
 
@@ -219,8 +222,8 @@ def set_bem_mod_enabled(
         updates: dict[str, dict[str, str | None]] = {}
         disabled_peers: list[str] = []
 
-        if enabled and exclusive_per_character and target_summary.get('character_id'):
-            target_chr = target_summary['character_id'].casefold()
+        target_chr = normalized_character(target_summary.get('character_id'))
+        if enabled and exclusive_per_character and target_chr:
             ini_data = read_runtime_ini(ini_path)
             for peer_id, (_pf, ps) in all_summaries.items():
                 if peer_id == package_id:

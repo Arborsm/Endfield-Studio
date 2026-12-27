@@ -84,8 +84,10 @@ export function LibraryPage({
   const activeGroupName = ctl.groupFilter
     ? ctl.groups.find((g) => g.id === ctl.groupFilter)?.name ?? ''
     : '';
-  const conflictChars = useMemo(
-    () => Object.keys(ctl.conflicts?.byCharacter ?? {}),
+  const conflictLabels = useMemo(
+    () => [
+      ...new Set(Object.values(ctl.conflicts?.byCharacter ?? {}).map((c) => c.character)),
+    ],
     [ctl.conflicts],
   );
 
@@ -116,7 +118,7 @@ export function LibraryPage({
 
   const handleAssignGroup = async (target: GroupAssignTarget) => {
     const items = assignDialog.items;
-    if (!items.length) {
+    if (ecosystem !== 'eff' || !ctl.groupsReady || !items.length) {
       return;
     }
     const result = applyGroupAssignment(items, target, ctl.groups, {
@@ -247,6 +249,10 @@ export function LibraryPage({
             <StatusPill tone="accent" onClick={() => ctl.selectChar('')}>
               {ctl.charFilter} ×
             </StatusPill>
+          ) : ctl.conflictIds.length > 0 ? (
+            <StatusPill tone="warning" onClick={ctl.clearConflictFilter}>
+              {t('library.conflictFilter', '冲突模组')} ×
+            </StatusPill>
           ) : undefined
         }
         actions={
@@ -257,7 +263,7 @@ export function LibraryPage({
               exclusive={ctl.exclusivePerChar}
               onChangeExclusive={ctl.setExclusivePerChar}
               onApplied={() => ctl.refresh(true)}
-              onSelectConflictChar={(ch) => ctl.selectConflictChar(ch)}
+              onSelectConflict={ctl.selectConflict}
             />
             <span className="lib-head-sep" aria-hidden="true" />
             <div className="lib-head-group">
@@ -317,8 +323,13 @@ export function LibraryPage({
                 <button
                   type="button"
                   className="lib-head-btn"
+                  disabled={!ctl.groupsReady}
                   onClick={() => setGroupsDialog({ open: true, target: null })}
-                  title={t('library.manageGroups', '管理分组')}
+                  title={
+                    ctl.groupsReady
+                      ? t('library.manageGroups', '管理分组')
+                      : t('library.groupsNotReady', '分组数据尚未载入，请稍后重试')
+                  }
                 >
                   <span>{t('library.manageGroups', '管理分组')}</span>
                   {ctl.groups.length > 0 ? (
@@ -382,11 +393,11 @@ export function LibraryPage({
         }
       />
 
-      {ctl.scan && conflictChars.length > 0 ? (
+      {ctl.scan && conflictLabels.length > 0 ? (
         <StudioCard tone="warn" padding="9px 14px" style={{ marginBottom: 10, flexShrink: 0 }}>
           <Text size={200}>
             {t('library.conflictNotice', '检测到同角色多模组同时激活：{{chars}}', {
-              chars: conflictChars.join('、'),
+              chars: conflictLabels.join('、'),
             })}
           </Text>
         </StudioCard>
@@ -421,7 +432,11 @@ export function LibraryPage({
         }}
         selectedCount={selectedCount}
         onGenerateSelectedCovers={ctl.startCoverForSelected}
-        onAssignSelectedGroups={() => setAssignDialog({ open: true, items: selectedItems })}
+        onAssignSelectedGroups={
+          ecosystem === 'eff' && ctl.groupsReady
+            ? () => setAssignDialog({ open: true, items: selectedItems })
+            : undefined
+        }
         onClearSelected={ctl.clearChecked}
       />
 
@@ -471,8 +486,14 @@ export function LibraryPage({
             groups={ctl.groupStats}
             groupFilter={ctl.groupFilter}
             onSelectGroup={ctl.selectGroup}
-            onManageGroups={() => setGroupsDialog({ open: true, target: null })}
-            onNewGroup={() => setNewGroupOpen(true)}
+            onManageGroups={
+              ecosystem === 'eff' && ctl.groupsReady
+                ? () => setGroupsDialog({ open: true, target: null })
+                : undefined
+            }
+            onNewGroup={
+              ecosystem === 'eff' && ctl.groupsReady ? () => setNewGroupOpen(true) : undefined
+            }
             showGroups={ecosystem === 'eff'}
           />
         ) : null}
@@ -578,7 +599,7 @@ export function LibraryPage({
                             ecosystem === 'eff' ? () => setRenameTarget(item) : undefined
                           }
                           onAssignGroup={
-                            ecosystem === 'eff'
+                            ecosystem === 'eff' && ctl.groupsReady
                               ? () => setAssignDialog({ open: true, items: [item] })
                               : undefined
                           }
@@ -654,7 +675,7 @@ export function LibraryPage({
                           ecosystem === 'eff' ? () => setRenameTarget(item) : undefined
                         }
                         onAssignGroup={
-                          ecosystem === 'eff'
+                          ecosystem === 'eff' && ctl.groupsReady
                             ? () => setAssignDialog({ open: true, items: [item] })
                             : undefined
                         }

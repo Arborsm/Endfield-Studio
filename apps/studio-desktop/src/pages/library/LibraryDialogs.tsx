@@ -17,6 +17,7 @@ import {
 } from '@fluentui/react-components';
 import type { EcosystemId } from '../../ecosystems/types';
 import type { LibraryCharAssignments, LibraryGroup, LibraryTrashItem } from '../../rpc/schema';
+import { normalizeGroupMemberships, type GroupAssignTarget } from './libraryGroupAssign';
 import { modLogicalKey } from './libraryModInfo';
 import type { LibraryItem } from './libraryTypes';
 
@@ -62,7 +63,7 @@ export function LibraryDeleteDialog({
                 <>
                   {t(
                     'library.trashConfirm',
-                    '将把该模组文件夹移入 Studio 回收站（data/trash），之后可以恢复。',
+                    '将把该模组文件夹移入 Studio 回收站（work/archive/trash/library），之后可以恢复。',
                   )}
                   <br />
                   <strong>{target?.name}</strong>
@@ -540,7 +541,9 @@ export function LibraryGroupsDialog({
   const ungroupedIn = charAssignments?.ungrouped;
   useEffect(() => {
     if (open) {
-      setDraft(groups.map((g) => ({ ...g, members: [...g.members] })));
+      // Older saves may contain the same mod in several groups; keep the first
+      // owner so the editor cannot keep propagating multi-group membership.
+      setDraft(normalizeGroupMemberships(groups));
       setDraftChar({
         overrides: { ...(charOverridesIn ?? {}) },
         ungrouped: [...(ungroupedIn ?? [])],
@@ -656,9 +659,9 @@ export function LibraryGroupsDialog({
   };
 
   const save = async () => {
-    const cleaned = draft
-      .map((g) => ({ ...g, name: g.name.trim() }))
-      .filter((g) => g.name);
+    const cleaned = normalizeGroupMemberships(
+      draft.map((g) => ({ ...g, name: g.name.trim() })).filter((g) => g.name),
+    );
     const customKeys = new Set(cleaned.flatMap((g) => g.members));
     const assignments: LibraryCharAssignments = {
       overrides: Object.fromEntries(
@@ -1042,12 +1045,6 @@ export function LibraryGroupsDialog({
     </Dialog>
   );
 }
-
-export type GroupAssignTarget = {
-  kind: 'char' | 'custom';
-  id: string;
-  label: string;
-};
 
 export interface LibraryAssignGroupDialogProps {
   open: boolean;

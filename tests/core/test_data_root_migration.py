@@ -73,6 +73,24 @@ class DataRootPointerAndMigrationTests(unittest.TestCase):
                 'legacy',
             )
 
+    def test_legacy_trash_survives_root_copy_and_in_place_upgrade(self):
+        with tempfile.TemporaryDirectory() as td:
+            src, dst = Path(td) / 'old', Path(td) / 'new'
+            rel = Path('efmi/entry/Wrapper/Mod/mod.ini')
+            old = src / 'trash/library' / rel
+            old.parent.mkdir(parents=True)
+            old.write_bytes(b'original')
+            studio_paths.migrate_data_root(src, dst)
+            self.assertEqual((dst / studio_paths.Work.LIBRARY_TRASH / rel).read_bytes(), b'original')
+            self.assertEqual(old.read_bytes(), b'original')
+            current = src / studio_paths.Work.LIBRARY_TRASH / rel
+            current.parent.mkdir(parents=True)
+            current.write_bytes(b'current')
+            studio_paths.migrate_work_layout(src)
+            self.assertEqual(current.read_bytes(), b'current')
+            backup = src / 'work/archive/legacy-conflicts/trash/library' / rel
+            self.assertEqual(backup.read_bytes(), b'original')
+
     def test_explicit_root_upgrades_only_the_selected_workspace(self):
         with tempfile.TemporaryDirectory() as td:
             first, chosen = Path(td) / 'first', Path(td) / 'chosen'

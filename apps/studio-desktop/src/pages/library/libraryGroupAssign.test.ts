@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { applyGroupAssignment } from './libraryGroupAssign';
+import {
+  applyGroupAssignment,
+  canEditGroups,
+  normalizeGroupMemberships,
+} from './libraryGroupAssign';
 import { modLogicalKey } from './libraryModInfo';
 import type { LibraryItem } from './libraryTypes';
 
@@ -29,6 +33,24 @@ describe('applyGroupAssignment', () => {
     expect(out.groups.find((g) => g.id === 'g3')?.members).toEqual(['eff:x']);
     expect(out.charAssignments.overrides[key]).toBeUndefined();
     expect(out.charAssignments.ungrouped).toEqual([]);
+  });
+
+  it('allows group editing only for EFF after the saved groups loaded', () => {
+    expect(canEditGroups('eff', 'ready')).toBe(true);
+    expect(canEditGroups('eff', 'pending')).toBe(false);
+    expect(canEditGroups('eff', 'error')).toBe(false);
+    expect(canEditGroups('efmi', 'ready')).toBe(false);
+    expect(canEditGroups('bem', 'ready')).toBe(false);
+  });
+
+  it('keeps one owner for a mod that old saves list in several groups', () => {
+    const groups = [
+      { id: 'g1', name: 'katsu', members: ['eff:a', 'eff:b'] },
+      { id: 'g2', name: 'mmd', members: ['eff:a', 'eff:c'] },
+    ];
+    const normalized = normalizeGroupMemberships(groups);
+    expect(normalized[0].members).toEqual(['eff:a', 'eff:b']);
+    expect(normalized[1].members).toEqual(['eff:c']);
   });
 
   it('batch assigns multiple mods to a character group', () => {

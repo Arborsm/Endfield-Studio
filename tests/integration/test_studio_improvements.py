@@ -75,6 +75,20 @@ class TestModProfilesAndConflicts(unittest.TestCase):
         self.assertNotIn('其他 / 未分组', res['byCharacter'])
         self.assertIn('庄方宜', res['byCharacter'])
 
+    def test_character_ids_separate_variants_and_ignore_synthetic_labels(self):
+        entries = [
+            {'folder_name': cid, 'active': True, 'char_id': cid, 'char_display': label}
+            for cid, label in [('base', 'Same'), ('ult', 'Same'), ('other', 'Same'),
+                               ('', '未归类'), ('', '未归类'), ('', 'Other / Ungrouped'),
+                               ('', 'Other / Ungrouped'), ('unknown', 'Same')]
+        ]
+        self.assertEqual(compute_character_conflicts(entries)['totalConflicts'], 0)
+        entries += [dict(e, folder_name=e['folder_name'] + '2') for e in entries[:2]]
+        conflicts = compute_character_conflicts(entries)
+        self.assertEqual(conflicts['totalConflicts'], 2)
+        self.assertEqual(conflicts['byModId']['base']['otherMods'], ['base2'])
+        self.assertEqual(conflicts['byModId']['ult']['otherMods'], ['ult2'])
+
     def test_mod_profile_save_list_get_delete_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

@@ -18,7 +18,8 @@ from studio.paths import Work
 
 # Serialize all library mutations: they move directories around and a
 # concurrent scan+delete could otherwise race.
-LIBRARY_MUTATION_LOCK = threading.Lock()
+# The EFMI RPC and its standalone lifecycle helpers share the same lock.
+LIBRARY_MUTATION_LOCK = threading.RLock()
 
 
 def resolve_plugin_dir(ctx: Any, params: dict[str, Any] | None = None) -> Path:

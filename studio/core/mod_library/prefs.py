@@ -133,7 +133,9 @@ def _sync_switcher_ini_exclusions(plugin_dir: Path, patterns: list[str]) -> None
             pass
 
 
-def set_ignored_folders(data_root: Path, plugin_dir: Path, patterns: list[str]) -> list[str]:
+def set_ignored_folders(
+    data_root: Path, plugin_dir: Path, patterns: list[str], *, sync_switcher: bool = True,
+) -> list[str]:
     cleaned: list[str] = []
     seen: set[str] = set()
     for raw in patterns:
@@ -150,34 +152,40 @@ def set_ignored_folders(data_root: Path, plugin_dir: Path, patterns: list[str]) 
     assert bucket is not None
     bucket['ignoredFolders'] = cleaned
     _save_store(data_root, doc)
-    _sync_switcher_ini_exclusions(plugin_dir, cleaned)
+    if sync_switcher:
+        _sync_switcher_ini_exclusions(plugin_dir, cleaned)
     return cleaned
 
 
-def add_ignored_folder(data_root: Path, plugin_dir: Path, pattern: str) -> list[str]:
+def add_ignored_folder(
+    data_root: Path, plugin_dir: Path, pattern: str, *, sync_switcher: bool = True,
+) -> list[str]:
     clean = clean_pattern(pattern)
     current = list_ignored_folders(data_root, plugin_dir)
     if clean.casefold() not in {p.casefold() for p in current}:
         current.append(clean)
-    return set_ignored_folders(data_root, plugin_dir, current)
+    return set_ignored_folders(data_root, plugin_dir, current, sync_switcher=sync_switcher)
 
 
-def remove_ignored_folder(data_root: Path, plugin_dir: Path, pattern: str) -> list[str]:
+def remove_ignored_folder(
+    data_root: Path, plugin_dir: Path, pattern: str, *, sync_switcher: bool = True,
+) -> list[str]:
     target = str(pattern or '').strip().casefold()
     current = list_ignored_folders(data_root, plugin_dir)
     remaining = [p for p in current if p.casefold() != target]
-    return set_ignored_folders(data_root, plugin_dir, remaining)
+    return set_ignored_folders(data_root, plugin_dir, remaining, sync_switcher=sync_switcher)
 
 
 def is_folder_ignored(data_root: Path | None, plugin_dir: Path, folder_name: str) -> bool:
     name = str(folder_name or '').strip()
     if not name or data_root is None:
         return False
+    return matches_ignored_folder(list_ignored_folders(data_root, plugin_dir), name)
+
+
+def matches_ignored_folder(patterns: list[str], name: str) -> bool:
     low = name.casefold()
-    for pattern in list_ignored_folders(data_root, plugin_dir):
-        if fnmatchcase(low, pattern.casefold()):
-            return True
-    return False
+    return any(fnmatchcase(low, pattern.casefold()) for pattern in patterns)
 
 
 # ---------------------------------------------------------------------------
@@ -223,6 +231,11 @@ def _clean_groups(raw: Any) -> list[dict[str, Any]]:
             group['color'] = color
         groups.append(group)
     groups.sort(key=lambda g: (g['order'], g['name'].casefold()))
+    # Older stores allowed multiple memberships. Preserve the first displayed owner.
+    assigned: set[str] = set()
+    for group in groups:
+        group['members'] = [key for key in group['members'] if key not in assigned]
+        assigned.update(group['members'])
     return groups
 
 
@@ -277,6 +290,27 @@ def list_char_assignments(data_root: Path | None, plugin_dir: Path) -> dict[str,
     doc = _load_store(data_root)
     bucket = _plugin_bucket(doc, plugin_dir)
     return _clean_char_assignments((bucket or {}).get('charAssignments'))
+
+
+def save_group_assignments(
+    data_root: Path, plugin_dir: Path, groups: list[dict[str, Any]], assignments: dict | None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Commit both parts of the EFF editor state in one preferences write."""
+    doc = _load_store(data_root)
+    bucket = _plugin_bucket(doc, plugin_dir, create=True)
+    assert bucket is not None
+    cleaned = _clean_groups(groups)
+    members = {key for group in cleaned for key in group['members']}
+    chars = _clean_char_assignments(bucket.get('charAssignments') if assignments is None else assignments)
+    keys = members.union(chars['overrides'], chars['ungrouped'])
+    if any(not key.startswith('eff:') for key in keys):
+        raise ValueError('custom groups can contain only EFF mods')
+    for key in members:
+        chars['overrides'].pop(key, None)
+    chars['ungrouped'] = [key for key in chars['ungrouped'] if key not in members]
+    bucket.update(groups=cleaned, charAssignments=chars)
+    _save_store(data_root, doc)
+    return cleaned, chars
 
 
 def save_char_assignments(

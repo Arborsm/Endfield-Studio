@@ -30,6 +30,7 @@ Endfield Studio 是 EFMI/XXMI、EFF 与 BEM 三个生态的统一桌面工作台
 
 - 安装器版本号以 `studio/version.py` 的 `APP_VERSION` 为唯一真源，编译期自动同步至 Rust、Vite、Tauri 与打包脚本。
 - 用户可选择程序安装目录（实际安装到所选目录下的 `Endfield-Studio` 子目录）与用户数据目录；支持非破坏性自动迁移旧版（`Endfield-EFF-Studio`）或既有数据。
+- 更换数据目录并选择迁移时，保留原模组回收站及其恢复信息。
 - 覆盖安装必须保留用户数据，并在失败时回滚程序文件。安装器与主程序共用 `work/config/gui-settings.json`；旧版偏好自动迁入，已有目标设置优先。
 - 卸载默认保留用户数据，只有用户明确勾选才删除 `%APPDATA%/Endfield-Studio`。
 - 安装前支持实时预览并预配置：语言、明暗模式、8 套主程序配色预设、边角风格、界面密度、内置背景、顶部三色条、自动下载开关、模组库默认视图、转换贴图上限与扩展生态（EFMI / BEM）。

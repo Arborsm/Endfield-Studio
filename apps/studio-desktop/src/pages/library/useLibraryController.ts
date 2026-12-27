@@ -14,6 +14,7 @@ import type {
   LibraryCharAssignments,
   LibraryGroup,
   LibraryTrashItem,
+  ModConflictInfo,
 } from '../../rpc/schema';
 import { useAppStore } from '../../stores/appStore';
 import {
@@ -26,7 +27,15 @@ import {
   type StatusFilter,
 } from './libraryTypes';
 import { withModInfo, modInfoStore, infoKey, modLogicalKey, type ModInfo } from './libraryModInfo';
-import { remapConflictsForDisplay } from './libraryConflicts';
+import {
+  remapConflictsForDisplay,
+  type ConflictDisplayTarget,
+} from './libraryConflicts';
+import {
+  canEditGroups,
+  normalizeGroupMemberships,
+  type GroupsLoadState,
+} from './libraryGroupAssign';
 
 const LIBRARY_SCAN_CACHE = new Map<string, NormalizedLibraryScan>();
 
@@ -79,9 +88,11 @@ export function useLibraryController(ecosystem: EcosystemId) {
   const [busy, setBusy] = useState(false);
   const [exclusivePerChar, setExclusivePerChar] = useExclusivePerCharacter();
   const [groups, setGroups] = useState<LibraryGroup[]>([]);
+  const [groupsState, setGroupsState] = useState<GroupsLoadState>('pending');
   const [charOverrides, setCharOverrides] = useState<Record<string, string>>({});
   const [ungroupedKeys, setUngroupedKeys] = useState<string[]>([]);
   const [groupFilter, setGroupFilter] = useState('');
+  const [conflictIds, setConflictIds] = useState<string[]>([]);
   const [selectMode, setSelectMode] = useState(false);
   const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>({});
   const [trashItems, setTrashItems] = useState<LibraryTrashItem[]>([]);
@@ -125,6 +136,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
     setScanState(LIBRARY_SCAN_CACHE.get(scanCacheKey) ?? null);
     setCharFilter('');
     setGroupFilter('');
+    setConflictIds([]);
     setNotice('');
     setError('');
     setImportOpen(false);
@@ -134,18 +146,23 @@ export function useLibraryController(ecosystem: EcosystemId) {
   useEffect(() => {
     if (ecosystem !== 'eff') {
       setGroups([]);
+      setGroupsState('ready');
       return undefined;
     }
     let active = true;
+    setGroupsState('pending');
     call('library.groups.list', {})
       .then((res) => {
         if (!active) return;
-        setGroups(res.groups ?? []);
+        setGroups(normalizeGroupMemberships(res.groups ?? []));
         const assignments = res.char_assignments;
         setCharOverrides(assignments?.overrides ?? {});
         setUngroupedKeys(assignments?.ungrouped ?? []);
+        setGroupsState('ready');
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (active) setGroupsState('error');
+      });
     return () => {
       active = false;
     };
@@ -212,17 +229,24 @@ export function useLibraryController(ecosystem: EcosystemId) {
   // assigned to a custom group is shown only under that group (its row label
   // shows the group name) and disappears from its old character / 未分组 tile.
   // Deleting the group removes the membership and restores the original tile.
-  const groupNameByKey = useMemo(() => {
-    const map = new Map<string, string>();
+  const groupByKey = useMemo(() => {
+    const map = new Map<string, LibraryGroup>();
     for (const group of groups) {
       for (const key of group.members) {
         if (!map.has(key)) {
-          map.set(key, group.name);
+          map.set(key, group);
         }
       }
     }
     return map;
   }, [groups]);
+  const groupNameByKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const [key, group] of groupByKey) {
+      map.set(key, group.name);
+    }
+    return map;
+  }, [groupByKey]);
   const ungroupedSet = useMemo(() => new Set(ungroupedKeys), [ungroupedKeys]);
   const charDisplayById = useMemo(() => {
     const map = new Map<string, string>();
@@ -258,12 +282,41 @@ export function useLibraryController(ecosystem: EcosystemId) {
     [groupNameByKey, charOverrides, charDisplayById, ungroupedSet, otherDisplay, t],
   );
 
+  // Stable identity of the tile a mod is shown under, used to remap conflicts
+  // without merging distinct backend conflicts that happen to share a label.
+  const displayTargetOf = useCallback(
+    (item: LibraryItem): ConflictDisplayTarget | null => {
+      const key = modLogicalKey(item);
+      const group = groupByKey.get(key);
+      if (group) {
+        return { key: `group:${group.id}`, label: group.name, groupId: group.id };
+      }
+      const override = charOverrides[key];
+      if (override) {
+        if (override === 'other') {
+          return null;
+        }
+        const label = charDisplayById.get(override) || override;
+        return { key: `char:${override}`, label, charLabel: label };
+      }
+      if (ungroupedSet.has(key) || item.charId === 'other') {
+        return null;
+      }
+      const label = item.charDisplay || '';
+      if (!label || label === otherDisplay) {
+        return null;
+      }
+      return { key: `char:${item.charId || label}`, label, charLabel: label };
+    },
+    [groupByKey, charOverrides, charDisplayById, ungroupedSet, otherDisplay],
+  );
+
   // The backend conflict list is keyed by the raw char_display. Custom group
-  // membership (and character-assignment overrides) changes the effective
-  // group shown in the library, so remap conflicts to the effective labels.
+  // membership (and character-assignment overrides) changes the tile shown in
+  // the library, so remap conflicts to their effective targets.
   const conflicts = useMemo(
-    () => remapConflictsForDisplay(scan?.conflicts, entries, displayCharOf, otherDisplay),
-    [scan?.conflicts, entries, displayCharOf, otherDisplay],
+    () => remapConflictsForDisplay(scan?.conflicts, entries, displayTargetOf, otherDisplay),
+    [scan?.conflicts, entries, displayTargetOf, otherDisplay],
   );
 
   const charStats = useMemo(() => {
@@ -312,7 +365,14 @@ export function useLibraryController(ecosystem: EcosystemId) {
     [groups, entries],
   );
 
+  const conflictIdSet = useMemo(() => new Set(conflictIds), [conflictIds]);
+
   const scopedByCharAndQuery = useMemo(() => {
+    // A conflict whose mods were split across tiles is selected by exact mod
+    // IDs so every affected mod stays visible regardless of other filters.
+    if (conflictIds.length > 0) {
+      return entries.filter((e) => conflictIdSet.has(e.id));
+    }
     let list = entries;
     if (charFilter) {
       list = list.filter(
@@ -335,7 +395,17 @@ export function useLibraryController(ecosystem: EcosystemId) {
       );
     }
     return list;
-  }, [entries, charFilter, groupFilter, groups, query, displayCharOf, groupNameByKey]);
+  }, [
+    entries,
+    charFilter,
+    groupFilter,
+    groups,
+    query,
+    displayCharOf,
+    groupNameByKey,
+    conflictIds,
+    conflictIdSet,
+  ]);
   const statusCounts = useMemo(() => {
     let active = 0;
     for (const e of scopedByCharAndQuery) {
@@ -379,7 +449,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
   }, [scopedByCharAndQuery, statusFilter, sortMode, displayCharOf, i18n.language]);
 
   const hasActiveFilters = Boolean(
-    query.trim() || charFilter || groupFilter || statusFilter !== 'all',
+    query.trim() || charFilter || groupFilter || statusFilter !== 'all' || conflictIds.length > 0,
   );
   const resetFilters = () => {
     setQuery('');
@@ -387,6 +457,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
     setGroupFilter('');
     setCharSearch('');
     setStatusFilter('all');
+    setConflictIds([]);
   };
 
   const switchViewMode = (mode: 'grid' | 'list') => {
@@ -660,6 +731,9 @@ export function useLibraryController(ecosystem: EcosystemId) {
   };
 
   const handleAddIgnorePattern = async (pattern: string) => {
+    if (ecosystem !== 'eff' && ecosystem !== 'efmi') {
+      return;
+    }
     setError('');
     try {
       const res = await call('library.ignore', { pattern, ecosystem });
@@ -679,6 +753,9 @@ export function useLibraryController(ecosystem: EcosystemId) {
   };
 
   const handleRemoveIgnorePattern = async (pattern: string) => {
+    if (ecosystem !== 'eff' && ecosystem !== 'efmi') {
+      return;
+    }
     setError('');
     try {
       const res = await call('library.unignore', { pattern, ecosystem });
@@ -746,6 +823,9 @@ export function useLibraryController(ecosystem: EcosystemId) {
   }, [ecosystem]);
 
   const handleRestoreTrash = async (id: string) => {
+    if (ecosystem !== 'eff' && ecosystem !== 'efmi') {
+      return;
+    }
     setTrashBusy(true);
     setError('');
     try {
@@ -767,6 +847,9 @@ export function useLibraryController(ecosystem: EcosystemId) {
   };
 
   const handlePurgeTrash = async (id?: string) => {
+    if (ecosystem !== 'eff' && ecosystem !== 'efmi') {
+      return;
+    }
     setTrashBusy(true);
     setError('');
     try {
@@ -791,6 +874,11 @@ export function useLibraryController(ecosystem: EcosystemId) {
     next: LibraryGroup[],
     charAssignments?: LibraryCharAssignments,
   ) => {
+    if (!canEditGroups(ecosystem, groupsState)) {
+      const message = t('library.groupsNotReady', '分组数据尚未载入，请稍后重试');
+      setError(message);
+      throw new Error(message);
+    }
     setError('');
     const assignments = charAssignments ?? {
       overrides: charOverrides,
@@ -800,6 +888,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
       const res = await call('library.groups.save', {
         groups: next,
         char_assignments: assignments,
+        ecosystem: 'eff',
       });
       const saved = res.groups ?? next;
       setGroups(saved);
@@ -830,22 +919,36 @@ export function useLibraryController(ecosystem: EcosystemId) {
   const clearChecked = () => setCheckedIds({});
 
   const selectChar = (name: string) => {
+    setConflictIds([]);
     setGroupFilter('');
     setCharFilter(name);
   };
 
   const selectGroup = (groupId: string) => {
+    setConflictIds([]);
     setCharFilter('');
     setGroupFilter((cur) => (cur === groupId ? '' : groupId));
   };
 
-  const selectConflictChar = (display: string) => {
-    const group = groups.find((g) => g.name === display);
-    if (group) {
-      setCharFilter('');
-      setGroupFilter(group.id);
-    } else {
-      selectChar(display);
+  const selectConflict = (conflict: ModConflictInfo) => {
+    setQuery('');
+    setCharFilter('');
+    setGroupFilter('');
+    setStatusFilter('all');
+    setConflictIds([]);
+    if (conflict.groupId && groups.some((g) => g.id === conflict.groupId)) {
+      setGroupFilter(conflict.groupId);
+      return;
+    }
+    if (conflict.charLabel) {
+      setCharFilter(conflict.charLabel);
+      return;
+    }
+    const ids = conflict.mods ?? [];
+    if (ids.length > 0) {
+      setConflictIds(ids);
+    } else if (conflict.character) {
+      setCharFilter(conflict.character);
     }
   };
 
@@ -950,7 +1053,10 @@ export function useLibraryController(ecosystem: EcosystemId) {
     charStats,
     statusCounts,
     query,
-    setQuery,
+    setQuery: (next: string) => {
+      setConflictIds([]);
+      setQuery(next);
+    },
     charFilter,
     setCharFilter,
     selectChar,
@@ -958,6 +1064,8 @@ export function useLibraryController(ecosystem: EcosystemId) {
     selectGroup,
     setGroupFilter,
     groups,
+    groupsState,
+    groupsReady: canEditGroups(ecosystem, groupsState),
     groupStats,
     handleSaveGroups,
     charOverrides,
@@ -965,7 +1073,10 @@ export function useLibraryController(ecosystem: EcosystemId) {
     charSearch,
     setCharSearch,
     statusFilter,
-    setStatusFilter,
+    setStatusFilter: (next: StatusFilter) => {
+      setConflictIds([]);
+      setStatusFilter(next);
+    },
     sortMode,
     setSortMode,
     showCharRail,
@@ -997,7 +1108,9 @@ export function useLibraryController(ecosystem: EcosystemId) {
     resetFilters,
     displayCharOf,
     conflicts,
-    selectConflictChar,
+    conflictIds,
+    clearConflictFilter: () => setConflictIds([]),
+    selectConflict,
     refresh,
     runEffAction,
     handleToggleItem,

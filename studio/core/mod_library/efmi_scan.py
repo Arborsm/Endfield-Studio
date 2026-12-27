@@ -278,6 +278,32 @@ def _classify_efmi_folder(folder: Path) -> tuple[Path | None, bool]:
     return best_of([p for p in inis if p not in primary]), False
 
 
+_MAX_MOD_DEPTH = 5
+
+
+def _scan_candidate(folder: Path) -> tuple[Path | None, bool]:
+    """Return (main INI, descend into children) for both scans and mutation checks."""
+    if folder.name.startswith('.') or folder.is_symlink() or folder.is_junction():
+        return None, False
+    ini, primary_hit = _classify_efmi_folder(folder)
+    if folder.name.lower() in _EXACT_SKIP_SCAN_DIRS and not primary_hit:
+        return None, False
+    return ini, ini is None
+
+
+def is_scanned_efmi_mod(base: Path, rel: Path) -> bool:
+    """Follow one scan branch, stopping at a wrapper exclusion or an earlier mod root."""
+    if not 1 <= len(rel.parts) <= _MAX_MOD_DEPTH:
+        return False
+    current = base
+    for part in rel.parts:
+        current /= part
+        ini, descend = _scan_candidate(current)
+        if not descend:
+            return ini is not None and current == base / rel
+    return False
+
+
 def scan_efmi_mods_dir(
     efmi_mods_dir: Path,
     existing_library_folders: set[str] | None = None,
@@ -297,43 +323,34 @@ def scan_efmi_mods_dir(
     }
 
     results: list[dict[str, Any]] = []
-    visited_roots: list[Path] = []
 
     def walk(cur: Path, depth: int) -> None:
-        if depth > 5:
+        if depth > _MAX_MOD_DEPTH:
             return
-        name_low = cur.name.lower()
-        main_ini: Path | None = None
-        primary_hit = False
-        if depth > 0:
-            if name_low.startswith('.'):
-                return
+        if depth:
             rel = cur.relative_to(base)
             is_disabled = is_disabled_rel_path(rel)
             if is_disabled and not include_disabled:
                 return
-            main_ini, primary_hit = _classify_efmi_folder(cur)
-            if name_low in _EXACT_SKIP_SCAN_DIRS and not primary_hit:
-                return
+            main_ini, descend = _scan_candidate(cur)
             if main_ini is not None:
-                if not any(r == cur or r in cur.parents for r in visited_roots):
-                    visited_roots.append(cur)
-                    display_name = meaningful_efmi_mod_name(cur, stop_at=base)
-                    norm_name = re.sub(r'[^a-z0-9\u4e00-\u9fff]+', '', display_name.lower())
-                    already = norm_name in existing_norm or any(
-                        norm_name and (norm_name in ex or ex in norm_name)
-                        for ex in existing_norm
-                        if len(ex) >= 5
-                    )
-                    results.append({
-                        'name': display_name,
-                        'folder_name': cur.name,
-                        'path': str(cur),
-                        'ini': main_ini.name,
-                        'already_in_library': already,
-                        'enabled': not is_disabled,
-                        'disabled': is_disabled,
-                    })
+                display_name = meaningful_efmi_mod_name(cur, stop_at=base)
+                norm_name = re.sub(r'[^a-z0-9\u4e00-\u9fff]+', '', display_name.lower())
+                already = norm_name in existing_norm or any(
+                    norm_name and (norm_name in ex or ex in norm_name)
+                    for ex in existing_norm
+                    if len(ex) >= 5
+                )
+                results.append({
+                    'name': display_name,
+                    'folder_name': cur.name,
+                    'path': str(cur),
+                    'ini': main_ini.name,
+                    'already_in_library': already,
+                    'enabled': not is_disabled,
+                    'disabled': is_disabled,
+                })
+            if not descend:
                 return
         try:
             children = sorted(
