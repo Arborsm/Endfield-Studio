@@ -59,6 +59,32 @@ filename = Textures/body_d.dds
 
 
 class AiAssistantTests(unittest.TestCase):
+    def test_keyless_provider_needs_more_than_preset_defaults(self):
+        from studio.ai.catalog import load_ai_registry_state, load_user_ai_config, save_user_ai_config
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+
+            def ollama():
+                state = load_ai_registry_state(data_root=root)
+                return next(p for p in state['providers'] if p['id'] == 'ollama')
+
+            preset = ollama()
+            self.assertTrue(preset['baseUrl'])
+            self.assertTrue(preset['models'])
+            self.assertFalse(preset['configured'])
+            cfg = load_user_ai_config(root)
+            cfg['providers']['ollama'] = {'baseUrl': preset['baseUrl']}
+            save_user_ai_config(cfg, root)
+            self.assertTrue(ollama()['configured'])
+            cfg['providers'].clear()
+            cfg['roles']['fast'] = {'provider': 'ollama', 'model': preset['defaultModel']}
+            save_user_ai_config(cfg, root)
+            self.assertTrue(ollama()['configured'])
+            cfg['providers']['ollama'] = {'baseUrl': ''}
+            save_user_ai_config(cfg, root)
+            self.assertFalse(ollama()['configured'])
+
     def test_provider_presets_include_deepseek_and_common_vendors(self):
         presets = list_provider_presets()
         ids = {p['id'] for p in presets}

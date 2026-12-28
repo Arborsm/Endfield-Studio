@@ -971,7 +971,18 @@ def load_ai_registry_state(
             'configured': (
                 has_key
                 or (pid == 'deepseek' and account_signed_in)
-                or (not requires_key and bool(base_url))
+                # A built-in endpoint and fallback models are only suggestions.
+                or (
+                    not requires_key
+                    and bool(base_url.strip())
+                    and (
+                        bool(user_override)
+                        or any(
+                            role.get('provider') == pid and role.get('model')
+                            for role in user_cfg['roles'].values()
+                        )
+                    )
+                )
             ),
             'models': models,
             'modelCount': len(models),
