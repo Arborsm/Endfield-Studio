@@ -38,9 +38,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         '--data-root',
-        required=not frozen,
         default=None,
-        help='writable user data root (frozen builds self-resolve when omitted)',
+        help='writable user data root (defaults to studio.paths.data_root())',
     )
     parser.add_argument('--lang', default=None, help='override UI/report language')
     return parser.parse_args(argv)

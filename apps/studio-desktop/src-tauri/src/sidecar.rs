@@ -71,23 +71,27 @@ fn dev_repo_root() -> Option<PathBuf> {
 }
 
 fn dev_python(repo: &std::path::Path) -> PathBuf {
-    // POSIX venvs use bin/python, Windows venvs Scripts\python.exe.
-    let venv = repo.join(".venv");
-    for candidate in [
-        venv.join("Scripts").join("python.exe"),
-        venv.join("bin").join("python"),
-        venv.join("bin").join("python3"),
-    ] {
-        if candidate.is_file() {
-            return candidate;
-        }
-    }
     if let Ok(explicit) = std::env::var("STUDIO_PYTHON") {
         if !explicit.trim().is_empty() {
             return PathBuf::from(explicit);
         }
     }
-    for name in ["python3", "python"] {
+    // On Windows, python3.exe is often only a Microsoft Store alias.
+    let (candidates, names): (&[&str], _) = if cfg!(windows) {
+        (&[".venv/Scripts/python.exe"], ["python", "python3"])
+    } else {
+        (
+            &[".venv/bin/python", ".venv/bin/python3"],
+            ["python3", "python"],
+        )
+    };
+    for relative in candidates {
+        let candidate = repo.join(relative);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    for name in names {
         if let Some(found) = which_on_path(name) {
             return found;
         }
