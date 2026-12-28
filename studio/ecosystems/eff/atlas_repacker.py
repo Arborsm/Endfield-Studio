@@ -578,12 +578,14 @@ def _extract_uv_clusters_from_meshes(
             return x
 
         tri_u = inv[idx]
-        for a, b, c in tri_u:
-            ra, rb, rc = _find(int(a)), _find(int(b)), _find(int(c))
-            if rb != ra:
-                parent[rb] = ra
-            if rc != ra:
-                parent[rc] = ra
+        # Bound temporary Python objects even for meshes with millions of faces.
+        for start in range(0, len(tri_u), 8192):
+            for a, b, c in tri_u[start:start + 8192].tolist():
+                ra, rb, rc = _find(a), _find(b), _find(c)
+                if rb != ra:
+                    parent[rb] = ra
+                if rc != ra:
+                    parent[rc] = ra
 
         roots = np.array([_find(i) for i in range(n_u)], dtype=np.int64)
         tri_roots = roots[tri_u[:, 0]]
@@ -603,16 +605,12 @@ def _extract_uv_clusters_from_meshes(
             bh = max(1, y1 - y0)
             im = Image.new('L', (bw, bh), 0)
             dr = ImageDraw.Draw(im)
-            t_pts = pts * grid_size
-            for tri in t_pts:
-                dr.polygon(
-                    [
-                        (float(tri[0, 0] - x0), float(tri[0, 1] - y0)),
-                        (float(tri[1, 0] - x0), float(tri[1, 1] - y0)),
-                        (float(tri[2, 0] - x0), float(tri[2, 1] - y0)),
-                    ],
-                    fill=255,
-                )
+            t_pts = (pts * grid_size).reshape(-1, 6)
+            t_pts[:, 0::2] -= x0
+            t_pts[:, 1::2] -= y0
+            for start in range(0, len(t_pts), 8192):
+                for triangle in t_pts[start:start + 8192].tolist():
+                    dr.polygon(triangle, fill=255)
             arr = np.asarray(im) > 0
             if arr.any():
                 chart_vertices[rel][t_sel] = len(chart_masks)
@@ -1138,20 +1136,43 @@ def _plans(grp, cinfo, records, graph, *, tiers):
 
 
 def _dilate_rgba(canvas: np.ndarray, alpha_mask: np.ndarray, iterations: int = 8) -> np.ndarray:
-    """Outward edge dilation on RGB+A canvas; avoid an extra full-size int32 accumulator."""
-    out = canvas.copy()
-    filled = alpha_mask.copy()
+    """Copy whole RGBA pixels only along the newly reached edge of each pass."""
+    if iterations <= 0 or alpha_mask.all() or not alpha_mask.any():
+        return canvas.copy()
+    # A permanently empty border keeps flattened neighbour offsets inside the image.
+    filled = np.pad(np.ascontiguousarray(alpha_mask, dtype=bool), 1)
+    stride = filled.shape[1]
+    rgba = np.ascontiguousarray(canvas).view(np.uint32).reshape(alpha_mask.shape)
+    pixels = np.pad(rgba, 1).ravel()
+    next_mask = filled.copy()
     for _ in range(iterations):
-        if filled.all():
+        edge = next_mask[1:-1, 1:-1]
+        np.logical_or(filled[:-2, 1:-1], filled[1:-1, :-2], out=edge)
+        edge |= filled[2:, 1:-1]
+        edge |= filled[1:-1, 2:]
+        edge |= filled[1:-1, 1:-1]
+        live = filled.ravel()
+        reached = next_mask.ravel()
+        changed = False
+        # Bound temporary index arrays even for a checkerboard mask. Read only
+        # previous-pass neighbours, in the original up, left, down, right order.
+        block = 1 << 18
+        for start in range(0, live.size, block):
+            stop = start + block
+            dst = np.flatnonzero(reached[start:stop] ^ live[start:stop])
+            if not dst.size:
+                continue
+            changed = True
+            dst += start
+            src = np.where(live[dst - stride], dst - stride,
+                           np.where(live[dst - 1], dst - 1,
+                                    np.where(live[dst + stride], dst + stride, dst + 1)))
+            pixels[dst] = pixels[src]
+        if not changed:
             break
-        next_mask = filled.copy()
-        for a, b in ((slice(1, None), slice(None, -1)), (slice(None, -1), slice(1, None))):
-            np.copyto(out[a], out[b], where=(filled[b] & ~next_mask[a])[..., None])
-            next_mask[a] |= filled[b]
-            np.copyto(out[:, a], out[:, b], where=(filled[:, b] & ~next_mask[:, a])[..., None])
-            next_mask[:, a] |= filled[:, b]
-        filled = next_mask
-    return out
+        filled, next_mask = next_mask, filled
+    out = pixels.reshape(filled.shape)[1:-1, 1:-1]
+    return np.ascontiguousarray(out.view(np.uint8).reshape(canvas.shape))
 
 
 def _remap_image_by_placements(
@@ -1737,24 +1758,27 @@ def _encode_atlas(src, dst, layout, scale, samples, info, fmt, mips, texconv, ov
         def decode(path, stem):
             local = tmp / (stem + '.dds')
             shutil.copyfile(path, local)
-            args = ['-ft', 'png', '-f', texconv_png_decode_format(local), '-y', '-nologo', '-o', td, str(local)]
+            args = ['-ft', 'dds', '-dx10', '-m', '1', '-sx', '_unpacked',
+                    '-f', texconv_png_decode_format(local), '-y', '-nologo', '-o', td, str(local)]
             cp = pc.run_tool(texconv, args, capture=True)
             if cp.returncode:
                 raise RuntimeError(f'texconv decode failed: {src.name}: {cp.stdout[-300:]}')
-            with Image.open(local.with_suffix('.png')) as image:
+            with Image.open(tmp / (stem + '_unpacked.dds')) as image:
                 return image.convert('RGBA')
 
         with decode(src, 'input') as before:
             image = _remap_image_by_placements(before, placements, *source_size, *target_size, scale)
             pre = verify_pixels(before, image, placements, source_size, target_size, scale, samples,
-                                encoded=False, overlay=overlay, bc5=bc5)
+                                encoded=False, overlay=overlay, overlay_on_failure=False, bc5=bc5)
             if not pre['ok']:
                 raise AtlasSampleError(f'UV sampling error before encoding: {src.name}: {pre}')
-        image.save(tmp / 'target.png')
+        # Avoid PNG compression for the transient RGBA image. Keep the same
+        # texconv colour handling and post-encode sample verification.
+        image.save(tmp / 'target.tga')
         args = ['-f', fmt, '-dx10', '-m', str(mips), '-y', '-nologo', '-o', td]
         if fmt.endswith('_SRGB'):
             args.append('-srgbi')
-        cp = pc.run_tool(texconv, [*args, str(tmp / 'target.png')], capture=True)
+        cp = pc.run_tool(texconv, [*args, str(tmp / 'target.tga')], capture=True)
         output = tmp / 'target.dds'
         if cp.returncode or not output.is_file():
             raise RuntimeError(f'texconv encode failed: {src.name}: {cp.stdout[-300:]}')
@@ -1862,7 +1886,9 @@ def _write_layout(root, grp, bins, cinfo, records, sections, runtime, streams, m
         for i, bucket in enumerate(bins):
             meshes, samples = _remap_meshes(root, grp, bucket, cinfo['owners'], records, by_name, runtime)
             updated.extend(meshes)
-            for tid in sorted(bucket['ids']):
+            # A sample failure rejects the whole group. Try linear maps before
+            # encoding sRGB variants, but keep published paths in original order.
+            for tid in sorted(bucket['ids'], key=lambda k: (tex[k]['info']['is_srgb'], k)):
                 item = tex[tid]
                 info, src = item['info'], item['path']
                 layout = _texture_layout(grp, bucket, item)
@@ -1901,6 +1927,7 @@ def _write_layout(root, grp, bins, cinfo, records, sections, runtime, streams, m
         audit = root / '.studio-tex-audit'
         audit.mkdir(exist_ok=True)
         overlays = []
+        created.sort(key=lambda entry: (entry[1], entry[2]))
         for i, (dest, bucket_index, tid, overlay) in enumerate(created):
             target = root / paths[bucket_index][tid]
             target.parent.mkdir(parents=True, exist_ok=True)

@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from studio.ecosystems.eff.atlas_pixels import (
+    _RowReader,
     _parse_dds,
     move_blocks,
     overlay_raw,
@@ -83,6 +84,26 @@ class AtlasPixelsRawMoveTests(unittest.TestCase):
             _, data = _format_payload(fmt, (width + 3) // 4, (height + 3) // 4)
             payloads.append(data)
         _dds(self.src, sizes[0][0], sizes[0][1], *payloads, fmt=code)
+
+    def test_unordered_bilinear_taps_cross_block_rows_and_clamp_edges(self) -> None:
+        self._write('bc7', blocks_y=12)
+        dds = _parse_dds(self.src)
+        with self.src.open('rb') as stream:
+            reader = _RowReader(dds, 16, 48, mip=dds.mips[0], stream=stream)
+            frame = np.vstack([reader._native(i) for i in range(12)])
+            uv = [(0, 1), (0.27, 4 / 48), (1, 0), (0.61, 44 / 48), (0.27, 4 / 48)]
+            expected = []
+            for u, v in uv:
+                x, y = u * 16 - 0.5, v * 48 - 0.5
+                i, j = int(x // 1), int(y // 1)
+                fx, fy = x - i, y - j
+                left, right = max(0, i), min(15, i + 1)
+                top, bottom = max(0, j), min(47, j + 1)
+                expected.append(
+                    (frame[top, left] * (1 - fx) + frame[top, right] * fx) * (1 - fy)
+                    + (frame[bottom, left] * (1 - fx) + frame[bottom, right] * fx) * fy
+                )
+            np.testing.assert_array_equal(reader.bilinear_batch(*np.asarray(uv).T), expected)
 
     def test_raw_formats_copy_native_blocks_and_pass_sample_gate(self) -> None:
         for fmt in ('bc1', 'bc2', 'bc3', 'bc4', 'bc5', 'bc7', 'rgba8'):

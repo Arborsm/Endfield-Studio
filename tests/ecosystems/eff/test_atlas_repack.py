@@ -188,6 +188,27 @@ class TestAtlasRepacker(unittest.TestCase):
         self.assertEqual(tuple(dst_arr[dy0, dx0, :3].tolist()), (200, 40, 20))
         self.assertEqual(tuple(dst_arr[dy1, dx1, :3].tolist()), (20, 180, 220))
 
+    def test_dilation_preserves_rgba_priority_without_wrapping(self) -> None:
+        canvas = np.zeros((3, 5, 4), dtype=np.uint8)
+        canvas[0, 1] = [3, 7, 11, 13]
+        canvas[1, 0] = [17, 19, 23, 29]
+        mask = canvas[..., 3] > 0
+        out = _dilate_rgba(canvas, mask, iterations=1)
+        np.testing.assert_array_equal(out[1, 1], canvas[0, 1])
+        np.testing.assert_array_equal(out[2, 0], canvas[1, 0])
+        self.assertFalse(out[1, -1].any() or out[2, 1].any())
+        self.assertFalse(canvas[1, 1].any() or mask[1, 1])
+
+    def test_dilation_advances_one_step_per_pass_across_blocks(self) -> None:
+        canvas = np.zeros((520, 520, 4), dtype=np.uint8).transpose(1, 0, 2)
+        canvas[501, 20] = [1, 2, 3, 4]
+        mask = np.asfortranarray(canvas[..., 3] > 0)
+        out = _dilate_rgba(canvas, mask, iterations=4)
+        y, x = np.ogrid[:520, :520]
+        expected = np.zeros_like(canvas)
+        expected[abs(y - 501) + abs(x - 20) <= 4] = canvas[501, 20]
+        np.testing.assert_array_equal(out, expected)
+
     def test_edge_dilation_fills_border(self) -> None:
         canvas = np.zeros((16, 16, 4), dtype=np.uint8)
         mask = np.zeros((16, 16), dtype=bool)

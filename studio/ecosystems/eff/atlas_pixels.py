@@ -486,26 +486,39 @@ class _RowReader:
     def rgba8(self, block_row: int) -> np.ndarray:
         return _native_rgba8(self._native(block_row), self.dds.codec)
 
-    def bilinear(self, u: float, v: float) -> np.ndarray:
-        w, h = self.width, self.height
-        x = u * w - 0.5
-        y = v * h - 0.5
-        x0, y0 = math.floor(x), math.floor(y)
-        fx, fy = x - x0, y - y0
-        x0c = min(max(x0, 0), w - 1)
-        x1c = min(max(x0 + 1, 0), w - 1)
-        y0c = min(max(y0, 0), h - 1)
-        y1c = min(max(y0 + 1, 0), h - 1)
-        rows: dict[int, np.ndarray] = {}
-        for yy in (y0c, y1c):
-            br, off = divmod(yy, self.unit)
-            if br not in rows:
-                rows[br] = self._native(br)
-        a = rows[y0c // self.unit][y0c % self.unit, x0c]
-        b = rows[y0c // self.unit][y0c % self.unit, x1c]
-        c = rows[y1c // self.unit][y1c % self.unit, x0c]
-        d = rows[y1c // self.unit][y1c % self.unit, x1c]
-        return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
+    def bilinear_batch(self, u: np.ndarray, v: np.ndarray) -> np.ndarray:
+        """Gather both taps by block row, then interpolate in original sample order."""
+        x = np.asarray(u, dtype=np.float64) * self.width - 0.5
+        y = np.asarray(v, dtype=np.float64) * self.height - 0.5
+        ix, iy = np.floor(x), np.floor(y)
+        left = ix.clip(0, self.width - 1).astype(np.intp)
+        right = (ix + 1).clip(0, self.width - 1).astype(np.intp)
+        yy = np.concatenate((iy, iy + 1)).clip(0, self.height - 1).astype(np.intp)
+        blocks, offsets = np.divmod(yy, self.unit)
+        order = blocks.argsort()
+        splits = np.flatnonzero(np.diff(blocks[order])) + 1
+        taps = np.empty((len(order), 2, 4), dtype=np.float32)
+        for group in np.split(order, splits):
+            if not len(group):
+                continue
+            row = self._native(int(blocks[group[0]]))
+            sample = group % len(u)
+            taps[group, 0] = row[offsets[group], left[sample]]
+            taps[group, 1] = row[offsets[group], right[sample]]
+
+        # Round each weight separately, as in the scalar float32 calculation.
+        fx, fy = (x - ix)[:, None], (y - iy)[:, None]
+        wx, wy = (1 - fx).astype(np.float32), (1 - fy).astype(np.float32)
+        fx, fy = fx.astype(np.float32), fy.astype(np.float32)
+        top, bottom = taps.reshape(2, len(u), 2, 4)
+        return ((top[:, 0] * wx + top[:, 1] * fx) * wy
+                + (bottom[:, 0] * wx + bottom[:, 1] * fx) * fy)
+
+
+def _raw_sample_errors(source: _RowReader, target: _RowReader, arrays: dict) -> np.ndarray:
+    before = source.bilinear_batch(arrays['u'], arrays['v'])
+    after = target.bilinear_batch(arrays['tu'], arrays['tv'])
+    return np.abs(before - after).max(axis=1)
 
 
 def _verify_raw_samples(dds, target_size: tuple[int, int],
@@ -522,16 +535,9 @@ def _verify_raw_samples(dds, target_size: tuple[int, int],
             src_reader = _RowReader(dds, dds.mips[level].width, dds.mips[level].height,
                                     mip=dds.mips[level], stream=stream)
             tgt_reader = _RowReader(dds, tgt_w, tgt_h, data=buf)
-            level_max = 0.0
-            bad = 0
-            for u, v, tu, tv in zip(arrs['u'], arrs['v'], arrs['tu'], arrs['tv']):
-                diff = np.abs(src_reader.bilinear(float(u), float(v))
-                              - tgt_reader.bilinear(float(tu), float(tv)))
-                value = float(diff.max())
-                if value > level_max:
-                    level_max = value
-                if value > 1e-4:
-                    bad += 1
+            errors = _raw_sample_errors(src_reader, tgt_reader, arrs)
+            level_max = float(errors.max())
+            bad = int(np.count_nonzero(errors > 1e-4))
             max_error = max(max_error, level_max)
             if bad:
                 raise AtlasSampleError(f'level {level}: {bad} bilinear samples differ by up to {level_max:.6g}')
@@ -913,6 +919,7 @@ def verify_pixels(
     *,
     encoded: bool,
     overlay: Path | None = None,
+    overlay_on_failure: bool = True,
     bc5: bool = False,
     fmt: Any = None,
     limits: dict[str, Any] | None = None,
@@ -1042,7 +1049,7 @@ def verify_pixels(
         result['maxError'] = 0.0
         result['meanError'] = 0.0
 
-    if overlay is not None:
+    if overlay is not None and (result['ok'] or overlay_on_failure):
         points_before = (np.stack((arrays['u'], arrays['v']), axis=1) if before_is_source
                         else np.stack((arrays['tu'], arrays['tv']), axis=1))
         points_after = np.stack((arrays['tu'], arrays['tv']), axis=1)
@@ -1111,15 +1118,12 @@ def overlay_raw(
             'samples': int(len(arr_samples)),
             'mappingFailures': mapping['mappingFailures']}
     if len(arr_samples):
-        sample_bad = np.zeros(len(arr_samples), dtype=bool)
         with src_dds.path.open('rb') as src_stream, dst_dds.path.open('rb') as dst_stream:
             src_reader = _RowReader(src_dds, src_dds.mips[level].width, src_dds.mips[level].height,
                                     mip=src_dds.mips[level], stream=src_stream)
             dst_reader = _RowReader(dst_dds, dst_dds.mips[level].width, dst_dds.mips[level].height,
                                     mip=dst_dds.mips[level], stream=dst_stream)
-            for n, (u, v, tu, tv) in enumerate(zip(arrs['u'], arrs['v'], arrs['tu'], arrs['tv'])):
-                sample_bad[n] = np.abs(src_reader.bilinear(float(u), float(v))
-                                       - dst_reader.bilinear(float(tu), float(tv))).max() > 1e-4
+            sample_bad = _raw_sample_errors(src_reader, dst_reader, arrs) > 1e-4
         info['sampleMismatches'] = int(sample_bad.sum())
         bad = sample_bad | mapping['failureMask']
     else:
