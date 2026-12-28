@@ -77,7 +77,7 @@ class FrameTests(unittest.TestCase):
     def export(self, text):
         (self.root / 'menu.ini').write_text('\n'.join(line.strip() for line in dedent(text).splitlines()))
         self.report = export_studio_panel(self.out, self.root, [], {}, detected=True)
-        return json.loads((self.out / 'studio_panel.json').read_text())
+        return json.loads((self.out / 'studio_panel.json').read_text(encoding='utf-8'))
 
     def test_true_pixel_bounds_hover_and_per_state_art(self):
         c = self.export(self.ini)['canvas']
@@ -132,7 +132,7 @@ class FrameTests(unittest.TestCase):
         ])
         self.assertEqual(report['canvas_control_count'], 2)
         self.assertEqual(report['flow_only_controls'], ['$master'])
-        base = json.loads((self.out / 'studio_panel.json').read_text())['canvas']
+        base = json.loads((self.out / 'studio_panel.json').read_text(encoding='utf-8'))['canvas']
         variant, = base['variants']
         self.assertEqual((variant['variable'], variant['value']), ('$master', 1))
         alt = variant['canvas']
@@ -209,7 +209,7 @@ class FrameTests(unittest.TestCase):
             endif''')
         (self.root / 'menu.ini').write_text('\n'.join(line.strip() for line in text.splitlines()))
         report = export_studio_panel(self.out, self.root, [{'variable': '$style', 'values': [-1, 0, 1]}], {})
-        canvas = json.loads((self.out / 'studio_panel.json').read_text())['canvas']
+        canvas = json.loads((self.out / 'studio_panel.json').read_text(encoding='utf-8'))['canvas']
         self.assertEqual([v['value'] for v in report['variant_layouts']], [1, 2])
         self.assertAlmostEqual(canvas['hotspots'][0]['rect'][0], .6)
         self.assertTrue(all(v['canvas']['hotspots'][0]['rect'][0] > .6 for v in canvas['variants']))

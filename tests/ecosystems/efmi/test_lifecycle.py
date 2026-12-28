@@ -1,7 +1,9 @@
 """EFMI enable/disable and launcher behavior."""
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
+from types import SimpleNamespace
 
 from studio.ecosystems.efmi.launcher import build_launch_command
 from studio.ecosystems.efmi.library import scan_efmi_library, set_efmi_mod_enabled
@@ -38,6 +40,9 @@ class EfmiLifecycleTests(unittest.TestCase):
             cmd, _cwd = build_launch_command(ctx, 'efmi')
             self.assertEqual(cmd[1:], ['--nogui', '--xxmi', 'EFMI'])
 
+    # Keep the real registry, drive scans and Wine prefixes out of this fixture.
+    @mock.patch('studio.ecosystems.efmi.launcher.os', new=SimpleNamespace(name='posix'))
+    @mock.patch('studio.ecosystems.efmi.launcher.pc.wine_prefix_roots', new=lambda: ())
     def test_vanilla_launch_prefers_official_launcher_and_falls_back_to_game_exe(self):
         from studio.ecosystems.efmi.launcher import detect_official_launcher, launch_game
 

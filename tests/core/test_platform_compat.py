@@ -10,7 +10,7 @@ import json
 import os
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest import mock
 
 from tests import _bootstrap  # noqa: F401
@@ -315,7 +315,9 @@ class GameDiscoveryTests(_FakePrefixCase):
         lib.mkdir(parents=True)
         workspace.mkdir(parents=True)
         win_path = r'E:\Games\GRYPHLINK\games\Arknights Endfield\plugin\mod_library'
-        with mock.patch.object(pc, 'NATIVE_WINDOWS', False):
+        # Unmapped drive paths are relative on POSIX, even when the test runs on Windows.
+        with (mock.patch.object(pc, 'NATIVE_WINDOWS', False),
+              mock.patch.object(pc, 'to_host_path', side_effect=lambda raw, **kw: PurePosixPath(raw))):
             self.assertTrue(pc.is_windows_drive_path(win_path))
             resolved = pc.resolve_host_path(win_path, fallback_roots=(workspace,), prefix=self.prefix)
             self.assertEqual(resolved, lib.resolve())

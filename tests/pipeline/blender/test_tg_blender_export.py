@@ -9,6 +9,7 @@ import struct
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 from tests import _bootstrap  # noqa: F401
 import numpy as np
@@ -661,12 +662,32 @@ class MultiSlotMaterialAndEmissionTests(unittest.TestCase):
                     rgba8_unorm_dds(np.zeros((4, 4, 4), dtype=np.uint8), srgb=False)
                 )
             donor = {'eiem_texture._BumpMap': 'textures/bump.png'}
-            return material_texture_overrides(
-                {'textures': {'NormalMap': {'path': f'Textures/{referenced}'}}},
-                donor,
-                Path(tmp),
-                Path(tmp) / 'out',
-            )
+
+            def overrides():
+                return material_texture_overrides(
+                    {'textures': {'NormalMap': {'path': f'Textures/{referenced}'}}},
+                    donor,
+                    Path(tmp),
+                    Path(tmp) / 'out',
+                )
+
+            if not (tex_dir / referenced).is_file():
+                return overrides()
+            # A case-insensitive volume aliases the requested name and cannot
+            # store both siblings. Model only this directory as case-sensitive.
+            class CaseSensitivePath(type(tex_dir)):
+                def resolve(self, strict=False):
+                    return self if self.parent == tex_dir else super().resolve(strict=strict)
+
+                def is_file(self, **kwargs):
+                    return self.name in names if self.parent == tex_dir else super().is_file(**kwargs)
+
+                def iterdir(self):
+                    return (self / name for name in names) if self == tex_dir else super().iterdir()
+
+            with (mock.patch('studio.pipeline.blender.export.textures.Path', CaseSensitivePath),
+                  mock.patch('studio.pipeline.efmi.dds_files.Path', CaseSensitivePath)):
+                return overrides()
 
     def test_a_texture_whose_name_differs_only_in_case_is_used(self) -> None:
         # The INI spells the file `_n.dds`, the disk has `_N.dds`: one name

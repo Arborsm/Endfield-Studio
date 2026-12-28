@@ -602,7 +602,7 @@ modelRoles:
                 encoding='utf-8',
             )
             # Simulate a Wine Z:\... path recorded inside conversion-report.json on Linux.
-            wine_slot_map_str = 'Z:' + str(slot_map_p).replace('/', '\\')
+            wine_slot_map_str = 'Z:\\' + '\\'.join(slot_map_p.parts[1:])
             report_p = root / 'report.json'
             report_p.write_text(
                 json.dumps({
@@ -625,7 +625,14 @@ modelRoles:
                 }),
                 encoding='utf-8',
             )
-            ctx = build_ai_context(mod_root, report_path=report_p)
+            if slot_map_p.drive:
+                # Wine's Z: maps to the POSIX root; emulate that mount on Windows.
+                from unittest import mock
+                with mock.patch('studio.ai.context.platform_compat.to_host_path', return_value=slot_map_p) as translate:
+                    ctx = build_ai_context(mod_root, report_path=report_p)
+                    translate.assert_any_call(wine_slot_map_str)
+            else:
+                ctx = build_ai_context(mod_root, report_path=report_p)
             gaps = ctx['actionable_gaps']
             # Resolved texture from the Wine-path slot_map must NOT appear as unresolved.
             unresolved_names = [
