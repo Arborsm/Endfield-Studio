@@ -1,0 +1,57 @@
+param([string]$EffSource)
+$ErrorActionPreference='Stop'
+$root=Resolve-Path "$PSScriptRoot/../.."
+$src=if($EffSource){(Resolve-Path $EffSource).Path}else{Join-Path $root 'upstream/EFF'}
+$out=Join-Path $root ('data/work/scratch/eff-ui-build/'+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $out | Out-Null
+Write-Host "Build workspace: $out"
+foreach($item in 'src','tools','deps','config','build.bat','VERSION') {
+    Copy-Item -LiteralPath "$src/$item" -Destination $out -Recurse
+}
+function Insert-Bridge($file,$anchor,$snippet,$after) {
+    $path=Join-Path $out "src/$file"
+    $text=[IO.File]::ReadAllText($path)
+    $index=$text.IndexOf($anchor,[StringComparison]::Ordinal)
+    if($index -lt 0 -or $index -ne $text.LastIndexOf($anchor,[StringComparison]::Ordinal)){throw "Unexpected EFF layout: $file"}
+    if($after){$index+=$anchor.Length}
+    $body=[IO.File]::ReadAllText("$PSScriptRoot/$snippet")
+    [IO.File]::WriteAllText($path,$text.Insert($index,"`n$body`n"))
+}
+Insert-Bridge 'eiem_entry_reload.h' '::Entry::EffectDebug::Frame();' 'frame.inc' $true
+$panel='eiem_control_panel_win32.h'
+Insert-Bridge $panel '  void DrawPerfPage() {' 'panel.inc' $false
+function Replace-Panel($anchor,$replacement) {
+    $path=Join-Path $out "src/$panel"
+    $text=[IO.File]::ReadAllText($path)
+    $index=$text.IndexOf($anchor,[StringComparison]::Ordinal)
+    if($index -lt 0 -or $index -ne $text.LastIndexOf($anchor,[StringComparison]::Ordinal)){throw "Unexpected panel layout: $anchor"}
+    [IO.File]::WriteAllText($path,$text.Replace($anchor,$replacement))
+}
+Replace-Panel 'const float coreRightW=btnW(perfLbl)' @'
+const char* texturesLbl=showUiTextures?Localized(u8"返回###ui-textures","Back###ui-textures")
+                                        :Localized(u8"UI 贴图###ui-textures","UI Textures###ui-textures");
+    const bool hasTextures=TextureCommand()!=nullptr;
+    const float coreRightW=(hasTextures?btnW(texturesLbl)+sp:0.f)+btnW(perfLbl)
+'@
+Replace-Panel 'if(DrawNavPill(perfLbl,showPerf,palette)){' @'
+if(hasTextures){
+      if(DrawNavPill(texturesLbl,showUiTextures,palette)){
+        showUiTextures=!showUiTextures;
+        showPerf=false;
+        showSettings=false;
+        saveLayoutAt=GetTickCount64()+500;
+      }
+      Item(Action::BrowseCharacter,"ui-textures");
+      ImGui::SameLine(0.f,sp);
+    }
+    if(DrawNavPill(perfLbl,showPerf,palette)){
+      showUiTextures=false;
+'@
+Replace-Panel 'showSettings=!showSettings;' 'showUiTextures=false;showSettings=!showSettings;'
+Replace-Panel 'if(showSettings)Settings();' 'if(showUiTextures)DrawUiTexturesPage(); else if(showSettings)Settings();'
+Replace-Panel '!panel->showPerf&&panel->restoreCharacter' '!panel->showPerf&&!panel->showUiTextures&&panel->restoreCharacter'
+Push-Location $out
+try {
+    cmd /c build.bat
+    if($LASTEXITCODE){throw 'EFF host build failed'}
+} finally {Pop-Location}
