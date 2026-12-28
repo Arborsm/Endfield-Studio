@@ -834,6 +834,24 @@ class InflationTests(_ModDir):
 class UvChannelTests(_ModDir):
     """An exported mesh must keep every UV channel its source draw's VB1 carries."""
 
+    def test_uv0_compares_triangle_corners_across_reindexing(self):
+        parsed = self.two_draws(_plane(8, 1.0), _plane(8, 1.0) + [5, 0, 0])
+        key = (0, 0, 8)
+        part = 'Part' + analyze.source_draw_identities(parsed)[key]
+        pos = np.eye(3)
+        uv = np.array([[0., 0.], [0., 1.], [1., 1.]])
+        corners = analyze._uv_corners(pos, uv, [0, 1, 2])
+        efmi = {'parsed': parsed, 'draw_uv_channels': {key: {0: 2}}, 'draw_uv_corners': {key: corners}}
+        mesh = dict(part=part, uv_dimensions={0: 2}, positions=pos[::-1], uv0=uv[::-1].copy(), indices=[1, 2, 0])
+        export = {'meshes': [mesh]}
+        self.assertEqual(analyze.check_uv_channels(export, efmi)['uv0_changed'], 0)
+        mesh['uv0'][0, 0] -= .25
+        result = analyze.check_uv_channels(export, efmi)
+        self.assertEqual(result['status'], 'warn')
+        self.assertEqual(result['uv0_comparisons'][0]['max_abs_uv0'], .25)
+        mesh['positions'] = pos * 2
+        self.assertEqual(analyze.check_uv_channels(export, efmi)['uv0_checked'], 0)
+
     def _result(self, exported: dict[int, int], source: dict[int, int]) -> dict:
         parsed = self.two_draws(_plane(8, 1.0), _plane(8, 1.0) + [5, 0, 0])
         key = (0, 0, 8)

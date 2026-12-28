@@ -20,6 +20,7 @@ if str(ROOT) not in sys.path:
 from studio import platform_compat as pc  # noqa: E402
 from studio.deps.resolver import DependencyResolver  # noqa: E402
 from studio.paths import data_root as _data_root  # noqa: E402
+from studio.pipeline.efmi.material_slots import texture_slots  # noqa: E402
 from studio.pipeline.efmi.dds_files import resolve_case_folded  # noqa: E402
 from studio.pipeline.efmi.linear_dds import rgba8_dds_parts, rgba8_unorm_dds  # noqa: E402,F401
 from studio.pipeline.efmi.texture_pixels import compose_untinted_rgba  # noqa: E402
@@ -989,32 +990,6 @@ def resolve_material_slot_for_kind(
     if kind in _CUTOUT_ONLY_KINDS:
         # Handled via UV-sampled triangle culling in `export/cutouts.py`.
         return None, None
-    if kind == 'Diffuse':
-        if _has_tex_slot(source_mat, '_BaseMap'):
-            return '_BaseMap', None
-        if _has_tex_slot(source_mat, '_MainTex'):
-            return '_MainTex', None
-        return _missing_texture_slot(kind, source_mat, path, '_BaseMap/_MainTex')
-    if kind in ('Emissive', 'GlowMap'):
-        for cand in ('_EmissionMap', '_EmissiveTex', '_EmissionTex'):
-            if _has_tex_slot(source_mat, cand):
-                return cand, None
-        return _missing_texture_slot(kind, source_mat, path, '_EmissionMap/_EmissiveTex/_EmissionTex')
-    if kind == 'NormalMap':
-        for cand in ('_BumpMap', '_SplitNormalMap', '_NormalMap'):
-            if _has_tex_slot(source_mat, cand):
-                return cand, None
-        return _missing_texture_slot(kind, source_mat, path, '_BumpMap/_SplitNormalMap/_NormalMap')
-    if kind == 'SplitNormalMap':
-        if _has_tex_slot(source_mat, '_SplitNormalMap'):
-            return '_SplitNormalMap', None
-        if _has_tex_slot(source_mat, '_BumpMap'):
-            return '_BumpMap', None
-        return _missing_texture_slot(kind, source_mat, path, '_SplitNormalMap/_BumpMap')
-    if kind == 'LightMap':
-        if _has_tex_slot(source_mat, '_MetallicGlossMap'):
-            return '_MetallicGlossMap', None
-        return _missing_texture_slot(kind, source_mat, path, '_MetallicGlossMap')
     if kind in ('HighLightMap', 'Highlight'):
         if _has_tex_slot(source_mat, '_HighlightMap'):
             return '_HighlightMap', None
@@ -1030,33 +1005,15 @@ def resolve_material_slot_for_kind(
             kind, source_mat, path, '2D _HighlightMap/_LineMap',
             f'; _SpecRampMap requires a ramp strip (width >= 64, height 1-16; got {size})',
         )
-    if kind == 'SpecRamp':
-        if _has_tex_slot(source_mat, '_SpecRampMap'):
-            return '_SpecRampMap', None
-        return _missing_texture_slot(kind, source_mat, path, '_SpecRampMap')
-    if kind in ('DiffRamp', 'Ramp'):
-        if _has_tex_slot(source_mat, '_DiffRampMap'):
-            return '_DiffRampMap', None
-        return _missing_texture_slot(kind, source_mat, path, '_DiffRampMap')
-    if kind == 'OutlineMask':
-        if _has_tex_slot(source_mat, '_OutlineMask'):
-            return '_OutlineMask', None
-        return _missing_texture_slot(kind, source_mat, path, '_OutlineMask')
-    if kind in ('HairBrowMask', 'DiscardMap'):
-        if _has_tex_slot(source_mat, '_HairBrowMask'):
-            return '_HairBrowMask', None
-        return _missing_texture_slot(kind, source_mat, path, '_HairBrowMask')
-    if kind in ('DissolveMap', 'DissolveTex'):
-        if _has_tex_slot(source_mat, '_DissolveTex'):
-            return '_DissolveTex', None
-        return _missing_texture_slot(kind, source_mat, path, '_DissolveTex')
-    if kind == 'EmotionMap':
-        if _has_tex_slot(source_mat, '_EmotionMap'):
-            return '_EmotionMap', None
-        # Multi-component overrides (e.g. Components-6-9) bind the shared
-        # emotion atlas during face/iris contexts, but only face materials
-        # sample `_EmotionMap`.  Skip silently on materials without the slot.
-        return None, None
+    slots = texture_slots(kind)
+    if slots:
+        for prop in slots:
+            if _has_tex_slot(source_mat, prop):
+                return prop, None
+        if kind == 'EmotionMap':
+            # Shared emotion atlases also reach non-face passes.
+            return None, None
+        return _missing_texture_slot(kind, source_mat, path, '/'.join(slots))
     if kind in ('Mask', 'DecalOverlay'):
         return None, None
     return (
@@ -1324,6 +1281,7 @@ def material_texture_overrides(
     out_dir: Path,
     *,
     inputs: dict[str, str] | None = None,
+    bound_resources: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], list[str]]:
     """Map parsed EFMI texture resources onto cloned EFF material slots."""
     spec: dict[str, str] = {}
@@ -1377,4 +1335,6 @@ def material_texture_overrides(
                 and entry['glow_resource'] == info.get('resource')):
             kind = 'GlowMap'
         spec[prop] = prepare_material_texture(path, kind, prop, out_dir, warnings, inputs)
+        if bound_resources is not None:
+            bound_resources[prop] = str(info.get('resource') or '')
     return spec, warnings

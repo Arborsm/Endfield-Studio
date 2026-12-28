@@ -1727,6 +1727,7 @@ def main(argv: list[str] | None = None) -> int:
                     'evidence': list(diag.evidence),
                 })
         applied_props = {}
+        bound_resources = {}
         if use_efmi_materials and base_mat is not None:
             material_entry = dict(components.get(material_cid, entry))
             draw_textures_json = ef.get('efmi_texture_overrides_json')
@@ -1756,10 +1757,11 @@ def main(argv: list[str] | None = None) -> int:
                 material_entry['glow_resource'] = decoded_decision.emission.glow_resource
                 if decoded_decision.emission.glow_resource:
                     glow.resources.add(decoded_decision.emission.glow_resource)
-            material_spec, material_warnings = material_texture_overrides(
+            material_spec, slot_warnings = material_texture_overrides(
                 material_entry, base_mat, mod_root, out, inputs=texture_inputs,
+                bound_resources=bound_resources,
             )
-            material_warnings = decision_warnings + material_warnings
+            material_warnings.extend(decision_warnings + slot_warnings)
             for recipe in decoded_decision.bake_recipes if decoded_decision else ():
                 if recipe.op != 'lightmap_channel':
                     continue
@@ -2180,6 +2182,7 @@ def main(argv: list[str] | None = None) -> int:
             source_index=ef.get('efmi_draw_index'),
             pixel_constants=json.loads(ef.get('efmi_pixel_constants_json', '{}')),
             applied_material_props=applied_props,
+            bound_resources=bound_resources,
             material_component=material_cid if material_cid is not None else cid,
             material_target=material_off.data.get('eiem_asset') or material_off.name,
             alpha_test={

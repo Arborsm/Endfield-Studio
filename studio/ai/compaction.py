@@ -189,6 +189,7 @@ def compact_tool_return(
                     'reconstruction_failures': gaps.get('reconstruction_failures', []),
                     'mor_stripe_candidates': gaps.get('mor_stripe_candidates', {}),
                     'pixel_constants': gaps.get('pixel_constants', []),
+                    'texture_parity': gaps.get('texture_parity', {}),
                     'cross_ib_materials': gaps.get('cross_ib_materials', []),
                     'filtered_lod_components': gaps.get('filtered_lod_components', []),
                     'index_count_collisions': gaps.get('index_count_collisions', []),
@@ -268,11 +269,14 @@ def compact_tool_return(
             'switches_unmapped': list(rep_sum.get('switches_unmapped') or ())[:12],
             'empty_default_targets': list(ini_aud.get('empty_default_targets') or ())[:12],
             'analyze_verdict': ana.get('verdict'),
+            'uv_channels': (ana.get('checks') or {}).get('uv_channels', {}),
             'analyze_non_ok_checks': non_ok_checks,
             'material_warnings_count': len(rep_sum.get('material_warnings') or ()),
             'filtered_lod_components': rep_sum.get('filtered_lod_components', []),
             'cross_ib_materials': rep_sum.get('cross_ib_materials', []),
             'material_edits': rep_sum.get('material_edits', []),
+            'material_audit': rep_sum.get('material_audit', {}),
+            'texture_parity': rep_sum.get('texture_parity', {}),
         }
 
     elif aggressive:

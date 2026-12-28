@@ -12,6 +12,7 @@ from studio.pipeline.material_visibility import alpha_samples, alpha_settings, m
 from studio.core.characters import auto_detect_character, load_mod_profile, resolve_character
 from studio.pipeline.diagnostics import build_actionable_gaps
 from studio.pipeline.efmi.parser import parse_mod
+from studio.pipeline.texture_parity import parity_summary
 
 __all__ = [
     'build_ai_context',
@@ -283,6 +284,11 @@ def build_ai_context(
             'candidates': candidates,
         }
     compact_gaps.update(gaps)
+    if parity := parity_summary(report):
+        compact_gaps['texture_parity'] = parity
+        if parity.get('issues'):
+            compact_gaps['has_gaps'] = True
+            compact_gaps['summary_counts']['texture_parity'] = parity.get('issue_count', len(parity['issues']))
     if report and 'filtered_lod_components' in report:
         compact_gaps['filtered_lod_components'] = report['filtered_lod_components']
     failures = (report or {}).get('reconstruction_failures') or []
@@ -291,7 +297,8 @@ def build_ai_context(
         compact_gaps['summary_counts']['reconstruction_failures'] = len(failures)
         compact_gaps['has_gaps'] = True
     has_tex_gap = bool(
-        (gaps.get('summary_counts') or {}).get('unresolved_textures', 0)
+        (compact_gaps.get('texture_parity') or {}).get('issues')
+        or (gaps.get('summary_counts') or {}).get('unresolved_textures', 0)
         or (gaps.get('unresolved_resources') or {}).get('texture_warnings')
     )
     if isinstance(compact_gaps.get('official_catalog'), dict):
@@ -430,6 +437,7 @@ def inspect_conversion_report(
     - ``'materials'``: compact ``material_assignments`` rows (object, component,
       target, material_slot, source/exported material, texture_overrides, warnings).
     - ``'bindings'``: compact exported mesh ``bindings`` rows.
+    - ``'texture_parity'``: source draw resources and final Part DDS comparisons.
     - ``'transfers'``: ``channel_transfers`` rows (coverage & match breakdown).
     - ``'derived'``: ``derived_copies``, ``renderer_material_passes``, and ``cutouts``.
     """
@@ -445,6 +453,7 @@ def inspect_conversion_report(
         return {
             'available': True,
             'section': 'summary',
+            'texture_parity': parity_summary(report),
             'export': report.get('export') or {},
             'hidden_targets': list(report.get('hidden_targets') or ())[:40],
             'skipped_unmapped_components': list(report.get('skipped_unmapped_components') or ()),
@@ -468,6 +477,11 @@ def inspect_conversion_report(
                 'derived': len(report.get('derived_copies') or ()),
             },
         }
+
+    if sec == 'texture_parity':
+        rows = [row for row in (report.get(sec) or {}).get('checks', []) if _row_matches_filter(row, needle)]
+        return {'available': bool(report.get(sec)), 'section': sec, **parity_summary(report),
+                'items': rows[:limit], 'total_matched': len(rows), 'truncated': len(rows) > limit}
 
     if sec in ('materials', 'material_assignments'):
         rows = []

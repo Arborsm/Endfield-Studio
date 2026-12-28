@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import tempfile
@@ -266,13 +266,23 @@ Your job is to inspect deterministic conversion gaps and EFMI mod INI sections, 
 
 Hard rules:
 """
-_CONSTANT_RULES = """Check actionable_gaps.pixel_constants for draw-local shader overrides missing from EFF.
+_CONSTANT_RULES = """Compare actionable_gaps.texture_parity with trial report_summary.texture_parity.
+Check missing or unmapped EFMI resources against the actual Part, shader slots and template before
+proposing a draw-local textures binding. A changed image can result from optimization or baking.
+Check analyze_report.checks.uv_channels.uv0_checked and uv0_changed; zero checked means unknown.
+Identical DDS bytes do not verify UVs, shader parameters, color space or in-game appearance.
+Check actionable_gaps.pixel_constants for draw-local shader overrides missing from EFF.
 float4_samples and possible_scalar_matches are observations, not a shader layout. Compare nearby
 parameters with template_vectors, applied_material_props and the user's reference or requested color.
 Never infer a register meaning from its number or a single coincidence. For a supported change use
 supplement.material_decisions with component, source_index and material_props (existing vector key,
 comma-separated RGBA string); merge into any existing decision for that draw. Skip filtered_lod.
-If ambiguous ask for the intended appearance. MOR stripe candidates are not evidence for a color
+For a reported color mismatch, trial_candidates are optional experiments, not confirmed mappings.
+Use run_trial_conversion to test a relevant candidate against the existing report, changing just
+one property at a time. Inspect report_summary.material_audit for template / requested / exported
+and any missing bindings. Present the candidate and expected appearance in findings. If the intended
+appearance is unclear, ask for it before including the experiment in the final supplement.
+MOR stripe candidates are not evidence for a color
 change; do not flatten a channel for a generic texture complaint. Verify trial report_summary.material_edits
 when available. A successful trial alone cannot confirm appearance.
 """
@@ -318,6 +328,7 @@ class _AgentDeps:
     on_event: Callable[[dict[str, Any]], None] | None = None
     cancel_check: Callable[[], bool] | None = None
     semantic_review_used: bool = False
+    trial_results: list[dict[str, Any]] = field(default_factory=list)
 
     def emit(self, kind: str, message: str, detail: dict[str, Any] | None = None) -> None:
         entry: dict[str, Any] = {'kind': kind, 'message': message}
@@ -372,7 +383,7 @@ def _register_tools(agent: Agent[_AgentDeps, SupplementProposal], enable_trial_c
         filter_text: str = '',
         max_items: int = 30,
     ) -> dict[str, Any]:
-        """Inspect slices of the latest conversion-report.json (section: summary/materials/bindings/transfers/derived)."""
+        """Inspect conversion-report.json (section: summary/materials/texture_parity/bindings/transfers/derived)."""
         ctx.deps.emit(
             'tool',
             f'Inspecting conversion report (section={section!r}, filter={filter_text!r})',
@@ -446,6 +457,13 @@ def _register_tools(agent: Agent[_AgentDeps, SupplementProposal], enable_trial_c
             )
             if res.get('quota_consumed'):
                 ctx.deps.trial_conversions_used += 1
+                audit = (res.get('report_summary') or {}).get('material_audit', {})
+                outcome = {key: res[key] for key in ('ok', 'duration_sec', 'stage', 'last_step', 'error') if key in res}
+                outcome['material_audit'] = audit
+                outcome['texture_parity'] = (res.get('report_summary') or {}).get('texture_parity', {})
+                outcome['uv_channels'] = ((res.get('analyze_report') or {}).get('checks') or {}).get('uv_channels', {})
+                ctx.deps.trial_results.append({'supplement': payload, **outcome})
+                ctx.deps.emit('trial_result', f'Trial {next_idx}: {res.get("error") or "conversion completed"}', outcome)
             trial_rep = str(res.get('trial_report_path') or '').strip()
             if trial_rep and Path(trial_rep).is_file():
                 ctx.deps.report_path = Path(trial_rep)
@@ -502,6 +520,10 @@ def _build_agent(
                 'Supplement validation failed. Fix these exact errors and return a valid proposal:\n- '
                 + '\n- '.join(result['errors'])
             )
+        previous = next((r for r in reversed(ctx.deps.trial_results) if r['supplement'] == payload), None)
+        if previous and previous['material_audit'].get('status') == 'fail':
+            raise ModelRetry('These edits did not reach the exported package. Correct or omit the failed edits: '
+                             + json.dumps(previous['material_audit'], ensure_ascii=False))
         high_warnings = [
             w
             for w in (result.get('semantic_warnings') or ())
@@ -878,6 +900,11 @@ def diagnose_mod(
         'thinking': thinking_text,
         'supplement': supplement_dict,
         'validation': validation,
+        'trialResults': [
+            {**{k: v for k, v in trial.items() if k != 'supplement'},
+             'matchesFinalProposal': trial['supplement'] == supplement_dict}
+            for trial in deps.trial_results
+        ],
         'trace': trace,
         'gaps': context_bundle.get('actionable_gaps', {}),
         'usage': usage,

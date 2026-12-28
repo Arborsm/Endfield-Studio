@@ -649,6 +649,7 @@ def load_efmi_side(
     draw_splits: dict[tuple, tuple[int, int]] = {}
     # UV channels each draw's VB1 carries, numbered as the export must write them.
     draw_uv_channels: dict[tuple, dict[int, int]] = {}
+    draw_uv_corners = {}
     # One digest of each draw's triangle set (``surface_digest`` order-free).
     draw_surface_hashes: dict[tuple, str] = {}
     passthrough_draws: set[tuple] = set()
@@ -702,6 +703,10 @@ def load_efmi_side(
                 len(uniq), len(np.unique(np.round(pos[uniq].astype(np.float64), 5), axis=0)),
             )
             draw_uv_channels[draw_key] = source_uv_channels(buffers, official_uvs)
+            if (draw.texture_refs or comp.texture_refs) and not draw.inverse_atlas_uv:
+                corners = _uv_corners(pos, buffers.get('uv'), tri_idx)
+                if corners is not None:
+                    draw_uv_corners[draw_key] = corners
             records = _ordered_triangle_records(pos, tri_idx)
             if records is not None and len(records):
                 draw_surface_hashes[draw_key] = hashlib.sha256(np.unique(records).tobytes()).hexdigest()
@@ -742,6 +747,7 @@ def load_efmi_side(
         'official': official,
         'draw_splits': draw_splits,
         'draw_uv_channels': draw_uv_channels,
+        'draw_uv_corners': draw_uv_corners,
         'passthrough_draws': passthrough_draws,
         'draw_position_keys': draw_position_keys,
         'draw_surface_hashes': draw_surface_hashes,
@@ -2891,6 +2897,32 @@ def source_uv_channels(buffers: dict, official_uvs: dict[int, int]) -> dict[int,
     return dims
 
 
+def _uv_corners(positions, uv, indices):
+    """Pair UV0 by triangle and corner position, independent of vertex IDs and winding."""
+    if positions is None or uv is None or indices is None:
+        return None
+    indices = np.asarray(indices)
+    if (not indices.size or indices.size % 3 or indices.min() < 0
+            or indices.max() >= min(len(positions), len(uv))):
+        return None
+    triangles = indices.reshape(-1, 3)
+    xyz = np.rint(np.asarray(positions, dtype=np.float64)[:, :3] * 1e5).astype('<i8')
+    order = np.lexsort(xyz[triangles].transpose(2, 0, 1), axis=1)
+    corners = np.take_along_axis(triangles, order, axis=1)
+    keys = xyz[corners].reshape(-1, 9)
+    # Coincident triangles and collapsed corners cannot establish a unique correspondence.
+    if np.any(np.all(np.diff(keys.reshape(-1, 3, 3), axis=1) == 0, axis=2)):
+        return None
+    sequence = np.lexsort(keys.T)
+    ordered = keys[sequence]
+    if np.any(np.all(ordered[1:] == ordered[:-1], axis=1)):
+        return None
+    values = np.asarray(uv)[corners[sequence]]
+    if not np.isfinite(values).all():
+        return None
+    return hashlib.sha256(ordered.tobytes()).digest(), values
+
+
 def check_uv_channels(export, efmi=None) -> dict:
     """Fail when an exported mesh lacks a UV channel its source draw carries.
 
@@ -2912,6 +2944,8 @@ def check_uv_channels(export, efmi=None) -> dict:
     checked = 0
     undecided = 0
     missing = []
+    comparisons = []
+    source_corners = efmi.get('draw_uv_corners', {})
     for mesh in export['meshes']:
         if 'uv_dimensions' not in mesh:
             continue
@@ -2924,6 +2958,17 @@ def check_uv_channels(export, efmi=None) -> dict:
             undecided += bool(found)
             continue
         checked += 1
+        candidates = part_candidates.get(mesh['part'], ())
+        if len(candidates) == 1:
+            key = by_identity.get(next(iter(candidates)))
+            if key in source_corners:
+                digest, uv = source_corners[key]
+                actual = _uv_corners(mesh.get('positions'), mesh.get('uv0'), mesh.get('indices'))
+                if actual and actual[0] == digest:
+                    error = np.abs(uv - actual[1])
+                    comparisons.append({'part': mesh['part'], 'triangles': len(uv),
+                                        'max_abs_uv0': float(error.max()),
+                                        'changed_triangles': int((error > 1e-6).any(axis=(1, 2)).sum())})
         expected = dict(next(iter(found)))
         exported = mesh['uv_dimensions']
         lost = sorted(ch for ch, dim in expected.items() if exported.get(ch) != dim)
@@ -2933,8 +2978,12 @@ def check_uv_channels(export, efmi=None) -> dict:
                 'source': {f'UV{ch}': dim for ch, dim in sorted(expected.items())},
                 'exported': {f'UV{ch}': dim for ch, dim in sorted(exported.items())},
             })
+    changed = [r for r in comparisons if r['changed_triangles']]
     return {
-        'status': 'fail' if missing else 'ok',
+        'status': 'fail' if missing else 'warn' if changed else 'ok',
+        'uv0_checked': len(comparisons),
+        'uv0_changed': len(changed),
+        'uv0_comparisons': (changed + [r for r in comparisons if not r['changed_triangles']])[:24],
         'checked_meshes': checked,
         'undecided_meshes': undecided,
         'missing_channel_meshes': len(missing),
@@ -3581,6 +3630,10 @@ def analyze_one(
     report['checks']['uv_channels'] = check_uv_channels(export, efmi)
     report['checks']['normals'] = check_normals(export, efmi, pkg_dir)
     report['checks']['textures'] = check_textures(pkg_dir, export, efmi)
+    from studio.pipeline.texture_parity import check_texture_parity
+    report['checks']['texture_parity'] = check_texture_parity(
+        mod_dir, pkg_dir, efmi['parsed'], lod_duplicates=efmi.get('lod_tier_duplicates', {}),
+    )
     report['checks']['ini_rules'] = check_ini_rules(pkg_dir)
     if mod_dir and mod_dir.is_dir():
         report['checks']['parser_consistency'] = check_parser_consistency(mod_dir, efmi)

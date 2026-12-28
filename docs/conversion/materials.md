@@ -4,6 +4,8 @@
 
 核对贴图来源、材质槽、DDS 颜色空间与多通道绘制。
 
+`material_decisions[].textures` 可用语义名（如 `Diffuse`）或已支持的精确槽名（如 `_BaseMap`）。语义名允许按模板回退，精确槽名只绑定同名槽。校验器与导出器共用 `studio/pipeline/efmi/material_slots.py`。未知名称会阻止提交提案；通过名称校验不代表所有渲染通道都支持该槽，需核对[试转结果](validation.md#ai-材质试转)。
+
 ## 属性图条纹
 
 如果实机出现横纹、竖纹或斑块，在 AI 诊断中描述部位和现象。`actionable_gaps.mor_stripe_candidates` 按静态 LightMap、索引范围与 UV0 查找重复条纹，不按角色、部位名或文件名筛选。每个绘制项最多采样 512 个三角形中心，在原图 32×32 邻域分别比较 RGBA 横纵差分。候选值取命中邻域的通道均值。邻域可能跨 UV 岛，重复图案也可能是设计效果，因此普通转换不会自动修改。

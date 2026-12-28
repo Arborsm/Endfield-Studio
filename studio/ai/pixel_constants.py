@@ -9,6 +9,37 @@ from studio.ai.mor import _local
 from studio.pipeline.material_visibility import material_values, official_materials
 
 
+def _vector_candidates(vectors, matches, templates):
+    """Suggest experiments only: two related scalars near an RGBA sample are not a layout."""
+    candidates = []
+    for key, text in templates.items():
+        name = key.split('.', 1)[1]
+        anchors = {int(reg[1:].split('.')[0]): prop for reg, prop in matches.items()
+                   if len(commonprefix([name, prop.split('.', 1)[1]]).rstrip('_')) >= 5}
+        if len(set(anchors.values())) < 2:
+            continue
+        try:
+            base = tuple(map(float, text.split(',')))
+        except ValueError:
+            continue
+        if len(base) != 4 or not all(0 <= x <= 1 for x in base):
+            continue
+        linear = tuple(x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4
+                       for x in base[:3]) + base[3:]
+        if any(max(abs(x-y) for x, y in zip(v, ref)) < 1e-4
+               for v in vectors.values() for ref in (base, linear)):
+            continue
+        for i, vec in vectors.items():
+            nearby = [p for j, p in anchors.items() if abs(i-j) <= 2]
+            if i in anchors or len(set(nearby)) < 2 or vec[3] != base[3] or not all(0 <= x <= 1 for x in vec):
+                continue
+            candidates.append({'register': f'c{i}', 'nearby': nearby,
+                               'material_props': {key: ','.join(f'{x:.7g}' for x in vec)}})
+            if len(candidates) >= 6:
+                return candidates
+    return candidates
+
+
 def _compare(path, props):
     if path.suffix.lower() not in ('.buf', '.bin'):
         return {}
@@ -41,11 +72,13 @@ def _compare(path, props):
     keys = sorted((k for k in props if k.startswith(('value4.', 'color.'))), key=score, reverse=True)
     hits = [int(k[1:].split('.')[0]) for k in matches][:16]
     selected = sorted(vectors, key=lambda i: min((abs(i - j) for j in hits), default=i))[:32]
+    templates = {key: props[key] for key in keys[:16]}
     return {
         'register_count': len(data) // 16,
         'float4_samples': {f'c{i}': vectors[i] for i in sorted(selected)},
         'possible_scalar_matches': dict(list(matches.items())[:16]),
-        'template_vectors': {key: props[key] for key in keys[:16]},
+        'template_vectors': templates,
+        'trial_candidates': _vector_candidates(vectors, matches, templates),
     }
 
 

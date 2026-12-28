@@ -18,6 +18,7 @@ import re
 from typing import Any
 
 from studio.pipeline.efmi.switch_names import switch_aliases_for
+from studio.pipeline.efmi.material_slots import texture_slots
 
 __all__ = [
     'ALLOWED_EFFMAT_PREFIXES',
@@ -51,23 +52,6 @@ ALLOWED_EFFMAT_PREFIXES: tuple[str, ...] = (
 )
 ALLOWED_EFFMAT_EXACT: frozenset[str] = frozenset({'render_queue'})
 
-_ALLOWED_TEX_KINDS: frozenset[str] = frozenset({
-    'Diffuse',
-    'NormalMap',
-    'LightMap',
-    'Emissive',
-    'Mask',
-    'DiscardMap',
-    'DissolveMap',
-    'HairBrowMask',
-    'EmotionMap',
-    'DiffRamp',
-    'SpecRamp',
-    'SDFMask',
-    'Highlight',
-    'ShadowLut',
-    'MRO',
-})
 
 _HASH_TOKEN_RE = re.compile(r'(?:^|[^0-9a-f])(?:t=)?([0-9a-f]{8})(?:[^0-9a-f]|$)', re.I)
 _VAR_TOKEN_RE = re.compile(r'\$[\\\w]+')
@@ -2144,8 +2128,8 @@ def validate_supplement(
             errors.append(f'material_decisions[{i}]: missing "component"')
             continue
         for kind, rname in (entry.get('textures') or {}).items():
-            if str(kind) not in _ALLOWED_TEX_KINDS:
-                warnings.append(f'material_decisions[{i}]: unusual texture kind {kind!r}')
+            if not texture_slots(str(kind)) and kind != 'Mask':
+                errors.append(f'material_decisions[{i}]: unsupported texture kind or slot {kind!r}')
             if str(rname) not in patched.resources:
                 errors.append(
                     f'material_decisions[{i}].textures[{kind}]: resource {rname!r} not found in mod'

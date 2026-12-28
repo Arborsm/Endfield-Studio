@@ -28,8 +28,10 @@ import time
 from typing import Any
 
 from studio.ai.context import resolve_official_package_for_mod
+from studio.ai.material_audit import verify_material_edits
+from studio.pipeline.texture_parity import parity_summary
 from studio.core.characters import load_mod_profile
-from studio.core.procstream import clean_subprocess_env
+from studio.core.procstream import clean_subprocess_env, kill_process_tree, parse_progress_line
 from studio.pipeline.diagnostics import build_actionable_gaps
 from studio.pipeline.supplement import (
     SUPPLEMENT_SCHEMA_VERSION,
@@ -325,7 +327,11 @@ def compact_analyze_report(report: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(val, Mapping):
             continue
         status = str(val.get('status') or 'unknown')
-        if status == 'ok':
+        if name == 'texture_parity':
+            checks_out[name] = parity_summary({name: val})
+        elif name == 'uv_channels' and status == 'ok':
+            checks_out[name] = {k: val[k] for k in ('status', 'uv0_checked', 'uv0_changed') if k in val}
+        elif status == 'ok':
             checks_out[name] = {'status': 'ok'}
         else:
             slim: dict[str, Any] = {'status': status}
@@ -396,8 +402,11 @@ def _resolve_convert_argv(
     ]
     if character:
         cmd += ['--character', str(character)]
+    offline = official_package is not None and (official_package / 'mod.ini').is_file()
     if official_package is not None and official_package.is_dir():
         cmd += ['--eff', str(official_package)]
+    if offline:
+        cmd.append('--offline-source')
     cfg = settings or {}
     for flag, key in (
         ('--blender', 'blender_path'),
@@ -405,6 +414,8 @@ def _resolve_convert_argv(
         ('--animestudio', 'animestudio_path'),
         ('--eff-addon', 'eff_addon_path'),
     ):
+        if offline and flag in ('--game', '--animestudio'):
+            continue
         val = str(cfg.get(key) or '').strip()
         if val:
             cmd += [flag, val]
@@ -446,6 +457,7 @@ def _summarize_trial_report(report: Mapping[str, Any]) -> dict[str, Any]:
     ]
     return {
         'export': dict(report.get('export') or {}),
+        'texture_parity': parity_summary(report),
         'switch_count': len(switches),
         'switches': switches[:40],
         'switches_unmapped': list(report.get('switches_unmapped') or ())[:32],
@@ -557,6 +569,8 @@ def run_trial_conversion(
             proc = subprocess.Popen(
                 argv,
                 cwd=str(Path(resource_root) if resource_root else _RESOURCE_ROOT),
+                stdin=subprocess.DEVNULL,
+                start_new_session=os.name != 'nt',
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -566,12 +580,18 @@ def run_trial_conversion(
                 creationflags=creation_flags,
             )
 
+            last_step = 'startup'
+
             def _pump() -> None:
+                nonlocal last_step
                 if proc.stdout is None:
                     return
                 try:
                     for line in iter(proc.stdout.readline, ''):
                         log_chunks.append(line)
+                        event = parse_progress_line(line)
+                        if event:
+                            last_step = str(event.get('step') or event.get('stage') or last_step)
                 finally:
                     try:
                         proc.stdout.close()
@@ -586,11 +606,11 @@ def run_trial_conversion(
             while proc.poll() is None:
                 if cancel_check is not None and cancel_check():
                     cancelled = True
-                    proc.terminate()
+                    kill_process_tree(proc)
                     break
                 if time.monotonic() > deadline:
                     timed_out = True
-                    proc.terminate()
+                    kill_process_tree(proc)
                     break
                 time.sleep(0.2)
 
@@ -610,7 +630,8 @@ def run_trial_conversion(
                     'stage': 'convert',
                     'quota_consumed': True,
                     'duration_sec': round(time.monotonic() - started_at, 2),
-                    'error': f'Trial conversion timed out after {int(timeout_sec)}s',
+                    'last_step': last_step,
+                    'error': f'Trial conversion timed out after {int(timeout_sec)}s at {last_step}',
                     'log_tail': ''.join(log_chunks)[-2000:],
                 }
             exit_code = int(proc.returncode or 0)
@@ -631,7 +652,7 @@ def run_trial_conversion(
 
         exported_pkg = _find_exported_package(out_dir)
         report_candidates = sorted(
-            (p for p in reports_dir.rglob('*.json') if p.is_file()),
+            (p for p in reports_dir.rglob('*conversion-report.json') if p.is_file()),
             key=lambda p: p.stat().st_mtime,
             reverse=True,
         )
@@ -642,6 +663,7 @@ def run_trial_conversion(
                     report_candidates.append(cand)
 
         trial_report_summary: dict[str, Any] = {}
+        rep_data = {}
         saved_trial_report: str = ''
         if report_candidates:
             rep_file = report_candidates[0]
@@ -661,6 +683,11 @@ def run_trial_conversion(
                 except OSError:
                     pass
 
+        try:
+            audit = verify_material_edits(exported_pkg, pkg_dir, rep_data, sup['material_decisions'])
+        except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+            audit = {'status': 'unverified', 'reason': str(exc)}
+        trial_report_summary['material_audit'] = audit
         ini_audit = (
             audit_exported_mod_ini_defaults(exported_pkg)
             if exported_pkg is not None
@@ -693,7 +720,9 @@ def run_trial_conversion(
                 }
 
         return {
-            'ok': True,
+            'ok': audit['status'] in ('ok', 'skip'),
+            **({'stage': 'material_audit', 'error': 'Material edits not verified; inspect report_summary.material_audit'}
+               if audit['status'] not in ('ok', 'skip') else {}),
             'quota_consumed': True,
             'duration_sec': duration_sec,
             'exported_package_name': exported_pkg.name if exported_pkg else '',

@@ -10,6 +10,22 @@
 
 `actionable_gaps.buffer_layouts` 中 `handled` 表示已识别，`candidate` 表示可由 AI 诊断提出[经过本地校验的布局补丁](../efmi/buffers.md#缓冲布局推断)。在诊断抽屉中检查组件补丁，应用后重新转换并检查审计结果。没有候选时应检查原始文件和资源绑定，不能通过丢弃绘制绕过失败。
 
+## AI 材质试转
+
+当常量缓冲的相邻标量与同一组材质属性吻合，且模板向量及其线性值都未出现在缓冲中时，`pixel_constants[].trial_candidates` 可以给出待比较的向量。它们不会直接应用。对照时固定其余设置，按 `component` / `source_index` 只改一个属性，比较原报告和候选试转。目标外观不明确时，先向用户说明预期差异。
+
+试转优先使用现有官方包离线转换。`report_summary.material_audit` 按各通道的材质 ID 和去重映射检查 Part 引用、纹理绑定、文件及合并模板后的属性。`missing` 表示未核实写入的修改；`unverified` 表示缺少审计依据。`trialResults` 保存试转情况、超时阶段及 `matchesFinalProposal`。只有匹配最终提案的试转才可作为该提案的证据。审计通过不能证明材质视觉效果正确。
+
+## 源贴图与 UV 校对
+
+EFF 在贴图优化和去重完成后把 `texture_parity` 写入转换报告。按解析后的组件与 draw 静态绑定核对每个材质通道，沿实际 `Part.material → Material.texture.<槽> → Texture.dds` 读取文件。`checks` 是完整明细，`counts` 按绑定计数（同一文件可以被多处引用），`issues` 最多保留 24 条。AI 初始诊断和试转摘要保留统计及问题，可用 `inspect_conversion_report(section="texture_parity", filter_text=...)` 按资源、槽或 Part 查明细。旧报告没有该字段时需重新转换。
+
+- `identical` 为文件字节一致；`same_pixels` 仅表示解码到 RGBA8 的顶层像素与尺寸相同。不同图在各通道独立缩放至 128×128 后给出平均及最大绝对误差，不能用缩略图误差为零证明原图一致。单图超过 128 MiB 不校对，超过 4096² 像素不解码。`colorspace_review` 提醒核实源 DXGI 声明与 EFF `linear` 的差异。
+- `missing_slot`、`unmapped`、`unmatched_draw`、`unmatched_pass` 分别表示缺槽、语义未对应、绘制或材质通道未定位。`content_only` 只说明在该材质找到唯一相同内容，无法证明槽位语义正确。`variant_or_bake` 表示条件变体或烘焙可能解释变化；`changed` 也可能来自压缩、缩放或图集。校对告警不阻断导出。
+- 离线分析器不依赖转换报告，按 Part 身份反查源 draw。`uv_channels.uv0_checked` 仅计入有贴图、位置按 1e-5 量化后能唯一配对的相同三角面集合；逐角比较 UV0，差值超过 1e-6 时提示。重叠面、退化角、图集逆变换、无法配对的几何不作坐标判定。检查数为零不表示坐标一致。
+
+以上检查不模拟运行时开关、动态换图、着色器常量、采样器或混合。若文件和 UV 一致但仍有色差，继续检查模板继承、裁剪、常量与实际游戏渲染。
+
 ## 跨 IB 与透明裁剪
 
 `actionable_gaps.pixel_constants` 列出原始 draw 的 `ps-cbN` 绑定及 LOD 过滤状态。能对应唯一材质时，诊断从包内不超过 64 KiB 的 `.buf` / `.bin` 读取最多 32 个 float4 样本，列出与官方模板非整数标量的数值巧合和相关向量。样本不能证明寄存器含义。结合参考包或用户描述确认意图后，AI 可在同一条 `material_decisions` 中用 `material_props` 提议修改。`report_summary.material_edits` 回传导出器应用的属性；实机表现仍需另行验证。

@@ -1054,6 +1054,15 @@ def _run_conversion(args: argparse.Namespace, root: Path, run_python_fn: Callabl
         except OSError as exc:
             print('[export] WARNING failed to write export manifest:', exc, flush=True)
         report_data['package_budget'] = package_budget(out, detailed=True)
+        from studio.pipeline.efmi.parser import parse_mod
+        from studio.pipeline.texture_parity import check_texture_parity
+        try:
+            report_data['texture_parity'] = check_texture_parity(
+                mod, out, parse_mod(mod, profile=profile), report_data,
+            )
+        except Exception as exc:  # A diagnostic cannot invalidate a completed export.
+            report_data['texture_parity'] = {'status': 'skip', 'reason': str(exc)[:240]}
+            print('[export] texture parity unavailable:', exc, flush=True)
         report.write_text(json.dumps(report_data, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
