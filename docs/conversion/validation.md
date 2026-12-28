@@ -10,6 +10,14 @@
 
 `actionable_gaps.buffer_layouts` 中 `handled` 表示已识别，`candidate` 表示可由 AI 诊断提出[经过本地校验的布局补丁](../efmi/buffers.md#缓冲布局推断)。在诊断抽屉中检查组件补丁，应用后重新转换并检查审计结果。没有候选时应检查原始文件和资源绑定，不能通过丢弃绘制绕过失败。
 
+## 跨 IB 与透明裁剪
+
+`actionable_gaps.pixel_constants` 列出原始 draw 的 `ps-cbN` 绑定及 LOD 过滤状态。能对应唯一材质时，诊断从包内不超过 64 KiB 的 `.buf` / `.bin` 读取最多 32 个 float4 样本，列出与官方模板非整数标量的数值巧合和相关向量。样本不能证明寄存器含义。结合参考包或用户描述确认意图后，AI 可在同一条 `material_decisions` 中用 `material_props` 提议修改。`report_summary.material_edits` 回传导出器应用的属性；实机表现仍需另行验证。
+
+AI 诊断的 `cross_ib_materials` 对照几何组件、原始材质组件和实际模板。旧报告缺少最终裁剪参数时，`settings_from_template` 表示仅根据官方模板推断。`simulate_slot_map` 返回 `index_count_collisions` 的各层候选和 `filtered_lod_components` 的实际过滤记录。不要仅凭 `vs` 通道条件推断部件隐藏，也不要仅凭组件名称认定某层已过滤。
+
+离线分析的 `alpha_visibility` 从导出的 Part 追踪到材质与包内 `_BaseMap`，合并官方模板和增量属性。启用 AlphaTest 时，每个 Part 最多取 4096 个三角形的 UV0 中心，跳过单位范围外的点。至少 98% 的有效样本低于裁剪阈值时记为 `warn`，没有可采样项记为 `skip`。该检查不模拟过滤、UV 变换或游戏着色器，需结合实机判断。
+
 ## Blender 审计
 
 `studio/cli/convert.py --audit`（Studio 桌面端默认开启「Blender 三件套审查」）默认走单会话高速管线 `studio/pipeline/blender/fast_pipeline.py`（复用每目标官方 `.blend` 缓存 `work/cache/blender/official/`，单进程内完成重建、命名、挂接、导出、骨骼源审查与向量化导入几何审查），并在导出后执行完整门禁：

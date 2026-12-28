@@ -273,6 +273,14 @@ def _match_mesh(
             return None, None, None
         mesh = best[0]
         return mesh, None, 0 if len(mesh['submeshes']) == 1 else None
+    # An exact native IB distinguishes a reduced tier from an unrelated
+    # LOD0 of the same size. Never let a stale hash override a different count.
+    digest = str(getattr(comp, 'hash', '') or '').lower()
+    if digest:
+        hits = [m for m in meshes if m['index_count'] == want and m.get('index_hash') == digest]
+        if len(hits) == 1:
+            mesh = hits[0]
+            return mesh, None, 0 if len(mesh['submeshes']) == 1 else None
     candidates = _exact_candidates(want, meshes)
     if candidates:
         settled = [c for c in candidates if mesh_family(c[0]) in settled_families]
@@ -319,6 +327,14 @@ def _needs_ib_hashes(components: dict[int, Any]) -> bool:
     )
 
 
+def collision_counts(components, meshes):
+    """Only read extra index buffers for counts that could change a match."""
+    from collections import Counter
+    counts = Counter(m['index_count'] for m in meshes)
+    return {c.match_index_count for c in components.values()
+            if getattr(c, 'hash', None) and counts[c.match_index_count] > 1}
+
+
 def match_components(
     components: dict[int, Any],
     meshes: list[dict[str, Any]],
@@ -331,13 +347,15 @@ def match_components(
     families then settle the components whose count ties several families.
     """
     aliases = None
-    if _needs_ib_hashes(components):
-        if pkg_dir is not None:
-            aliases = official_ib_aliases(pkg_dir)
-        # The offline analyzer already has the native indices in memory.
-        for mesh in meshes:
-            if 'index_hash' not in mesh and len(mesh.get('indices', ())):
-                mesh['index_hash'] = index_hash(mesh['indices'])
+    hash_only = _needs_ib_hashes(components)
+    if hash_only and pkg_dir is not None:
+        aliases = official_ib_aliases(pkg_dir)
+    collisions = collision_counts(components, meshes)
+    for mesh in meshes:
+        if not hash_only and mesh['index_count'] not in collisions:
+            continue
+        if not mesh.get('index_hash') and len(mesh.get('indices', ())):
+            mesh['index_hash'] = index_hash(mesh['indices'])
     matches = {
         cid: _match_mesh(comp, meshes, aliases=aliases) for cid, comp in components.items()
     }
@@ -690,6 +708,12 @@ def build_bone_slot_map(
             'bone_paths': meta['bone_paths'],
             'bone_index_paths': meta['bone_index_paths'],
         })
+
+    collisions = collision_counts(parsed.components, meshes)
+    for mesh in meshes:
+        if mesh['index_count'] in collisions and mesh['index_count'] and not mesh['index_hash']:
+            meta = _read_mesh_slot_meta(mesh['path'], eiem_format, need_indices=True)
+            mesh['index_hash'] = index_hash(meta['indices'])
 
     is_static_package = bool(meshes) and all(
         len(m['bone_paths'] or m['bone_index_paths'] or []) == 0 for m in meshes
@@ -1282,7 +1306,11 @@ def build_bone_slot_map(
     filtered = result['filtered_lod_components'] = []
     for cid, best in sorted(lod_tier_duplicates(tiers).items()):
         fam, lod = tiers[cid]
-        filtered.append({'component': cid, 'family': fam, 'lod': lod, 'kept_lod': best})
+        entry = result['components'][str(cid)]
+        filtered.append({'component': cid, 'family': fam, 'lod': lod, 'kept_lod': best,
+                         'source_hash': entry.get('source_hash'),
+                         'official_index_hash': entry.get('official_index_hash'),
+                         'official_name': entry.get('official_name')})
         print(f'INFO component {cid}: duplicate {fam} LOD{lod}, kept LOD{best}')
         del result['components'][str(cid)]
 

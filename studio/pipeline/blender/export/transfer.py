@@ -146,6 +146,7 @@ def filter_unmodified_targets(
                 or bool(item.get('efmi_ttl_draw'))
                 or bool(item.get('efmi_cutout_applied'))
                 or bool(item.get('efmi_shape_keys'))
+                or item.get('efmi_material_component') is not None
                 or overrides_by_obj.get(item.name, False)
                 for item in unit
             )
@@ -219,6 +220,13 @@ def expand_renderer_material_passes(
         entry = components.get(cid)
         primary_off = official_by_component.get(cid)
         off = official_for_object(obj) if official_for_object is not None else primary_off
+        material_cid = obj.get('efmi_material_component')
+        if material_cid in official_by_component and material_cid in components:
+            entry = components[material_cid]
+            primary_off = off = official_by_component[material_cid]
+            # Downstream variant builders look up the geometry component.
+            # Pin the consumer's slot even for a single-pass renderer.
+            obj['efmi_effective_material_slot'] = material_slot_for_object(obj, entry)
         if entry is None or off is None:
             continue
         is_companion = primary_off is not None and off is not primary_off

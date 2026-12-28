@@ -91,6 +91,7 @@ from studio.pipeline.blender.export.textures import _dds_is_srgb  # noqa: E402
 from studio.pipeline.blender.export.textures import activate_material_alpha_cutout  # noqa: E402
 from studio.pipeline.blender.export.textures import activate_material_emission  # noqa: E402
 from studio.pipeline.blender.export.textures import bake_cutout_diffuse  # noqa: E402
+from studio.pipeline.blender.export.textures import _safe_float_prop  # noqa: E402
 from studio.pipeline.blender.export.textures import TTL_VARIANT_SOURCE  # noqa: E402
 from studio.pipeline.blender.export.textures import bake_ttl_colour_variants  # noqa: E402
 from studio.pipeline.blender.export.textures import bake_lightmap_channel, bake_ttl_diffuse  # noqa: E402
@@ -1653,13 +1654,15 @@ def main(argv: list[str] | None = None) -> int:
         for key in off.keys():
             if key.startswith('eiem_') and key not in _MATERIAL_SCOPE_IDPROPS:
                 ef[key] = off[key]
-        _sync_material_scope(ef, off)
+        material_cid = ef.get('efmi_material_component')
+        material_off = official_by_component.get(material_cid, off)
+        _sync_material_scope(ef, material_off)
         if group_path_map:
             ef['eiem_vertex_group_bone_paths_json'] = group_path_map
 
         while len(ef.data.materials):
             ef.data.materials.pop(index=0)
-        for slot in off.material_slots:
+        for slot in material_off.material_slots:
             ef.data.materials.append(slot.material)
         if (
             cid in official_by_component
@@ -1677,6 +1680,8 @@ def main(argv: list[str] | None = None) -> int:
         source_mat = ef.data.materials[material_slot]
         material_spec: dict[str, str] = {}
         material_warnings: list[str] = []
+        if material_cid is not None and material_cid not in official_by_component:
+            material_warnings.append(f'CrossIB material component {material_cid} unavailable; using C{cid}')
         ttl_transparent = use_ttl_transparent and bool(ef.get('efmi_ttl_draw'))
         base_mat = (
             ttl_source_mat
@@ -1721,8 +1726,9 @@ def main(argv: list[str] | None = None) -> int:
                     'applied_fallback': diag.applied_fallback,
                     'evidence': list(diag.evidence),
                 })
+        applied_props = {}
         if use_efmi_materials and base_mat is not None:
-            material_entry = dict(entry)
+            material_entry = dict(components.get(material_cid, entry))
             draw_textures_json = ef.get('efmi_texture_overrides_json')
             if draw_textures_json:
                 try:
@@ -2159,16 +2165,27 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     for prop_key, prop_val in safe_props.items():
                         clone['eiem_' + prop_key] = prop_val
+                        applied_props[prop_key] = prop_val
                 ef.data.materials[material_slot] = clone
         if len(ef.data.polygons):
             ef.data.polygons.foreach_set(
                 'material_index',
                 np.full(len(ef.data.polygons), material_slot, dtype=np.int32),
             )
+        assigned = ef.data.materials[material_slot]
         material_reports.append(material_assignment(
             ef, material_slot, source_mat,
             template=base_mat if use_efmi_materials else source_mat,
             component=cid,
+            source_index=ef.get('efmi_draw_index'),
+            pixel_constants=json.loads(ef.get('efmi_pixel_constants_json', '{}')),
+            applied_material_props=applied_props,
+            material_component=material_cid if material_cid is not None else cid,
+            material_target=material_off.data.get('eiem_asset') or material_off.name,
+            alpha_test={
+                'enabled': _safe_float_prop(assigned, 'eiem_float._EnableAlphaTest') > 0.5,
+                'threshold': _safe_float_prop(assigned, 'eiem_float._AlphaClipThreshold', 0.5),
+            } if assigned is not None else None,
             texture_overrides=material_spec,
             ttl_transparent=ttl_transparent,
             material_decision=ef.get('efmi_material_decision_json'),

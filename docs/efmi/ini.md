@@ -4,6 +4,8 @@
 
 识别主 INI、共享命名空间、目标角色与组件资源。
 
+Raw CrossIB 路径按 draw 记录 `ps-cbN = [ref] Resource…` 的像素着色器常量缓冲绑定，跟随分支恢复，`null` 清空对应槽。记录只用于诊断，不参与几何匹配，也不根据寄存器编号自动修改材质。
+
 ## Core + Modules
 
 根目录无活动 INI 时，可将同时含 `Core/` 与 `Modules/` 的目录传给 `--mod`。按子 INI 所在目录解析资源，保留各命名空间的同名命令和资源。跳过 `disabled*`、`backup*`、`Core/merged` 和包外层的 `Presets/`；不执行预设脚本。各模块的菜单开关仍须有可追踪的变量写入与绘制条件。

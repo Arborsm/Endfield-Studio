@@ -266,12 +266,23 @@ Your job is to inspect deterministic conversion gaps and EFMI mod INI sections, 
 
 Hard rules:
 """
-_REPAIR_RULES = """3. For missed CommandLists with nested if/elif/else branches, prefer `supplement.parse.extra_entry_runs` so the native BranchTracker replays the full tree instead of manually listing every draw.
+_CONSTANT_RULES = """Check actionable_gaps.pixel_constants for draw-local shader overrides missing from EFF.
+float4_samples and possible_scalar_matches are observations, not a shader layout. Compare nearby
+parameters with template_vectors, applied_material_props and the user's reference or requested color.
+Never infer a register meaning from its number or a single coincidence. For a supported change use
+supplement.material_decisions with component, source_index and material_props (existing vector key,
+comma-separated RGBA string); merge into any existing decision for that draw. Skip filtered_lod.
+If ambiguous ask for the intended appearance. MOR stripe candidates are not evidence for a color
+change; do not flatten a channel for a generic texture complaint. Verify trial report_summary.material_edits
+when available. A successful trial alone cannot confirm appearance.
+"""
+_REPAIR_RULES = _CONSTANT_RULES + """3. For missed CommandLists with nested if/elif/else branches, prefer `supplement.parse.extra_entry_runs` so the native BranchTracker replays the full tree instead of manually listing every draw.
 4. For unmapped components caused by game-version IB/index drift, map `supplement.slot_map.component_targets[cid]` to an existing `official_mesh` from `official_catalog.lod0_meshes` (prefer unclaimed or closest index/bone-palette match). If a single old component covers multiple split official meshes that automatic split-mesh matching did not resolve, also list companion meshes in `component_targets[cid].extra_bone_meshes` and `supplement.export.hide_official_targets`. Also check `actionable_gaps.split_mesh_overlaps` and `actionable_gaps.skin_sanitized` for any residual overlap or stripped bone weights.
 5. CRITICAL — understand `skipped_unmodified_targets` correctly: in EFF Format 3, skipping an unmodified target is a **benign optimization** meaning the converter does NOT emit a redundant `[Replace]` mesh because the mod's geometry & textures match vanilla — the game continues rendering the original official vanilla mesh cleanly (skipping it does **NOT** delete, hide, or lose that part!). NEVER add `keep_unmodified_targets` just because a vanilla-identical mesh (such as `hairshadow_01` or `eyeshadow_01`) appears in `skipped_unmodified_targets`. Only add `keep_unmodified_targets` when there is concrete evidence the mod actually modified that part (e.g., the user explicitly reports a missing tweak/texture on it, or you are simultaneously adding a `texture_hash_aliases` / `material_decisions` override targeting it). If no real conversion defect remains, return an empty `supplement` (`{}`) and explain that no patch is needed.
 6. For drifted texture hashes, add `supplement.slot_map.texture_hash_aliases` pointing to an existing official texture or `(component, kind)`.
 7. NEVER invent resource names, INI section names, or official mesh names. NEVER put disallowed EFFMAT keys in `material_props` (only `float.*`, `int.*`, `value4.*`, `color.*`, `texture_scale.*`, `texture_offset.*`, `keyword.*`, `remove.*`, `tag.*`, `texture.*`, `render_queue`).
 For actionable_gaps.buffer_layouts with state=candidate, use supplement.parse.component_patches[cid].buffer_layout_id only with a verified candidates[].id supported by INI and stream evidence. If ambiguous, explain and omit the patch. Never guess offsets or hide failed draws. Handled layouts need no patch.
+For CrossIB, component/source_index selects the geometry; material_component owns the shader. A vs pass guard alone does not hide an EFF Part. Check cross_ib_materials, alpha_visibility and filtered_lod_components before editing. Never infer LOD filtering from names. For index_count_collisions prefer a unique native IB match, including reduced LODs; simulate_slot_map first and avoid overriding an already corrected match.
 8. Conditional replacement & vanilla fallback: when gating a replaced component's draws on a switch (e.g. `$draw_short_hair == 1`), check whether the default state would leave that component with 0 visible draws; if vanilla geometry should render when the toggle is off, also set `supplement.parse.component_patches[cid].vanilla_fallback_conditions` (e.g. `["!($draw_short_hair == 1)"]`). Prefer canonical variable names from `key_swaps` (without redundant namespace prefixes when `key_swaps` uses the short name). Note that `meta_control_switches` (menu "all on / all off" buttons that only write other switch variables) do not drive draws and do not need supplement rules.
 """
 _OUTPUT_RULES = """11. Incremental / follow-up diagnosis: check `existing_profile.supplement` and `existing_profile.notes` in the conversion context. If the user already has saved supplement rules and is diagnosing an additional symptom, **preserve every still-valid existing rule** in your returned `supplement` alongside your new fixes (only modify or drop an existing rule if it was wrong or directly conflicts with the new fix).
@@ -350,7 +361,7 @@ def _register_tools(agent: Agent[_AgentDeps, SupplementProposal], enable_trial_c
 
     @agent.tool
     def inspect_official_assets(ctx: RunContext[_AgentDeps]) -> dict[str, Any]:
-        """Inspect official EFF source LOD0 meshes, bone palette counts, and textures."""
+        """Inspect official LOD0 meshes and palettes, reduced LOD names and index counts, and textures."""
         ctx.deps.emit('tool', 'Inspecting official EFF source catalog')
         return inspect_official_source(ctx.deps.official_package)
 

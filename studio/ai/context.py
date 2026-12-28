@@ -6,7 +6,9 @@ from pathlib import Path
 from typing import Any
 
 from studio import platform_compat
-from studio.ai.mor import mor_candidates
+from studio.ai.mor import _centers, _local, mor_candidates
+from studio.ai.pixel_constants import constant_evidence
+from studio.pipeline.material_visibility import alpha_samples, alpha_settings, material_values, official_materials
 from studio.core.characters import auto_detect_character, load_mod_profile, resolve_character
 from studio.pipeline.diagnostics import build_actionable_gaps
 from studio.pipeline.efmi.parser import parse_mod
@@ -128,6 +130,54 @@ def _enrich_unmodified_targets(report: dict[str, Any] | None) -> list[dict[str, 
     return enriched
 
 
+def _cross_ib_evidence(root, parsed, report, package):
+    """Join old and new conversion reports to their original material consumer."""
+    materials = official_materials(package)
+    assignments = (report or {}).get('material_assignments') or []
+    rows = []
+    for cid, comp in parsed.components.items():
+        for idx, draw in enumerate(comp.draws):
+            consumer = getattr(draw, 'material_component_id', None)
+            if consumer is None:
+                continue
+            row = dict(component=cid, source_index=idx, material_component=consumer, mesh_name=draw.mesh_name)
+            if len(rows) >= 24:
+                return rows
+            rows.append(row)
+            hits = [r for r in assignments if isinstance(r, dict) and r.get('component') == cid
+                    and (r.get('source_index') == idx if r.get('source_index') is not None
+                         else draw.mesh_name and draw.mesh_name in str(r.get('object')))]
+            if len(hits) != 1:
+                continue
+            hit = hits[0]
+            source = str(hit.get('source_material') or '')
+            row.update(source_material=source, geometry_target=hit.get('target'),
+                       material_target=hit.get('material_target'))
+            settings = hit.get('alpha_test')
+            if settings is None:
+                # Older reports only identify the source template, not its final edits.
+                stem = source.removeprefix('Material').rpartition('_')[0].casefold()
+                if stem in materials:
+                    settings = alpha_settings(material_values(materials[stem]))
+                    row['settings_from_template'] = True
+            if not settings:
+                continue
+            row['alpha_test'] = settings
+            try:
+                resource = parsed.resources[draw.texture_refs['Diffuse']]
+                path = _local(root, resource)
+                if path.name != Path((hit.get('texture_overrides') or {}).get('_BaseMap', '')).name:
+                    continue
+                points = _centers(root, parsed.resources, comp, draw)
+                sample = alpha_samples(path, points, float(settings['threshold']))
+                if sample:
+                    row['source_alpha'] = sample
+                    row['near_total_clip'] = bool(settings['enabled'] and sample['below'] >= .98 * sample['samples'])
+            except (KeyError, IndexError, OSError, ValueError, RuntimeError, TypeError):
+                continue
+    return rows
+
+
 def _compact_component_table(parsed: Any) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for cid, comp in sorted(parsed.components.items()):
@@ -141,6 +191,8 @@ def _compact_component_table(parsed: Any) -> list[dict[str, Any]]:
             }
             if d.conditions:
                 drow['conditions'] = list(d.conditions)
+            if getattr(d, 'material_component_id', None) is not None:
+                drow['material_component'] = d.material_component_id
             if d.texture_refs:
                 drow['textures'] = dict(d.texture_refs)
             if d.ttl:
@@ -211,6 +263,12 @@ def build_ai_context(
     # Trim long texture catalogs from the initial bundle when no texture gaps exist;
     # the agent can still call `inspect_official_assets` on demand.
     compact_gaps = {}
+    constants = constant_evidence(mod_path, parsed, report, pkg_dir)
+    if constants:
+        compact_gaps['pixel_constants'] = constants
+    cross_ib = _cross_ib_evidence(mod_path, parsed, report, pkg_dir)
+    if cross_ib:
+        compact_gaps['cross_ib_materials'] = cross_ib
     candidates = mor_candidates(mod_path, parsed)
     if candidates:
         compact_gaps['mor_stripe_candidates'] = {
@@ -225,6 +283,8 @@ def build_ai_context(
             'candidates': candidates,
         }
     compact_gaps.update(gaps)
+    if report and 'filtered_lod_components' in report:
+        compact_gaps['filtered_lod_components'] = report['filtered_lod_components']
     failures = (report or {}).get('reconstruction_failures') or []
     if failures:
         compact_gaps['reconstruction_failures'] = failures[:24]
@@ -326,16 +386,21 @@ def read_ini_sections(
 
 
 def inspect_official_source(official_package: Path | str | None) -> dict[str, Any]:
-    """Inspect official ``*.eff`` package LOD0 meshes and texture names."""
+    """Inspect official meshes across LODs and texture names."""
     if not official_package or not Path(official_package).is_dir():
-        return {'available': False, 'lod0_meshes': [], 'textures': []}
+        return {'available': False, 'lod0_meshes': [], 'reduced_lod_meshes': [], 'textures': []}
     from studio.pipeline.diagnostics import _collect_official_catalog
 
-    meshes, textures = _collect_official_catalog(Path(official_package), None)
+    tiers = []
+    meshes, textures = _collect_official_catalog(Path(official_package), tiers=tiers)
     return {
         'available': True,
         'package': str(official_package),
         'lod0_meshes': meshes,
+        'reduced_lod_meshes': [
+            {key: mesh[key] for key in ('name', 'lod', 'index_count')}
+            for mesh in tiers if mesh['lod'] > 0
+        ],
         'textures': textures[:160],
     }
 
@@ -387,6 +452,7 @@ def inspect_conversion_report(
             'switches_unmapped': list(report.get('switches_unmapped') or ())[:40],
             'meta_control_switches': dict(report.get('meta_control_switches') or {}),
             'skin_sanitized': list(report.get('skin_sanitized') or ())[:20],
+            'filtered_lod_components': report.get('filtered_lod_components', []),
             'adapters': [
                 {
                     'adapter': a.get('adapter'),
@@ -414,6 +480,12 @@ def inspect_conversion_report(
                 'target': row.get('target'),
                 'material_slot': row.get('material_slot'),
                 'source_material': row.get('source_material'),
+                'source_index': row.get('source_index'),
+                'material_component': row.get('material_component'),
+                'material_target': row.get('material_target'),
+                'alpha_test': row.get('alpha_test'),
+                'pixel_constants': row.get('pixel_constants'),
+                'applied_material_props': row.get('applied_material_props'),
                 'exported_material': row.get('exported_material'),
             }
             if row.get('texture_overrides'):

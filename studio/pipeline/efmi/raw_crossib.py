@@ -988,6 +988,16 @@ def parse_raw_crossib_components(
                         )
                         continue
 
+                    if low.startswith('ps-cb'):
+                        cb = re.match(rf'^(ps-cb\d+)\s*=\s*{_REF_KW}([^\s,;]+)', code, re.I)
+                        if cb:
+                            slot, name = cb.group(1).lower(), cb.group(2)
+                            if name.lower().startswith('resource'):
+                                current_resources[slot] = name
+                            else:
+                                current_resources.pop(slot, None)
+                            continue
+
                     bind = re.match(
                         rf'^(ib|vb0|vb1|vb2|vb3)\s*=\s*{_REF_KW}(Resource[^\s,;]+)',
                         code,
@@ -1269,11 +1279,10 @@ def parse_raw_crossib_components(
                     conditions = _full_conditions()
                     if is_non_lod0_branch(conditions):
                         continue
-                    draw_res = (
-                        dict(current_resources)
-                        if current_resources
-                        else dict(comp.resources)
-                    )
+                    pixel_constants = {k: v for k, v in current_resources.items() if k.startswith('ps-cb')}
+                    draw_res = {k: v for k, v in current_resources.items() if k not in pixel_constants}
+                    if not draw_res:
+                        draw_res = dict(comp.resources)
                     if any(
                         _LOD_NONZERO_RE.search(str(v))
                         for v in draw_res.values()
@@ -1347,6 +1356,7 @@ def parse_raw_crossib_components(
                                     color_bindings=dict(draw_colors),
                                     cutout_refs=list(active_cutouts),
                                     resources=final_res,
+                                    pixel_constants=pixel_constants.copy(),
                                     texture_refs=dict(draw_tex),
                                     runtime_texture_slots=runtime_slots.copy(),
                                 )

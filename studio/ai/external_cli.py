@@ -20,6 +20,7 @@ from typing import Any
 import uuid
 
 from studio.ai.assistant import (
+    _CONSTANT_RULES,
     SupplementProposal,
     SupplementSpec,
     _strip_empty,
@@ -369,8 +370,9 @@ def build_external_cli_prompt(
         'For actionable_gaps.buffer_layouts with state=candidate, use supplement.parse.component_patches[cid].buffer_layout_id only with a verified candidates[].id supported by INI and stream evidence. If ambiguous, explain and omit the patch. Never guess offsets or hide failed draws. Handled layouts need no patch.',
         '1. Inspect the deterministic conversion context below first. Read INI files in the current working directory to verify branch conditions, CommandLists, toggle variables, or drifted hashes instead of guessing.',
         '2. For missed CommandLists with nested if/elif/else branches, prefer `supplement.parse.extra_entry_runs` so the native BranchTracker replays the full tree.',
-        '3. For unmapped components caused by game-version IB/index drift, map `supplement.slot_map.component_targets[cid]` to an existing `official_mesh` from `official_catalog.lod0_meshes`.',
+        '3. For IB drift use official_catalog.lod0_meshes. For index_count_collisions prefer unique_ib_match across LODs. Check filtered_lod_components, not names. CrossIB component/source_index selects geometry; material_component owns the shader. Check cross_ib_materials and alpha_visibility before editing: vs alone is a pass guard, not evidence of a hidden Part.',
         '4. CRITICAL: `skipped_unmodified_targets` is a benign optimization (the game still renders vanilla). NEVER add `keep_unmodified_targets` unless the mod actually modified that part or you are overriding its material/textures. If no real defect exists, return `"supplement": {}`.',
+        _CONSTANT_RULES,
         '5. NEVER invent resource names, INI section names, or official mesh names. NEVER emit disallowed EFFMAT keys in `material_props` (only `float.*`, `int.*`, `value4.*`, `color.*`, `texture_scale.*`, `texture_offset.*`, `keyword.*`, `remove.*`, `tag.*`, `texture.*`, `render_queue`).',
         '6. When gating a replaced component\'s draws on a switch so vanilla geometry should render when the toggle is off, also set `supplement.parse.component_patches[cid].vanilla_fallback_conditions` (e.g. `["!($var == 1)"]`). Prefer canonical variable names from `key_swaps`. Note that `meta_control_switches` (menu batch buttons that only mutate other switches) do not drive draws.',
         '7. Preserve still-valid rules from `existing_profile.supplement` when diagnosing incremental symptoms unless superseded.',

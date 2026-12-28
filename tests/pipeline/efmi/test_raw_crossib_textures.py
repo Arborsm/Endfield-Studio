@@ -45,6 +45,26 @@ def _parse(section: IniSection, resource_names: list[str]) -> dict:
 
 
 class RawCrossibTextureCaptureTests(unittest.TestCase):
+    def test_pixel_constant_bindings_are_scoped_separately_from_geometry(self):
+        section = _section('TextureOverride_40e4dccb_1234', [
+            'ib = ref Resource_IB',
+            'ps-cb2 = ref Resource_Default',
+            'if $show == 1',
+            'ps-cb2 = Resource_Alt',
+            'PS-CB9 = Resource_Extra',
+            'drawindexed = 36, 0, 0',
+            'endif',
+            'drawindexed = 36, 36, 0',
+            'ps-cb2 = null',
+            'drawindexed = 36, 72, 0',
+        ])
+        comp = _parse(section, ['Resource_Default', 'Resource_Alt', 'Resource_Extra'])[0]
+        self.assertEqual([d.pixel_constants for d in comp.draws], [
+            {'ps-cb2': 'Resource_Alt', 'ps-cb9': 'Resource_Extra'},
+            {'ps-cb2': 'Resource_Default'}, {},
+        ])
+        self.assertTrue(all(d.resources == {'ib': 'Resource_IB'} for d in comp.draws))
+
     def test_rabbitfx_named_bindings_are_captured(self) -> None:
         section = _section(
             'TextureOverride_40e4dccb_1234',

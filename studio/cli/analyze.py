@@ -451,7 +451,7 @@ def decode_draw_buffers(mod_dir: Path, parsed, comp, draw, cache: dict) -> dict 
 
 
 def official_matches(
-    parsed, official: list[dict], eff_source: Path | None = None,
+    parsed, official: list[dict], eff_source: Path | None = None, *, profile=None,
 ) -> dict[int, tuple[dict | None, tuple | None]]:
     """Return ``{component id: (official mesh, matched submesh or None)}``.
 
@@ -463,12 +463,30 @@ def official_matches(
     """
     from studio.pipeline.blender.bone_slots import match_components
 
-    return {
+    matches = {
         cid: (mesh, sub)
         for cid, (mesh, sub, _slot) in match_components(
             parsed.components, official, pkg_dir=eff_source,
         ).items()
     }
+    # Stage-2 targets run before LOD deduplication in the exporter too.
+    if profile:
+        from studio.pipeline.supplement import _find_official_mesh, extract_supplement
+        targets = extract_supplement(profile)['slot_map'].get('component_targets') or {}
+        for key, spec in targets.items():
+            if not str(key).isdecimal() or int(key) not in matches:
+                continue
+            if isinstance(spec, str):
+                spec = {'official_mesh': spec}
+            if not isinstance(spec, dict):
+                continue
+            mesh = _find_official_mesh(official, spec.get('official_mesh', ''))
+            if mesh is not None:
+                slot = int(spec.get('submesh') or 0)
+                subs = mesh.get('submeshes') or []
+                sub = subs[slot] if len(subs) > 1 and 0 <= slot < len(subs) else None
+                matches[int(key)] = mesh, sub
+    return matches
 
 
 def lod_tier_duplicate_components(parsed, matches) -> dict[int, int]:
@@ -525,7 +543,7 @@ def lod0_palette(mesh: dict, official: list[dict]) -> list[str]:
     return list(mesh['bone_paths'])
 
 
-def merged_slot_table(parsed, eff_source: Path | None, eiem) -> tuple[dict[int, str], list[str]]:
+def merged_slot_table(parsed, eff_source: Path | None, eiem, *, official=None, matches=None) -> tuple[dict[int, str], list[str]]:
     """Return ``({global bone slot: bone leaf}, warnings)`` for a merged-skeleton mod.
 
     A merged-skeleton mod stores *global* slots in VB2: the INI declares each
@@ -536,14 +554,16 @@ def merged_slot_table(parsed, eff_source: Path | None, eiem) -> tuple[dict[int, 
     ranges = parse_merged_skeleton_ranges(parsed)
     if not ranges:
         return {}, []
-    official = read_official_meshes(eff_source, eiem)
+    if official is None:
+        official = read_official_meshes(eff_source, eiem)
     if not official:
         return {}, ['merged skeleton: no official mesh readable, bone slots unresolved']
     table: dict[int, str] = {}
     warnings: list[str] = []
     owner: dict[int, int] = {}
     conflicts: set[int] = set()
-    matches = official_matches(parsed, official, eff_source)
+    if matches is None:
+        matches = official_matches(parsed, official, eff_source)
     for cid, (offset, count) in sorted(ranges.items()):
         if cid not in parsed.components:
             continue
@@ -590,6 +610,10 @@ def load_efmi_side(
     """
     import studio.pipeline.efmi.parser as emr
 
+    if profile is None:
+        from studio.core.characters import load_mod_profile
+        profile, _ = load_mod_profile(None, mod_dir)
+
     # The parser prints progress notes of its own; they are not part of a report.
     with contextlib.redirect_stdout(io.StringIO()):
         parsed = emr.parse_mod(mod_dir, profile=profile)
@@ -600,7 +624,7 @@ def load_efmi_side(
     warnings: list[str] = []
 
     official = read_official_meshes(eff_source, eiem)
-    matched = official_matches(parsed, official, eff_source)
+    matched = official_matches(parsed, official, eff_source, profile=profile)
     lod_tiers = lod_tier_duplicate_components(parsed, matched)
     palettes: dict[int, list[str]] = {}       # component id -> palette
     for cid, comp in sorted(parsed.components.items()):
@@ -612,7 +636,7 @@ def load_efmi_side(
     merged = merged_skeleton(parsed)
     table: dict[int, str] = {}
     if merged:
-        table, warnings = merged_slot_table(parsed, eff_source, eiem)
+        table, warnings = merged_slot_table(parsed, eff_source, eiem, official=official, matches=matched)
     else:
         # ``reconstruct`` shifts a draw's VB2 by the offset of the component
         # its VB2 came from (``resolve_draw_bone_offset``); the exporter's slot
@@ -3563,6 +3587,8 @@ def analyze_one(
     report['checks']['mirror_sanity'] = check_mirror_sanity(export)
     report['checks']['unresolved_bones'] = check_unresolved_bones(export, eff_source, eiem)
     report['checks']['material_edits'] = check_material_edits(pkg_dir)
+    from studio.pipeline.material_visibility import check_alpha_visibility
+    report['checks']['alpha_visibility'] = check_alpha_visibility(pkg_dir, export, eff_source)
     report['export_naming'] = export_naming(efmi['parsed'], pkg_dir)
     report['checks']['switch_alignment'] = check_switch_alignment(efmi['parsed'], pkg_dir, efmi=efmi, export=export)
     report['checks']['overlap'] = (

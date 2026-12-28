@@ -153,6 +153,7 @@ def reassign_cross_component_draws(components) -> list[dict]:
                     'action': 'deduped',
                 })
                 continue
+            draw.material_component_id = component.component_id
             target.draws.append(draw)
             kept.append(None)
             reports.append({

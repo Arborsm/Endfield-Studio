@@ -120,6 +120,11 @@ class DrawRange:
     # kind, resource)`` with ``line`` the 1-based file line.  Decided and
     # consumed by the material-decision channel (``efmi/material_decisions.py``).
     handoffs: tuple[tuple[str, str, int, str, str], ...] = ()
+    # A CrossIB draw may be grouped with the owner of its blend palette.
+    # The renderer that actually issued it still owns its material passes.
+    material_component_id: int | None = None
+    # Diagnostic evidence only; never interpret an untyped register as a material property.
+    pixel_constants: dict[str, str] = field(default_factory=dict)
 
     @property
     def triangle_count(self) -> int:

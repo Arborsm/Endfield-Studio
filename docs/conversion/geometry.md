@@ -46,6 +46,8 @@
 
 ### LOD0 骨骼调色板顺序
 
+同索引数的不同 LOD 先按[原生 IB 与材质归属规则](materials.md)区分网格族，再选择调色板。跨 IB 的材质来源不改变顶点组和 `bone_sources` 的提供方。
+
 EFMI mod authors always skin against the **LOD0 palette order** of the official
 mesh family (the framework remaps other LODs through LodRemaps). Hash matching
 may pick a higher-LOD official mesh whose palette carries the same bones in a

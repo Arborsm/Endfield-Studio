@@ -692,6 +692,12 @@ def set_custom_props(
 ) -> None:
     """Attach EFMI draw/component custom properties onto ``obj``."""
     obj['efmi_component'] = comp.component_id
+    obj['efmi_pixel_constants_json'] = json.dumps(getattr(draw, 'pixel_constants', {}))
+    material_cid = getattr(draw, 'material_component_id', None)
+    if material_cid is not None:
+        obj['efmi_material_component'] = material_cid
+    elif 'efmi_material_component' in obj:
+        del obj['efmi_material_component']
     obj['efmi_hash'] = comp.hash or ''
     obj['efmi_mesh_name'] = draw.mesh_name
     obj['efmi_draw_first'] = draw.first

@@ -19,6 +19,25 @@ class MeshObject(dict):
 
 
 class MaterialVariantTransferTests(unittest.TestCase):
+    def test_cross_ib_keeps_consumer_material_even_on_unchanged_geometry(self):
+        from studio.pipeline.efmi.bone_offsets import reassign_cross_component_draws
+        from studio.pipeline.blender.export.transfer import expand_renderer_material_passes
+        draw = SimpleNamespace(resources={'vb2': 'Resource_aabbccdd_Blend'})
+        provider = SimpleNamespace(component_id=4, hash='aabbccdd', draws=[])
+        consumer = SimpleNamespace(component_id=0, hash='11223344', draws=[draw])
+        reassign_cross_component_draws({4: provider, 0: consumer})
+        self.assertEqual(provider.draws, [draw])
+        self.assertEqual(consumer.draws, [])
+        mesh = MeshObject(efmi_component=4, efmi_material_component=draw.material_component_id)
+        entries = {4: {'material_slot': 1}, 0: {'material_slot': 0}}
+        official = SimpleNamespace(name='original', data=mesh.data, material_slots=[None])
+        expanded, _ = expand_renderer_material_passes([mesh], entries, {0: official, 4: official}, {})
+        self.assertEqual(mesh['efmi_component'], 4)
+        self.assertEqual(material_slot_for_object(mesh, entries[4]), 0)
+        kept, _ = filter_unmodified_targets(expanded, lambda obj: obj.name, lambda token: official,
+                                             {}, {'mesh': 1.0}, {})
+        self.assertEqual(kept, [mesh])
+
     def test_full_coverage_mesh_with_joint_material_is_exported(self):
         mesh = MeshObject(efmi_colour_conditions_json='{"$a":[0],"$b":[1]}')
         official = SimpleNamespace(name='original', data=mesh.data)

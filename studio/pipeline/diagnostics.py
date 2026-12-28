@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 import re
+import struct
 from typing import Any
 
 __all__ = ['build_actionable_gaps']
@@ -24,6 +25,8 @@ _TEX_HASH_RE = re.compile(r'(?:^|[^0-9a-f])t=([0-9a-f]{8})(?:[^0-9a-f]|$)', re.I
 def _collect_official_catalog(
     pkg_dir: Path | None,
     slot_map: Mapping[str, Any] | None = None,
+    *,
+    tiers: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Return ``(lod0_meshes, official_texture_names)`` from ``pkg_dir``."""
     if pkg_dir is None or not Path(pkg_dir).is_dir():
@@ -54,11 +57,16 @@ def _collect_official_catalog(
         for mesh_path in _discover_package_meshes(pkg_path):
             lod_match = _LOD_TOKEN_RE.search(mesh_path.stem)
             lod = int(lod_match.group(1)) if lod_match else 0
-            if lod != 0:
+            if lod != 0 and tiers is None:
                 continue
             try:
                 meta = read_effmesh_slot_metadata(mesh_path, need_indices=False)
             except Exception:
+                continue
+            if tiers is not None:
+                tiers.append({'name': meta['name'], 'file': mesh_path.name, 'lod': lod,
+                              'index_count': int(meta['index_count'])})
+            if lod != 0:
                 continue
             paths = meta.get('bone_paths') or meta.get('bone_index_paths') or []
             lod0_meshes.append({
@@ -99,6 +107,34 @@ _DRAW_INDEXED_RANGE_RE = re.compile(
     re.I,
 )
 _RUN_TARGET_RE = re.compile(r'^\s*run\s*=\s*(\S+)', re.I)
+
+
+def _index_collisions(parsed, pkg_dir, tiers, slot_map):
+    from studio.pipeline.blender.bone_slots import collision_counts, read_effmesh_slot_metadata
+    from studio.pipeline.efmi.boss_palettes import index_hash
+
+    rows = []
+    for count in sorted(collision_counts(parsed.components, tiers)):
+        candidates = []
+        for mesh in tiers:
+            if mesh['index_count'] != count or not count:
+                continue
+            try:
+                meta = read_effmesh_slot_metadata(Path(pkg_dir) / 'meshes' / mesh['file'], need_indices=True)
+                digest = index_hash(meta['indices'])
+            except (ValueError, OSError, KeyError, struct.error):
+                continue
+            candidates.append({'official_mesh': mesh['name'], 'lod': mesh['lod'], 'hash': digest})
+        for cid, comp in parsed.components.items():
+            if comp.match_index_count != count:
+                continue
+            hits = [m for m in candidates if m['hash'] == str(comp.hash).lower()]
+            current = ((slot_map or {}).get('components') or {}).get(str(cid), {}).get('official_name')
+            exact = hits[0]['official_mesh'] if len(hits) == 1 else None
+            rows.append({'component': cid, 'index_count': count, 'source_hash': comp.hash,
+                         'candidates': candidates, 'unique_ib_match': exact, 'mapped': current,
+                         'conflict': bool(current and exact and current != exact)})
+    return rows
 
 
 def _find_orphan_ini_draw_sections(parsed: Any) -> list[dict[str, Any]]:
@@ -261,7 +297,9 @@ def build_actionable_gaps(
         else None
     )
 
-    lod0_meshes, official_textures = _collect_official_catalog(pkg_dir, slot_map)
+    tiers = []
+    lod0_meshes, official_textures = _collect_official_catalog(pkg_dir, slot_map, tiers=tiers)
+    collisions = _index_collisions(parsed, pkg_dir, tiers, slot_map)
 
     # 1. Unmapped components.
     mapped_cids = {int(k) for k in ((slot_map or {}).get('components') or {})}
@@ -431,6 +469,7 @@ def build_actionable_gaps(
 
     layouts = getattr(parsed, 'buffer_layouts', [])
     counts = {
+        'index_hash_conflicts': sum(row['conflict'] for row in collisions),
         'buffer_layouts': sum(row['state'] == 'candidate' for row in layouts),
         'unmapped_components': len(unmapped_records),
         'skipped_unmodified_targets': len(unmodified_records),
@@ -453,6 +492,8 @@ def build_actionable_gaps(
     return {
         'has_gaps': has_gaps,
         'summary_counts': counts,
+        'index_count_collisions': collisions,
+        'filtered_lod_components': (slot_map or {}).get('filtered_lod_components', []),
         'buffer_layouts': layouts,
         'unmapped_components': unmapped_records,
         'skipped_unmodified_targets': unmodified_records,

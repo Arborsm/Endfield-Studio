@@ -103,12 +103,12 @@ def simulate_slot_map(
 
     t0 = time.monotonic()
     try:
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()), tempfile.TemporaryDirectory() as tmp:
             parsed = parse_mod(mod_path, apply_supplement=True, profile=profile)
             slot_map = build_bone_slot_map(
                 mod_path,
                 pkg_dir,
-                parsed=parsed,
+                Path(tmp) / 'slot-map.json',
                 profile=profile,
             )
     except Exception as exc:  # noqa: BLE001
@@ -147,6 +147,8 @@ def simulate_slot_map(
         'official_package': str(pkg_dir),
         'total_slots': int(slot_map.get('total_slots', 0)),
         'mapped_components': mapped_rows,
+        'index_count_collisions': gaps.get('index_count_collisions', []),
+        'filtered_lod_components': slot_map.get('filtered_lod_components', []),
         'unmapped_components': gaps.get('unmapped_components') or [],
         'split_mesh_overlaps': gaps.get('split_mesh_overlaps') or [],
         'switches_unmapped': (gaps.get('branch_and_draw_anomalies') or {}).get('switches_unmapped') or [],
@@ -458,6 +460,18 @@ def _summarize_trial_report(report: Mapping[str, Any]) -> dict[str, Any]:
         'derived_copies': list(report.get('derived_copies') or ())[:32],
         'skin_sanitized': list(report.get('skin_sanitized') or ())[:16],
         'material_warnings': mat_warnings[:24],
+        'material_edits': [
+            {key: row.get(key) for key in ('component', 'source_index', 'pixel_constants', 'applied_material_props')}
+            for row in report.get('material_assignments') or ()
+            if isinstance(row, Mapping) and (row.get('pixel_constants') or row.get('applied_material_props'))
+        ][:24],
+        'filtered_lod_components': list(report.get('filtered_lod_components') or ())[:32],
+        'cross_ib_materials': [
+            {key: row.get(key) for key in ('object', 'component', 'source_index', 'material_component',
+                                           'material_target', 'source_material', 'alpha_test')}
+            for row in report.get('material_assignments') or ()
+            if isinstance(row, Mapping) and row.get('material_component') not in (None, row.get('component'))
+        ][:24],
     }
 
 

@@ -234,6 +234,7 @@ def _reconstruct_into_scene(
                         )
                         draw_geom_cache[geom_key] = obj, unique_vertices, triangle_count
                     endpoint_draws.record(obj, guards, changes, draw_index, buffers, bindings)
+                    obj['efmi_draw_index'] = int(draw_index)
                     texture_meta = br.resolve_draw_texture_overrides(
                         branch, owner.texture_refs if owner is not comp else comp_fallbacks,
                         parsed, extra_draw_refs=extra_emissive_by_idx.get(draw_index),

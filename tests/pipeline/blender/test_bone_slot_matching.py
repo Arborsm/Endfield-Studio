@@ -24,6 +24,22 @@ def mesh(name, index_count, lod=0):
 
 
 class MatchMeshTests(unittest.TestCase):
+    def test_count_collision_uses_native_ib_before_lod_preference(self):
+        from studio.cli.analyze import official_matches, lod_tier_duplicate_components
+        cloth = dict(mesh('cloth_lod0', 3), indices=[0, 1, 2])
+        low = dict(mesh('body_lod1', 3, 1), indices=[2, 1, 0])
+        meshes = [cloth, low, mesh('body_lod0', 12)]
+        comp = SimpleNamespace(hash=index_hash(low['indices']).upper(), match_index_count=3)
+        parsed = SimpleNamespace(components={1: SimpleNamespace(match_index_count=12), 5: comp}, sections={})
+        matches = official_matches(parsed, meshes)
+        self.assertIs(matches[5][0], low)
+        self.assertEqual(lod_tier_duplicate_components(parsed, matches), {5: 0})
+        comp.hash = 'deadbeef'
+        self.assertIs(official_matches(parsed, meshes)[5][0], cloth)
+        profile = {'supplement': {'slot_map': {'component_targets': {'5': {'official_mesh': low['name']}}}}}
+        forced = official_matches(parsed, meshes, profile=profile)
+        self.assertEqual(lod_tier_duplicate_components(parsed, forced), {5: 0})
+
     def test_hash_only_prefers_finest_same_family_but_rejects_collision(self):
         digest = index_hash([0, 1, 2])
         comp = SimpleNamespace(hash=digest.upper(), match_index_count=None)

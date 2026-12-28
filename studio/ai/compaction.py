@@ -160,6 +160,7 @@ def compact_tool_return(
                 for m in meshes
                 if isinstance(m, Mapping)
             ],
+            'reduced_lod_meshes': content.get('reduced_lod_meshes', []),
             'texture_count': len(textures),
         }
 
@@ -187,6 +188,10 @@ def compact_tool_return(
                     'buffer_layouts': gaps.get('buffer_layouts', []),
                     'reconstruction_failures': gaps.get('reconstruction_failures', []),
                     'mor_stripe_candidates': gaps.get('mor_stripe_candidates', {}),
+                    'pixel_constants': gaps.get('pixel_constants', []),
+                    'cross_ib_materials': gaps.get('cross_ib_materials', []),
+                    'filtered_lod_components': gaps.get('filtered_lod_components', []),
+                    'index_count_collisions': gaps.get('index_count_collisions', []),
                     'unmapped_components': gaps.get('unmapped_components', []),
                     'split_mesh_overlaps': gaps.get('split_mesh_overlaps', []),
                     'skin_sanitized': gaps.get('skin_sanitized', []),
@@ -238,6 +243,8 @@ def compact_tool_return(
             'ok': content.get('ok'),
             'total_slots': content.get('total_slots'),
             'mapped_count': len(content.get('mapped_components') or ()),
+            'index_count_collisions': content.get('index_count_collisions', []),
+            'filtered_lod_components': content.get('filtered_lod_components', []),
             'unmapped_components': list(content.get('unmapped_components') or ())[:8],
             'split_mesh_overlaps': list(content.get('split_mesh_overlaps') or ())[:8],
             'switches_unmapped': list(content.get('switches_unmapped') or ())[:12],
@@ -263,6 +270,9 @@ def compact_tool_return(
             'analyze_verdict': ana.get('verdict'),
             'analyze_non_ok_checks': non_ok_checks,
             'material_warnings_count': len(rep_sum.get('material_warnings') or ()),
+            'filtered_lod_components': rep_sum.get('filtered_lod_components', []),
+            'cross_ib_materials': rep_sum.get('cross_ib_materials', []),
+            'material_edits': rep_sum.get('material_edits', []),
         }
 
     elif aggressive:
