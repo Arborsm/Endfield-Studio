@@ -666,10 +666,11 @@ def main() -> int:
         raise SystemExit('usage: blender_fast_pipeline.py -- <job_config.json>')
     probe_dir = Path(argv[2]) if len(argv) >= 3 and argv[1] == '--probe-dir' else None
     with texture_probe_session(probe_dir), mod_parse_session():
-        return _run_job(Path(argv[0]))
+        analysis = argv[argv.index('--shader-analysis') + 1] if '--shader-analysis' in argv else None
+        return _run_job(Path(argv[0]), analysis)
 
 
-def _run_job(job: Path) -> int:
+def _run_job(job: Path, analysis: str | None = None) -> int:
     cfg = json.loads(job.read_text(encoding='utf-8-sig'))
     data_root = _data_root()
     if job.resolve().is_relative_to(data_root / Work.CONVERT):
@@ -793,6 +794,8 @@ def _run_job(job: Path) -> int:
         export_args.append('--force-out')
     for installed_root in cfg.get('installed_roots') or []:
         export_args.extend(['--installed-root', str(installed_root)])
+    if analysis:
+        export_args.extend(['--shader-analysis', analysis])
     if cfg.get('shape_probe'):
         export_args.append('--shape-probe')
     if cfg.get('dissolve_transitions'):

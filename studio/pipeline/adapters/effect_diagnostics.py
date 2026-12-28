@@ -70,7 +70,10 @@ def _compute_plan(context: AdapterContext) -> Any:
     from studio.pipeline.efmi.effect_planner import analyze_mod_effects
 
     official = Path(context.official_package) if context.official_package else None
-    plan = analyze_mod_effects(Path(context.mod_root), official_package=official)
+    plan = analyze_mod_effects(
+        Path(context.mod_root), official_package=official,
+        shader_cache=context.extras.setdefault('shader_analysis_cache', {}),
+    )
     context.extras['effect_plan'] = plan
     return plan
 

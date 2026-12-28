@@ -4187,6 +4187,12 @@ def main(argv: list[str] | None = None) -> int:
         from EFF_Blender import eiem_format as _mesh_format
         from studio.pipeline.adapters import AdapterContext, apply_adapters
 
+        shader_cache = {}
+        if '--shader-analysis' in args:
+            from studio.pipeline.efmi.shader_prefetch import read_prefetch
+
+            shader_cache = read_prefetch(Path(args[args.index('--shader-analysis') + 1]))
+            print('[shader] prefetched', len(shader_cache), flush=True)
         return apply_adapters(
             AdapterContext(
                 mod_root=mod_root,
@@ -4194,6 +4200,7 @@ def main(argv: list[str] | None = None) -> int:
                 official_package=Path(slot_map.get('source_package') or ''),
                 profile=export_profile,
                 extras={
+                    'shader_analysis_cache': shader_cache,
                     'mesh_reader': _mesh_format.read_format3_mesh_resource,
                     # Whether the export may bake one diffuse per switch state;
                     # the TTL adapter's report is written for this export.

@@ -26,6 +26,72 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _EFMITTL_SHADERS = _REPO_ROOT / 'upstream' / 'EFMITTL' / 'EFMITTL' / 'shaders'
 
 
+class ShaderReuseTests(unittest.TestCase):
+    @mock.patch.dict('os.environ', EFMI_USE_D3DCOMPILER='0')
+    def test_host_analysis_roundtrip_and_changed_source(self):
+        from threading import Event
+        from studio.pipeline.efmi.shader_prefetch import _prepare, read_prefetch
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'mod.ini').write_text('[CustomShaderTest]\nps = test.hlsl\n')
+            shader = root / 'test.hlsl'
+            shader.write_text("""
+                Texture2D<float4> mask : register(t100);
+                SamplerState samp : register(s0);
+                float4 main(float2 uv : TEXCOORD0) : SV_Target {
+                    float4 c = mask.Sample(samp, uv);
+                    clip(c.a - 0.5);
+                    return c;
+                }
+            """)
+            dest = root / 'facts.json'
+            _prepare(root, dest, Event())
+            cache = read_prefetch(dest)
+            self.assertEqual(len(cache), 1)
+            restored = next(iter(cache.values()))
+            self.assertEqual(restored, analyze_shader_file(shader))
+            self.assertIsInstance(restored.samples[0].coord_space, CoordSpace)
+            self.assertIs(restored, analyze_shader_file(shader, cache=cache))
+            shader.write_text('float4 main() : SV_Target { return 1; }')
+            self.assertFalse(analyze_shader_file(shader, cache=cache).samples)
+            dest.write_text('[')
+            self.assertEqual(read_prefetch(dest), {})
+
+    @mock.patch.dict('os.environ', EFMI_USE_D3DCOMPILER='0')
+    def test_cache_tracks_includes_labels_and_job_boundary(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / 'main.hlsl'
+            include = path.with_name('body.hlsli')
+            path.write_text('#include "body.hlsli"\n', encoding='utf8')
+            include.write_text('float4 main() : SV_Target { return 1; }\n', encoding='utf8')
+            cache = {}
+            first = analyze_shader_file(path, cache=cache)
+            self.assertIs(first, analyze_shader_file(path, cache=cache))
+            self.assertIsNot(first, analyze_shader_file(path, cache={}))
+            other = analyze_shader_file(path, filename='sub/main.hlsl', cache=cache)
+            self.assertEqual(other.filename, 'sub/main.hlsl')
+            include.write_text('float4 main() : SV_Target { return 0; }\n', encoding='utf8')
+            self.assertIsNot(first, analyze_shader_file(path, cache=cache))
+
+    def test_nested_branch_writes_survive_outer_else(self):
+        result = analyze_dxbc_asm("""
+        ps_5_0
+        dcl_output o0.xyzw
+        sample r0.xyzw, v0.xyxx, t100.xyzw, s0
+        if_nz v0.x
+            if_nz v0.y
+                sample r0.xyzw, v0.xyxx, t101.xyzw, s0
+            endif
+        else
+            sample r0.xyz, v0.xyxx, t102.xyzw, s0
+        endif
+        mov o0.xyzw, r0.xyzw
+        ret
+        """)
+        self.assertEqual(result.outputs[0].alpha_slots, (100, 101))
+
+
 class HlslPerLaneIsolationTests(unittest.TestCase):
     def test_rgb_lighting_does_not_pollute_alpha_uv_mask(self):
         hlsl = """

@@ -132,7 +132,9 @@ def scan_additive_overlays(context: AdapterContext) -> dict[str, Any]:
     for section in sections:
         by_name.setdefault(section.name.casefold(), []).append(section)
 
-    effect_plan = analyze_mod_effects(mod_root)
+    effect_plan = analyze_mod_effects(
+        mod_root, shader_cache=context.extras.setdefault('shader_analysis_cache', {}),
+    )
     file_time_rows = set(effect_plan.pass_graph.file_time_rows)
     graded: dict[str, dict[str, Any]] = {}
     for shader_plan in effect_plan.shaders:

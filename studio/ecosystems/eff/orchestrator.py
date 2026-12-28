@@ -597,17 +597,23 @@ def _run_conversion(args: argparse.Namespace, root: Path, run_python_fn: Callabl
                     json.dumps(fast_cfg, ensure_ascii=False, indent=2),
                     encoding='utf-8',
                 )
+        from studio.pipeline.efmi.shader_prefetch import prefetch_shaders
+
         fast_args = [fast_cfg_path, '--probe-dir', probe_dir] if probe_dir else [fast_cfg_path]
-        run_blender_fn(
-            root / 'studio' / 'pipeline' / 'blender' / 'fast_pipeline.py',
-            fast_args,
-            logs / '01_fast_pipeline.log',
-            args.backend,
-            blender,
-            args.dry_run,
-            addon_path=addon_path,
-            bridge=bridge,
-        )
+        analyze = bool(probe_dir and (adapters.get('effect_diagnostics') or adapters.get('zenkashiki_overlay')))
+        with prefetch_shaders(mod, enabled=analyze) as analysis_file:
+            if analysis_file:
+                fast_args.extend(['--shader-analysis', analysis_file])
+            run_blender_fn(
+                root / 'studio' / 'pipeline' / 'blender' / 'fast_pipeline.py',
+                fast_args,
+                logs / '01_fast_pipeline.log',
+                args.backend,
+                blender,
+                args.dry_run,
+                addon_path=addon_path,
+                bridge=bridge,
+            )
     else:
         emit_progress(
             stage='pipeline',

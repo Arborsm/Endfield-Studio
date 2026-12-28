@@ -6,6 +6,7 @@ Every register lane is tracked independently so that lighting or albedo in
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 import re
 
 from studio.pipeline.efmi.shader_ir.ir import (
@@ -189,6 +190,7 @@ def _semantic_to_tags(sem: str, lane: str) -> frozenset[str]:
     return frozenset(tags)
 
 
+@lru_cache(maxsize=8192)
 def _name_tags(name: str) -> frozenset[str]:
     tags: set[str] = set()
     if not name:
@@ -354,6 +356,7 @@ class _BranchFrame:
     in_else: bool = False
     then_regs: dict[tuple[str, str], LaneState] | None = None
     negated_cmp: CompareInfo | None = None
+    dirty: set[tuple[str, str]] = field(default_factory=set)
 
 
 @dataclass
@@ -401,22 +404,6 @@ def _infer_stage(prog: IRProgram) -> tuple[ShaderStage, tuple[str, ...]]:
         mapping = {'vs': ShaderStage.VS, 'ps': ShaderStage.PS, 'cs': ShaderStage.CS}
         return mapping.get(st_tuple[0], ShaderStage.UNKNOWN), st_tuple
     return prog.stage, ()
-
-
-def _merge_states(a: dict[tuple[str, str], LaneState], b: dict[tuple[str, str], LaneState]) -> dict[tuple[str, str], LaneState]:
-    keys = set(a) | set(b)
-    out: dict[tuple[str, str], LaneState] = {}
-    for k in keys:
-        la = a.get(k)
-        lb = b.get(k)
-        if la is not None and lb is not None:
-            out[k] = la if la == lb else _union_lanes(la, lb)
-        elif la is not None:
-            out[k] = la
-        else:
-            assert lb is not None
-            out[k] = lb
-    return out
 
 
 class _DataflowState:
@@ -630,6 +617,8 @@ class _DataflowState:
             prev = self.regs.get((op.name, lane))
             if prev is not None:
                 state = _union_lanes(prev, state)
+        if self.if_stack:
+            self.if_stack[-1].dirty.add((op.name, lane))
         self.regs[(op.name, lane)] = state
         # Track output registers (oN or semantic SV_TargetN / SV_Position)
         if op.name.startswith('o_rt') and op.name[4:].isdigit():
@@ -693,7 +682,7 @@ class _DataflowState:
         if op == 'else':
             if self.if_stack:
                 frame = self.if_stack[-1]
-                frame.then_regs = dict(self.regs)
+                frame.then_regs = self.regs
                 frame.in_else = True
                 self.regs = dict(frame.pre_regs)
             return
@@ -701,7 +690,14 @@ class _DataflowState:
             if self.if_stack:
                 frame = self.if_stack.pop()
                 other = frame.then_regs if frame.then_regs is not None else frame.pre_regs
-                self.regs = _merge_states(other, self.regs)
+                # Both arms start from the same snapshot. Only writes can differ.
+                for key in frame.dirty:
+                    left = other.get(key)
+                    right = self.regs.get(key)
+                    if left is not None:
+                        self.regs[key] = left if right is None or left == right else _union_lanes(left, right)
+                if self.if_stack:
+                    self.if_stack[-1].dirty.update(frame.dirty)
             return
 
         # Discard / clip

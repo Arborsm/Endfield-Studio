@@ -59,6 +59,7 @@ from studio.pipeline.efmi.shader_ir import (
     PANEL_RECT_ROW,
     PRIVATE_SLOT_MIN,
     ShaderAnalysis,
+    ShaderAnalysisCache,
     ShaderStage,
     analyze_shader_file,
     analyze_shader_regex,
@@ -1864,6 +1865,7 @@ def _rig_helper_evidence(graph: PassGraph, analyses: Mapping[str, ShaderAnalysis
 def analyze_mod_effects(
     root: Path,
     *,
+    shader_cache: ShaderAnalysisCache | None = None,
     official_package: Path | None = None,
     mask_histograms: Mapping[str, MaskHistogramResult] | None = None,
     allow_approximate_layered_alpha: bool = True,
@@ -1909,7 +1911,7 @@ def analyze_mod_effects(
     for shader_path in _discover_shader_files(root_resolved, pass_graph):
         rel = shader_path.relative_to(root_resolved).as_posix()
         try:
-            analysis = analyze_shader_file(shader_path, filename=rel)
+            analysis = analyze_shader_file(shader_path, filename=rel, cache=shader_cache)
         except Exception as exc:
             diag = _make_diagnostic(
                 draw_name=rel,

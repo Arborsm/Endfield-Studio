@@ -35,6 +35,8 @@ EFMI 替换的是 DX11 绘制调用里的像素/顶点着色器；EFF 替换的�
   - `analyze_mask_histogram` 统计 UV 覆盖内的中间值比例，并在原图检查这些像素是否紧邻透明或不透明端点。`should_block_cutout_for_gradient` 对占比达到 1% 的遮罩只豁免窄边缘：两端都存在、中间值不超过 2%，且中间像素中至多 5% 不邻接端点。连续渐变不追加二值裁切，保留现有材质（包括已烘焙的 TTL 透明度），在 `cutout_variants` 与 `effect_diagnostics` 记录依据、损失及实际回退。摘要只统计实际像素裁切与几何裁切，不将拦截或跳过算作几何裁切。`threshold_to_uint8_cutoff` 仍按着色器阈值换算（`0.995 -> 254`）。
   - `evaluate_uv_shader_d3d11` / `probe_shader_d3d11` 提供**非循环的独立 UV/遮罩着色器离屏 D3D11 评估与探针**（仅执行独立全屏三角/计算着色器，非全游戏画面 SSIM 对比），带 SHA-256 磁盘缓存与不可用平滑回退。设备创建按 `D3D_DRIVER_TYPE_HARDWARE` → `D3D_DRIVER_TYPE_WARP` 顺序：Windows 优先 GPU、无头回退 WARP；Linux 经 Wine 调用 Windows Python + `d3d11.dll` 走 `HARDWARE`（WineD3D / DXVK，不受缺失 `d3d10warp.dll` 阻塞）。探针通过 32×32 常量 UV 与线性 UV 双帧方差区分 `screen`/`uv`/`constant`，并在 256×1 哨兵清屏 `(-1,-1,-1,-1)` 线性渐变上实测 `discard_threshold` 与 `alpha_is_continuous`。
 - **能力规划器与非静默诊断（`studio/pipeline/efmi/effect_planner.py`）**：
+  - Windows 快速转换在 Blender 启动时由宿主并行预分析着色器，以任务临时 JSON 交接。Blender 核对展开源码摘要后复用；文件未就绪或损坏时走原分析路径。
+  - 同一次转换的效果诊断和叠加层适配器复用着色器分析结果，分别根据各自的官方材质输入生成效果计划。缓存按前端类型、相对文件名和内容摘要区分，HLSL 先展开本地 include；外部编译走编译器自己的缓存。分支汇合只合并两侧写过的寄存器通道，嵌套分支的写入也计入外层。
   - 只有输出主颜色的像素着色器才可能生成 `_BaseMap` 静态求值配方；顶点、描边、深度和阴影 pass 不参与。配方不代表已经烘焙，未执行时报告明确说明原贴图未改变。交互命中检测、状态缓冲和手柄等辅助 pass 不按材质分层合成处理，缺少 alpha 来源也不推断逐像素透明。
   - 对 `RWTexture2D` 统一调色和 LightMap 控制，`slider_groups` 是识别结果，`emitted_slider_group_count` 统计实际写入原生材质规则的组数。已转成实时滑条的着色器标为 `approximate`，说明逐像素偏移、多混合模式等差异，不再同时报告未执行的静态烘焙。仅检测到着色器或生成候选参数不能证明已导出。
   - 按 `exact` / `bake` / `approximate` / `unsupported` 四级输出 `EffectCapability`、`TransparencyDecision`、`BakeRecipe`、`GeometryOp` 与结构化 `EffectDiagnostic`（无任何非 `exact` 能力静默丢弃）。

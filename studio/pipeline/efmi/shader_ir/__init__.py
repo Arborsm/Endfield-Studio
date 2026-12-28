@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -101,9 +102,13 @@ def analyze_dxbc_asm(text: str, *, filename: str | None = None) -> ShaderAnalysi
     return analyze_program(prog)
 
 
+ShaderAnalysisCache = dict[tuple[str, str, bytes], ShaderAnalysis]
+
+
 def analyze_shader_file(
     path: Path,
     *,
+    cache: ShaderAnalysisCache | None = None,
     filename: str | None = None,
     use_d3dcompiler: bool = False,
     d3dcompiler_cache_dir: Path | None = None,
@@ -112,28 +117,34 @@ def analyze_shader_file(
     p = Path(path)
     label = filename if filename is not None else p.name
     raw = p.read_bytes()
-    if raw[:4] == b'DXBC':
-        return analyze_dxbc_bytes(raw, filename=label)
-
     suffix = p.suffix.lower()
-    if suffix in ('.hlsl', '.hlsli', '.fx', '.fxh'):
+    if raw[:4] == b'DXBC':
+        kind = 'dxbc'
+    elif suffix in ('.hlsl', '.hlsli', '.fx', '.fxh'):
         text = _inline_local_includes(p)
-        return analyze_hlsl(
-            text,
-            filename=label,
-            use_d3dcompiler=use_d3dcompiler,
-            d3dcompiler_cache_dir=d3dcompiler_cache_dir,
-        )
+        kind = 'hlsl'
+    else:
+        text = raw.decode('utf-8-sig', errors='replace')
+        kind = 'asm' if suffix in ('.asm', '.dxbc') or _ASM_LOOKALIKE_RE.search(text[:2048]) else 'hlsl'
 
-    text = raw.decode('utf-8-sig', errors='replace')
-    if suffix in ('.asm', '.dxbc') or _ASM_LOOKALIKE_RE.search(text[:2048]):
-        return analyze_dxbc_asm(text, filename=label)
-    return analyze_hlsl(
-        text,
-        filename=label,
-        use_d3dcompiler=use_d3dcompiler,
-        d3dcompiler_cache_dir=d3dcompiler_cache_dir,
-    )
+    # External compilation has its own cache and may change backend between calls.
+    if kind == 'hlsl' and (use_d3dcompiler or _env_use_d3dcompiler()):
+        return analyze_hlsl(text, filename=label, use_d3dcompiler=True, d3dcompiler_cache_dir=d3dcompiler_cache_dir)
+
+    if cache is not None:
+        # Hash the expanded source so editing a nested include invalidates the entry.
+        key = (kind, label, sha256(raw if kind == 'dxbc' else text.encode('utf-8')).digest())
+        if key in cache:
+            return cache[key]
+    if kind == 'dxbc':
+        result = analyze_dxbc_bytes(raw, filename=label)
+    elif kind == 'asm':
+        result = analyze_dxbc_asm(text, filename=label)
+    else:
+        result = analyze_hlsl(text, filename=label)
+    if cache is not None:
+        cache[key] = result
+    return result
 
 
 __all__ = [
