@@ -723,7 +723,7 @@ def _index_official_lods(
 
 
 def _parse_replace_lods(sec: _Section) -> dict[int, dict[str, str]]:
-    """Extract ``lod.N.{path,asset,bundle}`` declarations from one ``[Replace*]`` section."""
+    """Resolve each numbered LOD against the section's shared FBX path."""
     lods: dict[int, dict[str, str]] = {}
     for line in sec.lines:
         if '=' not in line:
@@ -734,6 +734,11 @@ def _parse_replace_lods(sec: _Section) -> dict[int, dict[str, str]]:
         m = re.fullmatch(r'lod\.([1-9][0-9]*)\.(path|asset|bundle)', k)
         if m:
             lods.setdefault(int(m.group(1)), {})[m.group(2)] = v
+    shared_path = _kv(sec, 'lod.path')
+    if shared_path:
+        for spec in lods.values():
+            if not spec.get('path'):
+                spec['path'] = shared_path
     return lods
 
 
@@ -1425,6 +1430,11 @@ def generate_package_lods(
                     '=' in line and line.split('=', 1)[0].strip().startswith(prefixes)
                 )
             ]
+            if not _parse_replace_lods(rsec):
+                rsec.lines = [
+                    line for line in rsec.lines
+                    if line.partition('=')[0].strip() != 'lod.path'
+                ]
             for pid in part_ids:
                 psec = sec_by_name.get(pid)
                 if psec is not None:

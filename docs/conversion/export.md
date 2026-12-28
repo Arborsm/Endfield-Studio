@@ -28,7 +28,7 @@ blender -b <conversion.blend> -noaudio --python studio/pipeline/blender/export/e
 --ttl-transparent --ttl-material-token S_actor_zhuangfy_cloth_02_lod0
 ```
 
-`--lods 0,1,2,3` 会使用上游 LOD view，把同一份 LOD0 几何发布到所有官方 LOD target。Format 3 不写多个 `Replace...lodN` section，而是在 lod0 section 内写 `lod.N.path/asset/bundle`。
+`--lods 0,1,2,3` 会使用上游 LOD view，把同一份 LOD0 几何发布到所有官方 LOD target。Format 3 在 lod0 section 内写 `lod.N.asset/bundle`，路径可共用 `lod.path`。自动减面优先读取 `lod.N.path`，缺失时使用同段共享路径；最后一个等级拆出后移除共享路径。
 
 样例安装目录（其他包不必沿用这些名称）：
 

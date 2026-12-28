@@ -96,6 +96,19 @@ def _make_grid_effmesh(nx: int = 24, ny: int = 24, *, two_submeshes: bool = Fals
 
 
 class TestMeshoptAndAutoLod(unittest.TestCase):
+    def test_shared_lod_path_is_section_local_and_numbered_path_wins(self):
+        from studio.ecosystems.eff.lod_generator import _parse_replace_lods, _Section
+
+        section = _Section('ReplaceBody', [
+            'lod.1.asset=Body_lod1', 'lod.2.path=other.fbx', 'lod.path=shared.fbx',
+            'lod.2.asset=Body_lod2', 'lod.1.bundle=body.ab',
+        ])
+        self.assertEqual(_parse_replace_lods(section), {
+            1: {'asset': 'Body_lod1', 'path': 'shared.fbx', 'bundle': 'body.ab'},
+            2: {'asset': 'Body_lod2', 'path': 'other.fbx'},
+        })
+        self.assertEqual(_parse_replace_lods(_Section('ReplaceHair', ['lod.path=a.fbx'])), {})
+
     def test_category_classification_and_ratios(self) -> None:
         self.assertEqual(classify_part_category('S_actor_chen_face_01_lod0'), 'face')
         self.assertEqual(classify_part_category('S_actor_chen_iris_01_lod0'), 'face')
