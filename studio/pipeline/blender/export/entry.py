@@ -93,7 +93,7 @@ from studio.pipeline.blender.export.textures import activate_material_emission  
 from studio.pipeline.blender.export.textures import bake_cutout_diffuse  # noqa: E402
 from studio.pipeline.blender.export.textures import TTL_VARIANT_SOURCE  # noqa: E402
 from studio.pipeline.blender.export.textures import bake_ttl_colour_variants  # noqa: E402
-from studio.pipeline.blender.export.textures import bake_ttl_diffuse  # noqa: E402
+from studio.pipeline.blender.export.textures import bake_lightmap_channel, bake_ttl_diffuse  # noqa: E402
 from studio.pipeline.blender.export.textures import ttl_variants_are_stepped  # noqa: E402
 from studio.pipeline.blender.export.textures import decided_texture_overrides  # noqa: E402
 from studio.pipeline.blender.export.textures import decided_ttl_bake_plan  # noqa: E402
@@ -1754,6 +1754,17 @@ def main(argv: list[str] | None = None) -> int:
                 material_entry, base_mat, mod_root, out, inputs=texture_inputs,
             )
             material_warnings = decision_warnings + material_warnings
+            for recipe in decoded_decision.bake_recipes if decoded_decision else ():
+                if recipe.op != 'lightmap_channel':
+                    continue
+                light = (material_entry.get('textures') or {}).get('LightMap') or {}
+                raw_mor = material_spec.get('_MetallicGlossMap')
+                if not raw_mor or recipe.inputs != (light.get('resource'),):
+                    raise ValueError(f'{ef.name}: lightmap_channel LightMap mismatch')
+                baked_mor = bake_lightmap_channel(Path(raw_mor), map_path.parent / 'mor-textures',
+                                                  **recipe.params)
+                material_spec['_MetallicGlossMap'] = str(baked_mor)
+                texture_inputs[str(baked_mor)] = raw_mor
 
             ttl_baked = False
             ttl_alpha_expr = str(ef.get('efmi_ttl_alpha_expr') or '').strip()

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from studio import platform_compat
+from studio.ai.mor import mor_candidates
 from studio.core.characters import auto_detect_character, load_mod_profile, resolve_character
 from studio.pipeline.diagnostics import build_actionable_gaps
 from studio.pipeline.efmi.parser import parse_mod
@@ -209,7 +210,21 @@ def build_ai_context(
 
     # Trim long texture catalogs from the initial bundle when no texture gaps exist;
     # the agent can still call `inspect_official_assets` on demand.
-    compact_gaps = dict(gaps)
+    compact_gaps = {}
+    candidates = mor_candidates(mod_path, parsed)
+    if candidates:
+        compact_gaps['mor_stripe_candidates'] = {
+            'guidance': (
+                'Repeated directional changes near UV0 triangle centers may be intentional. '
+                'Only propose a matching material_decision in supplement.material_decisions when the '
+                'user reports corresponding in-game artifacts. Select at most one channel per draw '
+                'and preserve existing rules on that draw. '
+                'The suggested byte is the mean of matching windows. Explain that the draw-local copy '
+                'loses detail across the entire selected channel. Do not infer clipping or missing geometry.'
+            ),
+            'candidates': candidates,
+        }
+    compact_gaps.update(gaps)
     has_tex_gap = bool(
         (gaps.get('summary_counts') or {}).get('unresolved_textures', 0)
         or (gaps.get('unresolved_resources') or {}).get('texture_warnings')
@@ -237,6 +252,7 @@ def build_ai_context(
     bundle: dict[str, Any] = {
         'mod_root': str(mod_path),
         'mod_name': mod_path.name,
+        'actionable_gaps': compact_gaps,
         'official_package': str(pkg_dir) if pkg_dir else '',
         'profile_path': str(profile_path) if profile_path else '',
         'existing_profile': profile,
@@ -249,7 +265,6 @@ def build_ai_context(
         },
         'components': _compact_component_table(parsed),
         'resource_count': len(res_names_sorted),
-        'actionable_gaps': compact_gaps,
     }
     if has_tex_gap or len(res_names_sorted) <= 60:
         bundle['resource_names'] = res_names_sorted[:80]

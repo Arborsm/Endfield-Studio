@@ -214,10 +214,19 @@ class EmissionSpec(BaseModel):
     brightness: float | None = None
 
 
+class LightmapChannelSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    mesh_name: str
+    resource: str
+    channel: Literal['R', 'G', 'B', 'A']
+    value: int = Field(strict=True, ge=0, le=255)
+
+
 class MaterialDecisionSpec(BaseModel):
     model_config = ConfigDict(extra='forbid')
     component: int
     source_index: int | None = None
+    lightmap_channel: LightmapChannelSpec | None = None
     textures: dict[str, str] = Field(default_factory=dict)
     opacity: OpacitySpec | None = None
     emission: EmissionSpec | None = None

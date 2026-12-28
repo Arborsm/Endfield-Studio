@@ -6,6 +6,10 @@
 
 ## 已实机验收
 
+2026-12-28，别礼 `Last Rite-Butterfly Night`（用户实机截图）：Studio v1.8.0 直转包未通过，游戏中缺腿、手臂附近有分离的皮肤碎片，查看器同样缺腿。另一个 `Last Rite-Butterfly Night-EFF-Fix` 包在查看器中腿部完整，实机近景有细亮纹、远景膝盖附近有黑斑。
+
+2026-12-29，别礼 `LastRite-Butterfly-MOR-Flat`（用户实机截图，角色总览全身视角）：大腿横纹和膝盖黑斑均不再可见。切换器记录和启用包均为 Flat。该包沿用 Fix 的网格、骨架和材质资源，仅将丝袜 `_MetallicGlossMap` 单独绑定到 `stocking_flat.dds`，将原 `cloth_mor.dds` 的 A 通道设为 16/255 后重新编码为 BC7，衣服仍使用原图。此结果支持丝袜属性图 A 通道的高频变化是该视角下的主要诱因；近景和其他光照待验证，不代表直转包已修复。
+
 2026-12-28，EFF 2.0.43 主界面 `btn_main_menu`：用户确认快捷键原型的粉色测试图生效，日志命中两个 Image。原始 Texture2D 为 92×92，实际 Sprite.rect 为 90×90，替换 PNG 使用后者。[独立插件与面板版](../plugins/eff-ui-textures/README.md) 尚待单独实机验收。
 
 | 角色 | 结论 | 当前安装包 |

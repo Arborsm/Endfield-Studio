@@ -453,6 +453,23 @@ def _ttl_index(cache_dir: Path, base: Path, mask: Path | None, channel: int,
     return cache_dir / '.ttl-v1' / key
 
 
+def bake_lightmap_channel(base: Path, cache_dir: Path, *, channel: str, value: int) -> Path:
+    """Override one packed attribute on a draw-local linear copy."""
+    if channel not in ('R', 'G', 'B', 'A') or type(value) is not int or not 0 <= value <= 255:
+        raise ValueError('Invalid LightMap channel or value')
+    pixels = _decode_rgba(base)
+    if pixels is None:
+        raise ValueError(f'Cannot decode MOR: {base}')
+    pixels[..., 'RGBA'.index(channel)] = value
+    parts, _ = _baked_parts(pixels, False, _find_texconv(), mips=0)
+    digest = _parts_digest(parts)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    target = cache_dir / f'MOR_{digest.hex()[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
+    if not target.is_file() or _ttl_digest(target) != digest:
+        _publish_parts(target, parts)
+    return target
+
+
 def bake_ttl_diffuse(
     base: str | Path,
     mask: str | Path | None,

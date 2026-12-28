@@ -1153,6 +1153,32 @@ def apply_slot_map_supplement(
     return applied
 
 
+def _lightmap_recipe(parsed: Any, item: Mapping[str, Any]):
+    from studio.pipeline.efmi.material_decisions import BakeRecipe
+
+    repair = item.get('lightmap_channel')
+    if repair is None:
+        return None
+    if (not isinstance(repair, Mapping) or set(repair) != {'mesh_name', 'resource', 'channel', 'value'}
+            or repair['channel'] not in ('R', 'G', 'B', 'A')
+            or type(repair['value']) is not int or not 0 <= repair['value'] <= 255):
+        raise ValueError('lightmap_channel requires one RGBA channel and an integer value in [0, 255]')
+    cid, idx = item.get('component'), item.get('source_index')
+    comp = parsed.components.get(cid) if parsed is not None and type(cid) is int else None
+    if comp is None or type(idx) is not int or not 0 <= idx < len(comp.draws):
+        raise ValueError('lightmap_channel requires a valid component and source_index')
+    draw = comp.draws[idx]
+    name = draw.texture_refs.get('LightMap')
+    if (not name or name not in parsed.resources or not draw.mesh_name
+            or repair['mesh_name'] != draw.mesh_name or repair['resource'] != name
+            or (item.get('textures') or {}).get('LightMap', name) != name):
+        raise ValueError('lightmap_channel must match the draw mesh_name and LightMap resource')
+    if any('LightMap' in arm for arm in draw.color_bindings.values()):
+        raise ValueError('lightmap_channel does not support switching LightMaps')
+    return BakeRecipe('_MetallicGlossMap', 'lightmap_channel', (name,),
+                      {'channel': repair['channel'], 'value': repair['value']})
+
+
 def build_material_decisions_from_supplement(
     parsed: Any,
     supplement: Mapping[str, Any],
@@ -1170,6 +1196,7 @@ def build_material_decisions_from_supplement(
     for item in raw_list:
         if not isinstance(item, Mapping):
             continue
+        mor = _lightmap_recipe(parsed, item)
         try:
             cid = int(item['component'])
         except (KeyError, TypeError, ValueError):
@@ -1260,6 +1287,7 @@ def build_material_decisions_from_supplement(
                     source_index=idx,
                     source='profile_supplement',
                     textures=dict(textures),
+                    bake_recipes=(mor,) if mor else (),
                     opacity=opacity,
                     emission=emission,
                     transparency=transparency,
@@ -1480,11 +1508,14 @@ def summarize_supplement_items(supplement: Mapping[str, Any]) -> list[dict[str, 
         })
 
     for i, entry in enumerate(sup['material_decisions']):
+        repair = entry.get('lightmap_channel')
         items.append({
             'id': f'material_decisions.{i}',
             'stage': 'material',
             'kind': 'material_decision',
-            'title': f'Material Component {entry.get("component")}#{entry.get("source_index", "*")}',
+            'title': f'Material Component {entry.get("component")}#{entry.get("source_index", "*")}'
+                     + (f" · LightMap {repair.get('channel')} → {repair.get('value')}/255"
+                        if isinstance(repair, Mapping) else ''),
             'detail': str(entry.get('reason') or ''),
             'path': ['material_decisions', i],
             'value': entry,
@@ -2089,7 +2120,16 @@ def validate_supplement(
                 )
 
     # Validate material_decisions.
+    channel_targets = set()
     for i, entry in enumerate(sup['material_decisions']):
+        try:
+            if _lightmap_recipe(patched, entry):
+                target = (entry['component'], entry['source_index'])
+                if target in channel_targets:
+                    errors.append(f'material_decisions[{i}]: only one lightmap_channel per draw')
+                channel_targets.add(target)
+        except ValueError as exc:
+            errors.append(f'material_decisions[{i}]: {exc}')
         if 'component' not in entry:
             errors.append(f'material_decisions[{i}]: missing "component"')
             continue

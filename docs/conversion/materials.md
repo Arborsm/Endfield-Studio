@@ -4,6 +4,20 @@
 
 核对贴图来源、材质槽、DDS 颜色空间与多通道绘制。
 
+## 属性图条纹
+
+如果实机出现横纹、竖纹或斑块，在 AI 诊断中描述部位和现象。`actionable_gaps.mor_stripe_candidates` 按静态 LightMap、索引范围与 UV0 查找重复条纹，不按角色、部位名或文件名筛选。每个绘制项最多采样 512 个三角形中心，在原图 32×32 邻域分别比较 RGBA 横纵差分。候选值取命中邻域的通道均值。邻域可能跨 UV 岛，重复图案也可能是设计效果，因此普通转换不会自动修改。
+
+诊断最多处理前 8 个静态 LightMap 资源、64 个绘制项、12 条候选。仅检查包内文件，单文件不超过 96 MiB，贴图不超过 4096² 像素。缺失缓冲、超出单位区间的采样点和动态切换的 LightMap 不参与检测。未命中不能排除问题。
+
+`supplement.material_decisions` 可为每个绘制项指定一个 `lightmap_channel`，例如：
+
+```json
+{"component":2,"source_index":1,"lightmap_channel":{"mesh_name":"part1","resource":"ResourceM","channel":"G","value":125}}
+```
+
+网格名和 LightMap 必须与指定绘制项一致。`channel` 为 R、G、B 或 A，`value` 为 0–255 的整数。EFF 导出为该绘制项生成独立的线性 `_MetallicGlossMap`，仅将指定通道设为常数，压缩可能引入微小误差。共用原图的其他绘制项不受影响。此操作会丢失该绘制项所选通道的全部细节，不限于命中的窗口；删除补丁重新转换即可恢复。透明裁剪与材质映射需另行排查。
+
 ## 贴图识别与几何匹配
 
 `material_assignments` 的 `target` 和 `material` 分别标明目标网格及检查贴图槽时使用的材质，`source_material` 与 `exported_material` 区分原始材质和最终分配。特殊叠加材质可能只有 `_BaseMap` 缩放、偏移而没有任何贴图绑定；这种情况下保留官方材质并说明跳过的槽位，不根据同一组 DDS 在其他网格上的用途强制绑定。
