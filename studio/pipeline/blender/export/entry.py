@@ -4002,6 +4002,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         return original_shared_candidates(armature)
 
+    skin_rows = {}
+
     def scoped_export_skin_binding(
         obj: Any,
         armature: Any,
@@ -4022,8 +4024,9 @@ def main(argv: list[str] | None = None) -> int:
                 in inspect.signature(original_export_skin_binding).parameters
             ):
                 kwargs['independent'] = independent
-            return original_export_skin_binding(
-                obj, armature, source_vertices, skin_cache, **kwargs
+            return bind_skin(
+                original_export_skin_binding, obj, armature, source_vertices, skin_cache,
+                skin_rows.pop(obj.name, None), **kwargs
             )
         finally:
             current_source_object = None
@@ -4066,8 +4069,13 @@ def main(argv: list[str] | None = None) -> int:
         if original_inherited_material_slot is not None
         else contextlib.nullcontext()
     )
+    from studio.pipeline.blender.export.colour_snapshots import reuse_colour_snapshots
+    from studio.pipeline.blender.export.writer_fastpaths import bind_skin, compact_templates
+
     try:
-        with material_slot_patch, least_texture_template_patch(addon.native_export):
+        with (material_slot_patch, least_texture_template_patch(addon.native_export),
+              compact_templates(addon.native_export),
+              reuse_colour_snapshots(addon.native_export, export_objects, derived_copies, skin_rows)):
             result = addon.export_package(
                 out,
                 mesh_objects=export_objects,
