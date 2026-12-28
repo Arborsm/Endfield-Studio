@@ -71,6 +71,27 @@ def _drop_inactive_axes(rows):
     return rows
 
 
+def _copied_output(body, shader_body):
+    """Only follow an immediate copy, never across a rebind or another dispatch."""
+    copies = []
+    dispatch = re.split(r'^dispatch\s*=', shader_body, flags=re.I | re.M)
+    if len(dispatch) != 2:
+        return None
+    for code, marker, cleanup in (
+        (body, r'run\s*=\s*CustomShader\S+', dispatch[1]),
+        (shader_body, r'dispatch\s*=.*', ''),
+    ):
+        lines = [line for line in code.splitlines() if line]
+        for previous, line in zip(lines, lines[1:]):
+            match = re.fullmatch(r'(Resource[\\\w]+)\s*=\s*copy\s+(cs-u\d+)', line, re.I)
+            if match and re.fullmatch(marker, previous, re.I):
+                slot = match[2].casefold()
+                if re.search(rf'^(?:post\s+)?{slot}\s*=', cleanup, re.I | re.M):
+                    continue
+                copies.append((slot, match[1].casefold()))
+    return copies[0] if len(copies) == 1 else None
+
+
 def panel_diffuse_recipes(parsed):
     """Return output-resource recipes with source file paths and switch conditions."""
     outputs = {value.casefold() for comp in parsed.components.values() for draw in comp.draws
@@ -107,6 +128,11 @@ def panel_diffuse_recipes(parsed):
             continue
         shader_body = '\n'.join(line.partition(';')[0].strip() for line in shader.lines)
         shader_writes = re.findall(r'^cs-u\d+\s*=\s*(Resource[\\\w]+)\s*$', shader_body, re.I | re.M)
+        copied = _copied_output(body, shader_body)
+        if copied and copied[1] in outputs:
+            writes.add(copied[1])
+        else:
+            copied = None
         if not outputs.intersection(writes | {name.casefold() for name in shader_writes}):
             continue
         path = shader.source_ini.parent / shader.kv['cs'].replace('\\', '/')
@@ -126,7 +152,7 @@ def panel_diffuse_recipes(parsed):
         if not registers:
             continue
         variables = sorted({v.casefold() for v in re.findall(r'\$[\\\w]+', body)} & domains.keys())
-        if not variables:
+        if not variables and not copied:
             continue
         states = [range(domains[v][0], domains[v][1] + 1) for v in variables]
         result = {}
@@ -154,10 +180,19 @@ def panel_diffuse_recipes(parsed):
                     if opacity is None:
                         raise ValueError('unknown layer opacity')
                     extra = {'preserve_base_alpha': True, 'opacity': opacity}
+                elif copied:
+                    [slots] = compute_bindings_at_run(
+                        section.lines, calls[0], defaults | conditions,
+                        require_untinted=True, at_dispatch=True,
+                        resolve_helper=lambda owner, name: resolve_section_name(index, name),
+                    )
                 else:
                     [slots] = compute_bindings_at_run(section.lines, calls[0], defaults | conditions,
                                                       require_untinted=True)
-                target = slots[registers[-1]].casefold()
+                if copied and copied[0] == registers[-1]:
+                    target = copied[1]
+                else:
+                    target = slots[registers[-1]].casefold()
                 if target not in outputs:
                     raise ValueError('output mismatch')
                 paths = []

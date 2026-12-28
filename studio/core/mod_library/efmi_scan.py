@@ -249,6 +249,9 @@ def _classify_efmi_folder(folder: Path) -> tuple[Path | None, bool]:
     """Return ``(main INI path, matched-via-primary-pass)`` for an EFMI mod folder."""
     try:
         inis = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == '.ini']
+        if not inis:
+            from studio.core.modular_ini import modular_inis
+            _, inis = modular_inis(folder)
     except OSError:
         return None, False
     if not inis:
@@ -345,7 +348,7 @@ def scan_efmi_mods_dir(
                     'name': display_name,
                     'folder_name': cur.name,
                     'path': str(cur),
-                    'ini': main_ini.name,
+                    'ini': main_ini.relative_to(cur).as_posix(),
                     'already_in_library': already,
                     'enabled': not is_disabled,
                     'disabled': is_disabled,

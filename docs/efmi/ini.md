@@ -4,6 +4,14 @@
 
 识别主 INI、共享命名空间、目标角色与组件资源。
 
+## Core + Modules
+
+根目录无活动 INI 时，可将同时含 `Core/` 与 `Modules/` 的目录传给 `--mod`。按子 INI 所在目录解析资源，保留各命名空间的同名命令和资源。跳过 `disabled*`、`backup*`、`Core/merged` 和包外层的 `Presets/`；不执行预设脚本。各模块的菜单开关仍须有可追踪的变量写入与绘制条件。
+
+`TextureOverride` 内向 `CommandList\…\Core\DrawCallbackTempHolder` 登记本地命令、下一条有效命令调用同一 Core 的 `SetDrawCallback` 时，在原条件下回放该命令。可以单独解析有此结构的模块，但缺少 Core 时无法补回共享控制器。这个规则不模拟任意延迟队列或回调排序。
+
+原始绘制可记录绑定到像素槽的无文件 `Texture2D`。对于已识别的叠层着色器，紧跟单次派发或着色器调用的 `Resource… = copy cs-u5` 可将烘焙结果关联到该虚拟贴图；槽位必须与 HLSL 的实际输出一致。未知 HLSL 不会被执行或猜作底色。
+
 ## 包结构
 
 典型角色 mod root：

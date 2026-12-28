@@ -941,6 +941,9 @@ def auto_detect_character(
     comp_hashes: set[str] = set()
     comp_counts: set[int] = set()
     inis = sorted(mod_dir.glob('*.ini'), key=lambda p: p.name.lower())
+    if not inis and mod_dir.is_dir():
+        from studio.core.modular_ini import modular_inis
+        _, inis = modular_inis(mod_dir)
     if parsed is not None:
         for comp in getattr(parsed, 'components', {}).values():
             mc = getattr(comp, 'match_index_count', 0) or 0

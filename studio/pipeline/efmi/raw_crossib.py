@@ -182,12 +182,14 @@ def parse_raw_crossib_components(
     defaults: dict[str, int | float],
     trace_texture_helper,
     *,
+    callback_entries: set[str] | None = None,
     infer_texture_kind=None,
     resolve_ttl_alpha=None,
     dynamic_variables=None,
 ) -> None:
-    """Parse raw XXMI/CrossIB ``[TextureOverride_*]`` components when no EFMI entrypoints exist."""
-    if components:
+    """Parse raw overrides, or only registered outfit draws alongside EFMI entrypoints."""
+    callbacks_only = bool(components)
+    if callbacks_only and not callback_entries:
         return
 
     mesh_comment_re = re.compile(r';\s*\[mesh:([^\]]+)\]\s*\[vertex_count:(\d+)\]')
@@ -314,7 +316,7 @@ def parse_raw_crossib_components(
                 any(raw_draw_probe_re.search(raw) for raw in section.lines)
                 or (
                     'hash' in section.kv
-                    and 'match_index_count' in section.kv
+                    and ('match_index_count' in section.kv or section.name in (callback_entries or ()))
                     and (
                         any(run_command.match(line.strip()) for line in section.lines)
                         or any(
@@ -423,12 +425,15 @@ def parse_raw_crossib_components(
             detected_cache[sec.name] = _detected_integer_variables(sec) - switch_domains_cf.keys()
         return detected_cache[sec.name]
 
+    first_id = next_id = max(components, default=-1) + 1
     for section in sections:
+        if callbacks_only and section.name not in callback_entries:
+            continue
         raw_match = _raw_section_match(section)
         if raw_match is None:
             continue
         raw_hash, raw_count = raw_match
-        cid = len(components)
+        cid = next_id
         comp = ComponentDef(
             cid,
             hash=raw_hash,
@@ -1142,6 +1147,21 @@ def parse_raw_crossib_components(
                             slot_low = slot_tok.lower()
                             resource_name = tex.group(2)
                             res_cf = resource_name.casefold()
+                            # Use the existing branch-local state so a virtual
+                            # texture cannot leak through an else or null bind.
+                            if current_raw_tex.pop(slot_low, None) and frame_stack:
+                                frame_stack[-1][4][slot_low] = ''
+                            virtual = resources.get(canonical_resource_name(resource_name))
+                            if (
+                                virtual and not virtual.normalized_filename
+                                and virtual.name not in default_resource_aliases
+                                and (virtual.type or '').casefold() == 'texture2d'
+                                and slot_low[4:].isdigit() and int(slot_low[4:]) < 60
+                            ):
+                                current_raw_tex[slot_low] = virtual.name
+                                if frame_stack:
+                                    frame_stack[-1][4][slot_low] = virtual.name
+                                continue
                             # A cutout slot bound directly is a cut-out, as on
                             # the main path.  It is decided before the library
                             # branch, which would otherwise swallow ``ps-t61``
@@ -1259,7 +1279,8 @@ def parse_raw_crossib_components(
                         for v in draw_res.values()
                     ):
                         continue
-                    draw_tex = dict(current_raw_tex)
+                    runtime_slots = {k: v for k, v in current_raw_tex.items() if k.startswith('ps-t')}
+                    draw_tex = {k: v for k, v in current_raw_tex.items() if k not in runtime_slots}
                     draw_handoffs, previous_glow = _consume_draw_handoffs(
                         pending_handoffs, previous_glow, draw_tex, pending_colors,
                     )
@@ -1303,6 +1324,7 @@ def parse_raw_crossib_components(
                                 ttl_mask_channel,
                                 tuple(sorted(final_res.items())),
                                 tuple(sorted(draw_tex.items())),
+                                tuple(sorted(runtime_slots.items())),
                                 tuple(active_cutouts),
                             )
                             if key in seen_raw_draws:
@@ -1326,6 +1348,7 @@ def parse_raw_crossib_components(
                                     cutout_refs=list(active_cutouts),
                                     resources=final_res,
                                     texture_refs=dict(draw_tex),
+                                    runtime_texture_slots=runtime_slots.copy(),
                                 )
                             )
                         has_explicit_mesh_tag = False
@@ -1357,6 +1380,8 @@ def parse_raw_crossib_components(
             )
         ):
             del components[cid]
+        else:
+            next_id += 1
 
     # RabbitFX chain-skeleton copies re-render the exact same geometry range
     # with blend weights remapped onto the cloth/chain bone palette (the mesh
@@ -1367,13 +1392,14 @@ def parse_raw_crossib_components(
     # the same (count, first) range, and drop the tiny identity-marker draws
     # (a handful of filler triangles used as cross-IB jump targets).
     range_has_plain: dict[tuple[int, int], bool] = {}
-    for comp in components.values():
+    raw_components = [components[i] for i in range(first_id, next_id)]
+    for comp in raw_components:
         for draw in comp.draws:
             if not re.search(r'_chain\d', (draw.mesh_name or '').casefold()):
                 range_has_plain[(draw.count, draw.first)] = True
     dropped_chain = 0
     dropped_identity = 0
-    for comp in components.values():
+    for comp in raw_components:
         kept = []
         for draw in comp.draws:
             mesh_cf = (draw.mesh_name or '').casefold()

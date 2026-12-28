@@ -61,6 +61,7 @@ from studio.pipeline.efmi.postprocess import harvest_fallback_component_textures
 from studio.pipeline.efmi.postprocess import resolve_skeleton_layout
 from studio.pipeline.efmi.rabbitfx_slots import HANDOFF_KEYS
 from studio.pipeline.efmi.raw_crossib import parse_raw_crossib_components
+from studio.pipeline.efmi.modular import link_draw_callbacks, package_sections
 from studio.pipeline.efmi.resources import collect_resources
 from studio.pipeline.efmi.resources import read_structured  # noqa: F401
 from studio.pipeline.efmi.resources import resolve_present_resource_aliases
@@ -524,6 +525,7 @@ def parse_mod(
 @texture_probe_session()
 def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> ParsedMod:
     root = Path(root)
+    modular = None
     if ini_name:
         ini_path = root / ini_name
     elif (root / 'mod.ini').is_file():
@@ -535,20 +537,27 @@ def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> P
             if not p.stem.lower().startswith(('disabled', 'backup'))
         ]
         if not candidates:
+            modular = package_sections(root)
             candidates = sorted(root.glob('*.ini'))
-        if not candidates:
+        if modular:
+            ini_path, sections = modular
+        elif not candidates:
             raise ValueError(f'{root}: no .ini file found')
-        if len(candidates) == 1:
+        elif len(candidates) == 1:
             ini_path = candidates[0]
         else:
             ini_path = _choose_primary_ini(root, candidates)
 
-    pre_kv, sections = parse_ini(ini_path)
-    secondary_sections = _collect_secondary_ini_sections(
-        root, ini_path, _ini_object_guid(sections)
-    )
+    if modular:
+        pre_kv, secondary_sections = {}, []
+    else:
+        pre_kv, sections = parse_ini(ini_path)
+        secondary_sections = _collect_secondary_ini_sections(
+            root, ini_path, _ini_object_guid(sections)
+        )
     # Secondary first so the primary ini wins same-name collisions.
     all_sections = secondary_sections + sections
+    callback_entries = link_draw_callbacks(all_sections)
     ext_ns_sections = _collect_external_namespace_sections(
         root, all_sections, pre_kv
     )
@@ -889,17 +898,18 @@ def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> P
                 draw.conditions = prefix + list(draw.conditions)
 
     # ``parse_raw_crossib_components`` mutates ``components`` in place and
-    # draws only when no EFMI entrypoint component exists.  Audit only: never
+    # draws for raw packages and separately registered module callbacks. Audit only: never
     # serialized into DrawPlan or the texture snapshots.
     parse_path = 'main' if components else 'raw_crossib'
     parse_raw_crossib_components(
-        sections,
+        all_sections if callback_entries else sections,
         resources,
         components,
         section_map,
         all_known_switches,
         defaults,
         _trace_texture_helper,
+        callback_entries=callback_entries,
         infer_texture_kind=infer_texture_kind,
         resolve_ttl_alpha=resolve_ttl_alpha,
         dynamic_variables=dynamic_variables,
