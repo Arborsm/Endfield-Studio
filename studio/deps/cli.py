@@ -211,8 +211,12 @@ def cli_main(argv: list[str] | None = None) -> int:
         if cp.returncode:
             raise SystemExit(cp.returncode)
         native_tools.cleanup_staging(tools_root)
+        # Blender can exit zero even when the addon's Python script failed.
+        installed = resolver.find_eff_native_tools()
+        if installed is None:
+            raise SystemExit('EFF Shared Native Tools: no nativepack found after Blender installation')
         emit_progress(stage='shared_tools', name=tr('deps.progress.shared_tools_ready'), percent=100)
-        print('READY shared_tools', resolver.find_eff_native_tools(), flush=True)
+        print('READY shared_tools', installed, flush=True)
         return 0
     if args.action == 'generate-source':
         if not args.prefab or not args.target:

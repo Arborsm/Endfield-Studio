@@ -157,7 +157,7 @@ class EffV2025CompatTests(unittest.TestCase):
                 rc, install, reused = self._cli_shared_tools(None, release=release)
                 self.assertEqual(rc, 0)
                 install.assert_not_called()
-                self.assertEqual(reused, '/data/other/tools')
+                self.assertEqual(Path(reused), Path('/data/other/tools'))
 
     def test_cli_refreshes_tools_known_to_be_too_old(self):
         rc, install, _reused = self._cli_shared_tools(1)
@@ -172,7 +172,7 @@ class EffV2025CompatTests(unittest.TestCase):
         rc, install, reused = self._cli_shared_tools(3, release='v2.0.41')
         self.assertEqual(rc, 0)
         install.assert_not_called()
-        self.assertEqual(reused, '/data/other/tools')
+        self.assertEqual(Path(reused), Path('/data/other/tools'))
 
     def test_material_import_record_plain_and_zlib_decode_identically(self):
         record = {

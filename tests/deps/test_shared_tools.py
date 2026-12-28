@@ -19,6 +19,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.error import HTTPError
 
 from tests import _bootstrap  # noqa: F401
 
@@ -154,6 +155,23 @@ class ManifestTests(unittest.TestCase):
             ):
                 self.assertIsNone(native_tools.latest_manifest())
 
+    def test_rate_limit_uses_official_download_without_api(self) -> None:
+        limited = HTTPError(native_tools.TOOLS_API, 403, 'rate limit exceeded', {}, None)
+        response = FakeResponse({**self.MANIFEST, 'framework': 'v2.0.22'})
+        with mock.patch.object(native_tools, 'urlopen', side_effect=[limited, response]) as opened:
+            result = native_tools.latest_manifest()
+        self.assertEqual(opened.call_args.args[0].full_url,
+                         'https://github.com/ssice-a/EFF/releases/latest/download/eff-native-tools.json')
+        self.assertEqual(result['framework'], 'v2.0.22')
+        self.assertEqual(result['sha256'], self.MANIFEST['sha256'])
+        self.assertNotIn('api_url', result)
+
+    def test_unavailable_override_does_not_contact_github(self) -> None:
+        with mock.patch.dict(os.environ, {native_tools.MANIFEST_ENV: 'https://mirror.invalid/tools'}), \
+                mock.patch.object(native_tools, 'urlopen', side_effect=OSError('offline')) as opened:
+            self.assertIsNone(native_tools.latest_manifest())
+        opened.assert_called_once()
+
     def test_network_failure_is_not_fatal(self) -> None:
         with mock.patch.object(native_tools, 'urlopen', side_effect=OSError('offline')):
             self.assertIsNone(native_tools.latest_manifest())
@@ -192,6 +210,25 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(seen[1][1], 'application/octet-stream')
         self.assertEqual(result['framework'], 'v2.0.41')
         self.assertEqual(result['api_url'], 'https://api.github.com/repos/ssice-a/EFF/releases/assets/2')
+
+
+class SharedToolsCliTests(unittest.TestCase):
+    def test_blender_zero_exit_without_tools_does_not_report_ready(self) -> None:
+        from studio.deps import cli
+
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ), \
+                mock.patch.object(cli, 'DependencyResolver') as resolver, \
+                mock.patch.object(native_tools, 'install_native_tools', side_effect=native_tools.NativeToolsError('offline')), \
+                mock.patch.object(cli.pc, 'BlenderBridge') as bridge, \
+                mock.patch.object(cli.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
+                mock.patch.object(cli, 'ensure_utf8_stdio'), mock.patch('sys.stdout', new_callable=io.StringIO) as output:
+            resolver.return_value.resolve_eff_addon.return_value = Path(td) / 'addons'
+            resolver.return_value.eff_resource_root.return_value = Path(td)
+            resolver.return_value.find_eff_native_tools.return_value = None
+            bridge.return_value.command.return_value = (['blender'], {})
+            with self.assertRaisesRegex(SystemExit, 'no nativepack'):
+                cli.cli_main(['--action', 'install-shared-tools', '--yes', '--data-root', td])
+            self.assertNotIn('READY shared_tools', output.getvalue())
 
 
 class StagingTests(unittest.TestCase):

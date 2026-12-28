@@ -46,6 +46,7 @@ from studio.versioning import is_newer_version
 
 TOOLS_API = f'https://api.github.com/repos/{EFF_REPO}/releases/latest'
 TOOLS_ASSET = 'eff-native-tools.json'
+TOOLS_DIRECT = f'https://github.com/{EFF_REPO}/releases/latest/download/{TOOLS_ASSET}'
 TOOLS_FORMAT = 'EFF_SHARED_NATIVE_TOOLS/3'
 TOOLS_INSTALL_FORMAT = 'EFF_SHARED_NATIVE_TOOLS_INSTALL/3'
 NATIVE_TOOL_FILES = ('eff_author_assets.dll', 'eff_author_core.dll', 'texconv.exe')
@@ -239,6 +240,12 @@ def _scan_toolchains(roots: Iterable[Path]) -> list[tuple[str, Path]]:
     return [(label, tools) for _stamp, label, tools in found]
 
 
+def _read_manifest_url(url: str, timeout: float, accept: str = 'application/json') -> Any:
+    request = Request(url, headers={'Accept': accept, 'User-Agent': 'EFF-Shared-Tools/1'})
+    with urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read(1024 * 1024 + 1).decode('utf-8-sig'))
+
+
 def latest_manifest(timeout: float = 20.0) -> dict[str, Any] | None:
     """Fetch the current shared-tools manifest (best effort).
 
@@ -253,9 +260,7 @@ def latest_manifest(timeout: float = 20.0) -> dict[str, Any] | None:
     try:
         if override:
             if override.startswith(('http://', 'https://')):
-                request = Request(override, headers={'User-Agent': 'EFF-Shared-Tools/1'})
-                with urlopen(request, timeout=timeout) as response:
-                    manifest = json.loads(response.read(1024 * 1024 + 1).decode('utf-8-sig'))
+                manifest = _read_manifest_url(override, timeout)
             else:
                 manifest = json.loads(Path(override).expanduser().read_text(encoding='utf-8-sig'))
         else:
@@ -283,19 +288,22 @@ def latest_manifest(timeout: float = 20.0) -> dict[str, Any] | None:
                 candidates.append((browser_url, 'application/json'))
             manifest = None
             for candidate_url, accept in candidates:
-                request = Request(candidate_url, headers={
-                    'Accept': accept,
-                    'User-Agent': 'EFF-Shared-Tools/1',
-                })
                 try:
-                    with urlopen(request, timeout=timeout) as response:
-                        manifest = json.loads(response.read(1024 * 1024 + 1).decode('utf-8-sig'))
+                    manifest = _read_manifest_url(candidate_url, timeout, accept)
                     break
                 except (OSError, ValueError, TypeError):
                     manifest = None
             if manifest is None:
                 return None
-    except (OSError, ValueError, TypeError, AttributeError):
+    except OSError:
+        # The release API can be rate-limited even when GitHub downloads work.
+        if override:
+            return None
+        try:
+            manifest = _read_manifest_url(TOOLS_DIRECT, timeout)
+        except (OSError, ValueError, TypeError):
+            return None
+    except (ValueError, TypeError, AttributeError):
         return None
     if not isinstance(manifest, dict) or manifest.get('format') != TOOLS_FORMAT:
         return None
