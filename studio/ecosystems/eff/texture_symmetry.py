@@ -414,10 +414,13 @@ def compact_dds(path: Path, info: dict) -> int:
         return 0
     temp = None
     try:
-        if not stat.S_ISREG(path.lstat().st_mode):
+        initial_stat = path.lstat()
+        if not stat.S_ISREG(initial_stat.st_mode):
             return 0
         with path.open('rb') as stream:
             src_stat = os.fstat(stream.fileno())
+            if not os.path.samestat(initial_stat, src_stat):
+                return 0
             dds = _parse(stream, src_stat.st_size)
             first = dds.mips[0]
             if (info.get('width'), info.get('height')) != (first.width, first.height):
@@ -439,9 +442,10 @@ def compact_dds(path: Path, info: dict) -> int:
                 os.fsync(out.fileno())
             temp.chmod(stat.S_IMODE(src_stat.st_mode))
         live_stat = path.lstat()
+        # Windows fstat and lstat can report different meanings for ctime.
         if (not os.path.samestat(src_stat, live_stat)
                 or src_stat.st_mtime_ns != live_stat.st_mtime_ns
-                or src_stat.st_ctime_ns != live_stat.st_ctime_ns
+                or initial_stat.st_ctime_ns != live_stat.st_ctime_ns
                 or src_stat.st_size != live_stat.st_size):
             return 0
         os.replace(temp, path)

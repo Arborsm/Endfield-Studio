@@ -684,7 +684,8 @@ def _scan_managed_files(
                 rel = rel_dir / name if rel_dir.parts else PurePosixPath(name)
                 if _scan_skip(rel):
                     continue
-                info = entry.stat(follow_symlinks=False)
+                # Windows DirEntry.stat reports zero links even for regular files.
+                info = os.lstat(entry.path)
                 managed = _is_managed_rel(rel.as_posix(), declared)
                 if (
                     rel.as_posix() in _MANIFEST_RELS
@@ -694,10 +695,10 @@ def _scan_managed_files(
                     managed = False
                 if _is_link_info(info):
                     raise UnsafePackageError(f'Unsafe linked package path: {directory / name}')
-                if entry.is_dir(follow_symlinks=False):
+                if stat.S_ISDIR(info.st_mode):
                     walk(directory / name, rel)
                     continue
-                if not entry.is_file(follow_symlinks=False):
+                if not stat.S_ISREG(info.st_mode):
                     if managed:
                         raise UnsafePackageError(f'Unsupported package entry: {directory / name}')
                     continue
