@@ -17,6 +17,9 @@ ddsfile = "0.5.1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 tauri-plugin-dialog = "2.9"
 
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Security_AppLocker", "Win32_System_Environment", "Win32_System_Threading"] }
+
 [features]
 # This feature is required for tests/builds that do not use the production config.
 custom-protocol = ["tauri/custom-protocol"]

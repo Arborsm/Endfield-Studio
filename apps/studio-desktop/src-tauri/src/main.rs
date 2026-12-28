@@ -6,8 +6,15 @@ mod native;
 mod roots;
 mod sidecar;
 mod studiofs;
+#[cfg(windows)]
+mod windows_launch;
 
 fn main() {
+    #[cfg(windows)]
+    if let Err(error) = windows_launch::launch_if_elevated() {
+        eprintln!("Could not start Studio at normal privileges: {error}");
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(roots::RootRegistry::new())
