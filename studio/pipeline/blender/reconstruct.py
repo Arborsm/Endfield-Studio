@@ -476,7 +476,7 @@ def load_draw_buffers_safe(
     position_path = resource_path(mod_root, vb0_def)
     if vb0_def.stride == 40:
         rows = (
-            read_structured(position_path, 40)
+            read_structured(position_path, 40, vb0_def.layout)
             .copy()
             .view('<f4')
             .reshape(-1, 10)
@@ -490,7 +490,7 @@ def load_draw_buffers_safe(
         == 'R32G32B32_FLOAT'
     ):
         rows = (
-            read_structured(position_path, 24)
+            read_structured(position_path, 24, vb0_def.layout)
             .copy()
             .view('<f4')
             .reshape(-1, 6)
@@ -498,12 +498,12 @@ def load_draw_buffers_safe(
         pos, normals = rows[:, :3].copy(), rows[:, 3:].copy()
         tangents = None
     else:
-        pos, encoded = decode_positions(position_path, vb0_def.stride or 16)
+        pos, encoded = decode_positions(position_path, vb0_def.stride or 16, vb0_def.layout)
         normals = decode_normals_10_10_10_2(encoded)
         tangents = decode_packed_tangents(encoded, normals)
         frame_words = encoded
     uv, extra_uvs = decode_texcoords(
-        resource_path(mod_root, vb1_def), vb1_def.stride or 8
+        resource_path(mod_root, vb1_def), vb1_def.stride or 8, vb1_def.layout
     )
     if len(pos) != len(uv):
         raise ValueError(
@@ -1058,7 +1058,11 @@ class EndpointDraws:
                         positions = words = None
                         if final is not None:
                             if final not in self.final_keys:
-                                self.final_keys[final] = decode_positions(final, 16)
+                                from studio.pipeline.efmi.buffer_layouts import related_layout
+
+                                vb = self.parsed.resources.get(base_names.get('vb0'))
+                                window = related_layout(final, vb.layout if vb else None)
+                                self.final_keys[final] = decode_positions(final, 16, window)
                             positions, words = self.final_keys[final]
                         geometry = not endpoint_mesh_matches(
                             base, full, source.first, source.count,
@@ -1496,7 +1500,8 @@ def load_draw_shape_keys(mod_root: Path, parsed: Any) -> dict[Path, list[Any]]:
             continue
         try:
             delta = extract_linear_delta(
-                mod_root / lk.base_filename, mod_root / lk.blend_filename
+                mod_root / lk.base_filename, mod_root / lk.blend_filename,
+                layout=getattr(parsed.resources.get(lk.base_resource), 'layout', None),
             )
         except Exception as exc:
             print(f'WARNING shape key {lk.part} comp{lk.component}: {exc}')
@@ -1638,6 +1643,39 @@ def write_scene_efmi_metadata(
     )
 
 
+def record_draw_failure(manifest, cid, draw_index, draw, exc):
+    reason = str(exc).replace(str(manifest['source']), '').lstrip('/\\') or type(exc).__name__
+    failures = manifest.setdefault('reconstruction_failures', [])
+    for row in failures:
+        if row['component'] == cid and row['reason'] == reason:
+            row['draws'].append(draw_index)
+            break
+    else:
+        failures.append({'component': cid, 'draws': [draw_index], 'reason': reason,
+                         'exception': type(exc).__name__})
+    warning = f'Component{cid} draw {draw_index} {draw.mesh_name}: {reason}'
+    print('ERROR', warning)
+    manifest['warnings'].append(warning)
+
+
+def save_reconstruction_report(manifest_path, manifest, parsed):
+    failures = manifest.get('reconstruction_failures', [])
+    if failures:
+        layouts = getattr(parsed, 'buffer_layouts', [])
+        manifest['actionable_gaps'] = {
+            'has_gaps': True, 'reconstruction_failures': failures,
+            'summary_counts': {'reconstruction_failures': len(failures),
+                               'buffer_layouts': sum(row['state'] == 'candidate' for row in layouts)},
+            'buffer_layouts': layouts,
+        }
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding='utf-8')
+    if failures:
+        print('REPORTS', manifest_path, flush=True)
+        count = sum(len(row['draws']) for row in failures)
+        raise RuntimeError(f"Mesh reconstruction failed for {count} draws; export aborted: {failures[0]['reason']}")
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for standalone EFMI `.blend` reconstruction."""
     mod_root, output_blend, preview_dir, manifest_path, diffuse_manifest = (
@@ -1752,9 +1790,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f'OBJECT {obj.name}: {triangle_count} tris, {unique_vertices} verts')
             except Exception as exc:
                 failed_cids.add(cid)
-                warning = f'Component{cid} draw {draw_index} {draw.mesh_name}: {exc}'
-                print('WARNING', warning)
-                manifest['warnings'].append(warning)
+                record_draw_failure(manifest, cid, draw_index, draw, exc)
 
     endpoint_draws.finish(scene, manifest)
     write_scene_efmi_metadata(
@@ -1770,21 +1806,18 @@ def main(argv: list[str] | None = None) -> int:
         'bone names/hierarchy, Unity asset identities, original material parameters'
     )
 
-    output_blend.parent.mkdir(parents=True, exist_ok=True)
-    bpy.ops.wm.save_as_mainfile(
-        filepath=str(output_blend), check_existing=False
-    )
-
     manifest['elapsed_seconds'] = round(time.time() - start, 3)
     manifest['object_count'] = len(manifest['objects'])
     manifest['triangle_count'] = sum(x['triangles'] for x in manifest['objects'])
     manifest['vertex_count_sum_across_split_objects'] = sum(
         x['unique_vertices'] for x in manifest['objects']
     )
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False), encoding='utf-8'
+    save_reconstruction_report(manifest_path, manifest, parsed)
+    output_blend.parent.mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(
+        filepath=str(output_blend), check_existing=False
     )
+
     print(f'SAVED {output_blend}')
     print(f'MANIFEST {manifest_path}')
     print(f'ELAPSED {manifest["elapsed_seconds"]}s')

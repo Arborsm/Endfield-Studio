@@ -225,6 +225,11 @@ def build_ai_context(
             'candidates': candidates,
         }
     compact_gaps.update(gaps)
+    failures = (report or {}).get('reconstruction_failures') or []
+    if failures:
+        compact_gaps['reconstruction_failures'] = failures[:24]
+        compact_gaps['summary_counts']['reconstruction_failures'] = len(failures)
+        compact_gaps['has_gaps'] = True
     has_tex_gap = bool(
         (gaps.get('summary_counts') or {}).get('unresolved_textures', 0)
         or (gaps.get('unresolved_resources') or {}).get('texture_warnings')

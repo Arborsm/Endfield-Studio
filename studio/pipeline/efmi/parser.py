@@ -1121,6 +1121,9 @@ def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> P
             'uav_variants_collapsed': uav_variants_collapsed,
         },
     )
+    from studio.pipeline.efmi.buffer_layouts import infer_buffer_layouts
+
+    infer_buffer_layouts(parsed)
     if apply_supplement:
         from studio.pipeline.adapters import AdapterContext, run_parse_adapters
 

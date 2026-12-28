@@ -850,6 +850,16 @@ export function AiDiagnoseDrawer({
 
                 {gaps ? (
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {gapCounts.reconstruction_failures > 0 ? (
+                      <StatusPill tone="error">
+                        {t('ai.drawer.gapReconstruction', '网格重建错误 {{n}}', { n: gapCounts.reconstruction_failures })}
+                      </StatusPill>
+                    ) : null}
+                    {gapCounts.buffer_layouts > 0 ? (
+                      <StatusPill tone="warning">
+                        {t('ai.drawer.gapLayouts', '待确认缓冲布局 {{n}}', { n: gapCounts.buffer_layouts })}
+                      </StatusPill>
+                    ) : null}
                     {gapCounts.unmapped_components > 0 ? (
                       <StatusPill tone="error">
                         {t('ai.drawer.gapUnmapped', '未映射组件 {{n}}', { n: gapCounts.unmapped_components })}

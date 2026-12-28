@@ -655,9 +655,40 @@ def build_conversion_summary(
         if transcoded_dds > 0:
             add_feat('dds_transcode', count=transcoded_dds, tone='info')
 
+    from studio.i18n import tr
+
+    failures = [row for row in report.get('reconstruction_failures') or [] if isinstance(row, dict)]
+    layouts = actionable_gaps.get('buffer_layouts') or []
+    handled = [str(row['component']) for row in layouts if row.get('state') == 'handled']
+    candidates = {row['component'] for row in layouts if row.get('state') == 'candidate'}
+    if handled:
+        diagnostics.insert(0, {
+            'severity': 'info', 'category': 'component', 'source': 'IB / VB',
+            'title': tr('conversion.layout_handled', count=len(handled)),
+            'detail': 'Component: ' + ', '.join(handled),
+        })
+    for cid in sorted(candidates - {r.get('component') for r in failures}):
+        diagnostics.insert(0, {
+            'severity': 'warning', 'category': 'component', 'source': f'Component{cid}',
+            'title': tr('conversion.layout_candidate'), 'detail': '',
+        })
+    for row in reversed(failures[:_MAX_DIAGNOSTICS]):
+        cid = row.get('component')
+        diagnostics.insert(0, {
+            'severity': 'error', 'category': 'component', 'source': f'Component{cid}',
+            'title': tr('conversion.draw_failed', count=len(row.get('draws') or [])),
+            'detail': str(row.get('reason', '')) + (' · ' + tr('conversion.layout_candidate') if cid in candidates else ''),
+        })
+    diagnostics = diagnostics[:_MAX_DIAGNOSTICS]
     warning_count = sum(1 for d in diagnostics if d.get('severity') == 'warning')
     error_count = sum(1 for d in diagnostics if d.get('severity') == 'error')
     error_summary, error_lines = _extract_error_lines(error, log_tail) if status == 'error' else ('', [])
+
+    if failures:
+        error_lines = [f"{d['source']}: {d['detail']}" for d in diagnostics if d['severity'] == 'error'][:6]
+        error_summary = tr('conversion.reconstruction_failed',
+                           count=len({row.get('component') for row in failures}),
+                           draws=sum(len(row.get('draws') or []) for row in failures))
 
     export_sec = _safe_float(export_info.get('exportSeconds'))
     dur_sec = _safe_float(duration_sec) if duration_sec is not None else export_sec

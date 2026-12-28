@@ -4,6 +4,12 @@
 
 按报告定位骨骼、导入、几何、开关和材质问题；离线通过不等于实机验收。
 
+## 重建失败
+
+快速和分步 EFF 转换遇到绘制重建异常时，会汇总本轮失败并在导出前终止。队列报告指向本次 `*-reconstruct.json`，`reconstruction_failures` 按组件与原因合并，`draws` 保留绘制编号。正常的原版透传不计为异常。先核对首条错误的文件、长度和 INI 步长，再排查材质。
+
+`actionable_gaps.buffer_layouts` 中 `handled` 表示已识别，`candidate` 表示可由 AI 诊断提出[经过本地校验的布局补丁](../efmi/buffers.md#缓冲布局推断)。在诊断抽屉中检查组件补丁，应用后重新转换并检查审计结果。没有候选时应检查原始文件和资源绑定，不能通过丢弃绘制绕过失败。
+
 ## Blender 审计
 
 `studio/cli/convert.py --audit`（Studio 桌面端默认开启「Blender 三件套审查」）默认走单会话高速管线 `studio/pipeline/blender/fast_pipeline.py`（复用每目标官方 `.blend` 缓存 `work/cache/blender/official/`，单进程内完成重建、命名、挂接、导出、骨骼源审查与向量化导入几何审查），并在导出后执行完整门禁：

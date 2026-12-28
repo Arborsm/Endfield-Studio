@@ -1,6 +1,10 @@
 {
   "locale": "zh-CN",
   "messages": {
+    "conversion.layout_handled": "已校正 {count} 个组件的缓冲布局",
+    "conversion.draw_failed": "网格重建失败：{count} 条绘制指令",
+    "conversion.layout_candidate": "发现候选缓冲布局，可用 AI 诊断核对",
+    "conversion.reconstruction_failed": "{count} 个组件的 {draws} 条绘制指令重建失败，已停止导出",
     "characters.detect.mesh_fingerprint": "网格索引指纹命中 {count} 个官方组件",
     "characters.detect.name_match": "目录/INI 名称匹配 “{alias}”",
     "cli.help.switch_label": "override one switch label, for example $swapkey0=上衣; repeatable",

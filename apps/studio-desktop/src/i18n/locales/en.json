@@ -2569,6 +2569,8 @@
       "gapsTitle": "Deterministic 5-Ledger Gap Scan",
       "gapsFound": "Actionable gaps detected",
       "noGaps": "No obvious gaps detected",
+      "gapReconstruction": "Mesh reconstruction errors {{n}}",
+      "gapLayouts": "Pending buffer layouts {{n}}",
       "gapUnmapped": "Unmapped components {{n}}",
       "gapUnmodified": "Vanilla kept {{n}}",
       "gapOrphan": "Orphan draw sections {{n}}",

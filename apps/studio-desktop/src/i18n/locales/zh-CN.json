@@ -2569,6 +2569,8 @@
       "gapsTitle": "确定性五账本缺口扫描",
       "gapsFound": "检测到可修补缺口",
       "noGaps": "未检测到明显缺口",
+      "gapReconstruction": "网格重建错误 {{n}}",
+      "gapLayouts": "待确认缓冲布局 {{n}}",
       "gapUnmapped": "未映射组件 {{n}}",
       "gapUnmodified": "保留原版 {{n}}",
       "gapOrphan": "孤儿绘制段 {{n}}",

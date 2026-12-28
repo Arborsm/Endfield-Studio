@@ -429,7 +429,9 @@ def build_actionable_gaps(
         if isinstance(row, Mapping) and (row.get('removed_groups') or row.get('reassigned_vertices'))
     ]
 
+    layouts = getattr(parsed, 'buffer_layouts', [])
     counts = {
+        'buffer_layouts': sum(row['state'] == 'candidate' for row in layouts),
         'unmapped_components': len(unmapped_records),
         'skipped_unmodified_targets': len(unmodified_records),
         'unknown_condition_variables': len(plan.unknown_variables),
@@ -451,6 +453,7 @@ def build_actionable_gaps(
     return {
         'has_gaps': has_gaps,
         'summary_counts': counts,
+        'buffer_layouts': layouts,
         'unmapped_components': unmapped_records,
         'skipped_unmodified_targets': unmodified_records,
         'split_mesh_overlaps': split_mesh_overlaps,

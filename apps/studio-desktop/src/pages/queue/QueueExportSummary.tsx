@@ -544,7 +544,7 @@ export function ItemExportSummaryCard({
   const duration = summary?.durationSec ?? item.durationSec;
   const warningCount = summary?.warningCount ?? 0;
   const hasAttention =
-    warningCount > 0 || status === 'error' || skippedTargets.length > 0 || diagnostics.length > 0;
+    warningCount > 0 || status === 'error' || skippedTargets.length > 0 || diagnostics.some((d) => d.severity !== 'info');
   const rawErr = `${summary?.errorSummary || ''} ${errorText || ''}`;
   const isTargetNotEmptyError =
     status === 'error' &&

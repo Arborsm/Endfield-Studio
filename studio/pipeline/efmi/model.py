@@ -48,6 +48,16 @@ class IniSection:
     source_line: int | None = None
 
 
+@dataclass(frozen=True)
+class BufferLayout:
+    """A proven byte window; retain its edges to reject stale decisions."""
+
+    offset: int
+    length: int
+    stride: int
+    edges: str
+
+
 @dataclass
 class ResourceDef:
     """Parsed ``[Resource*]`` buffer or texture declaration."""
@@ -57,6 +67,7 @@ class ResourceDef:
     stride: int | None = None
     format: str | None = None
     type: str | None = None
+    layout: BufferLayout | None = None
 
     @property
     def normalized_filename(self) -> str | None:
@@ -235,6 +246,8 @@ class ParsedMod:
 
     # Case-folded source spellings -> one stable exported control name.
     switch_aliases: dict[str, str] = field(default_factory=dict)
+
+    buffer_layouts: list[dict[str, Any]] = field(default_factory=list)
 
     def section(self, name: str) -> IniSection | None:
         """Look up a primary INI section by exact or case-insensitive name."""

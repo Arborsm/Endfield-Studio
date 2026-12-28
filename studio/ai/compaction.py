@@ -184,6 +184,8 @@ def compact_tool_return(
                 'actionable_gaps': {
                     'has_gaps': gaps.get('has_gaps'),
                     'summary_counts': gaps.get('summary_counts', {}),
+                    'buffer_layouts': gaps.get('buffer_layouts', []),
+                    'reconstruction_failures': gaps.get('reconstruction_failures', []),
                     'mor_stripe_candidates': gaps.get('mor_stripe_candidates', {}),
                     'unmapped_components': gaps.get('unmapped_components', []),
                     'split_mesh_overlaps': gaps.get('split_mesh_overlaps', []),

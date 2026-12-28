@@ -1,5 +1,7 @@
 # EFMI → BEM 纯 Python 快速转换管线
 
+EFMI 输入使用[缓冲布局推断](efmi/buffers.md#缓冲布局推断)确认的有效区间。BEM 按相同区间读取 IB、复制 VB0/VB1、统计顶点并重映射 VB2，仍要求 VB0 步长为 16。
+
 [文档导航](README.md) · [EFMI 输入格式](efmi-input-format.md) · [EFF 转换管线](conversion-pipeline.md)
 
 本管线位于 `studio/ecosystems/bem/` 与 `studio/cli/convert_bem.py`（桌面端入口为顶栏「转换」页左上角的 EFF/BEM 引擎切换器，以及模组库卡片菜单的「转换为 BEM」快捷操作；BEM 默认作为实验生态，可在标题栏加载器菜单或「设置 → 生态」开启），**主路径完全不依赖 Blender**，可在数秒内将 EFMI/XXMI 源模组（包括上游 `bem_tool.py` 拒绝的合并骨架 16-bit `vb2` 模组）转换为符合 BEM 1.0 / 1.1 / 1.3 规范的 `.bem` 包。

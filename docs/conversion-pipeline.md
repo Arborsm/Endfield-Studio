@@ -30,7 +30,7 @@ python -m studio.cli.convert `
 | [适配器、补充解析与诊断](conversion/adapters.md) | 配置适配器、阅读转换报告，或用 `efmi2eff.json` v2 补充解析。 |
 | [导出、安装与资源优化](conversion/export.md) | 写出前先核对目录保护与备份规则，再选择资源裁剪、去重和 LOD 策略。 |
 | [贴图策略与验收](conversion/export.md#贴图策略与验收) | 选择保真、原样或限尺寸策略，判断 Mipmap、图集分箱、分组跳过原因、备份和实机报告。 |
-| [导出审计与离线分析](conversion/validation.md) | 按报告定位骨骼、导入、几何、开关和材质问题；离线通过不等于实机验收。 |
+| [导出审计与离线分析](conversion/validation.md) | 按报告定位[重建失败](conversion/validation.md#重建失败)、骨骼、导入、几何、开关和材质问题；离线通过不等于实机验收。 |
 
 <a id="11-验证策略"></a>
 

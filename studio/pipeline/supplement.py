@@ -359,6 +359,11 @@ def apply_parse_supplement(parsed: Any, parse_sup: Mapping[str, Any]) -> list[st
                 continue
             comp = _ensure_component(parsed, cid)
             changes: list[str] = []
+            if patch.get('buffer_layout_id'):
+                from studio.pipeline.efmi.buffer_layouts import select_layout
+
+                if select_layout(parsed, cid, patch['buffer_layout_id'], apply=True):
+                    changes.append(f"buffer_layout_id={patch['buffer_layout_id']}")
             for attr in ('taken_over', 'ib_skip_only', 'cpu_posed', 'texture_only_passthrough'):
                 if attr in patch and patch[attr] is not None:
                     setattr(comp, attr, bool(patch[attr]))
@@ -1811,6 +1816,11 @@ def validate_supplement(
     for cid_raw, patch in (parse_sup.get('component_patches') or {}).items():
         if not isinstance(patch, Mapping):
             continue
+        if patch.get('buffer_layout_id') is not None:
+            from studio.pipeline.efmi.buffer_layouts import select_layout
+
+            if not str(cid_raw).isdecimal() or not select_layout(patched, int(cid_raw), patch['buffer_layout_id']):
+                errors.append(f'component_patches[{cid_raw}].buffer_layout_id: unknown or stale layout')
         for cond in patch.get('vanilla_fallback_conditions') or ():
             try:
                 parsed_ast = _parse_boolean_ast(str(cond))

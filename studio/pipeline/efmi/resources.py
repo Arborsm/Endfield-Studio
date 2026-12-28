@@ -1,6 +1,7 @@
 """Resource section collection and structured binary readers."""
 from __future__ import annotations
 
+from hashlib import sha256
 from pathlib import Path
 import re
 
@@ -9,7 +10,7 @@ import numpy as np
 from studio.pipeline.efmi.component_scan import build_section_map
 from studio.pipeline.efmi.component_scan import resolve_section_name
 from studio.pipeline.efmi.expressions import eval_condition_default
-from studio.pipeline.efmi.model import IniSection
+from studio.pipeline.efmi.model import BufferLayout, IniSection
 from studio.pipeline.efmi.model import ResourceDef
 
 _PRESENT_ACTIVE_VARS_RE = re.compile(
@@ -54,9 +55,25 @@ def resource_path(root: Path, resource: ResourceDef) -> Path:
     return root / resource.normalized_filename
 
 
-def read_structured(path: Path, stride: int) -> np.ndarray:
-    """Read a binary buffer file as a ``(N, stride)`` uint8 array."""
+def edge_digest(head: bytes, tail: bytes) -> str:
+    return sha256(len(head).to_bytes(8, 'little') + head + tail).hexdigest()
+
+
+def buffer_payload(path: Path, layout: BufferLayout | None = None) -> np.ndarray:
+    """Only a cross-validated layout may narrow the file's byte range."""
     data = np.fromfile(path, dtype=np.uint8)
+    if layout is None:
+        return data
+    start = layout.offset
+    end = start + layout.length
+    if end > len(data) or edge_digest(data[:start].tobytes(), data[end:].tobytes()) != layout.edges:
+        raise ValueError(f'{path}: buffer changed after layout inference')
+    return data[start:end]
+
+
+def read_structured(path: Path, stride: int, layout: BufferLayout | None = None) -> np.ndarray:
+    """Read a binary buffer file as a ``(N, stride)`` uint8 array."""
+    data = buffer_payload(path, layout)
     if len(data) % stride:
         raise ValueError(
             f'{path}: {len(data)} bytes is not divisible by stride {stride}'

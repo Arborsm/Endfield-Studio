@@ -7,14 +7,14 @@ from typing import Any
 
 import numpy as np
 
-from studio.pipeline.efmi.model import ParsedMod
+from studio.pipeline.efmi.model import BufferLayout, ParsedMod
 from studio.pipeline.efmi.model import ResourceDef
-from studio.pipeline.efmi.resources import read_structured
+from studio.pipeline.efmi.resources import buffer_payload, read_structured
 from studio.pipeline.efmi.resources import resource_path
 
 
 def _float_rows_look_like_normals(
-    path: Path, stride: int, floats_per_row: int, normal_offset: int
+    path: Path, stride: int, floats_per_row: int, normal_offset: int, layout: BufferLayout | None = None
 ) -> bool:
     """Heuristic check that rows decode as float3 position + float3 normal.
 
@@ -24,7 +24,7 @@ def _float_rows_look_like_normals(
     """
     try:
         rows = (
-            read_structured(path, stride)
+            read_structured(path, stride, layout)
             .copy()
             .view('<f4')
             .reshape(-1, floats_per_row)
@@ -41,9 +41,9 @@ def _float_rows_look_like_normals(
     return bool(np.abs(sample - 1.0).max() < 0.05)
 
 
-def decode_positions(path: Path, stride: int) -> tuple[np.ndarray, np.ndarray]:
+def decode_positions(path: Path, stride: int, layout: BufferLayout | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Decode a stride-16 EFMI position + packed-normal/tangent vertex buffer."""
-    rows = read_structured(path, stride)
+    rows = read_structured(path, stride, layout)
     if stride != 16:
         raise ValueError(f'{path}: expected Position stride 16, got {stride}')
     pos = rows[:, :12].copy().view('<f4').reshape((-1, 3))
@@ -52,7 +52,7 @@ def decode_positions(path: Path, stride: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 def decode_texcoords(
-    path: Path, stride: int
+    path: Path, stride: int, layout: BufferLayout | None = None
 ) -> tuple[np.ndarray, dict[int, np.ndarray]]:
     """Decode an EFMI texcoord buffer in native Unity/D3D11 UV space (plus optional UV1/UV2).
 
@@ -61,7 +61,7 @@ def decode_texcoords(
     official ``EFFMESH`` (``coordinate='unity-y-up-left-handed'``) and
     ``EFF_Blender`` ``UV0`` without any V-flip.
     """
-    rows = read_structured(path, stride)
+    rows = read_structured(path, stride, layout)
     uv = rows[:, :8].copy().view('<f4').reshape((-1, 2)).astype(np.float32)
     extra: dict[int, np.ndarray] = {}
     if stride == 12:
@@ -119,19 +119,16 @@ def decode_indices(
     path: Path, resource: ResourceDef | None = None
 ) -> np.ndarray:
     """Decode an EFMI index buffer (R16_UINT or R32_UINT)."""
-    if resource is not None:
-        fmt = (resource.format or '').upper()
-        fmt_short = fmt.removeprefix('DXGI_FORMAT_')
-        if fmt_short == 'R16_UINT' or resource.stride in (2, 6):
-            return np.fromfile(path, dtype='<u2')
-        if fmt_short == 'R32_UINT' or resource.stride in (4, 12):
-            return np.fromfile(path, dtype='<u4')
-    size = path.stat().st_size
-    if size % 4 == 0 and size % 6 != 0:
-        return np.fromfile(path, dtype='<u4')
-    if size % 6 == 0:
-        return np.fromfile(path, dtype='<u2')
-    return np.fromfile(path, dtype='<u4')
+    data = buffer_payload(path, resource.layout if resource else None)
+    fmt = ((resource.format if resource else '') or '').upper().removeprefix('DXGI_FORMAT_')
+    stride = resource.stride if resource else None
+    if fmt == 'R16_UINT' or stride in (2, 6):
+        dtype = '<u2'
+    elif fmt == 'R32_UINT' or stride in (4, 12):
+        dtype = '<u4'
+    else:
+        dtype = '<u2' if len(data) % 6 == 0 else '<u4'
+    return data.view(dtype)
 
 
 def decode_normals_10_10_10_2(encoded: np.ndarray) -> np.ndarray:
@@ -225,9 +222,9 @@ def sanitize_authored_tangents(
     return n_unit.astype(np.float32), out_frames
 
 
-def decode_blend(path: Path, stride: int) -> tuple[np.ndarray, np.ndarray, str]:
+def decode_blend(path: Path, stride: int, layout: BufferLayout | None = None) -> tuple[np.ndarray, np.ndarray, str]:
     """Decode an EFMI skinning blend buffer (weights + bone indices)."""
-    rows = read_structured(path, stride)
+    rows = read_structured(path, stride, layout)
     if stride == 32:
         # Native ``BLENDWEIGHTS`` float32x4 + ``BLENDINDICES`` uint32x4 layout
         # used by component LOD0 streams that keep full-width bone indices
@@ -526,20 +523,20 @@ def load_mesh_buffers(
         pass
     elif vb0.stride == 40:
         rows = (
-            read_structured(position_path, 40).copy().view('<f4').reshape(-1, 10)
+            read_structured(position_path, 40, vb0.layout).copy().view('<f4').reshape(-1, 10)
         )
         pos = rows[:, :3].copy()
         normals = rows[:, 3:6].copy()
         tangents = rows[:, 6:].copy()
     elif vb0.stride == 44 and _float_rows_look_like_normals(
-        position_path, 44, 11, 3
+        position_path, 44, 11, 3, vb0.layout
     ):
         # Verified against `chengqianyu` CorpusMods sample: stride-44 position
         # streams are the stride-40 float3 position + float3 normal + float4
         # tangent layout with four trailing per-vertex bytes (an auxiliary
         # scalar the conversion pipeline does not consume).
         rows = (
-            read_structured(position_path, 44).copy().view('<f4').reshape(-1, 11)
+            read_structured(position_path, 44, vb0.layout).copy().view('<f4').reshape(-1, 11)
         )
         pos = rows[:, :3].copy()
         normals = rows[:, 3:6].copy()
@@ -547,24 +544,24 @@ def load_mesh_buffers(
     elif vb0.stride == 24 and (
         (vb0.format or '').upper().removeprefix('DXGI_FORMAT_')
         == 'R32G32B32_FLOAT'
-        or _float_rows_look_like_normals(position_path, 24, 6, 3)
+        or _float_rows_look_like_normals(position_path, 24, 6, 3, vb0.layout)
     ):
         # Chen Qianyu Salt Line authors stride-24 VB0 without a `format` key;
         # the bytes are still float3 position + float3 normal (verified unit
         # normals and positions identical to the packed stride-16 LOD1 stream).
         rows = (
-            read_structured(position_path, 24).copy().view('<f4').reshape(-1, 6)
+            read_structured(position_path, 24, vb0.layout).copy().view('<f4').reshape(-1, 6)
         )
         pos = rows[:, :3].copy()
         normals = rows[:, 3:].copy()
         tangents = None
     else:
-        pos, encoded = decode_positions(position_path, vb0.stride or 16)
+        pos, encoded = decode_positions(position_path, vb0.stride or 16, vb0.layout)
         normals = decode_normals_10_10_10_2(encoded)
         tangents = decode_packed_tangents(encoded, normals)
         frame_words = encoded
     vb1 = res('vb1')
-    uv, extra_uvs = decode_texcoords(resource_path(root, vb1), vb1.stride or 8)
+    uv, extra_uvs = decode_texcoords(resource_path(root, vb1), vb1.stride or 8, vb1.layout)
 
     vb2_name = str(resource_names.get('vb2', '') or '').strip()
     vb2_res = lookup(vb2_name) if vb2_name else None
@@ -586,7 +583,7 @@ def load_mesh_buffers(
     else:
         vb2 = res('vb2')
         weights, blend_indices, blend_mode = decode_blend(
-            resource_path(root, vb2), vb2.stride or 16
+            resource_path(root, vb2), vb2.stride or 16, vb2.layout
         )
 
     return {

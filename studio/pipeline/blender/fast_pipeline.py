@@ -255,9 +255,7 @@ def _reconstruct_into_scene(
                     print(f'OBJECT {obj.name}: {triangle_count} tris, {unique_vertices} verts')
             except Exception as exc:
                 failed_cids.add(cid)
-                warning = f'Component{cid} draw {draw_index} {draw.mesh_name}: {exc}'
-                print('WARNING', warning)
-                manifest['warnings'].append(warning)
+                br.record_draw_failure(manifest, cid, draw_index, draw, exc)
 
     endpoint_draws.finish(scene, manifest)
     br.write_scene_efmi_metadata(
@@ -273,10 +271,7 @@ def _reconstruct_into_scene(
     manifest['elapsed_seconds'] = round(time.time() - start, 3)
     manifest['object_count'] = len(manifest['objects'])
     manifest['triangle_count'] = sum(x['triangles'] for x in manifest['objects'])
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False), encoding='utf-8'
-    )
+    br.save_reconstruction_report(manifest_path, manifest, parsed)
     return created_objects
 
 

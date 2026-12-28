@@ -36,7 +36,7 @@ from studio.pipeline.efmi.dense_morphs import dense_draw_shapes
 from studio.pipeline.efmi.expressions import eval_default_expression
 from studio.pipeline.efmi.packed_shapes import packed_draw_shapes
 from studio.pipeline.efmi.parser import parse_mod
-from studio.pipeline.efmi.resources import resource_path
+from studio.pipeline.efmi.resources import buffer_payload, resource_path
 from studio.pipeline.efmi.draw_plan import expand_condition, expand_toggle_aliases
 from studio.pipeline.efmi.switch_states import switch_states
 from studio.pipeline.shared.bone_slots import resolve_slot_map_from_catalog
@@ -218,12 +218,13 @@ def remap_vb2_to_bem(
     slot_map: dict[str, Any],
     *,
     source_ids: np.ndarray | None = None,
+    layout=None,
 ) -> tuple[bytes, int, list[dict[str, Any]]]:
     """Remap an EFMI vb2 buffer (including merged-skeleton 16-bit stride 16/24) to BEM stream 2.
 
     Returns ``(stream2_bytes, output_stride, bem_bones_palette)``.
     """
-    weights, indices, _blend_kind = decode_blend(vb2_path, vb2_stride)
+    weights, indices, _blend_kind = decode_blend(vb2_path, vb2_stride, layout)
     if source_ids is not None:
         weights, indices = weights[source_ids], indices[source_ids]
     vcount = len(indices)
@@ -969,8 +970,8 @@ def convert_efmi_to_bem(
             warnings.append({'code': 'MISSING_BUFFER_FILES', 'efmi_cid': efmi_cid, 'mesh': native_comp['mesh_name']})
             continue
 
-        vb0_bytes = vb0_path.read_bytes()
-        vb1_bytes = vb1_path.read_bytes()
+        vb0_bytes = buffer_payload(vb0_path, vb0_res.layout).tobytes()
+        vb1_bytes = buffer_payload(vb1_path, vb1_res.layout).tobytes()
         vb0_stride = int(vb0_res.stride or 16)
         vb1_stride = int(vb1_res.stride or 12)
         vb2_stride = int(vb2_res.stride or 12)
@@ -1001,7 +1002,8 @@ def convert_efmi_to_bem(
             continue
 
         source_ids = _shared_stream_indices(selected, (
-            original_count, len(vb1_bytes) // vb1_stride, vb2_path.stat().st_size // vb2_stride,
+            original_count, len(vb1_bytes) // vb1_stride,
+            (vb2_res.layout.length if vb2_res.layout else vb2_path.stat().st_size) // vb2_stride,
         ))
         vcount = original_count
         if source_ids is not None:
@@ -1009,7 +1011,7 @@ def convert_efmi_to_bem(
             vb0_bytes = np.frombuffer(vb0_bytes, 'V16')[source_ids].tobytes()
             vb1_bytes = np.frombuffer(vb1_bytes, f'V{vb1_stride}')[source_ids].tobytes()
         vb2_out_bytes, vb2_out_stride, bem_palette = remap_vb2_to_bem(
-            vb2_path, vb2_stride, efmi_cid, native_comp, slot_map, source_ids=source_ids,
+            vb2_path, vb2_stride, efmi_cid, native_comp, slot_map, source_ids=source_ids, layout=vb2_res.layout,
         )
         index_size = 4 if vcount > 65535 else 2
         idx_dtype = '<u4' if index_size == 4 else '<u2'

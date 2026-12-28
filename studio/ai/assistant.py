@@ -95,6 +95,7 @@ class SwitchDomainSpec(BaseModel):
 
 class ComponentPatchSpec(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    buffer_layout_id: str | None = None
     taken_over: bool | None = None
     ib_skip_only: bool | None = None
     cpu_posed: bool | None = None
@@ -270,6 +271,7 @@ _REPAIR_RULES = """3. For missed CommandLists with nested if/elif/else branches,
 5. CRITICAL — understand `skipped_unmodified_targets` correctly: in EFF Format 3, skipping an unmodified target is a **benign optimization** meaning the converter does NOT emit a redundant `[Replace]` mesh because the mod's geometry & textures match vanilla — the game continues rendering the original official vanilla mesh cleanly (skipping it does **NOT** delete, hide, or lose that part!). NEVER add `keep_unmodified_targets` just because a vanilla-identical mesh (such as `hairshadow_01` or `eyeshadow_01`) appears in `skipped_unmodified_targets`. Only add `keep_unmodified_targets` when there is concrete evidence the mod actually modified that part (e.g., the user explicitly reports a missing tweak/texture on it, or you are simultaneously adding a `texture_hash_aliases` / `material_decisions` override targeting it). If no real conversion defect remains, return an empty `supplement` (`{}`) and explain that no patch is needed.
 6. For drifted texture hashes, add `supplement.slot_map.texture_hash_aliases` pointing to an existing official texture or `(component, kind)`.
 7. NEVER invent resource names, INI section names, or official mesh names. NEVER put disallowed EFFMAT keys in `material_props` (only `float.*`, `int.*`, `value4.*`, `color.*`, `texture_scale.*`, `texture_offset.*`, `keyword.*`, `remove.*`, `tag.*`, `texture.*`, `render_queue`).
+For actionable_gaps.buffer_layouts with state=candidate, use supplement.parse.component_patches[cid].buffer_layout_id only with a verified candidates[].id supported by INI and stream evidence. If ambiguous, explain and omit the patch. Never guess offsets or hide failed draws. Handled layouts need no patch.
 8. Conditional replacement & vanilla fallback: when gating a replaced component's draws on a switch (e.g. `$draw_short_hair == 1`), check whether the default state would leave that component with 0 visible draws; if vanilla geometry should render when the toggle is off, also set `supplement.parse.component_patches[cid].vanilla_fallback_conditions` (e.g. `["!($draw_short_hair == 1)"]`). Prefer canonical variable names from `key_swaps` (without redundant namespace prefixes when `key_swaps` uses the short name). Note that `meta_control_switches` (menu "all on / all off" buttons that only write other switch variables) do not drive draws and do not need supplement rules.
 """
 _OUTPUT_RULES = """11. Incremental / follow-up diagnosis: check `existing_profile.supplement` and `existing_profile.notes` in the conversion context. If the user already has saved supplement rules and is diagnosing an additional symptom, **preserve every still-valid existing rule** in your returned `supplement` alongside your new fixes (only modify or drop an existing rule if it was wrong or directly conflicts with the new fix).

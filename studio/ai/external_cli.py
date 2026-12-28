@@ -366,6 +366,7 @@ def build_external_cli_prompt(
         'DO NOT modify any files on disk. Only read INI/report files as needed and output a single validated JSON object.',
         '',
         '## Hard Rules',
+        'For actionable_gaps.buffer_layouts with state=candidate, use supplement.parse.component_patches[cid].buffer_layout_id only with a verified candidates[].id supported by INI and stream evidence. If ambiguous, explain and omit the patch. Never guess offsets or hide failed draws. Handled layouts need no patch.',
         '1. Inspect the deterministic conversion context below first. Read INI files in the current working directory to verify branch conditions, CommandLists, toggle variables, or drifted hashes instead of guessing.',
         '2. For missed CommandLists with nested if/elif/else branches, prefer `supplement.parse.extra_entry_runs` so the native BranchTracker replays the full tree.',
         '3. For unmapped components caused by game-version IB/index drift, map `supplement.slot_map.component_targets[cid]` to an existing `official_mesh` from `official_catalog.lod0_meshes`.',

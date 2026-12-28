@@ -371,11 +371,15 @@ def scan_linear_shape_keys(sections, resources: dict) -> list[LinearShapeKey]:
 
 
 def extract_linear_delta(
-    base_vb0_path, blend_path, stride: int = 16
+    base_vb0_path, blend_path, stride: int = 16, *, layout=None
 ) -> np.ndarray:
     """Dense per-vertex position delta: ``blend - base``, both stride-16 VB0 layouts."""
-    base = np.fromfile(str(base_vb0_path), dtype=np.uint8)
-    blend = np.fromfile(str(blend_path), dtype=np.uint8)
+    from studio.pipeline.efmi.resources import buffer_payload
+
+    from studio.pipeline.efmi.buffer_layouts import related_layout
+
+    base = buffer_payload(base_vb0_path, layout)
+    blend = buffer_payload(blend_path, related_layout(blend_path, layout))
     if len(base) != len(blend):
         raise ValueError(
             f'blend/base size mismatch: {len(blend)} vs {len(base)}'

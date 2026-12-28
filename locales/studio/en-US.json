@@ -1,6 +1,10 @@
 {
   "locale": "en-US",
   "messages": {
+    "conversion.layout_handled": "Corrected buffer layouts on {count} components",
+    "conversion.draw_failed": "Mesh reconstruction failed for {count} draws",
+    "conversion.layout_candidate": "Candidate buffer layouts available for AI review",
+    "conversion.reconstruction_failed": "Export stopped: {draws} draws failed across {count} components",
     "characters.detect.mesh_fingerprint": "Mesh index fingerprint matched {count} official components",
     "characters.detect.name_match": "Directory/INI name matched “{alias}”",
     "cli.help.switch_label": "override one switch label, for example $swapkey0=上衣; repeatable",

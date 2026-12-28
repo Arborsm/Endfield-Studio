@@ -52,7 +52,7 @@ def _component_max_blend_slot(mod_root: Path, parsed: Any, comp: Any) -> int | N
         if not vb2_path.is_file():
             continue
         try:
-            weights, indices = buffers.decode_blend(vb2_path, vb2_res.stride)[:2]
+            weights, indices = buffers.decode_blend(vb2_path, vb2_res.stride, vb2_res.layout)[:2]
         except Exception:
             continue
         max_slot = -1
@@ -161,8 +161,8 @@ def _load_mod_component_vb(
             continue
         try:
             ib = buffers.decode_indices(ib_p, ib_res)
-            pos = np.asarray(buffers.decode_positions(vb0_p, vb0_res.stride)[0], dtype=np.float64)
-            w, bi = buffers.decode_blend(vb2_p, vb2_res.stride)[:2]
+            pos = np.asarray(buffers.decode_positions(vb0_p, vb0_res.stride, vb0_res.layout)[0], dtype=np.float64)
+            w, bi = buffers.decode_blend(vb2_p, vb2_res.stride, vb2_res.layout)[:2]
             weights = np.asarray(w, dtype=np.float64)
             indices = np.asarray(bi, dtype=np.int64)
             if len(pos) > 0 and len(pos) == len(weights):
