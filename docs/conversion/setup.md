@@ -79,7 +79,8 @@ CLI 依赖解析规则：
 - 每个 AnimeStudio 导出的 `.eff` source 包写入 `.eff-source-info.json`（AnimeStudio 版本、prefab、导出时间）；批量导出结束后 `inputs/eff-character-sources/.sources-manifest.json` 汇总批次结果。
 - 转换时自动校验 source 版本：缺失标记或 AnimeStudio 版本落后于 `studio/core/source_versions.py` 的最低要求版本视为过期。注意 v1.9.9 的面部 morphMapping 走独立的 `--export-eff-animations` 导出 `.eanim`，不包含在 prefab source 包内；此处的版本门槛是为 source 格式演进准备的防线。CLI 交互模式询问是否重建（默认是），`--yes`/`--non-interactive`（GUI 路径）自动重建；无法定位 prefab 时仅警告并继续使用旧包。`--regenerate-source` 仍可随时强制重建。
 - `scripts/batch/export_characters.py` 是全量维护入口：默认只重建缺失或过期的包，`--force` 强制全量；覆盖 `outputs/reports/character-postmodel-prefabs.json` 清单与本地已有的全部 `.eff`（含 `abilityentity_*` 伴生实体），逐包日志在 `inputs/eff-character-sources/_logs/`。
-- Blender 官方包 `.blend` 缓存（`work/cache/blender/official/<eff>_<mod.ini-mtime>_v<N>.blend`）随 source 重建自然失效，同名旧缓存会被自动清理。写缓存前把所有零使用者的图像设为 fake user：导入器为每个 `[Texture*]` 建一张图，材质绑定按段名引用而不经节点，多数图没有使用者，Blender 存档时会丢掉它们，从缓存加载后导出器找不到这些图，就把官方材质当作改过的写成材质段。缓存内容的规则变了就提高 `fast_pipeline._OFFICIAL_CACHE_VERSION`，旧版本缓存会被当作过期清理并重建。
+- Blender 官方包 `.blend` 缓存（`work/cache/blender/official/<eff>_<mod.ini-mtime>_v<N>.blend`）随 source 重建自然失效，同名旧缓存会被自动清理。加载时还会核对对象记录的 `eiem_author_package`；迁移目录或切换 Wine / Windows 后，来源路径缺失或不匹配会触发重新导入，避免导出时仍从旧路径读取 `source/manifest.json`。
+- 写缓存前把所有零使用者的图像设为 fake user：导入器为每个 `[Texture*]` 建一张图，材质绑定按段名引用而不经节点，多数图没有使用者，Blender 存档时会丢掉它们，从缓存加载后导出器找不到这些图，就把官方材质当作改过的写成材质段。缓存内容的规则变了就提高 `fast_pipeline._OFFICIAL_CACHE_VERSION`，旧版本缓存会被当作过期清理并重建。
 - 转换产物根目录写入 `.eff-studio-export.json`（Studio 版本、`export_format_version`、source 包与其 AnimeStudio 版本、工具链版本）。Mod 库扫描据此评估每个包：导出格式版本落后为「需重建」(critical)，source 工具版本落后为「建议重建」(info)，桌面端 Mod 库以徽标展示。导出格式出现不兼容变更时递增 `studio/core/export_manifest.py` 的 `EXPORT_FORMAT_VERSION`。
 
 `--work` 保留中间 `.blend`、贴图预览和阶段日志；`--reports` 控制 JSON 报告目录。结束输出 `DONE/WORK/LOGS/REPORTS`。自动化可用 `--yes --non-interactive`；禁止下载用 `--no-download`。

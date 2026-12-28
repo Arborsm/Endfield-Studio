@@ -70,11 +70,24 @@ def _load_or_cache_official(eff_dir: Path, cache_dir: Path) -> Path:
                     pass
     if cache_file.is_file() and cache_file.stat().st_size > 4096:
         bpy.ops.wm.open_mainfile(filepath=str(cache_file))
+        bpy.ops.wm.open_mainfile(filepath=str(cache_file))
+        # The addon persists absolute source paths on objects, materials and
+        # images. A moved checkout can still have the very same mod.ini mtime.
+        sources = {
+            Path(source)
+            for obj in bpy.data.objects
+            if (source := obj.get('eiem_author_package'))
+        }
+        if sources == {eff_dir.resolve()}:
+            print(
+                f'[FAST-CACHE] loaded official blend cache: {cache_file.name}',
+                flush=True,
+            )
+            return cache_file
         print(
-            f'[FAST-CACHE] loaded official blend cache: {cache_file.name}',
+            f'[FAST-CACHE] missing or stale source path; rebuilding {cache_file.name} from {eff_dir}',
             flush=True,
         )
-        return cache_file
     bpy.ops.wm.read_homefile(use_empty=True)
     scene = bpy.context.scene
     scene.unit_settings.system = 'METRIC'
