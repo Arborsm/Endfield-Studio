@@ -44,6 +44,7 @@ from studio.paths import export_data_root_env, Work
 from studio.pipeline.blender.export.entry import ttl_export_args
 from studio.pipeline.blender.export.outguard import installed_roots_for
 from studio.pipeline.blender.export.outguard import installed_roots_from_game
+from studio.pipeline.efmi.texture_heuristics import texture_probe_session
 
 
 def resolve_adapter_settings(
@@ -86,13 +87,26 @@ def run_conversion(
     run_blender_fn: Callable[..., None],
 ) -> int:
     """Execute the full EFMI -> EFF conversion pipeline for parsed CLI ``args``."""
+    data_dir = export_data_root_env(args.data_root)
+    probe_dir = None
+    if pc.NATIVE_WINDOWS and not args.dry_run:
+        try:
+            probe_dir = data_dir / Work.EFMI_PROBES
+            probe_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            probe_dir = None
+    with texture_probe_session(probe_dir):
+        return _run_conversion(args, root, run_python_fn, run_blender_fn, probe_dir, data_dir)
+
+
+def _run_conversion(args: argparse.Namespace, root: Path, run_python_fn: Callable[..., None],
+                    run_blender_fn: Callable[..., None], probe_dir: Path | None, data_dir: Path) -> int:
     offline_source = getattr(args, 'offline_source', False)
     if offline_source and (not args.eff or args.regenerate_source or args.install or args.game):
         raise SystemExit('--offline-source requires --eff and cannot access the game, regenerate or install')
     if args.lang and args.lang != 'system':
         os.environ['EFMI2EFF_LANG'] = args.lang
         set_language(args.lang)
-    data_dir = export_data_root_env(args.data_root)
     apply_wine_environment()
 
     mod = rel_or_abs(args.mod).resolve()
@@ -420,6 +434,8 @@ def run_conversion(
         percent=12,
     )
     slot_map_args: list[Any] = [mod, eff, slot_map]
+    if probe_dir:
+        slot_map_args.extend(['--probe-dir', probe_dir])
     if resolved_profile_path is not None:
         slot_map_args.extend(['--profile', resolved_profile_path])
     if adapters:
@@ -581,9 +597,10 @@ def run_conversion(
                     json.dumps(fast_cfg, ensure_ascii=False, indent=2),
                     encoding='utf-8',
                 )
+        fast_args = [fast_cfg_path, '--probe-dir', probe_dir] if probe_dir else [fast_cfg_path]
         run_blender_fn(
             root / 'studio' / 'pipeline' / 'blender' / 'fast_pipeline.py',
-            [fast_cfg_path],
+            fast_args,
             logs / '01_fast_pipeline.log',
             args.backend,
             blender,

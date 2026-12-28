@@ -1,7 +1,10 @@
 """Top-level EFMI / 3DMigoto / XXMI mod package semantic parser."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+import copy
 import re
 from typing import Any
 
@@ -67,7 +70,7 @@ from studio.pipeline.efmi.summary import parsed_mod_summary  # noqa: F401
 from studio.pipeline.efmi.summary import write_summary  # noqa: F401
 from studio.pipeline.efmi.texture_hash import extract_conditional_texture_overrides
 from studio.pipeline.efmi.texture_hash import material_inference_sections
-from studio.pipeline.efmi.texture_heuristics import TextureKindInference
+from studio.pipeline.efmi.texture_heuristics import TextureKindInference, TextureProbePlan, texture_probe_session
 from studio.pipeline.efmi.toggles import collect_defaults_and_toggle_aliases
 from studio.pipeline.efmi.toggles import collect_persist_variables
 from studio.pipeline.efmi.visibility import collect_dynamic_variables
@@ -485,6 +488,19 @@ def collect_filters(sections: list[IniSection]) -> dict[str, FilterDef]:
     return filters
 
 
+_job_parses: ContextVar[dict | None] = ContextVar('efmi_job_parses', default=None)
+
+
+@contextmanager
+def mod_parse_session():
+    """One Blender job sees one input snapshot per parser configuration."""
+    token = _job_parses.set({})
+    try:
+        yield
+    finally:
+        _job_parses.reset(token)
+
+
 def parse_mod(
     root: Path,
     ini_name: str | None = None,
@@ -494,6 +510,19 @@ def parse_mod(
     adapter_switches: dict[str, bool] | None = None,
 ) -> ParsedMod:
     """Parse an EFMI / 3DMigoto / XXMI mod directory into a ``ParsedMod``."""
+    cache = _job_parses.get()
+    if cache is None:
+        return _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches)
+    # Job options come from JSON. Preserve ordering and distinguish None from {}.
+    key = (str(Path(root)), ini_name, apply_supplement, repr(profile), repr(adapter_switches))
+    if key not in cache:
+        cache[key] = _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches)
+    # Adapters and draw planning may mutate nested components.
+    return copy.deepcopy(cache[key])
+
+
+@texture_probe_session()
+def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> ParsedMod:
     root = Path(root)
     if ini_name:
         ini_path = root / ini_name
@@ -768,35 +797,54 @@ def parse_mod(
         material_sections, section_map, resources, defaults, key_swaps
     )
 
-    external_invocations = collect_component_draws(
-        draw_sections,
-        draw_section_to_cids,
-        components,
-        mesh_comment_re,
-        alpha_draw_comment_re,
-        draw_re,
-        texture_bind_re,
-        ps_tex_bind_re,
-        resources,
-        defaults,
-        infer_texture_kind,
-        resolve_ttl_alpha,
-        ttl_value_re,
-        ttl_run_re,
-        _trace_texture_helper,
-        var_dispatch_textures,
-        var_dispatch_all,
-        material_sites,
-        key_swaps=all_known_switches,
-        section_map=section_map,
-        dynamic_variables=dynamic_variables,
-        dds_dims=_dds_dims,
-        protected_variables=(
-            set(float_key_swaps)
-            | set(persist_variables)
-            | set(toggle_aliases)
-        ),
-    )
+    def collect(target_components, tracer):
+        return collect_component_draws(
+            draw_sections,
+            draw_section_to_cids,
+            target_components,
+            mesh_comment_re,
+            alpha_draw_comment_re,
+            draw_re,
+            texture_bind_re,
+            ps_tex_bind_re,
+            resources,
+            defaults,
+            tracer.infer_texture_kind,
+            resolve_ttl_alpha,
+            ttl_value_re,
+            ttl_run_re,
+            tracer._trace_texture_helper,
+            var_dispatch_textures,
+            var_dispatch_all,
+            material_sites,
+            key_swaps=all_known_switches,
+            section_map=section_map,
+            dynamic_variables=dynamic_variables,
+            dds_dims=_dds_dims,
+            protected_variables=(
+                set(float_key_swaps)
+                | set(persist_variables)
+                | set(toggle_aliases)
+            ),
+        )
+
+    # Follow actual command-list branches, not every DDS declared in the INI.
+    # Keep the planning pass's provisional roles and draw mutations isolated.
+    external_invocations = None
+    if TextureProbePlan.needed(texture_inference):
+        plan = TextureProbePlan(texture_inference)
+        planning_tracer = copy.copy(texture_helper_tracer)
+        planning_tracer.infer_texture_kind = plan.infer_texture_kind
+        planned_components = copy.deepcopy(components)
+        planned_invocations = collect(planned_components, planning_tracer)
+        if plan.paths:
+            plan.prefetch()
+        else:
+            # No classification depended on pixels, so this pass is complete.
+            components, external_invocations = planned_components, planned_invocations
+        del planned_components, planned_invocations
+    if external_invocations is None:
+        external_invocations = collect(components, texture_helper_tracer)
 
     replay_external_draws(
         external_invocations,

@@ -37,7 +37,8 @@ import studio.pipeline.blender.reconstruct as br  # noqa: E402
 from studio.pipeline.blender.runtime import ensure_eff_addon  # noqa: E402
 from studio.pipeline.efmi.bone_offsets import resolve_draw_bone_offset  # noqa: E402
 from studio.pipeline.efmi.buffers import draw_buffer_cache_key  # noqa: E402
-from studio.pipeline.efmi.parser import parse_mod  # noqa: E402
+from studio.pipeline.efmi.parser import mod_parse_session, parse_mod  # noqa: E402
+from studio.pipeline.efmi.texture_heuristics import texture_probe_session  # noqa: E402
 from studio.pipeline.blender.export.entry import ttl_export_args  # noqa: E402
 
 
@@ -69,7 +70,6 @@ def _load_or_cache_official(eff_dir: Path, cache_dir: Path) -> Path:
                 except OSError:
                     pass
     if cache_file.is_file() and cache_file.stat().st_size > 4096:
-        bpy.ops.wm.open_mainfile(filepath=str(cache_file))
         bpy.ops.wm.open_mainfile(filepath=str(cache_file))
         # The addon persists absolute source paths on objects, materials and
         # images. A moved checkout can still have the very same mod.ini mtime.
@@ -664,9 +664,15 @@ def main() -> int:
     argv = sys.argv[sys.argv.index('--') + 1 :] if '--' in sys.argv else []
     if not argv:
         raise SystemExit('usage: blender_fast_pipeline.py -- <job_config.json>')
-    cfg = json.loads(Path(argv[0]).read_text(encoding='utf-8-sig'))
+    probe_dir = Path(argv[2]) if len(argv) >= 3 and argv[1] == '--probe-dir' else None
+    with texture_probe_session(probe_dir), mod_parse_session():
+        return _run_job(Path(argv[0]))
+
+
+def _run_job(job: Path) -> int:
+    cfg = json.loads(job.read_text(encoding='utf-8-sig'))
     data_root = _data_root()
-    if Path(argv[0]).resolve().is_relative_to(data_root / Work.CONVERT):
+    if job.resolve().is_relative_to(data_root / Work.CONVERT):
         # Replaying an older job must not recreate retired work directories.
         for key in ('mod', 'eff', 'slot_map', 'work', 'official_blend_cache',
                     'diffuse_manifest', 'switch_overrides_path', 'profile_path'):

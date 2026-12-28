@@ -83,6 +83,10 @@ CLI 依赖解析规则：
 - 写缓存前把所有零使用者的图像设为 fake user：导入器为每个 `[Texture*]` 建一张图，材质绑定按段名引用而不经节点，多数图没有使用者，Blender 存档时会丢掉它们，从缓存加载后导出器找不到这些图，就把官方材质当作改过的写成材质段。缓存内容的规则变了就提高 `fast_pipeline._OFFICIAL_CACHE_VERSION`，旧版本缓存会被当作过期清理并重建。
 - 转换产物根目录写入 `.eff-studio-export.json`（Studio 版本、`export_format_version`、source 包与其 AnimeStudio 版本、工具链版本）。Mod 库扫描据此评估每个包：导出格式版本落后为「需重建」(critical)，source 工具版本落后为「建议重建」(info)，桌面端 Mod 库以徽标展示。导出格式出现不兼容变更时递增 `studio/core/export_manifest.py` 的 `EXPORT_FORMAT_VERSION`。
 
+解析器按绘制命令实际走到的分支收集需要探测的 DDS，最多同时运行 3 个 texconv。预探测只提供缩略像素，正式解析独立判断材质用途；缺失或失败的探测仍按原流程重试和回退。
+
+Windows 转换在 `work/cache/textures/efmi-probes-v1/` 保存 32×32 RGBA 采样，供骨骼映射、颜色烘焙、Blender 和后续转换复用。键包含文件路径、文件标识、大小、修改时间、工具版本信息和采样尺寸。读取时核对长度和内容摘要；损坏时重新采样并原子替换。目录由启动参数传递，不写入 `fast-job.json`。
+
 `--work` 保留中间 `.blend`、贴图预览和阶段日志；`--reports` 控制 JSON 报告目录。结束输出 `DONE/WORK/LOGS/REPORTS`。自动化可用 `--yes --non-interactive`；禁止下载用 `--no-download`。
 
 命令行显式传入的相对路径按启动 CLI 时的当前目录解析；角色 config 里的 `official_package` 等内置相对路径按数据根解析。未显式传入 `--out/--work/--reports` 时，输出和中间文件按数据根下的默认布局存放。

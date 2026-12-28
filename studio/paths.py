@@ -74,6 +74,7 @@ class Work:
     OLD_TEXTURES = CACHE / 'textures/viewer-tex'
     TEXTURES = CACHE / 'textures/viewer-tex-v2'
     UV_ANALYSIS = CACHE / 'textures/uv-analysis'
+    EFMI_PROBES = CACHE / 'textures/efmi-probes-v1'
     BLENDS = CACHE / 'blender/official'
     AI_CATALOG = CACHE / 'ai/catalog'
     AI_ACCOUNT = CACHE / 'ai/deepseek-account-cache.json'

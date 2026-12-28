@@ -1402,6 +1402,9 @@ def build_bone_slot_map(
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for building the merged-skeleton bone-slot map JSON."""
+    from studio.pipeline.efmi.texture_heuristics import texture_probe_session
+
+    probe_dir = None
     args = list(sys.argv[1:] if argv is None else argv)
     if '--' in args:
         args = args[args.index('--') + 1 :]
@@ -1410,6 +1413,10 @@ def main(argv: list[str] | None = None) -> int:
     positional: list[str] = []
     i = 0
     while i < len(args):
+        if args[i] == '--probe-dir' and i + 1 < len(args):
+            probe_dir = Path(args[i + 1])
+            i += 2
+            continue
         if args[i] == '--profile' and i + 1 < len(args):
             p = Path(args[i + 1])
             if p.is_file():
@@ -1436,13 +1443,14 @@ def main(argv: list[str] | None = None) -> int:
         mod_root = data / 'inputs/efmi-mods/zhuangfangyi-summer-1.1'
         pkg_dir = data / 'inputs/eff-character-sources/chr_0030_zhuangfy_postmodel.eff'
         out_path = data / 'outputs/reports/merged-skeleton-bone-slot-map.json'
-    build_bone_slot_map(
-        mod_root,
-        pkg_dir,
-        out_path,
-        profile=profile_data,
-        adapter_switches=adapter_switches,
-    )
+    with texture_probe_session(probe_dir):
+        build_bone_slot_map(
+            mod_root,
+            pkg_dir,
+            out_path,
+            profile=profile_data,
+            adapter_switches=adapter_switches,
+        )
     return 0
 
 

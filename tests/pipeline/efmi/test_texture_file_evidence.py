@@ -1,5 +1,6 @@
 """What a bound texture file's own header and pixels say about its kind."""
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -9,7 +10,7 @@ import numpy as np
 from studio.pipeline.efmi.command_parser import _infer_ps_slot_kind
 from studio.pipeline.efmi.dds_files import resolve_case_folded
 from studio.pipeline.efmi.model import ResourceDef
-from studio.pipeline.efmi.texture_heuristics import TextureKindInference
+from studio.pipeline.efmi.texture_heuristics import TextureKindInference, TextureProbePlan, texture_probe_session
 
 BC5_UNORM, BC7_UNORM_SRGB, RGBA8_UNORM = 83, 99, 28
 SRGB_HINT = 'DXGI_FORMAT_BC7_UNORM_SRGB'
@@ -24,6 +25,100 @@ def _dds(dxgi: int | None, width: int = 512, height: int = 512, fourcc: bytes = 
     if dxgi is not None:
         header[128:132] = dxgi.to_bytes(4, 'little')
     return bytes(header)
+
+
+class ProbeSessionTests(unittest.TestCase):
+    def test_stage_handoff_ignores_truncated_and_stale_pixels(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(
+            TextureKindInference, '_get_texconv', return_value=Path('texconv.exe')
+        ), mock.patch('studio.pipeline.efmi.texture_heuristics.pc.run_tool') as run:
+            root = Path(td)
+            path = root / 'input.dds'
+            path.write_bytes(_dds(BC7_UNORM_SRGB))
+
+            def decode(tool, args, timeout):
+                dest = Path(args[args.index('-o') + 1]) / path.name
+                dest.write_bytes(_dds(RGBA8_UNORM, 32, 32) + bytes([run.call_count]) * 4096)
+                return mock.Mock()
+
+            def stage():
+                with texture_probe_session(root):
+                    return TextureKindInference(root, {}).sample_dds_pixels(path)[2][0, 0, 0]
+
+            run.side_effect = decode
+            self.assertEqual(stage(), 1)
+            self.assertEqual(stage(), 1)
+            next(root.glob('*.rgba')).write_bytes(b'incomplete')
+            self.assertEqual(stage(), 2)
+            self.assertEqual(stage(), 2)
+            cached = next(root.glob('*.rgba'))
+            cached.write_bytes(cached.read_bytes()[:-1] + b'\0')
+            self.assertEqual(stage(), 3)
+            path.write_bytes(_dds(BC7_UNORM_SRGB) + b'changed')
+            self.assertEqual(stage(), 4)
+            self.assertEqual(stage(), 4)
+
+    def test_parallel_probes_isolate_same_named_outputs_and_retry_failure(self):
+        barrier = threading.Barrier(2, timeout=5)
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(
+            TextureKindInference, '_get_texconv', return_value=Path('texconv.exe')
+        ), mock.patch('studio.pipeline.efmi.texture_heuristics.pc.run_tool') as run, texture_probe_session():
+            root = Path(td)
+            paths = [root / folder / 'same.dds' for folder in ('one', 'two')]
+            for path in paths:
+                path.parent.mkdir()
+                path.write_bytes(_dds(BC7_UNORM_SRGB))
+            failed = set()
+
+            def decode(tool, args, timeout):
+                path = Path(args[-1])
+                if path not in failed:
+                    barrier.wait()
+                    if path == paths[1]:
+                        failed.add(path)
+                        raise OSError('temporary decode failure')
+                dest = Path(args[args.index('-o') + 1]) / path.name
+                dest.write_bytes(_dds(RGBA8_UNORM, 32, 32) + bytes([paths.index(path)]) * 4096)
+                return mock.Mock()
+
+            run.side_effect = decode
+            inference = TextureKindInference(root, {})
+            plan = TextureProbePlan(inference)
+            plan.paths.update(paths)
+            plan.prefetch()
+            for index, path in enumerate(paths):
+                self.assertTrue((inference.sample_dds_pixels(path)[2] == index).all())
+            self.assertEqual(run.call_count, 3)
+
+    def test_reuse_only_complete_unchanged_probes_within_conversion(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(
+            TextureKindInference, '_get_texconv', return_value=Path('texconv.exe')
+        ), mock.patch('studio.pipeline.efmi.texture_heuristics.pc.run_tool') as run:
+            root = Path(td)
+            path = root / 'sample.dds'
+            path.write_bytes(_dds(BC7_UNORM_SRGB))
+
+            def decode(tool, args, timeout):
+                dest = Path(args[args.index('-o') + 1]) / path.name
+                data = bytes([255, 0, 0, 255]) * 1024 if run.call_count > 1 else b''
+                dest.write_bytes(_dds(RGBA8_UNORM, 32, 32) + data)
+                return mock.Mock()
+
+            run.side_effect = decode
+            with texture_probe_session():
+                self.assertIsNone(TextureKindInference(root, {}).sample_dds_pixels(path))
+                stats = TextureKindInference(root, {}).sample_dds_rgb_stats(path)
+                self.assertEqual(stats, (1, 1, 1, 0))
+                TextureKindInference(root, {}).sample_dds_pixels(path)[2][:] = 0
+                pixels = TextureKindInference(root, {}).sample_dds_pixels(path)[2]
+                self.assertEqual(pixels[0, 0].tolist(), [255, 0, 0, 255])
+                self.assertEqual(run.call_count, 2)
+                path.write_bytes(_dds(BC7_UNORM_SRGB) + b'update')
+                TextureKindInference(root, {}).sample_dds_pixels(path)
+                self.assertEqual(run.call_count, 3)
+            with texture_probe_session():
+                TextureKindInference(root, {}).sample_dds_pixels(path)
+                self.assertEqual(run.call_count, 4)
 
 
 class _Package:

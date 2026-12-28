@@ -1,6 +1,12 @@
 """Texture format and semantic classification heuristics for EFMI resources."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
+from dataclasses import dataclass, field
+import hashlib
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -24,17 +30,78 @@ from studio.pipeline.efmi.texture_pixels import NORMAL_DISK_FRACTION
 from studio.pipeline.efmi.texture_pixels import NORMAL_MAX_RADIUS
 
 
-def _run_probe(texconv: Path, path: Path, out_dir: str, size: int = 32) -> None:
-    """Decode ``path`` to a ``size``-square RGBA8 DDS in ``out_dir``.
+@dataclass
+class _ProbeSession:
+    shared_dir: Path | None = None
+    pixels: dict[tuple, bytes] = field(default_factory=dict)
+    planned: set[Path] = field(default_factory=set)
 
-    ``texconv.exe`` is a Windows tool: on Linux it runs through Wine, which
-    ``platform_compat`` owns (prefix, path translation).  Called directly, it
-    fails there and every probe came back empty.
-    """
-    pc.run_tool(texconv, [
-        '-ft', 'dds', '-f', 'R8G8B8A8_UNORM', '-dx10', '-m', '1',
-        '-w', str(size), '-h', str(size), '-y', '-nologo', '-o', out_dir, str(path),
-    ], timeout=15)
+
+_probe_cache: ContextVar[_ProbeSession | None] = ContextVar('efmi_probe_cache', default=None)
+
+
+@contextmanager
+def texture_probe_session(shared_dir: Path | None = None):
+    """Share decoded pixels, never classification decisions, within one conversion."""
+    if shared_dir is None and _probe_cache.get() is not None:
+        yield
+        return
+    token = _probe_cache.set(_ProbeSession(shared_dir))
+    try:
+        yield
+    finally:
+        _probe_cache.reset(token)
+
+
+def _probe_pixels(texconv: Path, path: Path, size: int = 32) -> np.ndarray:
+    """Read a small RGBA8 probe. Failed or incomplete decodes are never cached."""
+    cache = _probe_cache.get()
+    shared = None
+    if cache is not None:
+        stat = path.stat()
+        try:
+            tool = texconv.stat()
+            version = (tool.st_ino, tool.st_size, tool.st_mtime_ns)
+        except OSError:
+            version = ()
+        key = (texconv.absolute(), *version, path.absolute(), stat.st_ino, stat.st_size, stat.st_mtime_ns, size)
+        pixels = cache.pixels.get(key)
+        if pixels is None and cache.shared_dir is not None:
+            # Use plain strings: Blender and the host may run different Python versions.
+            identity = '\0'.join(map(str, key)).encode('utf-8', 'surrogatepass')
+            shared = cache.shared_dir / (hashlib.sha256(identity).hexdigest() + '.rgba')
+            try:
+                with shared.open('rb') as stream:
+                    digest = stream.read(32)
+                    data = stream.read(size * size * 4 + 1)
+                if len(data) == size * size * 4 and hashlib.sha256(data).digest() == digest:
+                    cache.pixels[key] = pixels = data
+            except OSError:
+                pass
+        if pixels is not None:
+            return np.frombuffer(pixels, dtype=np.uint8).reshape(size, size, 4)
+    with tempfile.TemporaryDirectory() as td:
+        pc.run_tool(texconv, [
+            '-ft', 'dds', '-f', 'R8G8B8A8_UNORM', '-dx10', '-m', '1',
+            '-w', str(size), '-h', str(size), '-y', '-nologo', '-o', td, str(path),
+        ], timeout=15).check_returncode()
+        raw = (Path(td) / (path.stem + '.dds')).read_bytes()
+    offset = 148 if raw[84:88] == b'DX10' else 128
+    pixels = raw[offset:offset + size * size * 4]
+    if raw[:4] != b'DDS ' or len(pixels) != size * size * 4:
+        raise ValueError('Invalid texconv probe')
+    if cache is not None:
+        cache.pixels[key] = pixels
+        if shared is not None:
+            try:
+                # Publish atomically; another conversion may read or repair this entry.
+                with tempfile.NamedTemporaryFile(dir=shared.parent, delete=False) as stream:
+                    stream.write(hashlib.sha256(pixels).digest())
+                    stream.write(pixels)
+                os.replace(stream.name, shared)
+            except OSError:
+                pass
+    return np.frombuffer(pixels, dtype=np.uint8).reshape(size, size, 4)
 
 
 # Official Endfield texture suffix taxonomy, mined from inputs/eff-character-sources .mat files.
@@ -228,54 +295,12 @@ class TextureKindInference:
         tc = self._get_texconv()
         if tc is not None and path.is_file():
             try:
-                with tempfile.TemporaryDirectory() as td:
-                    _run_probe(tc, path, td)
-                    out_dds = Path(td) / (path.stem + '.dds')
-                    if out_dds.is_file():
-                        raw = out_dds.read_bytes()
-                        if (
-                            len(raw) >= 148 + 32 * 32 * 4
-                            and raw[:4] == b'DDS '
-                        ):
-                            hdr_len = 148 if raw[84:88] == b'DX10' else 128
-                            im = (
-                                np.frombuffer(
-                                    raw[hdr_len:hdr_len + 32 * 32 * 4],
-                                    dtype=np.uint8,
-                                )
-                                .reshape((32, 32, 4))
-                                .astype(np.float32)
-                                / 255.0
-                            )
-                            rgb = im[..., :3]
-                            alpha = im[..., 3]
-                            opaque_mask = alpha > (16.0 / 255.0)
-                            if np.any(opaque_mask):
-                                opaque_rgb = rgb[opaque_mask]
-                                rgb_mean_max = float(
-                                    opaque_rgb.mean(axis=0).max()
-                                )
-                                nonzero_ratio = float(
-                                    (opaque_rgb.max(axis=-1) > 0.02).mean()
-                                )
-                            else:
-                                rgb_mean_max = float(
-                                    rgb.mean(axis=(0, 1)).max()
-                                )
-                                nonzero_ratio = float(
-                                    (rgb.max(axis=-1) > 0.02).mean()
-                                )
-                            alpha_mean = float(alpha.mean())
-                            trans_alpha_ratio = float((alpha < 0.05).mean())
-                            res_stats = (
-                                rgb_mean_max,
-                                nonzero_ratio,
-                                alpha_mean,
-                                trans_alpha_ratio,
-                            )
+                im = _probe_pixels(tc, path).astype(np.float32) / 255.0
             except (OSError, subprocess.SubprocessError, ValueError, pc.WineUnavailableError):
-                res_stats = None
-        if res_stats is None and path.is_file():
+                im = None
+        else:
+            im = None
+        if im is None and path.is_file():
             try:
                 from PIL import Image
 
@@ -284,28 +309,29 @@ class TextureKindInference:
                         (32, 32), Image.Resampling.BILINEAR
                     )
                     im = np.asarray(thumb, dtype=np.float32) / 255.0
-                rgb = im[..., :3]
-                alpha = im[..., 3]
-                opaque_mask = alpha > (16.0 / 255.0)
-                if np.any(opaque_mask):
-                    opaque_rgb = rgb[opaque_mask]
-                    rgb_mean_max = float(opaque_rgb.mean(axis=0).max())
-                    nonzero_ratio = float(
-                        (opaque_rgb.max(axis=-1) > 0.02).mean()
-                    )
-                else:
-                    rgb_mean_max = float(rgb.mean(axis=(0, 1)).max())
-                    nonzero_ratio = float((rgb.max(axis=-1) > 0.02).mean())
-                alpha_mean = float(alpha.mean())
-                trans_alpha_ratio = float((alpha < 0.05).mean())
-                res_stats = (
-                    rgb_mean_max,
-                    nonzero_ratio,
-                    alpha_mean,
-                    trans_alpha_ratio,
-                )
             except Exception:
-                res_stats = None
+                im = None
+        if im is not None:
+            rgb = im[..., :3]
+            alpha = im[..., 3]
+            opaque_mask = alpha > (16.0 / 255.0)
+            if np.any(opaque_mask):
+                opaque_rgb = rgb[opaque_mask]
+                rgb_mean_max = float(opaque_rgb.mean(axis=0).max())
+                nonzero_ratio = float(
+                    (opaque_rgb.max(axis=-1) > 0.02).mean()
+                )
+            else:
+                rgb_mean_max = float(rgb.mean(axis=(0, 1)).max())
+                nonzero_ratio = float((rgb.max(axis=-1) > 0.02).mean())
+            alpha_mean = float(alpha.mean())
+            trans_alpha_ratio = float((alpha < 0.05).mean())
+            res_stats = (
+                rgb_mean_max,
+                nonzero_ratio,
+                alpha_mean,
+                trans_alpha_ratio,
+            )
         self._srgb_stats_cache[key] = res_stats
         return res_stats
 
@@ -328,25 +354,7 @@ class TextureKindInference:
                 orig_w = int.from_bytes(hdr[16:20], 'little')
                 orig_h = int.from_bytes(hdr[12:16], 'little')
                 try:
-                    with tempfile.TemporaryDirectory() as td:
-                        _run_probe(tc, path, td)
-                        out_dds = Path(td) / (path.stem + '.dds')
-                        if out_dds.is_file():
-                            raw = out_dds.read_bytes()
-                            hdr_len = 148 if raw[84:88] == b'DX10' else 128
-                            if (
-                                len(raw) >= hdr_len + 32 * 32 * 4
-                                and raw[:4] == b'DDS '
-                            ):
-                                px = (
-                                    np.frombuffer(
-                                        raw[hdr_len:hdr_len + 32 * 32 * 4],
-                                        dtype=np.uint8,
-                                    )
-                                    .reshape((32, 32, 4))
-                                    .copy()
-                                )
-                                result = (orig_w, orig_h, px)
+                    result = (orig_w, orig_h, _probe_pixels(tc, path).copy())
                 except (OSError, subprocess.SubprocessError, ValueError, pc.WineUnavailableError):
                     result = None
         self._pixels_cache[key] = result
@@ -728,6 +736,57 @@ class TextureKindInference:
                     return self._classify_srgb_dds(fpath) if fpath else 'Diffuse'
         return None
 
+
+class TextureProbePlan(TextureKindInference):
+    """Trace reachable bindings without decoding or publishing any material decisions."""
+
+    @staticmethod
+    def needed(source: TextureKindInference) -> bool:
+        session = _probe_cache.get()
+        if session is None or source.root in session.planned:
+            return False
+        session.planned.add(source.root)
+        # Small sets rarely repay a second walk through the draw commands.
+        return sum((r.normalized_filename or '').lower().endswith('.dds')
+                   for r in source.resources.values()) >= 4
+
+    def __init__(self, source: TextureKindInference):
+        super().__init__(source.root, source.resources)
+        self.filters = source.filters
+        self.slot_format_hints = source.slot_format_hints
+        self.format_variables = source.format_variables
+        self.injected_slots = source.injected_slots
+        self._texconv_bin = source._texconv_bin
+        self.paths: set[Path] = set()
+
+    def sample_dds_pixels(self, path: Path) -> None:
+        self.paths.add(path)
+
+    def sample_dds_rgb_stats(self, path: Path) -> None:
+        self.paths.add(path)
+
+    def prefetch(self) -> None:
+        if len(self.paths) < 2:
+            return
+        tool = self._get_texconv()
+        if tool is None:
+            return
+
+        def decode(path: Path) -> None:
+            try:
+                _probe_pixels(tool, path)
+            except (OSError, subprocess.SubprocessError, ValueError, pc.WineUnavailableError):
+                # The real pass retries missing probes and owns fallback policy.
+                pass
+
+        # Limit simultaneous full-resolution decompressions. Each worker gets
+        # its own context but shares this conversion's immutable pixel entries.
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            jobs = [pool.submit(copy_context().run, decode, path) for path in sorted(self.paths)]
+            for job in jobs:
+                job.result()
+
+
 # ---------------------------------------------------------------------------
 # Lightweight official emotion-atlas probe for hash-unknown transparent sRGB
 # replacements (e.g. edited emotion decal atlases whose runtime hash differs
@@ -775,27 +834,9 @@ def _png_probe_arrays(
     if texconv is None or not path.is_file():
         return None
     try:
-        with tempfile.TemporaryDirectory() as td:
-            _run_probe(texconv, path, td, size)
-            out_dds = Path(td) / (path.stem + '.dds')
-            if out_dds.is_file():
-                raw = out_dds.read_bytes()
-                if len(raw) >= 128 and raw[:4] == b'DDS ':
-                    hdr_len = 148 if raw[84:88] == b'DX10' else 128
-                    need = size * size * 4
-                    if len(raw) >= hdr_len + need:
-                        arr = (
-                            np.frombuffer(
-                                raw[hdr_len:hdr_len + need], dtype=np.uint8
-                            )
-                            .reshape((size, size, 4))
-                            .astype(np.float32)
-                            / 255.0
-                        )
-                        return _probe_arrays(arr)
+        return _probe_arrays(_probe_pixels(texconv, path, size).astype(np.float32) / 255.0)
     except (OSError, subprocess.SubprocessError, ValueError, pc.WineUnavailableError):
         return None
-    return None
 
 
 def _official_emotion_atlas_probes(
