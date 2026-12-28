@@ -84,8 +84,8 @@ def register(registry: dict) -> None:
         import re
         import subprocess
         import time
-        import urllib.request
         from urllib.parse import urlparse
+        from studio.deps.github_routes import open_installer
         from studio.server.rpc import invalid_params
 
         p = params if isinstance(params, dict) else {}
@@ -185,16 +185,12 @@ def register(registry: dict) -> None:
             dest = updates_dir / safe_name
             part = dest.with_suffix(dest.suffix + '.part')
             emit_log(f'[self-update] downloading {safe_name} from {url}')
-            req = urllib.request.Request(
-                url,
-                headers={'User-Agent': f'{PACKAGE_NAME}/{APP_VERSION}'},
-            )
             hasher = hashlib.sha256()
             done_bytes = 0
             started_at = time.monotonic()
             last_emit = 0.0
             try:
-                with urllib.request.urlopen(req, timeout=30.0) as resp:
+                with open_installer(url, f'{PACKAGE_NAME}/{APP_VERSION}', expected_sha) as resp:
                     total_bytes = int(resp.headers.get('Content-Length') or 0)
                     with part.open('wb') as fh:
                         while True:

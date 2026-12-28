@@ -15,6 +15,7 @@ import urllib.request
 import uuid
 import zipfile
 
+from studio.deps.github_routes import asset_mirrors
 from studio.deps.progress import emit_progress
 from studio.i18n import tr
 from studio.version import APP_VERSION, PACKAGE_NAME
@@ -99,6 +100,8 @@ class DownloadMixin:
         if api_url and api_url != url:
             candidates.append(api_url)
         candidates.append(url)
+        mirrors = asset_mirrors(url, sha256)
+        candidates.extend(mirrors)
         max_retries = 6
         attempt = 0
         candidate_index = 0
@@ -125,7 +128,7 @@ class DownloadMixin:
                 headers['Range'] = f'bytes={offset}-'
             try:
                 req = urllib.request.Request(request_url, headers=headers)
-                with urllib.request.urlopen(req, timeout=60) as response:
+                with urllib.request.urlopen(req, timeout=12 if mirrors else 60) as response:
                     content_range = (response.headers.get('content-range') or '').strip()
                     resumed = (
                         offset > 0
@@ -176,10 +179,16 @@ class DownloadMixin:
                 actual = digest.hexdigest()
                 if sha256 and actual.lower() != sha256.lower():
                     tmp_part.unlink(missing_ok=True)
+                    if request_url in mirrors and candidate_index + 1 < len(candidates):
+                        candidate_index += 1
+                        continue
                     raise RuntimeError(f'{name} download sha256 mismatch: expected {sha256}, got {actual}')
                 os.replace(tmp_part, archive)
                 break
             except urllib.error.HTTPError as exc:
+                if (exc.code == 429 or exc.code >= 500) and candidate_index + 1 < len(candidates):
+                    candidate_index += 1
+                    continue
                 if exc.code in (401, 403, 404, 410):
                     if candidate_index + 1 < len(candidates):
                         candidate_index += 1

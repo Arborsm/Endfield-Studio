@@ -367,7 +367,7 @@ class UpdateCheckerTests(unittest.TestCase):
         self.assertTrue(studio_mod['simulated'])
         self.assertTrue(studio_mod['notes'])
 
-    def test_stale_fallback_does_not_leak_error_into_latest_status(self):
+    def test_failed_refresh_invalidates_previously_successful_cache(self):
         import json
         import tempfile
         import time
@@ -389,8 +389,7 @@ class UpdateCheckerTests(unittest.TestCase):
                             'url': 'https://github.com/ssice-a/EFF/releases/tag/v2.0.25',
                             'published_at': '',
                             'notes': '',
-                            'stale': True,
-                            'error': 'HTTP Error 403: rate limit exceeded',
+                            'checked_at': time.time(),
                         },
                     },
                 }),
@@ -404,9 +403,9 @@ class UpdateCheckerTests(unittest.TestCase):
                 report = uc.check_all_updates(root, env, force=True)
             rt = next(m for m in report['modules'] if m['key'] == 'eff_runtime')
             self.assertFalse(rt['has_update'])
-            # Reused valid cached metadata keeps "latest" status without leaking a warning error.
-            self.assertEqual(rt['error'], '')
-            self.assertEqual(rt['remote_version'], 'v2.0.25')
+            self.assertEqual(rt['error'], 'rate limited')
+            self.assertEqual(rt['remote_version'], '-')
+            self.assertNotIn('eff_runtime', json.loads(cache.read_text(encoding='utf-8'))['repos'])
 
 
 if __name__ == '__main__':

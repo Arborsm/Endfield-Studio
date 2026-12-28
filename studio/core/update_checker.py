@@ -36,6 +36,7 @@ from studio.deps.constants import (
     XXMI_REPO,
 )
 from studio.deps.native_tools import release_is_older_than
+from studio.deps.github_routes import query_release
 from studio.deps.resolver import ANIMESTUDIO_VERSION
 from studio.i18n import tr
 from studio.paths import Work
@@ -81,7 +82,11 @@ def bem_tools_remote_version(release: dict[str, Any]) -> str:
 
 
 def _fetch_latest_github_release(repo: str, timeout: float = 10.0) -> dict[str, Any]:
-    url = f'https://api.github.com/repos/{repo}/releases/latest'
+    return query_release(lambda prefix: _read_release(repo, prefix, timeout))
+
+
+def _read_release(repo: str, prefix: str, timeout: float) -> dict[str, Any]:
+    url = f'{prefix}https://api.github.com/repos/{repo}/releases/latest'
     req = urllib.request.Request(
         url,
         headers={
@@ -89,16 +94,31 @@ def _fetch_latest_github_release(repo: str, timeout: float = 10.0) -> dict[str, 
             'Accept': 'application/vnd.github+json',
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode('utf-8', errors='replace'))
+    with urllib.request.urlopen(req, timeout=min(timeout, 6) if prefix else timeout) as resp:
+        data = json.loads(resp.read(4 * 1024 * 1024))
+    if not isinstance(data, dict) or not isinstance(data.get('tag_name'), str):
+        raise ValueError('Invalid GitHub release')
     tag = str(data.get('tag_name') or '').strip()
-    html_url = str(data.get('html_url') or f'https://github.com/{repo}/releases/latest').strip()
+    html_url = str(data.get('html_url') or '').strip()
+    if not tag or not html_url.lower().startswith(f'https://github.com/{repo}/releases/tag/'.lower()):
+        raise ValueError('Missing tag or unexpected GitHub repository')
+    if prefix:
+        # Mirror metadata is advisory only: never trust links, notes, installer
+        # paths or checksums from the same intermediary that can serve bytes.
+        if not re.fullmatch(r'[\w.+-]{1,100}', tag):
+            raise ValueError('Invalid mirrored release tag')
+        html_url = f'https://github.com/{repo}/releases/latest'
+        data['body'] = ''
     body = str(data.get('body') or '').strip()
     pub = str(data.get('published_at') or '')[:10]
     raw_assets = data.get('assets') if isinstance(data.get('assets'), list) else []
     assets: list[dict[str, Any]] = []
     for a in raw_assets:
         if not isinstance(a, dict):
+            continue
+        if prefix:
+            if repo == BEM_TOOLS_REPO:
+                assets.append({'name': str(a.get('name') or '')})
             continue
         assets.append({
             'name': str(a.get('name') or ''),
@@ -109,6 +129,7 @@ def _fetch_latest_github_release(repo: str, timeout: float = 10.0) -> dict[str, 
     return {
         'ok': bool(tag),
         'repo': repo,
+        'source': prefix or 'https://api.github.com/',
         'tag': tag,
         'url': html_url,
         'prerelease': bool(data.get('prerelease')),
@@ -277,7 +298,7 @@ def check_all_updates(
             and not c_entry.get('stale')
             and not c_entry.get('error')
         )
-        if not force and cache_usable and (now - float(cached.get('checked_at') or 0)) < CACHE_TTL_SECONDS:
+        if not force and cache_usable and (now - float(c_entry.get('checked_at') or 0)) < CACHE_TTL_SECONDS:
             remote_results[key] = c_entry
         else:
             to_fetch[key] = repo
@@ -290,29 +311,11 @@ def check_all_updates(
             }
             for fut, key in futs.items():
                 try:
-                    remote_results[key] = fut.result()
+                    remote_results[key] = dict(fut.result(), checked_at=now)
                 except Exception as exc:  # noqa: BLE001 - Broad catch: isolate per-repo ThreadPoolExecutor worker failure
-                    old = (cached.get('repos') or {}).get(key)
-                    if old and old.get('ok'):
-                        clean_old = {k: v for k, v in old.items() if k not in ('stale', 'error')}
-                        remote_results[key] = dict(clean_old, stale=True, error='')
-                    else:
-                        remote_results[key] = {
-                            'ok': False,
-                            'repo': to_fetch[key],
-                            'tag': '',
-                            'url': f'https://github.com/{to_fetch[key]}/releases',
-                            'published_at': '',
-                            'notes': '',
-                            'error': str(exc),
-                        }
-        if any(v.get('ok') and not v.get('stale') for v in remote_results.values()):
-            to_save = {
-                k: {fk: fv for fk, fv in v.items() if fk not in ('stale', 'error')}
-                for k, v in remote_results.items()
-                if v.get('ok')
-            }
-            _save_cache(cache_path, {'checked_at': now, 'repos': to_save})
+                    remote_results[key] = {'ok': False, 'error': str(exc) or type(exc).__name__}
+        to_save = {k: v for k, v in remote_results.items() if v.get('ok')}
+        _save_cache(cache_path, {'checked_at': now, 'repos': to_save})
 
     modules: list[dict[str, Any]] = []
 

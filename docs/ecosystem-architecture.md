@@ -4,6 +4,12 @@
 
 Endfield Studio 通过共享内核和三套生态适配器管理 EFF、EFMI/XXMI 和 BEM 模组。桌面端通过 JSON-RPC 调用 Python 后端。转换器共用 [EFMI 解析](efmi-input-format.md)，再按目标选择 EFF 或 BEM 导出。
 
+## 应用和依赖更新线路
+
+`app.checkUpdates` 按仓库请求 GitHub Releases API。直连失败或 2 秒未完成时，[线路选择器](../studio/deps/github_routes.py) 并发尝试 `https://gh-proxy.org/` 和 `https://hk.gh-proxy.org/` 前缀，采用最先通过仓库和版本校验的结果。自动检查按仓库缓存成功结果 15 分钟，手动检查跳过缓存。检查失败后不再把旧版本标成最新。可在数据根的 `work/cache/updates/update-cache.json` 查看各仓库的 `source` 和 `checked_at`。
+
+中转结果仅用于版本提示；Studio 此时提供官方发布页，不从中转响应读取安装器或校验值。已有 SHA-256 的公开 GitHub Release 文件由通用依赖下载器和 Studio 自更新器在原始连接失败时尝试加速前缀，仍须通过原有校验。带查询参数的链接不转发。
+
 ## 分层边界
 
 ### 1. 共享内核层（`studio/`）
