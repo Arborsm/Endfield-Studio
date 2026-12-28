@@ -25,6 +25,17 @@ from studio.core.effmesh_io import unwrap_effmesh_bytes
 from studio.core.effres import EffresError, read_mesh_resource_meta
 
 _SECTION_RE = re.compile(r'^\[([^\]]+)\]$')
+# EFF ParseIni (eiem_resource_directory.h): indentation after these
+# settings marks script lines, including comparisons and repeated assignments.
+_CONTINUATION_KEYS = {
+    'Rule': {'when', 'where', 'do', 'match', 'match.target', 'exclude.target', 'prefer'},
+    'RigProfile': {'when'},
+    'StageRule': {'when'},
+    'Contact': {'when'},
+    'ActorPool': {'prefer', 'exclude'},
+    'Interact': {'enabled', 'match.character'},
+    'Action': {'code'},
+}
 _DEFAULT_ASSET_MARKERS = ('_body_01_lod0',)
 _EFFMESH_MAGIC = b'EFFMESH\x00'
 _ENVELOPE = struct.Struct('<16sIIQQ32s')
@@ -48,20 +59,31 @@ def _read_ini(path: Path) -> tuple[list[str], list[_Section], bool]:
     header: list[str] = []
     sections: list[_Section] = []
     current: _Section | None = None
+    continuation_keys = set()
+    continuing = False
     for line in raw.split('\n'):
         text = line.rstrip('\r')
         match = _SECTION_RE.fullmatch(text.strip())
         if match:
             current = _Section(match.group(1))
             sections.append(current)
+            continuation_keys = next(
+                (keys for prefix, keys in _CONTINUATION_KEYS.items() if current.name.startswith(prefix)),
+                set(),
+            )
+            continuing = False
         elif current is None:
             header.append(text)
+        elif continuing and text.startswith((' ', '\t')):
+            current.lines.append(text)
         else:
             # Resource passes also compare whole key prefixes. Canonicalize only
             # the delimiter, not expressions, comments or embedded '=' signs.
             if '=' in text and not text.lstrip().startswith((';', '#')):
                 key, _, value = text.partition('=')
-                text = key.strip() + '=' + value.lstrip()
+                key = key.strip()
+                continuing = key in continuation_keys
+                text = key + '=' + value.lstrip()
             current.lines.append(text)
     return header, sections, crlf
 

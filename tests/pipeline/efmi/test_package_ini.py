@@ -8,9 +8,31 @@ from studio.pipeline.efmi.package_ini import (
     normalize_package_ini,
     promote_shape_control_sections,
 )
+from studio.pipeline.efmi.vanilla_base import _read_ini, _write_ini
 
 
 class PackageIniTests(unittest.TestCase):
+    def test_lod_ini_roundtrip_preserves_indented_script_assignments(self):
+        script = (
+            '    if $mode == 0\n'
+            '        target.color._BaseColor.r = 1\n'
+            '    else\n; keep the next assignment in the same block\n\n'
+            '        target.color._BaseColor.r = $red\n'
+            '    endif\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            ini = Path(tmp) / 'mod.ini'
+            ini.write_text(
+                '[RuleTint]\ntarget = MaterialHair\ndo =\n' + script +
+                '[ActionReset]\ncode =\n\t$mode = 0\n[MeshHair]\n  path = hair.effres\n'
+            )
+            _write_ini(ini, *_read_ini(ini))
+            self.assertEqual(
+                ini.read_text(),
+                '[RuleTint]\ntarget=MaterialHair\ndo=\n' + script +
+                '[ActionReset]\ncode=\n\t$mode = 0\n[MeshHair]\npath=hair.effres\n',
+            )
+
     def test_author_highlights_survive_official_inheritance_and_explicit_ini_wins(self):
         from studio.pipeline.efmi.texture_variants import _build_material_envelope
 
