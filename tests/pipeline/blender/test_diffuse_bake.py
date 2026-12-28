@@ -14,10 +14,33 @@ from studio.pipeline.blender.export.entry import _joint_texture_cells
 from studio.pipeline.blender.export.textures import bake_ttl_diffuse, bake_untinted_diffuse
 from studio.pipeline.blender.export.textures import bake_ttl_colour_variants
 from studio.pipeline.blender.export.textures import ttl_variants_are_stepped
-from studio.pipeline.efmi.linear_dds import rgba8_unorm_dds
+from studio.pipeline.efmi.linear_dds import rgba8_dds_parts, rgba8_unorm_dds
 
 
 class DiffuseBakeTests(unittest.TestCase):
+    def test_dds_rows_are_borrowed_and_noncontiguous_views_keep_row_order(self):
+        pixels = np.arange(48, dtype=np.uint8).reshape(3, 4, 4)
+        header, data = rgba8_dds_parts(pixels, srgb=True)
+        self.assertEqual(len(header), 148)
+        self.assertEqual(int.from_bytes(header[128:132], 'little'), 29)
+        self.assertTrue(np.shares_memory(pixels, np.frombuffer(data, np.uint8)))
+        flipped = pixels[::-1]
+        self.assertEqual(b''.join(rgba8_dds_parts(flipped, srgb=True)),
+                         header + flipped.tobytes())
+
+    def test_mask_strips_preserve_interpolation_and_round_only_after_opacity(self):
+        src = np.array([[0, 255], [255, 0]], dtype=np.uint8)
+        # Cross the strip boundary at row 512 with a non-integral scale.
+        scaled = export_textures._resize_plane_bilinear(
+            src, 1025, 1024, opacity=0.7, invert=True
+        )
+        self.assertEqual(scaled[0, 0], 178)
+        self.assertEqual(scaled[-1, 0], 0)
+        self.assertTrue(np.all(scaled[512] == 89))
+        self.assertTrue(np.array_equal(scaled, scaled[::-1, ::-1]))
+        reduced = export_textures._resize_plane_bilinear(src, 1, 1, opacity=0.7)
+        self.assertEqual(reduced.item(), 89)
+
     def test_opacity_bakes_keep_glow_and_reset_on_independent_switch(self):
         baked = [({'$opacity': i}, f'ttl{i}.dds') for i in (0, 1)]
         slots = [({'$glow': (0,)}, {'_EmissionMap': 'masked.dds'}),
@@ -137,6 +160,59 @@ class TtlSteppedVariantTests(unittest.TestCase):
 
     def _alpha(self, path):
         return export_textures._decode_rgba(Path(path))[..., 3][0].tolist()
+
+    def test_ttl_hit_skips_decode_and_repairs_corrupt_output(self):
+        result = self._bake(self.base, 0.5)
+        expected = result.read_bytes()
+        with patch.object(export_textures, '_decode_rgba', side_effect=AssertionError):
+            self.assertEqual(self._bake(self.base, 0.5), result)
+        result.write_bytes(expected[:-1] + bytes([expected[-1] ^ 1]))
+        self.assertEqual(self._bake(self.base, 0.5).read_bytes(), expected)
+        result.unlink()
+        self.assertEqual(self._bake(self.base, 0.5).read_bytes(), expected)
+
+    def test_ttl_cache_tracks_inputs_even_when_size_and_mtime_are_preserved(self):
+        previous = self._bake(self.base, 0.5)
+        for source in (self.base, self.mask):
+            stat = source.stat()
+            data = bytearray(source.read_bytes())
+            data[-4] = 12
+            source.write_bytes(data)
+            os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            updated = self._bake(self.base, 0.5)
+            self.assertNotEqual(previous, updated)
+            previous = updated
+        self.assertNotEqual(previous, self._bake(self.base, 0.6))
+        for channel, invert in [(1, False), (0, True)]:
+            changed = bake_ttl_diffuse(self.base, self.mask, channel, 0.5, self.cache,
+                                       compress_bc7=False, invert=invert)
+            self.assertNotEqual(previous, changed)
+
+    def test_ttl_retries_failed_compression_and_invalidates_updated_tool(self):
+        tool = self.cache.parent / 'texconv.exe'
+        tool.write_bytes(b'version 1')
+        with patch.object(export_textures, '_find_texconv', return_value=tool), \
+                patch.object(export_textures.pc, 'run_tool') as run:
+            def compress(_, args):
+                from subprocess import CompletedProcess
+                if run.call_count == 1:
+                    return CompletedProcess(args, 1)
+                dest = Path(args[args.index('-o') + 1]) / 'src.dds'
+                dest.write_bytes(b'DDS ' + tool.read_bytes())
+                return CompletedProcess(args, 0)
+
+            run.side_effect = compress
+            def bake():
+                return bake_ttl_diffuse(self.base, self.base, 3, 0.5, self.cache)
+
+            fallback = bake()
+            compressed = bake()
+            self.assertNotEqual(fallback, compressed)
+            self.assertEqual(bake(), compressed)
+            self.assertEqual(run.call_count, 2)
+            tool.write_bytes(b'version 2')
+            self.assertNotEqual(bake(), compressed)
+            self.assertEqual(run.call_count, 3)
 
     def _rows(self, alphas, source):
         rows = []

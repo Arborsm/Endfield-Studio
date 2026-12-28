@@ -5,6 +5,11 @@ import numpy as np
 
 
 def rgba8_unorm_dds(pixels, *, srgb=False):
+    return b''.join(rgba8_dds_parts(pixels, srgb=srgb))
+
+
+def rgba8_dds_parts(pixels, *, srgb=False) -> tuple[bytes, memoryview]:
+    """Return the DDS header and a borrowed, row-major view of the pixels."""
     if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 4:
         raise ValueError('expected HxWx4 uint8 pixels')
     height, width = pixels.shape[:2]
@@ -15,4 +20,4 @@ def rgba8_unorm_dds(pixels, *, srgb=False):
     pixel_format = struct.pack('<II4s5I', 32, 4, b'DX10', 0, 0, 0, 0, 0)
     caps = struct.pack('<5I', 0x1000, 0, 0, 0, 0)
     dx10 = struct.pack('<5I', 29 if srgb else 28, 3, 0, 1, 0)
-    return b'DDS ' + header + pixel_format + caps + dx10 + pixels.tobytes(order='C')
+    return b'DDS ' + header + pixel_format + caps + dx10, memoryview(np.ascontiguousarray(pixels)).cast('B')

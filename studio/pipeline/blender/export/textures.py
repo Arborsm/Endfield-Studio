@@ -21,7 +21,7 @@ from studio import platform_compat as pc  # noqa: E402
 from studio.deps.resolver import DependencyResolver  # noqa: E402
 from studio.paths import data_root as _data_root  # noqa: E402
 from studio.pipeline.efmi.dds_files import resolve_case_folded  # noqa: E402
-from studio.pipeline.efmi.linear_dds import rgba8_unorm_dds  # noqa: E402
+from studio.pipeline.efmi.linear_dds import rgba8_dds_parts, rgba8_unorm_dds  # noqa: E402,F401
 from studio.pipeline.efmi.texture_pixels import compose_untinted_rgba  # noqa: E402
 from studio.pipeline.efmi.texture_pixels import load_rgba  # noqa: E402
 from studio.pipeline.blender.export.bones import json_prop  # noqa: E402
@@ -178,18 +178,55 @@ def bake_untinted_diffuse(
         preserve_base_alpha=preserve_base_alpha,
         opacity=opacity,
     )
-    payload = rgba8_unorm_dds(composed)
+    parts = rgba8_dds_parts(composed)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    target = cache_dir / f'LayerMix_{baked_texture_digest(payload)}.dds'
+    target = cache_dir / f'LayerMix_{_parts_digest(parts).hex()[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
     if not target.is_file():
-        with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as output:
-            tmp = Path(output.name)
-        try:
-            tmp.write_bytes(payload)
-            tmp.replace(target)
-        finally:
-            tmp.unlink(missing_ok=True)
+        _publish_parts(target, parts)
     return target
+
+
+_DdsParts = tuple[bytes | memoryview, ...]
+
+
+def _parts_digest(parts: _DdsParts) -> bytes:
+    digest = hashlib.sha256()
+    for part in parts:
+        digest.update(part)
+    return digest.digest()
+
+
+def _publish_parts(path: Path, parts: _DdsParts) -> None:
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            stream.writelines(parts)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _baked_parts(pixels: np.ndarray, srgb: bool, texconv: Path | None, *, mips: int) -> tuple[_DdsParts, bool]:
+    """Keep the raw surface as a view even when BC7 is unavailable or fails."""
+    raw = rgba8_dds_parts(pixels, srgb=srgb)
+    if texconv is None:
+        return raw, False
+    fmt = 'BC7_UNORM_SRGB' if srgb else 'BC7_UNORM'
+    with tempfile.TemporaryDirectory(prefix='eff_bc7_') as tmp:
+        source = Path(tmp) / 'src.dds'
+        out = Path(tmp) / 'out'
+        out.mkdir()
+        with source.open('wb') as stream:
+            stream.writelines(raw)
+        cp = pc.run_tool(texconv, [
+            '-f', fmt, '-bc', 'q', '-dx10', '-m', str(mips), '-y', '-nologo',
+            '-o', str(out), str(source),
+        ])
+        produced = out / 'src.dds'
+        if cp.returncode == 0 and produced.is_file():
+            return (produced.read_bytes(),), True
+    return raw, False
 
 
 def _read_uncompressed_rgba8_dds(path: Path) -> np.ndarray | None:
@@ -341,12 +378,26 @@ def _decode_rgba(path: Path) -> np.ndarray | None:
 
 
 def _resize_plane_bilinear(
-    plane: np.ndarray, target_h: int, target_w: int
+    plane: np.ndarray, target_h: int, target_w: int, *,
+    opacity: float = 1.0, invert: bool = False,
 ) -> np.ndarray:
-    """Pure-numpy bilinear resize of a 2D float32 plane."""
+    """Interpolate and quantize in strips, preserving the original rounding order."""
     src_h, src_w = plane.shape
-    if src_h == target_h and src_w == target_w:
-        return plane
+    out = np.empty((target_h, target_w), dtype=np.uint8)
+
+    def store(rows, values):
+        if invert:
+            values = 255.0 - values
+        if opacity != 1.0:
+            values = values * opacity
+        out[rows] = np.rint(np.clip(values, 0.0, 255.0))
+
+    step = max(1, 524288 // target_w)
+    if (src_h, src_w) == (target_h, target_w):
+        for start in range(0, target_h, step):
+            rows = slice(start, start + step)
+            store(rows, plane[rows].astype(np.float32))
+        return out
     ys = np.clip(
         (np.arange(target_h, dtype=np.float32) + 0.5) * (src_h / target_h)
         - 0.5,
@@ -365,15 +416,41 @@ def _resize_plane_bilinear(
     x1 = np.minimum(x0 + 1, src_w - 1)
     wy = (ys - y0)[:, None]
     wx = (xs - x0)[None, :]
-    top = (
-        plane[y0[:, None], x0[None, :]] * (1.0 - wx)
-        + plane[y0[:, None], x1[None, :]] * wx
+    # Reuse horizontal interpolation across output rows when upscaling.
+    # Bound source strips too, even for very large downsampling ratios.
+    step = max(1, min(step, step * target_h // src_h))
+    for start in range(0, target_h, step):
+        rows = slice(start, start + step)
+        first = y0[start]
+        strip = plane[first:y1[rows][-1] + 1]
+        horizontal = strip[:, x0] * (1.0 - wx) + strip[:, x1] * wx
+        top = horizontal[y0[rows] - first]
+        bot = horizontal[y1[rows] - first]
+        store(rows, top * (1.0 - wy[rows]) + bot * wy[rows])
+    return out
+
+
+def _ttl_digest(path: Path) -> bytes:
+    # Persistent entries must survive same-size edits with preserved timestamps.
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').digest()
+
+
+def _ttl_index(cache_dir: Path, base: Path, mask: Path | None, channel: int,
+               opacity: float, invert: bool, compress: bool, tool: Path | None) -> Path:
+    try:
+        from PIL import __version__ as pillow
+    except ImportError:
+        pillow = None
+    base_digest = _ttl_digest(base)
+    mask_digest = None if mask is None else base_digest if mask == base else _ttl_digest(mask)
+    recipe = (
+        base.suffix.lower(), base_digest, mask.suffix.lower() if mask else None, mask_digest,
+        int(channel), float(opacity).hex(), bool(invert), bool(compress),
+        pillow, _ttl_digest(tool) if tool else None,
     )
-    bot = (
-        plane[y1[:, None], x0[None, :]] * (1.0 - wx)
-        + plane[y1[:, None], x1[None, :]] * wx
-    )
-    return top * (1.0 - wy) + bot * wy
+    key = hashlib.sha256(repr(recipe).encode()).hexdigest()
+    return cache_dir / '.ttl-v1' / key
 
 
 def bake_ttl_diffuse(
@@ -388,68 +465,52 @@ def bake_ttl_diffuse(
 ) -> Path:
     """Preserve diffuse RGB and store saturate(alpha * mask) in straight alpha."""
     base_path = Path(base)
-    pixels = _decode_rgba(base_path)
-    if pixels is None or not 0 <= channel <= 3 or not np.isfinite(opacity):
+    mask_path = Path(mask) if mask is not None else None
+    if not 0 <= channel <= 3 or not np.isfinite(opacity):
         raise ValueError('invalid TTL diffuse, mask channel or opacity')
-    if mask is None:
+    tool = _find_texconv()
+    texconv = tool if compress_bc7 else None
+    index = None
+    try:
+        index = _ttl_index(cache_dir, base_path, mask_path, channel, opacity, invert, compress_bc7, tool)
+        with index.open('rb') as stream:
+            digest = stream.read(33)
+        if len(digest) == 32:
+            target = cache_dir / f'TTL_{digest.hex()[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
+            if _ttl_digest(target) == digest:
+                return target
+    except OSError:
+        pass
+
+    pixels = _decode_rgba(base_path)
+    if pixels is None:
+        raise ValueError('invalid TTL diffuse, mask channel or opacity')
+    if mask_path is None:
         pixels[..., 3] = round(255 * max(0.0, min(1.0, float(opacity))))
     else:
-        mask_rgba = _decode_rgba(Path(mask))
+        mask_rgba = pixels if mask_path == base_path else _decode_rgba(mask_path)
         if mask_rgba is None:
             raise ValueError(f'could not decode TTL mask {mask}')
-        values = mask_rgba[..., channel].astype(np.float32)
-        if values.shape != pixels.shape[:2]:
-            values = _resize_plane_bilinear(
-                values, pixels.shape[0], pixels.shape[1]
-            )
-        if invert:
-            values = 255.0 - values
-        pixels[..., 3] = np.rint(np.clip(values * opacity, 0, 255)).astype(
-            np.uint8
+        pixels[..., 3] = _resize_plane_bilinear(
+            mask_rgba[..., channel], *pixels.shape[:2], opacity=opacity, invert=invert
         )
+        del mask_rgba
     is_srgb = _dds_is_srgb(base_path) or base_path.suffix.lower() != '.dds'
-    payload = rgba8_unorm_dds(pixels, srgb=is_srgb)
-    # Compress to BC7 when texconv is available: uncompressed RGBA8 at the
-    # source resolution (these mod diffuse maps are routinely 8192²) costs
-    # 256MB+ per baked texture, which is not shippable.  Fall back to the
-    # raw payload when the compressor is missing or fails.
-    texconv = _find_texconv() if compress_bc7 else None
-    if texconv is not None:
-        target_fmt = 'BC7_UNORM_SRGB' if is_srgb else 'BC7_UNORM'
-        with tempfile.TemporaryDirectory(prefix='eff_ttl_bc7_') as tmpdir:
-            tmp_dir = Path(tmpdir)
-            src_raw = tmp_dir / 'src.dds'
-            out_sub = tmp_dir / 'out'
-            out_sub.mkdir()
-            src_raw.write_bytes(payload)
-            cmd = [
-                '-f',
-                target_fmt,
-                '-bc',
-                'q',
-                '-dx10',
-                '-m',
-                '0',
-                '-y',
-                '-nologo',
-                '-o',
-                str(out_sub),
-                str(src_raw),
-            ]
-            cp = pc.run_tool(texconv, cmd)
-            produced = out_sub / 'src.dds'
-            if cp.returncode == 0 and produced.is_file():
-                payload = produced.read_bytes()
+    parts, compressed = _baked_parts(pixels, is_srgb, texconv, mips=0)
+    if texconv is not None and not compressed:
+        # Do not pin a temporary uncompressed fallback in the TTL cache.
+        index = None
     cache_dir.mkdir(parents=True, exist_ok=True)
-    target = cache_dir / f'TTL_{baked_texture_digest(payload)}.dds'
-    if not target.is_file():
-        with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as stream:
-            tmp = Path(stream.name)
+    digest = _parts_digest(parts)
+    target = cache_dir / f'TTL_{digest.hex()[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
+    if not target.is_file() or _ttl_digest(target) != digest:
+        _publish_parts(target, parts)
+    if index is not None:
         try:
-            tmp.write_bytes(payload)
-            tmp.replace(target)
-        finally:
-            tmp.unlink(missing_ok=True)
+            index.parent.mkdir(exist_ok=True)
+            _publish_parts(index, (digest,))
+        except OSError:
+            pass  # The DDS is usable even when the optional index cannot be written.
     return target
 
 
@@ -548,10 +609,7 @@ def _resize_rgba_bilinear(
         return pixels
     out = np.empty((target_h, target_w, pixels.shape[2]), dtype=np.uint8)
     for ch in range(pixels.shape[2]):
-        resized = _resize_plane_bilinear(
-            pixels[..., ch].astype(np.float32), target_h, target_w
-        )
-        out[..., ch] = np.rint(np.clip(resized, 0.0, 255.0)).astype(np.uint8)
+        out[..., ch] = _resize_plane_bilinear(pixels[..., ch], target_h, target_w)
     return out
 
 
@@ -628,10 +686,7 @@ def bake_cutout_diffuse(
             pixels = _resize_rgba_bilinear(pixels, dst_h, dst_w)
 
     if mask_u8.shape != pixels.shape[:2]:
-        resized = _resize_plane_bilinear(
-            mask_u8.astype(np.float32), pixels.shape[0], pixels.shape[1]
-        )
-        mask_aligned = np.rint(np.clip(resized, 0.0, 255.0)).astype(np.uint8)
+        mask_aligned = _resize_plane_bilinear(mask_u8, *pixels.shape[:2])
     else:
         mask_aligned = mask_u8
 
@@ -643,42 +698,8 @@ def bake_cutout_diffuse(
     else:
         pixels[..., 3] = mask_aligned
 
-    raw_payload = rgba8_unorm_dds(pixels, srgb=is_srgb)
-    final_bytes = raw_payload
-    if use_bc7 and texconv is not None:
-        target_fmt = 'BC7_UNORM_SRGB' if is_srgb else 'BC7_UNORM'
-        with tempfile.TemporaryDirectory(prefix='eff_cut_bc7_') as tmp:
-            tmp_dir = Path(tmp)
-            src_raw = tmp_dir / 'src.dds'
-            out_sub = tmp_dir / 'out'
-            out_sub.mkdir()
-            src_raw.write_bytes(raw_payload)
-            cmd = [
-                '-f',
-                target_fmt,
-                '-bc',
-                'q',
-                '-dx10',
-                '-m',
-                '1',
-                '-y',
-                '-nologo',
-                '-o',
-                str(out_sub),
-                str(src_raw),
-            ]
-            cp = pc.run_tool(texconv, cmd)
-            produced = out_sub / 'src.dds'
-            if cp.returncode == 0 and produced.is_file():
-                final_bytes = produced.read_bytes()
-
-    with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as stream:
-        tmp_path = Path(stream.name)
-    try:
-        tmp_path.write_bytes(final_bytes)
-        tmp_path.replace(target)
-    finally:
-        tmp_path.unlink(missing_ok=True)
+    parts, _ = _baked_parts(pixels, is_srgb, texconv, mips=1)
+    _publish_parts(target, parts)
     _CUTOUT_BAKE_CACHE[cache_key] = target
     return target
 
@@ -856,44 +877,12 @@ def bake_alpha_masked_emissive(
     for channel in range(3):
         rgba[..., channel] = lut[alpha, rgba[..., channel]]
     rgba[..., 3] = 255
-    payload = rgba8_unorm_dds(rgba, srgb=is_srgb)
     texconv = _find_texconv() if compress_bc7 else None
-    if texconv is not None:
-        target_fmt = 'BC7_UNORM_SRGB' if is_srgb else 'BC7_UNORM'
-        with tempfile.TemporaryDirectory(prefix='eff_glow_bc7_') as tmpdir:
-            tmp_dir = Path(tmpdir)
-            src_raw = tmp_dir / 'src.dds'
-            out_sub = tmp_dir / 'out'
-            out_sub.mkdir()
-            src_raw.write_bytes(payload)
-            cmd = [
-                '-f',
-                target_fmt,
-                '-bc',
-                'q',
-                '-dx10',
-                '-m',
-                '0',
-                '-y',
-                '-nologo',
-                '-o',
-                str(out_sub),
-                str(src_raw),
-            ]
-            cp = pc.run_tool(texconv, cmd)
-            produced = out_sub / 'src.dds'
-            if cp.returncode == 0 and produced.is_file():
-                payload = produced.read_bytes()
+    parts, _ = _baked_parts(rgba, is_srgb, texconv, mips=0)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    target = cache_dir / f'GLOWMASK_{baked_texture_digest(payload)}.dds'
+    target = cache_dir / f'GLOWMASK_{_parts_digest(parts).hex()[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
     if not target.is_file():
-        with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as stream:
-            tmp = Path(stream.name)
-        try:
-            tmp.write_bytes(payload)
-            tmp.replace(target)
-        finally:
-            tmp.unlink(missing_ok=True)
+        _publish_parts(target, parts)
     result = str(target)
     _GLOW_ALPHA_MASK_CACHE[key] = result
     _EMISSIVE_NONBLACK_CACHE[result] = int(rgba[..., :3].max()) > 2
