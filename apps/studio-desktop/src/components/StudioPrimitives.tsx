@@ -272,6 +272,7 @@ export function PillToggle({
 export interface StudioSelectOption {
   value: string;
   label: string;
+  title?: string;
   disabled?: boolean;
 }
 
@@ -529,6 +530,7 @@ export function StudioSelect({
                         key={opt.value || '__empty__'}
                         type="button"
                         role="option"
+                        title={opt.title}
                         aria-selected={isSel}
                         disabled={opt.disabled}
                         data-selected={isSel ? '1' : undefined}

@@ -697,29 +697,22 @@ export function QueueItemConfigPane({
       <strong style={{ fontSize: 13 }}>{t('queue.sectionOptimize', '显存与 LOD 优化')}</strong>
 
       <div className="studio-cfg-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 9 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-          <strong style={{ fontSize: 12.5 }}>{t('library.texdiag.samplingTier', '贴图策略')}</strong>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <div className="studio-seg-group" role="group" aria-label={t('library.texdiag.samplingTier', '贴图策略')}>
-              {TEXTURE_TIER_ORDER.map((id) => {
-                const active = item.optimizeTextures !== false && textureTier === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    disabled={isLocked}
-                    title={t(textureTierHintKey(id), id)}
-                    data-testid={`queue-tex-tier-${id}`}
-                    aria-pressed={active}
-                    className={`studio-seg-btn ${active ? 'studio-seg-btn-active' : ''}`}
-                    onClick={() => onPatch({ optimizeTextures: true, textureTier: id })}
-                  >
-                    {t(textureTierLabelKey(id), id)}
-                  </button>
-                );
-              })}
-            </div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <strong style={{ fontSize: 12.5, whiteSpace: 'nowrap' }}>{t('library.texdiag.samplingTier', '贴图策略')}</strong>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, width: 264 }}>
+            <StudioSelect
+              ariaLabel={t('library.texdiag.samplingTier', '贴图策略')}
+              value={textureTier}
+              disabled={isLocked || item.optimizeTextures === false}
+              options={TEXTURE_TIER_ORDER.map((id) => ({
+                value: id,
+                label: t(textureTierLabelKey(id), id),
+                title: t(textureTierHintKey(id), id),
+              }))}
+              onChange={(value) => onPatch({ optimizeTextures: true, textureTier: normalizeTextureTier(value) })}
+            />
             <Switch
+              aria-label={t('library.texdiag.samplingTier', '贴图策略')}
               disabled={isLocked}
               checked={item.optimizeTextures !== false}
               onChange={(_, d) =>
