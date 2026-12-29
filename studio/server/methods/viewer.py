@@ -111,11 +111,15 @@ def describe_package(
     *,
     parsed_imports: dict[str, dict | None] | None = None,
 ) -> dict:
-    """Describe an EFF package directory, translating missing INI errors to JsonRpcError."""
+    """Describe an EFF package directory, translating missing/unreadable INI errors to JsonRpcError."""
     try:
         return _describe_package_impl(pkg_dir, parsed_imports=parsed_imports)
     except FileNotFoundError as exc:
         raise invalid_params(str(exc)) from exc
+    except PermissionError as exc:
+        from studio.i18n import tr
+        target = getattr(exc, 'filename', None) or str(pkg_dir)
+        raise invalid_params(tr('viewer.errors.permission_denied', path=target)) from exc
 
 
 def register(registry: dict) -> None:

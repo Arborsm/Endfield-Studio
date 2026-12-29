@@ -186,6 +186,7 @@
     "updates.status.update_available": "New version available: {version}",
     "updates.status.upstream_update_available": "Upstream update available: {version}",
     "updates.version.bundled": "v{version} (bundled)",
+    "viewer.errors.permission_denied": "Permission denied reading {path}. Check file/folder permissions or remove the cached folder to re-export (use --keep-elevated if administrator access is required).",
     "workers.inspect.color_levels": "Colors · {count} levels",
     "workers.inspect.component_fallback": "Component C{cid}",
     "workers.inspect.parts_more": " and {count} more",

@@ -186,6 +186,7 @@
     "updates.status.update_available": "发现新版本 {version}",
     "updates.status.upstream_update_available": "上游有新版 {version}",
     "updates.version.bundled": "v{version} (内置)",
+    "viewer.errors.permission_denied": "无权读取文件 {path}。请检查文件/目录权限，或删除对应缓存目录后重新导出（若确需以管理员权限运行，可使用 --keep-elevated 启动）。",
     "workers.inspect.color_levels": "配色 · {count} 档",
     "workers.inspect.component_fallback": "组件 C{cid}",
     "workers.inspect.parts_more": " 等{count}项",

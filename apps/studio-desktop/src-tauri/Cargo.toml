@@ -1,6 +1,6 @@
 [package]
 name = "studio-desktop"
-version = "1.8.2"
+version = "1.8.3"
 description = "Endfield Studio desktop shell"
 edition = "2021"
 rust-version = "1.77"
@@ -18,7 +18,17 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 tauri-plugin-dialog = "2.9"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Security_AppLocker", "Win32_System_Environment", "Win32_System_Threading"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Environment",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [features]
 # This feature is required for tests/builds that do not use the production config.
