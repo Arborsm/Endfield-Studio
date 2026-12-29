@@ -1762,6 +1762,25 @@ def main(argv: list[str] | None = None) -> int:
                 bound_resources=bound_resources,
             )
             material_warnings.extend(decision_warnings + slot_warnings)
+            baked_diffuse_rows = json_prop(ef, 'efmi_baked_diffuse_variants_json', [])
+            if (
+                isinstance(baked_diffuse_rows, list)
+                and len(baked_diffuse_rows) == 1
+                and isinstance(baked_diffuse_rows[0], dict)
+                and not baked_diffuse_rows[0].get('conditions')
+            ):
+                baked_tex = Path(str(baked_diffuse_rows[0].get('texture') or ''))
+                if not baked_tex.is_file():
+                    raise ValueError(
+                        f'{ef.name}: incomplete baked diffuse variant '
+                        f'{baked_diffuse_rows[0]}'
+                    )
+                resolved_baked = str(baked_tex.resolve())
+                material_spec['_BaseMap'] = resolved_baked
+                base_input = baked_diffuse_rows[0].get('base_input')
+                if base_input and 'Diffuse' in branch_handoffs.get(ef.name, {}):
+                    texture_inputs[resolved_baked] = str(Path(base_input).resolve())
+                del ef['efmi_baked_diffuse_variants_json']
             for recipe in decoded_decision.bake_recipes if decoded_decision else ():
                 if recipe.op != 'lightmap_channel':
                     continue
@@ -2355,6 +2374,12 @@ def main(argv: list[str] | None = None) -> int:
             record_requirements(obj, arms, flat_cells)
             check_diffuse = 'Diffuse' in branch_handoffs.get(obj.name, {})
             if joint_variants:
+                if (
+                    len(joint_variants) == 1
+                    and isinstance(joint_variants[0], dict)
+                    and not joint_variants[0].get('conditions')
+                ):
+                    continue
                 cid = int(obj['efmi_component'])
                 slot = material_slot_for_object(obj, components[cid])
                 original = obj.data.materials[slot]

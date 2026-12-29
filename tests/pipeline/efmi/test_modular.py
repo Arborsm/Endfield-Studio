@@ -124,3 +124,24 @@ dispatch = 1,1,1
                          [str(folder / 'base.dds'), str(folder / 'layer.dds')])
         (folder / 'mod.ini').write_text(recipe.replace('copy cs-u5', 'copy cs-u4'))
         self.assertEqual(panel_diffuse_recipes(parse_mod(folder)), {})
+
+    def test_parent_relative_filename_is_normalized_inside_package(self):
+        shared = self.root / 'Modules/Shared'
+        shared.mkdir(parents=True)
+        (shared / 'shared.buf').write_bytes(b'\x00' * 16)
+        folder = self.root / 'Modules/A'
+        (folder / 'mod.ini').write_text(
+            MODULE.replace('Outfit', 'A').replace('filename = ib.buf', r'filename = ..\Shared\shared.buf')
+        )
+        parsed = parse_mod(self.root)
+        ib_files = {parsed.resources[d.resources['ib']].normalized_filename
+                    for c in parsed.components.values() for d in c.draws}
+        self.assertIn('Modules/Shared/shared.buf', ib_files)
+        self.assertFalse(any('..' in f for f in ib_files))
+
+    def test_root_core_namespace_callback_links(self):
+        folder = self.root / 'Modules/A'
+        (folder / 'mod.ini').write_text(
+            MODULE.replace('Outfit', 'A').replace(r'Menu\Core', 'Core')
+        )
+        self.assertEqual(len(parse_mod(folder).components[0].draws), 1)

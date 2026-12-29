@@ -1733,9 +1733,15 @@ def check_parser_consistency(mod_dir: Path, efmi):
     """
     text_sections: dict[str, list[str]] = {}
     try:
-        for ini in sorted(mod_dir.glob('*.ini')):
-            if 'backup' in ini.name.lower() or ini.name.lower().startswith('disabled'):
-                continue
+        ini_files = [
+            ini for ini in sorted(mod_dir.glob('*.ini'))
+            if 'backup' not in ini.name.lower() and not ini.name.lower().startswith('disabled')
+        ]
+        if not ini_files and mod_dir.is_dir():
+            from studio.core.modular_ini import modular_inis
+            core_inis, mod_inis = modular_inis(mod_dir)
+            ini_files = [*core_inis, *mod_inis]
+        for ini in ini_files:
             cur = None
             for raw in ini.read_text(encoding='utf-8', errors='replace').splitlines():
                 s = raw.partition(';')[0].strip()

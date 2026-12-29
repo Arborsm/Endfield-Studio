@@ -14,6 +14,7 @@ def package_sections(root: Path) -> tuple[Path, list[IniSection]] | None:
         return None
     sections = []
     primary = None
+    resolved_root = root.resolve()
     for is_module, paths in ((False, core), (True, modules)):
         for path in paths:
             _, group = parse_ini(path)
@@ -24,8 +25,12 @@ def package_sections(root: Path) -> tuple[Path, list[IniSection]] | None:
             for sec in group:
                 filename = sec.kv.get('filename')
                 if filename and not re.match(r'^(?:[a-zA-Z]:|[\\/])', filename):
-                    relative = path.parent.relative_to(root) / filename.replace('\\', '/')
-                    sec.kv['filename'] = relative.as_posix()
+                    candidate = (path.parent / filename.replace('\\', '/')).resolve()
+                    if candidate.is_relative_to(resolved_root):
+                        sec.kv['filename'] = candidate.relative_to(resolved_root).as_posix()
+                    else:
+                        relative = path.parent.relative_to(root) / filename.replace('\\', '/')
+                        sec.kv['filename'] = relative.as_posix()
             sections.extend(group)
     if primary is None:
         raise ValueError(f'{root}: Core + Modules: no enabled module with a TextureOverride')
@@ -72,13 +77,13 @@ def _scope_duplicates(root: Path, sections: list[IniSection]) -> None:
             key, eq, _ = code.partition('=')
             if eq and key.strip().lower() not in ('filename', 'cs', 'vs', 'ps'):
                 sec.lines[i] = _SYMBOL.sub(replace, code) + sep + comment
-        for key in ('run', 'post run', 'ib', 'vb0', 'vb1', 'vb2'):
+        for key in ('run', 'post run', 'ib', 'vb0', 'vb1', 'vb2', 'vb3'):
             if key in sec.kv:
                 sec.kv[key] = _SYMBOL.sub(replace, sec.kv[key])
 
 
 _REGISTER = re.compile(
-    r'CommandList\\(.+?\\Core)\\DrawCallbackTempHolder\s*=\s*ref\s+(CommandList[\w.-]+)', re.I
+    r'CommandList\\((?:.+?\\)?Core)\\DrawCallbackTempHolder\s*=\s*ref\s+(CommandList[\w.-]+)', re.I
 )
 
 
