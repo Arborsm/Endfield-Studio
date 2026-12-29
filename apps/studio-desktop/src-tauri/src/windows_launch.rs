@@ -15,7 +15,9 @@ use std::os::windows::ffi::OsStrExt;
 use windows::{
     core::{Error, Interface, Owned, Result, BSTR, HSTRING, PCWSTR, PWSTR},
     Win32::{
-        Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_DATA, HANDLE, LUID},
+        Foundation::{
+            ERROR_ELEVATION_REQUIRED, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_DATA, HANDLE, LUID,
+        },
         Security::{
             AdjustTokenPrivileges, DuplicateTokenEx, EqualSid, GetSidSubAuthority,
             GetSidSubAuthorityCount, GetTokenInformation, LookupPrivilegeValueW,
@@ -56,6 +58,7 @@ const MEDIUM_INTEGRITY_RID: u32 = 0x2000;
 const KEEP_ELEVATED_ENV: &str = "ENDFIELD_STUDIO_KEEP_ELEVATED";
 const DEELEVATED_GUARD_ENV: &str = "_ENDFIELD_STUDIO_DEELEVATED";
 const KEEP_ELEVATED_ARG: &str = "--keep-elevated";
+const DEELEVATED_GUARD_ARG: &str = "--deelevated";
 
 fn is_truthy_env(value: Option<&str>) -> bool {
     matches!(
@@ -71,7 +74,9 @@ fn should_skip_deelevation(
 ) -> bool {
     is_truthy_env(keep_elevated_env)
         || is_truthy_env(deelevated_guard_env)
-        || args.iter().any(|arg| arg == KEEP_ELEVATED_ARG)
+        || args
+            .iter()
+            .any(|arg| arg == KEEP_ELEVATED_ARG || arg == DEELEVATED_GUARD_ARG)
 }
 
 fn should_deelevate(
@@ -105,6 +110,32 @@ fn extract_command_args(cmdline: &str) -> String {
         }
     };
     rest.trim_start().to_string()
+}
+
+/// Append `--deelevated` to a full Windows command line so the child process
+/// can never re-enter de-elevation even when environment variables are not
+/// inherited (as with `CreateProcessWithTokenW(..., None, ...)` or Explorer).
+fn append_guard_to_cmdline(cmdline: &str) -> String {
+    let trimmed = cmdline.trim_end();
+    if trimmed.is_empty() {
+        DEELEVATED_GUARD_ARG.to_string()
+    } else {
+        format!("{trimmed} {DEELEVATED_GUARD_ARG}")
+    }
+}
+
+/// Append `--deelevated` to a ShellExecute argument string.
+fn append_guard_to_args(args: &str) -> String {
+    let trimmed = args.trim();
+    if trimmed.is_empty() {
+        DEELEVATED_GUARD_ARG.to_string()
+    } else {
+        format!("{trimmed} {DEELEVATED_GUARD_ARG}")
+    }
+}
+
+fn is_elevation_required_error(err: &Error) -> bool {
+    err.code() == ERROR_ELEVATION_REQUIRED.to_hresult()
 }
 
 fn to_wide_null(s: &OsStr) -> Vec<u16> {
@@ -196,8 +227,12 @@ unsafe fn launch_with_shell_token(
     )?;
     let primary = Owned::new(primary);
 
-    let mut command = GetCommandLineW().as_wide().to_vec();
-    command.push(0);
+    let full_cmd = GetCommandLineW().to_string().unwrap_or_default();
+    let guarded_cmd = append_guard_to_cmdline(&full_cmd);
+    let mut command: Vec<u16> = guarded_cmd
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let startup = STARTUPINFOW {
         cb: size_of::<STARTUPINFOW>() as u32,
         ..Default::default()
@@ -260,7 +295,7 @@ unsafe fn launch_via_explorer_shell(exe: &HSTRING, cwd: Option<&OsStr>) -> Resul
     let shell_dispatch: IShellDispatch2 = app_dispatch.cast()?;
 
     let full_cmd = GetCommandLineW().to_string().unwrap_or_default();
-    let args = extract_command_args(&full_cmd);
+    let args = append_guard_to_args(&extract_command_args(&full_cmd));
     let dir_str = cwd.and_then(|s| s.to_str()).unwrap_or("");
 
     shell_dispatch.ShellExecute(
@@ -349,9 +384,17 @@ pub fn launch_if_elevated() -> Result<()> {
                 std::process::exit(code as i32);
             }
             Err(primary_err) => {
+                // If Windows explicitly demands elevation for this executable
+                // (e.g. the user set the `RUNASADMIN` compatibility flag), do
+                // not ask Explorer to ShellExecute it again—stay elevated
+                // cleanly instead of triggering another elevation or loop.
+                if is_elevation_required_error(&primary_err) {
+                    return Ok(());
+                }
                 // In release GUI mode, fall back to asking Explorer to launch
                 // Studio directly (works even if the `seclogon` service is
-                // disabled). Never fall back to SAFER restricted tokens.
+                // disabled). Always passes `--deelevated` so at most one
+                // relaunch can ever occur. Never fall back to SAFER tokens.
                 if !cfg!(debug_assertions)
                     && launch_via_explorer_shell(&exe, cwd_path.as_ref().map(|p| p.as_os_str()))
                         .is_ok()
@@ -381,6 +424,31 @@ mod tests {
             None,
             &["studio.exe".into(), "--keep-elevated".into()]
         ));
+        assert!(should_skip_deelevation(
+            None,
+            None,
+            &["studio.exe".into(), "--deelevated".into()]
+        ));
+    }
+
+    #[test]
+    fn appends_deelevated_guard_flag_to_cmdline_and_args() {
+        assert_eq!(
+            append_guard_to_cmdline(r#""C:\Studio\Endfield-Studio.exe""#),
+            r#""C:\Studio\Endfield-Studio.exe" --deelevated"#
+        );
+        assert_eq!(
+            append_guard_to_cmdline(r#""C:\Studio\Endfield-Studio.exe" --foo"#),
+            r#""C:\Studio\Endfield-Studio.exe" --foo --deelevated"#
+        );
+        assert_eq!(append_guard_to_args(""), "--deelevated");
+        assert_eq!(
+            append_guard_to_args("--open path"),
+            "--open path --deelevated"
+        );
+        assert!(is_elevation_required_error(&Error::from(
+            ERROR_ELEVATION_REQUIRED
+        )));
     }
 
     #[test]
