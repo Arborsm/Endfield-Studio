@@ -522,6 +522,15 @@ export function useLibraryController(ecosystem: EcosystemId) {
       if (res?.scan && Array.isArray(res.scan.entries)) {
         setScan(normalizeEffScan(res.scan as EffLibraryScanResult));
       }
+      if ('linkedTexture' in res && res.linkedTexture) {
+        const link = res.linkedTexture;
+        const ack = await call('textures.refresh', link);
+        const status: Record<string, string> = {
+          applied: '已应用', disabled: '已停用', loading: '图片加载中', waiting: '等待页面加载',
+          conflict: '存在冲突', failed: '加载失败', stale: '修订已变化',
+        };
+        setNotice(`联动贴图 ${link.id} · ${status[ack.result] ?? '已保存，游戏未确认'}`);
+      }
       if (method === 'library.delete' && item.info) await forgetInfo(item.info);
     } catch (err) {
       setError(String(err));

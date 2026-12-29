@@ -18,6 +18,7 @@ import {
   CloseIcon,
   DepsIcon,
   GlobeIcon,
+  ImageIcon,
   LibraryIcon,
   MaximizeWinIcon,
   MinimizeWinIcon,
@@ -30,12 +31,13 @@ import {
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-type TopTabId = 'library' | 'queue' | 'viewer' | 'workshop' | 'gamebanana' | 'settings';
+type TopTabId = 'library' | 'queue' | 'viewer' | 'textures' | 'workshop' | 'gamebanana' | 'settings';
 
 function activeTabFromPath(pathname: string): TopTabId {
   if (pathname === '/viewer') {
     return 'viewer';
   }
+  if (pathname === '/textures') return 'textures';
   if (pathname === '/workshop') {
     return 'workshop';
   }
@@ -197,7 +199,7 @@ export function TitleBar() {
 
   const navItems: ReadonlyArray<{
     id: TopTabId;
-    to: '/library' | '/queue' | '/viewer' | '/workshop' | '/gamebanana' | '/deps';
+    to: '/library' | '/queue' | '/viewer' | '/textures' | '/workshop' | '/gamebanana' | '/deps';
     label: string;
     Icon: typeof LibraryIcon;
     badge?: number;
@@ -213,6 +215,17 @@ export function TitleBar() {
       badge: runningJobs || undefined,
     },
     { id: 'viewer', to: '/viewer', label: t('nav.viewer', '3D 预览'), Icon: ViewerIcon },
+    {
+      id: 'textures',
+      to: '/textures',
+      label: t('nav.textures', '贴图'),
+      Icon: ImageIcon,
+      tag: t('nav.betaBadge', '测试中'),
+      tooltip: t(
+        'nav.texturesBetaTip',
+        '贴图工坊（测试中）：浏览与替换游戏 UI 贴图、配置同步轮播与 EFMI 转换，功能与游戏内实机适配仍在完善',
+      ),
+    },
     {
       id: 'workshop',
       to: '/workshop',

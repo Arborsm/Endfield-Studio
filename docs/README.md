@@ -12,7 +12,7 @@
 | Windows 安装器流程、升级与构建 | [自定义安装器](installer.md) |
 | Linux 桌面端与 EFMI → EFF 转换、Wine 依赖和故障排查（英文） | [Linux / Wine guide](linux.md) |
 | 查看器操作、动画绑定和材质差异 | [3D 查看器](viewer.md) |
-| 贴图手动绑定、游戏内拾取、轮播、EFMI 素材导入与内置可选插件 | [贴图开发计划](ui-texture-workshop-plan.md) |
+| 贴图手动绑定、游戏内拾取、轮播、EFMI 素材导入与内置可选插件 | [贴图开发计划](ui-texture-workshop-plan.md) · [联合验收记录](ui-texture-workshop-acceptance.md) |
 | MCP 连接、查看与诊断（Windows） | [MCP 指南](mcp.md) |
 
 ## 转换与格式

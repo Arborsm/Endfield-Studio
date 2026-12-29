@@ -175,7 +175,8 @@ def register(registry: dict) -> None:
                 plugin = resolve_plugin_dir(ctx, params)
             except (FileNotFoundError, ValueError) as exc:
                 raise invalid_params(str(exc)) from exc
-            pkg_dir = plugin / ('mods' if in_mods else 'mod_library') / folder
+            from studio.core.mod_library.scanner import inactive_base
+            pkg_dir = (plugin/'mods' if in_mods else inactive_base(plugin, folder)) / folder
         pkg_dir = pkg_dir.resolve()
         if not pkg_dir.is_dir():
             raise invalid_params(f'package directory not found: {pkg_dir}')

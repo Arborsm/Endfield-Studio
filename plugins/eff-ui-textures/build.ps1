@@ -1,14 +1,23 @@
+param([string]$EffSource)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (!$vs) { throw 'MSVC x64 tools not found' }
 $out = New-Item -ItemType Directory -Force -Path "$root/data/work/scratch/eff-ui-build/plugin"
-$eff = Join-Path $root 'upstream/EFF'
+$eff = if($EffSource){(Resolve-Path $EffSource).Path}else{Join-Path $root 'upstream/EFF'}
 @"
 @echo off
 call "$vs\VC\Auxiliary\Build\vcvars64.bat" >nul
-if errorlevel 1 exit /b 1
+if not "%errorlevel%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /W4 /O2 /MT /EHsc "$PSScriptRoot/test_player.cpp" /Fetest_player.exe
+if not "%errorlevel%"=="0" exit /b 1
+test_player.exe
+if not "%errorlevel%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /W4 /O2 /MT /EHsc /I"$PSScriptRoot" "$root/tests/textures/native_runtime.cpp" /Fenative_runtime.exe
+if not "%errorlevel%"=="0" exit /b 1
+native_runtime.exe
+if not "%errorlevel%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /W4 /O2 /MT /EHsc /LD /I"$eff/src" /I"$eff/deps/minhook_lib/include" "$PSScriptRoot/plugin.cpp" /Feeff_ui_textures.dll user32.lib
 "@ | Set-Content "$out/build.cmd" -Encoding Default
 Push-Location $out

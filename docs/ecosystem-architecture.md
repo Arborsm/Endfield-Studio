@@ -4,6 +4,22 @@
 
 Endfield Studio 通过共享内核和三套生态适配器管理 EFF、EFMI/XXMI 和 BEM 模组。桌面端通过 JSON-RPC 调用 Python 后端。转换器共用 [EFMI 解析](efmi-input-format.md)，再按目标选择 EFF 或 BEM 导出。
 
+## UI 贴图
+
+桌面端用 `textures.release` 将检查、导出、发布交给任务中心；`job.status` 返回进度、结果和报告路径。生成中可取消，最终替换开始后不再接受取消。每个检查、导出、发布任务的报告独立写入 `Work.JOBS/textures/`，成功导出与发布另存一份 `report.json` 随包分发。检查返回 `reviewScope`，桌面端确认后以 `confirmedScope` 回传。部分导出和发布必须携带与当前草稿及游戏目录匹配的确认，冲突列表另行复核。资源测量与原图导出使用单独的 `textures.batch`，可按报告 ID 重试剩余项。
+
+同 ID 更新时，`textures.package` 的 `inspect` 与 `textures.check` 返回 `updateReview`。按绑定 ID 对照清单及引用文件；从 `ui_texture_state/progress/<包 ID>/{b,g}/` 读取单绑定或同步组的当前播放项。更新前用 `confirmedUpdate` 复核已安装目录及待部署副本，进度文件不参与确认也不随更新写入。另存为新包使用 `newId` 和 `disabled: true`，首次启用仍需冲突检查。对照仅用于当前安装操作，不作为资源匹配依据。
+
+`textures.refresh` 写入实例、请求号、包 ID、修订和操作。插件只为最新请求保留加载中的回执，图片提交后补发同请求终态；Studio 复核心跳和请求文件，丢弃过期回执。`hits` 仅含本次加载的绑定，`waiting`、`skipped`、`conflicts`、`failures` 分别表示等待绑定、跳过、受阻匹配和拒绝的播放行。未收到终态返回 `unconfirmed`。
+
+`textures.package` 与 `library.activate/deactivate/archive` 共用模组库写锁。`plugin/ui_texture_state/links/<贴图包 ID>.json` 保存本机一对一关联和最近一次联动结果，不从导入包执行联动指令。联动前检查角色互斥、冲突、目录唯一性及目标占用，移动失败或清单写入失败时按相反顺序撤销移动。扫描兼容旧 `mod_library` 和 `disabled_mods`，联动停用落到后者；恢复旧包时还原 `mod.ini.off`。游戏内是否加载仍以插件回执为准。
+
+`/textures` 和 `/workshop` 为独立入口。`studio/server/methods/textures.py` 提供 `textures.*`，`studio/textures/` 负责 EIDX 检索、原图预览、素材工作单、清单和本地部署。工程与原素材在 `Work.TEXTURE_PROJECTS`，版本化索引和缩略图在 `Work.TEXTURE_CACHE`。资源缓存按索引版本隔离，`sheets/` 下按底图的 CAB 与 PathID 共享 PNG，单个资源仍保存独立子图与区域元数据。旧版详情仍可在历史索引中查看，当前版本按新裁切规则重建。工程只引用相对素材路径，源 EFMI 目录可保留在本地草稿供送往转换队列。
+
+`textures.versions` 按 EIDX 大小与修改时间区分本机索引快照，显示索引时间，不推断游戏发行版本号。若有 `.last-verified.json`，读取新资源与发布索引绑定前还核对游戏目录、可执行文件和索引的文件信息。历史快照只能浏览已缓存内容。`textures.thumbnail` 只保留按预览尺寸缩放的 PNG 和尺寸元数据；打开详情才缓存完整原图、图集与 Sprite 参数。`textures.batch` 在任务中心读取已加载结果的尺寸或导出选中原图，报告保存到 `Work.JOBS/textures`，按报告 ID 重试失败及取消后未处理的条目。
+
+EFF 分区的贴图插件是独立可选卡片，不参与必需依赖安装。普通模型库跳过点目录，Switcher 另外显式保留 `.textures`。启用、停用目录、桥接宿主归属和本地消息见[插件说明](../plugins/eff-ui-textures/README.md)。[联合验收记录](ui-texture-workshop-acceptance.md)区分离线验证与实机结果。
+
 ## 应用和依赖更新线路
 
 `app.checkUpdates` 按仓库请求 GitHub Releases API。直连失败或 2 秒未完成时，[线路选择器](../studio/deps/github_routes.py) 并发尝试 `https://gh-proxy.org/` 和 `https://hk.gh-proxy.org/` 前缀，采用最先通过仓库和版本校验的结果。自动检查按仓库缓存成功结果 15 分钟，手动检查跳过缓存。检查失败后不再把旧版本标成最新。可在数据根的 `work/cache/updates/update-cache.json` 查看各仓库的 `source` 和 `checked_at`。

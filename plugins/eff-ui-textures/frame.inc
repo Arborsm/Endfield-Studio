@@ -12,4 +12,10 @@
       }
     }
     if (uiFrame) uiFrame();
+  } else if(RuntimeControls::nativeSceneLoading || RuntimeStage::IsInLoadingOrTransition()) {
+    if(auto module=GetModuleHandleW(L"eff_ui_textures.dll")){
+      using Cancel=void (*)();
+      auto cancel=reinterpret_cast<Cancel>(GetProcAddress(module,"EFF_UI_SceneChangeV1"));
+      if(cancel)cancel();
+    }
   }

@@ -140,6 +140,11 @@ const viewerRoute = createRoute({
   path: '/viewer',
   component: ViewerPage,
 });
+const texturesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/textures',
+  component: lazy(() => import('./pages/textures/TexturesPage')),
+});
 const workshopRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/workshop',
@@ -178,6 +183,7 @@ const routeTree = rootRoute.addChildren([
   queueRoute,
   libraryRoute,
   viewerRoute,
+  texturesRoute,
   workshopRoute,
   gamebananaRoute,
   gamebananaDetailRoute,

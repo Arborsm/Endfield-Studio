@@ -4,6 +4,8 @@
 
 本文只记录当前已验证、仍在使用的流程。旧 prototype、错误 physics 包和中间实验不再作为事实来源。Windows 上 EFF 与 BEM 的贴图采样复用和失效规则见[转换准备与缓存](conversion/setup.md)。
 
+UI 图片单独走[贴图工作单](efmi-input-format.md#ui-贴图工作单)，无需 Blender。草稿、导出和部署分开，用户确认后生成 `texture.ini`、PNG 和 `report.json`。固定方案仅输出所选帧，草稿保留其他分支；条件回退到原图时只写 `file=@original`。混合包可另送 EFF 队列。角色和武器贴图可按本地官方源的逻辑路径列出 `.mat` 引用；选择槽位和替换素材后导出官方包副本，替换该图的所有引用位置。普通 Sprite 按 `m_Rect` 从翻转到左上原点的 PNG 读取，不能用带小数的网格紧边界代替。打包图集按 `m_RenderDataKey` 取区域，外部指针同时匹配 CAB 与 PathID。`studio/textures/atlas.py` 在还原方向和透明画布时参考 AnimeStudio 的 `SpriteHelper.CutImage` 与 `EiemPackageWriter.WriteSourceTexturePng` 的翻转顺序。无法定位底图、独立 Alpha 纹理等情况会报告错误。当前边界见[联合验收记录](ui-texture-workshop-acceptance.md)。
+
 ## 从哪里开始
 
 在仓库根目录运行，替换示例中的模组目录。CLI 会识别目标并查找官方源，缺失时使用 AnimeStudio 生成。

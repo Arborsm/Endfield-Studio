@@ -94,6 +94,7 @@ class Job:
         self.proc: subprocess.Popen | None = None
         self.cancel_requested = False
         self.completed = threading.Event()
+        self.committing = False
         self.log_ring: list[str] = []
         self.lock = threading.Lock()
 
@@ -219,9 +220,12 @@ class JobManager:
 
     def cancel(self, job_id: str) -> bool:
         job = self.get(job_id)
-        if job is None or job.status != 'running':
+        if job is None:
             return False
-        job.cancel_requested = True
+        with job.lock:
+            if job.status != 'running' or job.committing:
+                return False
+            job.cancel_requested = True
         if job.cmd:
             # A cancel right after start() can land before Popen() has published the
             # handle; the runner re-checks cancel_requested once it has it.

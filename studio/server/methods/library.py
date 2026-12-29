@@ -33,6 +33,7 @@ from studio.core.mod_library.prefs import (
 from studio.core.mod_library.rename import rename_eff_mod
 from studio.core.mod_library.scanner import (
     build_char_token_map,
+    inactive_base,
     scan_eff_library as scan_raw_eff_library,
 )
 from studio.core.mod_library.trash import (
@@ -145,11 +146,11 @@ def _folder_path(
     plugin = _plugin_dir(ctx, params)
     folder = str(params.get('folder') or '')
     in_mods = bool(params.get('inMods', True))
-    if not folder or '/' in folder or '\\' in folder or ':' in folder or folder in ('.', '..'):
+    if not folder or '/' in folder or '\\' in folder or ':' in folder or folder.startswith('.'):
         raise invalid_params('library operation requires a simple "folder" name')
     if check_ignored and is_folder_ignored(ctx.data_root, plugin, folder):
         raise invalid_params(tr('library.errors.ignored_mod', folder=folder))
-    base = plugin / ('mods' if in_mods else 'mod_library')
+    base = plugin/'mods' if in_mods else inactive_base(plugin, folder)
     path = (base / folder).resolve()
     if path.parent != base.resolve() or path.name != folder or folder != folder.strip():
         raise invalid_params('folder must be a direct library child, not a link')
@@ -184,6 +185,15 @@ def import_into_library(
     return [str(p) for p in imported]
 
 
+def _linked_texture(plugin: Path, model: str):
+    from studio.textures.packages import model_links
+    link = model_links(plugin).get(model.casefold())
+    if link and link.get('results', {}).get('textureRevision'):
+        return dict(id=link['textureId'], revision=link['results']['textureRevision'],
+                    disabled=not link['textureEnabled'])
+    return None
+
+
 def register(registry: dict) -> None:
     """Register ``library.*`` JSON-RPC handlers."""
 
@@ -197,7 +207,7 @@ def register(registry: dict) -> None:
         deactivated_others: list[str] = []
         with LIBRARY_MUTATION_LOCK:
             plugin, path = _folder_path(ctx, params)
-            if exclusive:
+            if exclusive and not _linked_texture(plugin, path.name):
                 current_scan = scan_raw_eff_library(
                     ctx.resource_root, plugin, force=False, data_root=ctx.data_root
                 )
@@ -226,7 +236,8 @@ def register(registry: dict) -> None:
                 ctx.resource_root, plugin, path.name, data_root=ctx.data_root
             )
         snap = _changed(ctx)
-        return {'result': result, 'deactivated': deactivated_others, 'scan': snap}
+        return {'result': result, 'deactivated': deactivated_others, 'scan': snap,
+                'linkedTexture': _linked_texture(plugin, path.name)}
 
     def library_deactivate(ctx: ServerContext, params):
         if not isinstance(params, dict):
@@ -235,7 +246,7 @@ def register(registry: dict) -> None:
             plugin, path = _folder_path(ctx, params)
             outcome = deactivate_mod_to_library(plugin, path.name, data_root=ctx.data_root)
         snap = _changed(ctx)
-        return {'result': outcome, 'scan': snap}
+        return {'result': outcome, 'scan': snap, 'linkedTexture': _linked_texture(plugin, path.name)}
 
     def library_archive(ctx: ServerContext, params):
         if not isinstance(params, dict):
@@ -246,7 +257,8 @@ def register(registry: dict) -> None:
                 ctx.resource_root, plugin, [path.name], data_root=ctx.data_root
             )
         snap = _changed(ctx)
-        return {'moved': moved, 'scan': snap}
+        return {'moved': moved, 'scan': snap,
+                'linkedTexture': _linked_texture(plugin, path.name) if moved['moved'] else None}
 
     def library_delete(ctx: ServerContext, params):
         if not isinstance(params, dict):
@@ -822,8 +834,10 @@ def register(registry: dict) -> None:
         mod_dirs = []
         for entry in folders:
             folder = str(entry.get('folder') if isinstance(entry, dict) else entry)
+            if not folder or folder.startswith('.') or '/' in folder or '\\' in folder or ':' in folder:
+                raise invalid_params(f'Not an EFF model folder: {folder}')
             in_mods = bool(entry.get('inMods', True)) if isinstance(entry, dict) else True
-            base = plugin / ('mods' if in_mods else 'mod_library')
+            base = plugin/'mods' if in_mods else inactive_base(plugin, folder)
             candidate = (base / folder).resolve()
             try:
                 candidate.relative_to(base.resolve())

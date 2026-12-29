@@ -65,6 +65,8 @@ class Work:
     AI_VAULT = CONFIG / 'ai/ai-credentials.vault.json'
     AI_USAGE = CONFIG / 'ai/ai-usage.json'
     LIBRARY_PREFS = CONFIG / 'library-prefs.json'
+    TEXTURE_PROJECTS = CONFIG / 'texture-projects'
+    TEXTURE_CACHE = CACHE / 'ui-textures'
 
     CLIPS = CACHE / 'animations/local-clips'
     WARFARIN = CACHE / 'animations/warfarin'

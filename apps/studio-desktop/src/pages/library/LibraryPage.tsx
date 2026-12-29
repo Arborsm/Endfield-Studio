@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Button, Spinner, Text } from '@fluentui/react-components';
-import { CameraIcon, ConvertIcon, FolderIcon, LibraryIcon, PlusIcon, RefreshIcon } from '../../components/Icons';
+import { CameraIcon, ConvertIcon, FolderIcon, ImageIcon, LibraryIcon, PlusIcon, RefreshIcon } from '../../components/Icons';
 import { LibraryProfileBar } from '../../components/LibraryProfileBar';
 import {
   PageContainer,
@@ -26,6 +26,7 @@ import { getEnabledEcosystems, useAppStore } from '../../stores/appStore';
 import { BemModOptionsDialog } from './BemModOptionsDialog';
 import { EffHeaderActions, EffImportCard } from './EffModActions';
 import { KeybindEditor } from './KeybindEditor';
+import { TextureLinkButton } from './TextureLinkButton';
 import './library.css';
 import { LibraryCoverBatchDialog, LibraryDeleteDialog, LibraryGroupsDialog, LibraryIgnoreDialog, LibraryLightboxDialog, LibraryNewGroupDialog, LibraryRenameDialog, LibraryTrashDialog, LibraryAssignGroupDialog } from './LibraryDialogs';
 import type { GroupAssignTarget } from './libraryGroupAssign';
@@ -294,12 +295,32 @@ export function LibraryPage({
             />
             <span className="lib-head-sep" aria-hidden="true" />
             <div className="lib-head-group">
+              {ecosystem === 'eff' && selectedCount === 1 && (
+                <TextureLinkButton key={selectedItems[0].path} model={selectedItems[0].id} />
+              )}
               {ecosystem === 'eff' ? (
                 <EffHeaderActions
                   busy={ctl.busy}
                   scanLoaded={ctl.scan != null}
                   onLibraryChanged={() => ctl.refresh(true)}
                 />
+              ) : null}
+              {ecosystem === 'efmi' ? (
+                <button
+                  type="button"
+                  className="lib-head-btn"
+                  disabled={!selectedCount || ctl.busy}
+                  onClick={() => {
+                    sessionStorage.setItem(
+                      'textures-efmi',
+                      JSON.stringify(selectedItems.map((i) => i.path).filter(Boolean)),
+                    );
+                    void navigate({ to: '/textures' });
+                  }}
+                >
+                  <ImageIcon size={13} />
+                  <span>{t('library.importAsTexturePack', '导入为贴图包')}</span>
+                </button>
               ) : null}
               {ecosystem === 'efmi' ? (
                 <button

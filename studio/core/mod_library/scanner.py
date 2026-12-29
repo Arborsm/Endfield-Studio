@@ -579,6 +579,17 @@ def _safe_mtime_ns(path: Path) -> int:
         return 0
 
 
+def inactive_base(plugin: Path, folder: str) -> Path:
+    """Keep the archive readable alongside disabled packages without guessing duplicate IDs."""
+    disabled = plugin/'disabled_mods'
+    archive = plugin/'mod_library'
+    if (disabled/folder).is_dir():
+        if (archive/folder).exists():
+            raise ValueError(f'Duplicate inactive EFF package: {folder}')
+        return disabled
+    return archive
+
+
 def scan_eff_library(
     root: Path,
     plugin_dir: Path,
@@ -608,7 +619,7 @@ def scan_eff_library(
     cache_dirty = False
 
     entries: list[dict[str, Any]] = []
-    for sub_dir, in_mods in ((mods_dir, True), (lib_dir, False)):
+    for sub_dir, in_mods in ((mods_dir, True), (lib_dir, False), (plugin_dir / 'disabled_mods', False)):
         if not sub_dir.is_dir():
             continue
         sub_dir_resolved = sub_dir.resolve()
