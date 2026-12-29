@@ -1462,6 +1462,8 @@ export function applyShadingConfig(material: THREE.Material, config: EffShadingC
   uniforms.skinLightColor.value.set(...lighting.skinLight).multiplyScalar(config.strength);
 }
 
+const _tmpForward = new THREE.Vector3();
+
 /**
  * Compute world-space key light vector matching nahida's yaw/pitch convention.
  */
@@ -1470,24 +1472,25 @@ export function computeLightDirection(
   config?: Pick<EffShadingConfig, 'lockLight' | 'lightYaw' | 'lightPitch'>,
   fallbackYaw = -19,
   fallbackPitch = 32,
+  out?: THREE.Vector3,
 ): THREE.Vector3 {
   const degree = Math.PI / 180;
   const yawOffset = (config?.lightYaw ?? fallbackYaw) * degree;
   const pitchBase = (config?.lightPitch ?? fallbackPitch) * degree;
+  const result = out ?? new THREE.Vector3();
 
   if (config?.lockLight) {
-    return new THREE.Vector3(
+    return result.set(
       Math.sin(yawOffset) * Math.cos(pitchBase),
       Math.sin(pitchBase),
       Math.cos(yawOffset) * Math.cos(pitchBase),
     ).normalize();
   }
 
-  const forward = new THREE.Vector3();
-  camera.getWorldDirection(forward);
-  const yaw = Math.atan2(-forward.x, forward.z) + yawOffset;
-  const pitch = Math.max(pitchBase, Math.asin(Math.min(Math.max(-forward.y, -1), 1)));
-  return new THREE.Vector3(
+  camera.getWorldDirection(_tmpForward);
+  const yaw = Math.atan2(-_tmpForward.x, _tmpForward.z) + yawOffset;
+  const pitch = Math.max(pitchBase, Math.asin(Math.min(Math.max(-_tmpForward.y, -1), 1)));
+  return result.set(
     Math.sin(yaw) * Math.cos(pitch),
     Math.sin(pitch),
     -Math.cos(yaw) * Math.cos(pitch),

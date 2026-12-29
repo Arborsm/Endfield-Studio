@@ -6,36 +6,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-from studio.ai.external_cli import detect_external_clis, diagnose_mod_external_cli
-from studio.ai.catalog import (
-    fetch_remote_models,
-    import_from_omp,
-    load_ai_registry_state,
-    load_user_ai_config,
-    save_user_ai_config,
-    sync_models_dev,
-)
-from studio.ai.context import build_ai_context
-from studio.ai.deepseek_account import (
-    cancel_deepseek_sign_in,
-    fetch_deepseek_account_models,
-    get_deepseek_account_status,
-    sign_out_deepseek_account,
-    start_deepseek_sign_in,
-)
-from studio.ai.providers import config_from_settings, list_provider_presets, test_connection
-from studio.ai.usage import (
-    fetch_deepseek_balance,
-    get_ai_usage_summary,
-    record_ai_usage,
-    reset_ai_usage,
-)
-from studio.ai.secrets import (
-    delete_provider_secret,
-    migrate_legacy_plaintext_key,
-    set_provider_secret,
-)
-from studio.core.characters import mod_stem
 from studio.paths import Work
 from studio.server.context import ServerContext
 from studio.server.rpc import invalid_params
@@ -43,6 +13,8 @@ from studio.server.rpc import invalid_params
 
 def _migrate_if_needed(ctx: ServerContext) -> None:
     try:
+        from studio.ai.secrets import migrate_legacy_plaintext_key
+
         migrate_legacy_plaintext_key(
             ctx.settings(),
             ctx.merge_settings,
@@ -55,6 +27,8 @@ def _migrate_if_needed(ctx: ServerContext) -> None:
 def register(registry: dict) -> None:
 
     def ai_providers(ctx: ServerContext, params):
+        from studio.ai.providers import config_from_settings, list_provider_presets
+
         _migrate_if_needed(ctx)
         cfg = config_from_settings(ctx.settings(), data_root=ctx.data_root)
         return {
@@ -71,6 +45,8 @@ def register(registry: dict) -> None:
         }
 
     def ai_catalog(ctx: ServerContext, params):
+        from studio.ai.catalog import load_ai_registry_state
+
         _migrate_if_needed(ctx)
         p = params if isinstance(params, dict) else {}
         return load_ai_registry_state(
@@ -80,6 +56,13 @@ def register(registry: dict) -> None:
         )
 
     def ai_save_provider(ctx: ServerContext, params):
+        from studio.ai.catalog import (
+            load_ai_registry_state,
+            load_user_ai_config,
+            save_user_ai_config,
+        )
+        from studio.ai.secrets import delete_provider_secret, set_provider_secret
+
         if not isinstance(params, dict) or not str(params.get('id') or '').strip():
             raise invalid_params('ai.saveProvider requires "id"')
         pid = str(params['id']).strip().lower()
@@ -132,6 +115,13 @@ def register(registry: dict) -> None:
         return {'ok': True, 'secret': secret_info, 'catalog': state}
 
     def ai_delete_provider(ctx: ServerContext, params):
+        from studio.ai.catalog import (
+            load_ai_registry_state,
+            load_user_ai_config,
+            save_user_ai_config,
+        )
+        from studio.ai.secrets import delete_provider_secret
+
         if not isinstance(params, dict) or not str(params.get('id') or '').strip():
             raise invalid_params('ai.deleteProvider requires "id"')
         pid = str(params['id']).strip().lower()
@@ -147,6 +137,12 @@ def register(registry: dict) -> None:
         return {'ok': True, 'catalog': load_ai_registry_state(ctx.settings(), data_root=ctx.data_root)}
 
     def ai_save_roles(ctx: ServerContext, params):
+        from studio.ai.catalog import (
+            load_ai_registry_state,
+            load_user_ai_config,
+            save_user_ai_config,
+        )
+
         if not isinstance(params, dict):
             raise invalid_params('ai.saveRoles expects an object')
         with ctx.lock_for('ai-config'):
@@ -173,6 +169,8 @@ def register(registry: dict) -> None:
         return {'ok': True, 'catalog': load_ai_registry_state(ctx.settings(), data_root=ctx.data_root)}
 
     def ai_sync_models_dev(ctx: ServerContext, params):
+        from studio.ai.catalog import load_ai_registry_state, sync_models_dev
+
         res = sync_models_dev(ctx.data_root)
         return {
             **res,
@@ -180,6 +178,8 @@ def register(registry: dict) -> None:
         }
 
     def ai_fetch_models(ctx: ServerContext, params):
+        from studio.ai.catalog import fetch_remote_models, load_ai_registry_state
+
         if not isinstance(params, dict) or not str(params.get('id') or '').strip():
             raise invalid_params('ai.fetchModels requires "id"')
         pid = str(params['id']).strip().lower()
@@ -197,6 +197,8 @@ def register(registry: dict) -> None:
         }
 
     def ai_import_omp(ctx: ServerContext, params):
+        from studio.ai.catalog import import_from_omp, load_ai_registry_state
+
         omp_dir = (params or {}).get('ompDir') if isinstance(params, dict) else None
         with ctx.lock_for('ai-config'):
             res = import_from_omp(omp_dir, data_root=ctx.data_root)
@@ -206,12 +208,16 @@ def register(registry: dict) -> None:
         }
 
     def ai_test_connection(ctx: ServerContext, params):
+        from studio.ai.providers import config_from_settings, test_connection
+
         _migrate_if_needed(ctx)
         override = params if isinstance(params, dict) else {}
         cfg = config_from_settings(ctx.settings(), override, data_root=ctx.data_root)
         return test_connection(cfg, data_root=ctx.data_root)
 
     def ai_collect_context(ctx: ServerContext, params):
+        from studio.ai.context import build_ai_context
+
         if not isinstance(params, dict) or not params.get('modDir'):
             raise invalid_params('ai.collectContext requires "modDir"')
         mod_path = Path(str(params['modDir']))
@@ -284,6 +290,8 @@ def register(registry: dict) -> None:
         }
 
     def ai_external_clis(ctx: ServerContext, _params):
+        from studio.ai.external_cli import detect_external_clis
+
         settings = ctx.settings()
         raw_limits = settings.get('ai_diagnose_limits')
         saved_limits = dict(raw_limits) if isinstance(raw_limits, dict) else {}
@@ -299,6 +307,11 @@ def register(registry: dict) -> None:
         }
 
     def ai_diagnose(ctx: ServerContext, params):
+        from studio.ai.external_cli import diagnose_mod_external_cli
+        from studio.ai.providers import config_from_settings
+        from studio.ai.usage import record_ai_usage
+        from studio.core.characters import mod_stem
+
         _migrate_if_needed(ctx)
         if not isinstance(params, dict) or not params.get('modDir'):
             raise invalid_params('ai.diagnose requires "modDir"')
@@ -503,12 +516,18 @@ def register(registry: dict) -> None:
         return {'jobId': job.id}
 
     def ai_usage(ctx: ServerContext, _params):
+        from studio.ai.usage import get_ai_usage_summary
+
         return get_ai_usage_summary(ctx.data_root)
 
     def ai_reset_usage(ctx: ServerContext, _params):
+        from studio.ai.usage import reset_ai_usage
+
         return reset_ai_usage(ctx.data_root)
 
     def ai_deepseek_balance(ctx: ServerContext, params):
+        from studio.ai.usage import fetch_deepseek_balance
+
         _migrate_if_needed(ctx)
         p = params if isinstance(params, dict) else {}
         return fetch_deepseek_balance(
@@ -524,6 +543,8 @@ def register(registry: dict) -> None:
             pass
 
     def ai_deepseek_account_status(ctx: ServerContext, params):
+        from studio.ai.deepseek_account import get_deepseek_account_status
+
         _migrate_if_needed(ctx)
         p = params if isinstance(params, dict) else {}
         locale = str(p.get('locale') or ctx.settings().get('language') or 'zh_CN')
@@ -535,6 +556,13 @@ def register(registry: dict) -> None:
         )
 
     def ai_deepseek_account_sign_in(ctx: ServerContext, params):
+        from studio.ai.catalog import load_user_ai_config, save_user_ai_config
+        from studio.ai.deepseek_account import (
+            fetch_deepseek_account_models,
+            get_deepseek_account_status,
+            start_deepseek_sign_in,
+        )
+
         _migrate_if_needed(ctx)
         p = params if isinstance(params, dict) else {}
         locale = str(p.get('locale') or ctx.settings().get('language') or 'zh_CN')
@@ -576,6 +604,8 @@ def register(registry: dict) -> None:
         )
 
     def ai_deepseek_account_cancel_sign_in(ctx: ServerContext, params):
+        from studio.ai.deepseek_account import cancel_deepseek_sign_in
+
         p = params if isinstance(params, dict) else {}
         return cancel_deepseek_sign_in(
             attempt_id=str(p.get('attemptId') or ''),
@@ -584,6 +614,13 @@ def register(registry: dict) -> None:
         )
 
     def ai_deepseek_account_sign_out(ctx: ServerContext, params):
+        from studio.ai.catalog import (
+            load_ai_registry_state,
+            load_user_ai_config,
+            save_user_ai_config,
+        )
+        from studio.ai.deepseek_account import sign_out_deepseek_account
+
         p = params if isinstance(params, dict) else {}
         locale = str(p.get('locale') or ctx.settings().get('language') or 'zh_CN')
         status = sign_out_deepseek_account(

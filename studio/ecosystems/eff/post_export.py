@@ -18,16 +18,29 @@ from studio.pipeline.blender.export.outguard import OutputDirError
 
 
 def bake_diffuse_variants(
-    mod: Path, work: Path, *, unconditional_only: bool = False
+    mod: Path,
+    work: Path,
+    *,
+    unconditional_only: bool = False,
+    profile: dict[str, Any] | None = None,
+    adapter_switches: dict[str, bool] | None = None,
+    parsed: Any = None,
 ) -> Path | None:
     """Pre-bake untinted diffuse variants for EFMI panel color switches and virtual copies."""
     from studio.pipeline.blender.export.textures import bake_untinted_diffuse
     from studio.pipeline.efmi.compute_diffuse import panel_diffuse_recipes
     from studio.pipeline.efmi.parser import parse_mod
 
+    if parsed is None:
+        parsed = parse_mod(
+            mod,
+            profile=profile,
+            adapter_switches=adapter_switches,
+            copy=False,
+        )
     baked: dict[str, list[dict[str, Any]]] = {}
     texture_cache: dict[tuple[Any, ...], str] = {}
-    for output, recipes in panel_diffuse_recipes(parse_mod(mod)).items():
+    for output, recipes in panel_diffuse_recipes(parsed).items():
         if unconditional_only and not (
             len(recipes) == 1 and not recipes[0].get('conditions')
         ):

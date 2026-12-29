@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import base64
 import binascii
+from collections import OrderedDict
+import copy
 import hashlib
 import io
 import json
@@ -10,6 +12,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 
 from studio.paths import Work
@@ -66,10 +69,42 @@ def package_mod_id(pkg_dir: Path) -> str:
     return Path(pkg_dir).name
 
 
-def describe_package(pkg_dir: Path) -> dict:
+_BASE_DESC_CACHE_MAX = 16
+_BASE_DESC_CACHE_LOCK = threading.Lock()
+_BASE_DESC_CACHE: OrderedDict[
+    tuple[str, int, int],
+    tuple[dict, dict[str, dict | None]],
+] = OrderedDict()
+
+
+def _describe_official_base_cached(base_dir: Path) -> tuple[dict, dict[str, dict | None]]:
+    """Cache official base package descriptions keyed by (resolved path, mod.ini mtime_ns, size)."""
+    resolved = base_dir.resolve()
+    ini_path = resolved / 'mod.ini'
+    st = ini_path.stat()
+    key = (str(resolved), st.st_mtime_ns, st.st_size)
+    with _BASE_DESC_CACHE_LOCK:
+        cached = _BASE_DESC_CACHE.get(key)
+        if cached is not None:
+            _BASE_DESC_CACHE.move_to_end(key)
+            return copy.deepcopy(cached[0]), cached[1]
+    parsed_imports: dict[str, dict | None] = {}
+    desc = describe_package(resolved, parsed_imports=parsed_imports)
+    with _BASE_DESC_CACHE_LOCK:
+        _BASE_DESC_CACHE[key] = (copy.deepcopy(desc), parsed_imports)
+        while len(_BASE_DESC_CACHE) > _BASE_DESC_CACHE_MAX:
+            _BASE_DESC_CACHE.popitem(last=False)
+    return desc, parsed_imports
+
+
+def describe_package(
+    pkg_dir: Path,
+    *,
+    parsed_imports: dict[str, dict | None] | None = None,
+) -> dict:
     """Describe an EFF package directory, translating missing INI errors to JsonRpcError."""
     try:
-        return _describe_package_impl(pkg_dir)
+        return _describe_package_impl(pkg_dir, parsed_imports=parsed_imports)
     except FileNotFoundError as exc:
         raise invalid_params(str(exc)) from exc
 
@@ -136,7 +171,8 @@ def register(registry: dict) -> None:
         if not pkg_dir.is_dir():
             raise invalid_params(f'package directory not found: {pkg_dir}')
         _emit_progress('describe', pkg_dir.name)
-        model = describe_package(pkg_dir)
+        model_imports: dict[str, dict | None] = {}
+        model = describe_package(pkg_dir, parsed_imports=model_imports)
         is_official = bool(
             params.get('prefab')
             or params.get('npcAssembly')
@@ -198,7 +234,9 @@ def register(registry: dict) -> None:
         model['packageDir'] = str(pkg_dir)
         model['texCacheDir'] = str(cache_dir)
         model['texCacheRootId'] = tex_cache_root_id
-        model['toonTextures'] = resolve_toon_textures(ctx, model)
+        model['toonTextures'] = resolve_toon_textures(
+            ctx, model, parsed_imports=model_imports
+        )
 
         actor = str(model.get('actor') or '').strip().lower()
         from studio.core.official_sources import find_official_character_source
@@ -216,7 +254,7 @@ def register(registry: dict) -> None:
             )
             if base_dir and base_dir != pkg_dir and (base_dir / 'mod.ini').is_file():
                 model['officialBasePath'] = str(base_dir)
-                base = describe_package(base_dir)
+                base, base_imports = _describe_official_base_cached(base_dir)
                 by_asset = {
                     part['sourceAsset'].casefold(): part
                     for part in base['parts'].values()
@@ -254,7 +292,9 @@ def register(registry: dict) -> None:
                         texCacheDir=str(cache_dir),
                         texCacheRootId=tex_cache_root_id,
                     )
-                    base['toonTextures'] = resolve_toon_textures(ctx, base)
+                    base['toonTextures'] = resolve_toon_textures(
+                        ctx, base, parsed_imports=base_imports
+                    )
                     model['baseParts'] = base
         if actor:
             attach_actor_companions(
@@ -278,6 +318,14 @@ def register(registry: dict) -> None:
             )
             if base_dir and base_dir != pkg_dir and (base_dir / 'mod.ini').is_file():
                 model['officialBasePath'] = str(base_dir)
+        # Strip bulky raw EFFMAT payloads from the JSON-RPC response now that
+        # materialProps (including effmatTextures) and toonTextures are resolved.
+        model.pop('materialPayloads', None)
+        if isinstance(model.get('baseParts'), dict):
+            model['baseParts'].pop('materialPayloads', None)
+        for comp in model.get('companions') or ():
+            if isinstance(comp, dict):
+                comp.pop('materialPayloads', None)
         return model
 
     def viewer_texture(ctx: ServerContext, params):

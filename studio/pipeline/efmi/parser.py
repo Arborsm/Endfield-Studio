@@ -502,6 +502,20 @@ def mod_parse_session():
         _job_parses.reset(token)
 
 
+def _canonical_profile_key(profile: dict[str, Any] | None) -> str:
+    """Treat ``None`` and ``{}`` identically while preserving non-empty profile data."""
+    if not profile:
+        return ''
+    return repr(profile)
+
+
+def _canonical_adapter_switches_key(adapter_switches: dict[str, bool] | None) -> tuple[str, ...]:
+    """Every adapter defaults to enabled; only disabled names change parse output."""
+    if not adapter_switches:
+        return ()
+    return tuple(sorted(str(k) for k, v in adapter_switches.items() if not v))
+
+
 def parse_mod(
     root: Path,
     ini_name: str | None = None,
@@ -509,17 +523,30 @@ def parse_mod(
     apply_supplement: bool = True,
     profile: dict[str, Any] | None = None,
     adapter_switches: dict[str, bool] | None = None,
+    copy: bool = True,
 ) -> ParsedMod:
-    """Parse an EFMI / 3DMigoto / XXMI mod directory into a ``ParsedMod``."""
+    """Parse an EFMI / 3DMigoto / XXMI mod directory into a ``ParsedMod``.
+
+    Pass ``copy=False`` only when the caller is guaranteed not to mutate the
+    returned ``ParsedMod`` (or any nested component/draw/dict inside it).
+    """
     cache = _job_parses.get()
     if cache is None:
         return _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches)
-    # Job options come from JSON. Preserve ordering and distinguish None from {}.
-    key = (str(Path(root)), ini_name, apply_supplement, repr(profile), repr(adapter_switches))
+    key = (
+        str(Path(root)),
+        ini_name,
+        apply_supplement,
+        _canonical_profile_key(profile),
+        _canonical_adapter_switches_key(adapter_switches),
+    )
     if key not in cache:
         cache[key] = _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches)
+    if not copy:
+        return cache[key]
     # Adapters and draw planning may mutate nested components.
-    return copy.deepcopy(cache[key])
+    import copy as _copy
+    return _copy.deepcopy(cache[key])
 
 
 @texture_probe_session()

@@ -27,6 +27,7 @@ export class MotionPlayer {
   private bodyMixer: THREE.AnimationMixer;
   private propMixer?: THREE.AnimationMixer;
   private previous = new Set<THREE.AnimationAction>();
+  private playing = new Set<THREE.AnimationAction>();
   private repeatedTail = false;
   get inRepeatedTail() { return this.repeatedTail; }
   private decorObjects: Set<THREE.Group>;
@@ -107,7 +108,8 @@ export class MotionPlayer {
   private sample() {
     const i = this.partIndex, current = this.program.parts[i], prev = this.program.parts[i - 1];
     const blend = prev && !this.repeatedTail && current.fade > 0 ? Math.min(1, (this.time - current.at) / current.fade) : 1;
-    const playing = new Set<THREE.AnimationAction>();
+    const playing = this.playing;
+    playing.clear();
     const pose = (p: PreparedPart, weight: number) => {
       const t = p.offset + Math.max(0, this.time - p.at) * p.speed;
       const drive = (mixer: THREE.AnimationMixer, clip: THREE.AnimationClip) => {
@@ -135,6 +137,8 @@ export class MotionPlayer {
         action.stop();
       }
     }
+    this.previous.clear();
+    this.playing = this.previous;
     this.previous = playing;
     this.bodyMixer.update(0);
     this.propMixer?.update(0);

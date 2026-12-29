@@ -48,16 +48,12 @@ def _prewarm_native_imports() -> None:
 
     numpy's OpenBLAS backend initializes its thread pool inside DllMain;
     loading it for the first time from a worker thread on Windows can
-    deadlock against the loader lock. Pipeline modules (efmi parser,
-    preview analysis) pull numpy transitively, so the first worker-thread
-    import must find everything already in sys.modules.
+    deadlock against the loader lock. Keeping numpy in sys.modules before
+    the RPC worker pool starts eliminates that deadlock without paying to
+    import pure-Python pipeline modules during startup.
     """
     try:
         import numpy  # noqa: F401
-    except ImportError:
-        pass
-    try:
-        import studio.pipeline.efmi.parser  # noqa: F401
     except ImportError:
         pass
 
@@ -136,7 +132,6 @@ def main(argv: list[str] | None = None) -> int:
     apply_wine_environment()
 
     proto_stdout = _isolate_protocol_stdout()
-    _prewarm_native_imports()
     ctx = ServerContext(resource_root, data_root, proto_stdout, data_root_explicit=data_root_explicit)
     ctx.roots.register('resource', resource_root)
     ctx.roots.register('data', data_root)
@@ -154,6 +149,9 @@ def main(argv: list[str] | None = None) -> int:
 
     # The root announcement must be the first frame on stdout.
     ctx.emit_roots()
+
+    # Prewarm numpy on the main thread before any RPC worker thread starts.
+    _prewarm_native_imports()
 
     # Keep lightweight handshake/metadata RPCs on a dedicated fast lane so
     # startup scans or network checks never delay backend readiness.

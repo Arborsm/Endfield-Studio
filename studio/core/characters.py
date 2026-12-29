@@ -21,15 +21,19 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from pathlib import Path
 import re
 import struct
+import threading
 from typing import Any
 
 from studio.core.effmesh_io import unwrap_effmesh_bytes
 from studio.core.official_sources import canonical_package_path
 from studio.core.official_sources import find_official_character_source
+from studio.core.official_sources import is_character_source_prefab
 from studio.core.official_sources import iter_official_source_dirs
+from studio.core.official_sources import legacy_hashed_package_path
 from studio.i18n import current_language
 from studio.i18n import tr
 from studio.paths import data_root as _default_data_root
@@ -253,11 +257,157 @@ def _load_dynamic_weapon_names(data_root: Path, res_root: Path) -> dict[str, tup
     return out
 
 
+_LIST_CHARACTERS_CACHE_LOCK = threading.Lock()
+_LIST_CHARACTERS_CACHE: dict[tuple[str, str, str], tuple[tuple[Any, ...], list[Path], tuple[tuple[int, int, int], ...], list[dict[str, Any]]]] = {}
+_LIST_CHARACTERS_CACHE_MAX = 8
+
+
+def clear_characters_cache() -> None:
+    """Clear the cached character roster (for tests or forced reloads)."""
+    with _LIST_CHARACTERS_CACHE_LOCK:
+        _LIST_CHARACTERS_CACHE.clear()
+
+
+def _stat_sig(path: Path | str) -> tuple[int, int, int]:
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        return (-1, -1, -1)
+
+
+def _dir_mod_ini_sig(base: Path) -> tuple[Any, ...]:
+    try:
+        st = os.stat(base)
+    except OSError:
+        return (-1,)
+    items: list[tuple[str, int, int, int]] = []
+    try:
+        with os.scandir(base) as it:
+            for dent in it:
+                try:
+                    if not dent.is_dir(follow_symlinks=False):
+                        continue
+                    ini_st = os.stat(os.path.join(dent.path, 'mod.ini'))
+                    items.append((dent.name.lower(), ini_st.st_mtime_ns, ini_st.st_size, ini_st.st_ino))
+                except OSError:
+                    items.append((dent.name.lower(), -1, -1, -1))
+    except OSError:
+        pass
+    items.sort()
+    return (st.st_mtime_ns, tuple(items))
+
+
+def _eff_source_sig(eff_src: Path) -> tuple[Any, ...]:
+    try:
+        st = os.stat(eff_src)
+    except OSError:
+        return (-1,)
+    direct = _dir_mod_ini_sig(eff_src)
+    assets = eff_src / 'assets'
+    assets_items: list[tuple[str, int, int, int]] = []
+    if assets.is_dir():
+        for dirpath, dirnames, filenames in os.walk(assets):
+            if os.path.basename(dirpath).lower().endswith('.eff'):
+                dirnames[:] = []
+                if 'mod.ini' in filenames:
+                    ini_sig = _stat_sig(os.path.join(dirpath, 'mod.ini'))
+                    assets_items.append((os.path.relpath(dirpath, assets).lower(), *ini_sig))
+        assets_items.sort()
+    return (st.st_mtime_ns, direct, tuple(assets_items))
+
+
+def _list_characters_env_sig(res_root: Path, data_root: Path) -> tuple[Any, ...]:
+    cfg_dir = res_root / 'config'
+    cfg_items: list[tuple[str, int, int, int]] = []
+    cfg_mtime = -1
+    try:
+        cfg_mtime = os.stat(cfg_dir).st_mtime_ns
+        with os.scandir(cfg_dir) as it:
+            for dent in it:
+                low = dent.name.lower()
+                if not low.endswith('.json') or low == 'character_fingerprints.json':
+                    continue
+                try:
+                    st = dent.stat()
+                    cfg_items.append((low, st.st_mtime_ns, st.st_size, st.st_ino))
+                except OSError:
+                    cfg_items.append((low, -1, -1, -1))
+        cfg_items.sort()
+    except OSError:
+        pass
+
+    deps_dir = resolve_deps_dir(data_root)
+    ws_dir = deps_dir / 'animestudio-workspace'
+    eidx_sig = _stat_sig(ws_dir / 'index' / 'endfield_assets.eidx')
+    wpn_names_sigs = (
+        _stat_sig(data_root / Work.PREVIEWS / 'weapon-names.json'),
+        _stat_sig(res_root / Work.PREVIEWS / 'weapon-names.json'),
+        _stat_sig(ws_dir),
+    )
+
+    roots = [data_root] if res_root == data_root else [data_root, res_root]
+    src_sigs: list[tuple[Any, ...]] = []
+    for r in roots:
+        vo_root = r / Work.VIEWER_OFFICIAL
+        vo_buckets: list[tuple[str, tuple[Any, ...]]] = []
+        try:
+            vo_mtime = os.stat(vo_root).st_mtime_ns
+            with os.scandir(vo_root) as it:
+                for dent in it:
+                    try:
+                        if dent.is_dir(follow_symlinks=False):
+                            vo_buckets.append((dent.name.lower(), _dir_mod_ini_sig(Path(dent.path))))
+                    except OSError:
+                        pass
+            vo_buckets.sort()
+            vo_sig: tuple[Any, ...] = (vo_mtime, tuple(vo_buckets))
+        except OSError:
+            vo_sig = (-1,)
+        src_sigs.append((
+            _dir_mod_ini_sig(r / 'inputs' / 'eff-character-sources'),
+            _dir_mod_ini_sig(r / 'inputs' / 'eff-weapon-sources'),
+            vo_sig,
+            _eff_source_sig(r / 'inputs' / 'eff-source'),
+        ))
+
+    return (cfg_mtime, tuple(cfg_items), eidx_sig, wpn_names_sigs, tuple(src_sigs))
+
+
+def _clone_roster(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            **e,
+            'display_names': dict(e['display_names']) if isinstance(e.get('display_names'), dict) else {},
+            'aliases': list(e['aliases']) if isinstance(e.get('aliases'), list) else [],
+        }
+        for e in entries
+    ]
+
+
 def list_characters(root: Path | None = None) -> list[dict[str, Any]]:
     """Return the complete character & weapon target roster from catalog, VFS index, and .eff sources."""
     res_root, data_root = _split_roots(root)
+    lang = current_language()
+    cache_key = (str(res_root), str(data_root), lang)
+    env_sig = _list_characters_env_sig(res_root, data_root)
+    with _LIST_CHARACTERS_CACHE_LOCK:
+        cached = _LIST_CHARACTERS_CACHE.get(cache_key)
+        if cached is not None:
+            cached_env_sig, extra_paths, extra_sigs, cached_roster = cached
+            if cached_env_sig == env_sig:
+                if not extra_paths or tuple(_stat_sig(p) for p in extra_paths) == extra_sigs:
+                    return _clone_roster(cached_roster)
+
     by_internal: dict[str, dict[str, Any]] = {}
     ordered: list[dict[str, Any]] = []
+    # Resolve the canonical base dir once instead of calling nt._getfinalpathname 230+ times.
+    char_src_base = data_root / 'inputs' / 'eff-character-sources'
+    if char_src_base.exists():
+        char_src_base = char_src_base.resolve()
+    viewer_off_base = data_root / Work.VIEWER_OFFICIAL
+    if viewer_off_base.exists():
+        viewer_off_base = viewer_off_base.resolve()
 
     def _register_catalog_item(item: dict[str, Any], default_kind: str) -> None:
         internal = str(item.get('internal') or '').strip()
@@ -275,7 +425,14 @@ def list_characters(root: Path | None = None) -> list[dict[str, Any]]:
         )
         full_prefab = _prefab_for(internal, prefab or None)
         configured_pkg = item.get('official_package') or item.get('official_source_dir')
-        off_path = _official_path_for(data_root, internal, configured_pkg, prefab=full_prefab)
+        if configured_pkg:
+            off_path = _official_path_for(data_root, internal, configured_pkg, prefab=full_prefab)
+        elif is_character_source_prefab(full_prefab):
+            stem = full_prefab.rsplit('/', 1)[-1].rsplit('.', 1)[0]
+            off_path = char_src_base / f'{stem}.eff'
+        else:
+            hashed = legacy_hashed_package_path(data_root, full_prefab)
+            off_path = viewer_off_base / hashed.parent.name / hashed.name
         raw_aliases = [
             cid.lower(),
             internal.lower(),
@@ -289,7 +446,7 @@ def list_characters(root: Path | None = None) -> list[dict[str, Any]]:
         entry: dict[str, Any] = {
             'id': cid,
             'kind': kind,
-            'display_name': localized_display_name(item),
+            'display_name': localized_display_name(item, language=lang),
             'display_names': dict(names_dict) if isinstance(names_dict, dict) else {},
             'internal': internal,
             'prefab': full_prefab,
@@ -439,7 +596,7 @@ def list_characters(root: Path | None = None) -> list[dict[str, Any]]:
         if stem.lower().startswith('chr_') and stem.lower().endswith('_postmodel'):
             internal = stem[: -len('_postmodel')]
             if internal.lower() in by_internal:
-                by_internal[internal.lower()]['official_package'] = str(eff_dir.resolve())
+                by_internal[internal.lower()]['official_package'] = str(eff_dir)
                 by_internal[internal.lower()]['has_source'] = True
                 continue
             parts = internal.split('_', 2)
@@ -450,7 +607,7 @@ def list_characters(root: Path | None = None) -> list[dict[str, Any]]:
                 'display_name': short,
                 'internal': internal,
                 'prefab': _prefab_for(internal),
-                'official_package': str(eff_dir.resolve()),
+                'official_package': str(eff_dir),
                 'has_source': True,
                 'aliases': [short.lower(), internal.lower()],
             }
@@ -459,7 +616,7 @@ def list_characters(root: Path | None = None) -> list[dict[str, Any]]:
         elif stem.lower().startswith('wpn_'):
             internal = stem.lower()
             if internal in by_internal:
-                by_internal[internal]['official_package'] = str(eff_dir.resolve())
+                by_internal[internal]['official_package'] = str(eff_dir)
                 by_internal[internal]['has_source'] = True
                 continue
             entry = {
@@ -468,7 +625,7 @@ def list_characters(root: Path | None = None) -> list[dict[str, Any]]:
                 'display_name': internal,
                 'internal': internal,
                 'prefab': _prefab_for(internal),
-                'official_package': str(eff_dir.resolve()),
+                'official_package': str(eff_dir),
                 'has_source': True,
                 'aliases': [internal],
             }
@@ -480,6 +637,24 @@ def list_characters(root: Path | None = None) -> list[dict[str, Any]]:
         vinfo = character_variant_info(str(entry.get('id') or ''), known_ids)
         if vinfo is not None:
             entry['base_id'], entry['variant_kind'] = vinfo
+
+    extra_paths: list[Path] = []
+    seen_extra: set[str] = set()
+    for entry in ordered:
+        cfg_dir = entry.get('official_source_dir')
+        if cfg_dir:
+            p = Path(str(cfg_dir))
+            resolved_cfg = p if p.is_absolute() else (data_root / p)
+            ini_candidate = resolved_cfg / 'mod.ini'
+            k = str(ini_candidate).casefold()
+            if k not in seen_extra:
+                seen_extra.add(k)
+                extra_paths.append(ini_candidate)
+    extra_sigs = tuple(_stat_sig(p) for p in extra_paths)
+    with _LIST_CHARACTERS_CACHE_LOCK:
+        if len(_LIST_CHARACTERS_CACHE) >= _LIST_CHARACTERS_CACHE_MAX and cache_key not in _LIST_CHARACTERS_CACHE:
+            _LIST_CHARACTERS_CACHE.pop(next(iter(_LIST_CHARACTERS_CACHE)))
+        _LIST_CHARACTERS_CACHE[cache_key] = (env_sig, extra_paths, extra_sigs, _clone_roster(ordered))
 
     return ordered
 

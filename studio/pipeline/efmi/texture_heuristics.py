@@ -323,14 +323,22 @@ class TextureKindInference:
         if key in self._srgb_stats_cache:
             return self._srgb_stats_cache[key]
         res_stats: tuple[float, float, float, float] | None = None
-        tc = self._get_texconv()
-        if tc is not None and path.is_file():
-            try:
-                im = _probe_pixels(tc, path).astype(np.float32) / 255.0
-            except (OSError, subprocess.SubprocessError, ValueError, pc.WineUnavailableError):
-                im = None
-        else:
-            im = None
+        im: np.ndarray | None = None
+        cached_px = self._pixels_cache.get(key)
+        if cached_px is not None:
+            im = cached_px[2].astype(np.float32) / 255.0
+        elif path.is_file():
+            tc = self._get_texconv()
+            if tc is not None:
+                if path.suffix.lower() == '.dds' and key not in self._pixels_cache:
+                    probe = self.sample_dds_pixels(path)
+                    if probe is not None:
+                        im = probe[2].astype(np.float32) / 255.0
+                else:
+                    try:
+                        im = _probe_pixels(tc, path).astype(np.float32) / 255.0
+                    except (OSError, subprocess.SubprocessError, ValueError, pc.WineUnavailableError):
+                        im = None
         if im is None and path.is_file():
             try:
                 from PIL import Image

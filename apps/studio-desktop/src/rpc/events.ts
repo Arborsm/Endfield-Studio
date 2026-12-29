@@ -16,6 +16,29 @@ import { useJobStore, type JobEntry } from '../stores/jobStore';
 import { call, onAnyNotification } from './client';
 
 let booted = false;
+let charsInFlight: Promise<void> | null = null;
+const STARTUP_UPDATE_CHECK_DELAY_MS = 1500;
+
+export function ensureCatalogChars(backendLang: string): Promise<void> {
+  const app = useAppStore.getState();
+  if (app.catalogChars.length > 0) {
+    return Promise.resolve();
+  }
+  if (charsInFlight) {
+    return charsInFlight;
+  }
+  charsInFlight = call('chars.list')
+    .then((res) => {
+      if (res && Array.isArray(res.characters)) {
+        useAppStore.getState().setCatalogChars(res.characters, backendLang);
+      }
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      charsInFlight = null;
+    });
+  return charsInFlight;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object';
@@ -166,22 +189,28 @@ export async function bootstrapRpc(): Promise<void> {
   });
 
   try {
-    const [info, settings, roots] = await Promise.all([
+    const [info, settings] = await Promise.all([
       call('app.info'),
       call('settings.get'),
-      call('fs.roots'),
     ]);
     app().setInfo(info);
     app().setSettings(settings.settings);
     app().setWallpaperRef(settings.wallpaperRef ?? null);
-    app().setRoots(roots.roots);
+    const infoRoots = (info as { roots?: FsRoot[] }).roots;
+    if (Array.isArray(infoRoots)) {
+      app().setRoots(infoRoots);
+    } else {
+      const roots = await call('fs.roots');
+      app().setRoots(roots.roots);
+    }
     const lang =
       typeof settings.settings.language === 'string'
         ? settings.settings.language
         : undefined;
     applyLanguage(lang);
     const backendLang = toBackendLanguage(lang);
-    await call('app.setLanguage', { language: backendLang }).catch(
+    // Do not block ready state on app.setLanguage; chain chars.list after it.
+    const langReady = call('app.setLanguage', { language: backendLang }).catch(
       () => undefined,
     );
     app().setBackendState('ready');
@@ -203,22 +232,18 @@ export async function bootstrapRpc(): Promise<void> {
       })
       .catch(() => undefined);
     // Prefetch character/weapon roster once into global store so Library & Workspace paint avatars immediately.
-    void call('chars.list')
-      .then((res) => {
-        if (res && Array.isArray(res.characters)) {
-          app().setCatalogChars(res.characters, backendLang);
-        }
-      })
-      .catch(() => undefined);
-    // Silent startup update check (15-min disk cache; non-blocking)
+    void langReady.then(() => ensureCatalogChars(backendLang));
+    // Defer silent update check slightly so it does not contend with the initial library.scan.
     const startupRevision = depsRevision;
-    void call('app.checkUpdates', { force: false })
-      .then((report) => {
-        if (startupRevision === depsRevision && !app().updateReport && Array.isArray(report?.modules)) {
-          app().setUpdateReport(report);
-        }
-      })
-      .catch(() => undefined);
+    window.setTimeout(() => {
+      void call('app.checkUpdates', { force: false })
+        .then((report) => {
+          if (startupRevision === depsRevision && !app().updateReport && Array.isArray(report?.modules)) {
+            app().setUpdateReport(report);
+          }
+        })
+        .catch(() => undefined);
+    }, STARTUP_UPDATE_CHECK_DELAY_MS);
 
     // Post-update changelog check & baseline version recording
     const currentVersion = normalizeVersion(info.version || '');

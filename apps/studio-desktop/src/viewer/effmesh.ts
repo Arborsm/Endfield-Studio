@@ -4,6 +4,8 @@
  * mismatches throw, never silently pass.
  */
 
+const UTF8_DECODER = new TextDecoder('utf-8');
+
 export class BinaryReader {
   private view: DataView;
   private bytes: Uint8Array;
@@ -49,7 +51,7 @@ export class BinaryReader {
     return value;
   }
 
-  string(): string {
+  private readStringLength(): number {
     // varint length prefix, then UTF-8 bytes.
     let value = 0;
     let shift = 0;
@@ -64,7 +66,19 @@ export class BinaryReader {
         throw new Error('invalid EFF string length');
       }
     }
-    return new TextDecoder('utf-8').decode(this.take(value));
+    return value;
+  }
+
+  string(): string {
+    return UTF8_DECODER.decode(this.take(this.readStringLength()));
+  }
+
+  skipString(): void {
+    const len = this.readStringLength();
+    if (len < 0 || this.pos + len > this.buffer.byteLength) {
+      throw new Error('truncated EFF file');
+    }
+    this.pos += len;
   }
 
   floatArray(): Float32Array {
@@ -283,7 +297,7 @@ export async function decodeEffMeshAsync(buffer: ArrayBuffer): Promise<EffMesh> 
 export function decodeEffMesh(buffer: ArrayBuffer): EffMesh {
   const reader = new BinaryReader(buffer);
   const magicBytes = reader.take(8);
-  const magic = new TextDecoder().decode(magicBytes);
+  const magic = UTF8_DECODER.decode(magicBytes);
   if (magic !== MAGIC_MESH) {
     throw new Error('not an EFF mesh');
   }
@@ -355,8 +369,8 @@ export function decodeEffMesh(buffer: ArrayBuffer): EffMesh {
   // must be consumed to keep the stream aligned.
   const boneSourcesCount = reader.i32();
   for (let i = 0; i < Math.max(0, boneSourcesCount); i++) {
-    reader.string();
-    reader.string();
+    reader.skipString();
+    reader.skipString();
     reader.u32();
   }
   const candidateSlots = reader.i32();
@@ -369,8 +383,8 @@ export function decodeEffMesh(buffer: ArrayBuffer): EffMesh {
       throw new Error('invalid mesh bone source candidate count');
     }
     for (let c = 0; c < candidateCount; c++) {
-      reader.string();
-      reader.string();
+      reader.skipString();
+      reader.skipString();
       reader.u32();
     }
   }

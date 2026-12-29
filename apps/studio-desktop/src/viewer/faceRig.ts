@@ -171,6 +171,7 @@ export class FaceExpressionRig {
   private blinkEnabled = true;
 
   private shownTargetKey = '';
+  private appliedStaticKey = '';
   private fadeProgress = 1;
 
   private blinkTime: number | null = null;
@@ -366,9 +367,16 @@ export class FaceExpressionRig {
     return count;
   }
 
+  markDirty(): void {
+    this.appliedStaticKey = '';
+  }
+
   setPickedExpression(name: string | null): void {
     if (name === null || this.emotions.has(name)) {
-      this.pickedEmotion = name;
+      if (this.pickedEmotion !== name) {
+        this.pickedEmotion = name;
+        this.appliedStaticKey = '';
+      }
     }
   }
 
@@ -378,15 +386,22 @@ export class FaceExpressionRig {
     }
     this.blinkEnabled = enabled;
     this.blinkTime = null;
+    this.appliedStaticKey = '';
     this.resetBlinkWait();
   }
 
   setFollowClipFace(enabled: boolean): void {
-    this.followClipFace = enabled;
+    if (this.followClipFace !== enabled) {
+      this.followClipFace = enabled;
+      this.appliedStaticKey = '';
+    }
   }
 
   setClipFaceAnim(animName: string | null): void {
-    this.clipAnimName = animName;
+    if (this.clipAnimName !== animName) {
+      this.clipAnimName = animName;
+      this.appliedStaticKey = '';
+    }
   }
 
   private resetBlinkWait(): void {
@@ -422,6 +437,7 @@ export class FaceExpressionRig {
   update(dt: number, clipTime: number, embeddedFace = false): void {
     if (embeddedFace && this.followClipFace && !this.pickedEmotion && !this.clipAnimName) {
       this.shownTargetKey = '';
+      this.appliedStaticKey = '';
       return;
     }
     if (!this.bones.length) {
@@ -441,6 +457,7 @@ export class FaceExpressionRig {
     if (this.shownTargetKey && this.shownTargetKey !== targetKey) {
       this.prevWeights.set(this.weights);
       this.fadeProgress = 0;
+      this.appliedStaticKey = '';
     }
     if (!this.shownTargetKey) {
       this.fadeProgress = 1;
@@ -452,6 +469,34 @@ export class FaceExpressionRig {
 
     const emoKey = this.pickedEmotion ?? this.defaultEmotion;
     const emo = this.emotions.get(emoKey) ?? this.emotions.get(this.defaultEmotion);
+    const pauseBlink = useAnim && this.clipAnimName ? Boolean(this.anims.get(this.clipAnimName)?.pauseBlink) : false;
+    const blinkCurve = this.blinkEnabled && !pauseBlink ? emo?.blink ?? null : null;
+    const hasEyeDrift = Boolean(emo?.eyeDrift && emo.eyeDrift.duration > 0);
+
+    // Advance blink timer and short-circuit when the facial pose is completely static.
+    if (blinkCurve && blinkCurve.duration > 0) {
+      if (this.blinkTime !== null) {
+        this.blinkTime += clampedDt * (emo?.speed ?? 1);
+        if (this.blinkTime >= blinkCurve.duration) {
+          this.blinkTime = null;
+          this.resetBlinkWait();
+        }
+      } else {
+        this.blinkWait -= clampedDt;
+        if (this.blinkWait <= 0) {
+          this.blinkTime = 0;
+        }
+      }
+    }
+    if (
+      !useAnim &&
+      this.fadeProgress >= 1 &&
+      this.blinkTime === null &&
+      !hasEyeDrift &&
+      this.appliedStaticKey === targetKey
+    ) {
+      return;
+    }
 
     this.clearWeights();
 
@@ -485,44 +530,28 @@ export class FaceExpressionRig {
     }
 
     // Automatic blink (suppressed during explicit pauseBlink anims)
-    const pauseBlink = useAnim && this.clipAnimName ? Boolean(this.anims.get(this.clipAnimName)?.pauseBlink) : false;
-    const blinkCurve = this.blinkEnabled && !pauseBlink ? emo?.blink ?? null : null;
-    if (blinkCurve && blinkCurve.duration > 0) {
-      if (this.blinkTime !== null) {
-        this.blinkTime += clampedDt * (emo?.speed ?? 1);
-        if (this.blinkTime >= blinkCurve.duration) {
-          this.blinkTime = null;
-          this.resetBlinkWait();
+    if (blinkCurve && blinkCurve.duration > 0 && this.blinkTime !== null) {
+      for (const [part, items] of blinkCurve.parts) {
+        if (!items.length) {
+          continue;
         }
-      } else {
-        this.blinkWait -= clampedDt;
-        if (this.blinkWait <= 0) {
-          this.blinkTime = 0;
-        }
-      }
-      if (this.blinkTime !== null) {
-        for (const [part, items] of blinkCurve.parts) {
-          if (!items.length) {
-            continue;
-          }
-          const bw = clamp01(sampleCurve(blinkCurve.rate, items[0].samples, this.blinkTime));
-          if (BLINK_AFFECTED_PARTS.has(part)) {
-            for (let i = 0; i < this.activeCount; i++) {
-              const c = this.activeList[i];
-              if (this.ctrls[c].part === part) {
-                this.weights[c] = clamp01(this.weights[c]) * (1 - bw);
-              }
+        const bw = clamp01(sampleCurve(blinkCurve.rate, items[0].samples, this.blinkTime));
+        if (BLINK_AFFECTED_PARTS.has(part)) {
+          for (let i = 0; i < this.activeCount; i++) {
+            const c = this.activeList[i];
+            if (this.ctrls[c].part === part) {
+              this.weights[c] = clamp01(this.weights[c]) * (1 - bw);
             }
           }
-          for (const item of items) {
-            this.setWeight(item.ctrl, clamp01(sampleCurve(blinkCurve.rate, item.samples, this.blinkTime)));
-          }
+        }
+        for (const item of items) {
+          this.setWeight(item.ctrl, clamp01(sampleCurve(blinkCurve.rate, item.samples, this.blinkTime)));
         }
       }
     }
 
     // Subtle living eye drift when idle
-    if (emo?.eyeDrift && emo.eyeDrift.duration > 0) {
+    if (hasEyeDrift && emo?.eyeDrift) {
       this.driftTime = (this.driftTime + clampedDt * emo.eyeDriftSpeed) % emo.eyeDrift.duration;
       for (const list of emo.eyeDrift.parts.values()) {
         for (const { ctrl, samples } of list) {
@@ -576,9 +605,14 @@ export class FaceExpressionRig {
       bone.quaternion.copy(this.scratchQuat);
       bone.scale.copy(this.scratchScale);
     }
+    this.appliedStaticKey =
+      !useAnim && this.fadeProgress >= 1 && this.blinkTime === null && !hasEyeDrift
+        ? targetKey
+        : '';
   }
 
   dispose(): void {
+    this.appliedStaticKey = '';
     for (let i = 0; i < this.bones.length; i++) {
       const bone = this.bones[i];
       if (!bone) {

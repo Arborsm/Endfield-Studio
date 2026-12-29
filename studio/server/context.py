@@ -1,6 +1,7 @@
 """Shared server context: roots, jobs, settings access, stdout writer."""
 from __future__ import annotations
 
+import copy
 import threading
 from pathlib import Path
 from typing import Any, BinaryIO, Callable
@@ -25,6 +26,9 @@ class ServerContext:
         self.jobs = JobManager(self.notify)
         self._key_locks: dict[str, threading.Lock] = {}
         self._key_locks_guard = threading.Lock()
+        self._settings_lock = threading.Lock()
+        self._settings_cache_sig: tuple[int, int] | None = None
+        self._settings_cache: dict[str, Any] | None = None
         self.shutdown_event = threading.Event()
 
     # ---- protocol output -------------------------------------------------
@@ -57,19 +61,39 @@ class ServerContext:
         return changed
 
     def register_dynamic_root(self, prefix: str, path: str | Path) -> str | None:
-        known = {entry['id'] for entry in self.roots.snapshot()}
-        root_id = self.roots.register_dynamic(prefix, path)
-        if root_id and root_id not in known:
+        root_id, changed = self.roots.register_dynamic_ex(prefix, path)
+        if root_id and changed:
             self.emit_roots()
         return root_id
 
     # ---- settings --------------------------------------------------------
 
+    def _settings_sig(self, path: Path) -> tuple[int, int]:
+        try:
+            st = path.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return (-1, -1)
+
     def settings(self) -> dict[str, Any]:
-        return core_settings.load_settings(self.data_root / Work.SETTINGS)
+        settings_path = self.data_root / Work.SETTINGS
+        sig = self._settings_sig(settings_path)
+        with self._settings_lock:
+            if self._settings_cache is not None and self._settings_cache_sig == sig:
+                return copy.deepcopy(self._settings_cache)
+        loaded = core_settings.load_settings(settings_path)
+        with self._settings_lock:
+            self._settings_cache_sig = sig
+            self._settings_cache = copy.deepcopy(loaded)
+        return loaded
 
     def merge_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
-        merged = core_settings.merge_settings(patch, self.data_root / Work.SETTINGS)
+        settings_path = self.data_root / Work.SETTINGS
+        merged = core_settings.merge_settings(patch, settings_path)
+        sig = self._settings_sig(settings_path)
+        with self._settings_lock:
+            self._settings_cache_sig = sig
+            self._settings_cache = copy.deepcopy(merged)
         self.notify('settings.changed', {'settings': merged})
         return merged
 

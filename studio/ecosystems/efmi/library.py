@@ -1,10 +1,13 @@
 """EFMI / XXMI Mods directory scanning and DISABLED-prefix lifecycle management."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 from pathlib import Path
 import re
 import shutil
 import tempfile
+import threading
 from typing import Any
 
 from studio.core.characters import auto_detect_character
@@ -27,10 +30,38 @@ from studio.core.mod_profiles import compute_character_conflicts, normalized_cha
 from studio.ecosystems.base import ModRecord
 from studio.ecosystems.base import make_thumbnail
 from studio.ecosystems.efmi.runtime import resolve_efmi_mods_dir
-from studio.i18n import tr
+from studio.i18n import current_language, tr
 from studio.paths import Work
 
 _DISABLED_PREFIX_RE = re.compile(r'^disabled[\s_-]*', re.IGNORECASE)
+_EFMI_CACHE_LOCK = threading.Lock()
+# Maps normalized mod path -> ((dir_mtime_ns, ini_mtime_ns, ini_size, lang), cached_meta)
+_EFMI_FOLDER_CACHE: dict[str, tuple[tuple[int, int, int, str], dict[str, Any]]] = {}
+
+
+def _efmi_thumb_dest(cache_dir: Path, src: Path, size: int, mtime_int: int) -> Path:
+    digest = hashlib.md5(str(src).encode('utf-8'), usedforsecurity=False).hexdigest()[:16]
+    return cache_dir / f'{digest}_{mtime_int}_{size}_720.jpg'
+
+
+def _efmi_folder_sig(mod_path: Path, ini_rel: str, lang: str) -> tuple[int, int, int, str]:
+    try:
+        dir_mtime_ns = mod_path.stat().st_mtime_ns
+    except OSError:
+        dir_mtime_ns = -1
+    ini_mtime_ns = -1
+    ini_size = -1
+    if ini_rel:
+        ini_p = Path(ini_rel)
+        if not ini_p.is_absolute():
+            ini_p = mod_path / ini_p
+        try:
+            st = ini_p.stat()
+            ini_mtime_ns = st.st_mtime_ns
+            ini_size = st.st_size
+        except OSError:
+            pass
+    return (dir_mtime_ns, ini_mtime_ns, ini_size, lang)
 
 
 def matches_efmi_ignore(patterns: list[str], rel_id: str) -> bool:
@@ -76,7 +107,6 @@ def scan_efmi_library(
     force: bool = False,
 ) -> dict[str, Any]:
     """Scan the configured EFMI Mods directory and return active/disabled mod entries."""
-    del force
     mods_root = resolve_efmi_mods_dir(ctx, explicit_dir)
     if mods_root is None or not mods_root.is_dir():
         return {
@@ -100,11 +130,14 @@ def scan_efmi_library(
     cache_root = ctx.register_dynamic_root('thumbnails', cache_dir)
     roster = list_characters()
     display_names = {c['id']: c['display_name'] for c in roster}
+    lang = current_language()
 
     entries: list[dict[str, Any]] = []
     active_by_char: dict[str, int] = {}
     active_count = 0
     disabled_count = 0
+    cold_thumbs: list[tuple[int, Path]] = []
+    live_keys: set[str] = set()
 
     for item in found:
         mod_path = Path(item['path']).resolve()
@@ -121,43 +154,76 @@ def scan_efmi_library(
         else:
             disabled_count += 1
 
-        try:
-            char_id, det_reason = auto_detect_character(None, mod_path, roster=roster)
-        except (OSError, ValueError, RuntimeError):
-            char_id, det_reason = None, ''
-        char_id = char_id or ''
+        ini_rel = str(item.get('ini') or '')
+        cache_key = str(mod_path).lower()
+        live_keys.add(cache_key)
+        sig = _efmi_folder_sig(mod_path, ini_rel, lang)
+
+        cached_meta: dict[str, Any] | None = None
+        if not force:
+            with _EFMI_CACHE_LOCK:
+                hit = _EFMI_FOLDER_CACHE.get(cache_key)
+                if hit is not None and hit[0] == sig:
+                    cached_meta = hit[1]
+
+        if cached_meta is None:
+            try:
+                char_id, det_reason = auto_detect_character(None, mod_path, roster=roster)
+            except (OSError, ValueError, RuntimeError):
+                char_id, det_reason = None, ''
+            preview_src = find_preview_in_dir(mod_path)
+            cached_meta = {
+                'char_id': char_id or '',
+                'det_reason': det_reason or '',
+                'name': meaningful_efmi_mod_name(mod_path, stop_at=mods_root),
+                'size_mb': round(dir_size_mb(mod_path), 2),
+                'preview_src': str(Path(preview_src).resolve()) if preview_src else '',
+            }
+            with _EFMI_CACHE_LOCK:
+                _EFMI_FOLDER_CACHE[cache_key] = (sig, cached_meta)
+
+        char_id = cached_meta['char_id']
+        det_reason = cached_meta['det_reason']
         char_display = display_names.get(char_id, char_id) if char_id else ''
         if enabled and normalized_character(char_id):
             active_by_char[char_id] = active_by_char.get(char_id, 0) + 1
 
-        preview_src = find_preview_in_dir(mod_path)
+        preview_src_str = cached_meta['preview_src']
         preview_ref = None
         preview_full = None
-        if preview_src:
-            p_src = Path(preview_src).resolve()
-            if mods_root_id and p_src.is_file():
-                try:
-                    preview_full = {
-                        'rootId': mods_root_id,
-                        'relativePath': p_src.relative_to(mods_root).as_posix(),
-                    }
-                except ValueError:
-                    pass
-            thumb = make_thumbnail(ctx, p_src)
-            if thumb and cache_root:
-                preview_ref = {'rootId': cache_root, 'relativePath': thumb.name}
-            elif preview_full:
-                preview_ref = preview_full
+        if preview_src_str:
+            p_src = Path(preview_src_str)
+            try:
+                p_stat = p_src.stat()
+            except OSError:
+                p_stat = None
+            if p_stat is not None:
+                if mods_root_id:
+                    try:
+                        preview_full = {
+                            'rootId': mods_root_id,
+                            'relativePath': p_src.relative_to(mods_root).as_posix(),
+                        }
+                    except ValueError:
+                        pass
+                thumb_dest = _efmi_thumb_dest(cache_dir, p_src, p_stat.st_size, int(p_stat.st_mtime))
+                if thumb_dest.is_file() and cache_root:
+                    preview_ref = {'rootId': cache_root, 'relativePath': thumb_dest.name}
+                else:
+                    if preview_full:
+                        preview_ref = preview_full
+                    if cache_root:
+                        cold_thumbs.append((len(entries), p_src))
 
         rec = ModRecord(
             id=rel_id,
             ecosystem='efmi',
-            name=meaningful_efmi_mod_name(mod_path, stop_at=mods_root),
+            name=cached_meta['name'],
             path=str(mod_path),
             enabled=enabled,
             char_id=char_id,
             char_display=char_display,
-            size_mb=round(dir_size_mb(mod_path), 2),
+            size_mb=cached_meta['size_mb'],
             preview=preview_ref,
             preview_full=preview_full,
             switch_count=0,
@@ -166,13 +232,29 @@ def scan_efmi_library(
             meta={
                 'folder_name': mod_path.name,
                 'rel_id': rel_id,
-                'ini': item.get('ini', ''),
-                'detection_reason': det_reason or '',
+                'ini': ini_rel,
+                'detection_reason': det_reason,
                 'ancestor_disabled': enabled is False
                 and not mod_path.name.lower().startswith('disabled'),
             },
         )
         entries.append(rec.to_dict())
+
+    if cold_thumbs and cache_root:
+        def _build_thumb(task: tuple[int, Path]) -> tuple[int, Path | None]:
+            idx, src_p = task
+            return idx, make_thumbnail(ctx, src_p)
+
+        with ThreadPoolExecutor(max_workers=min(4, len(cold_thumbs)), thread_name_prefix='efmi-thumb') as pool:
+            for idx, thumb in pool.map(_build_thumb, cold_thumbs):
+                if thumb:
+                    entries[idx]['preview'] = {'rootId': cache_root, 'relativePath': thumb.name}
+
+    root_prefix = str(mods_root).lower()
+    with _EFMI_CACHE_LOCK:
+        stale = [k for k in _EFMI_FOLDER_CACHE if k.startswith(root_prefix) and k not in live_keys]
+        for k in stale:
+            _EFMI_FOLDER_CACHE.pop(k, None)
 
     conflict_chars = sorted(cid for cid, cnt in active_by_char.items() if cnt > 1)
     entries.sort(key=lambda e: (not e['enabled'], e['name'].lower()))
@@ -251,6 +333,7 @@ def import_efmi_mod(
     *,
     overwrite: bool = False,
     explicit_dir: str | None = None,
+    move_source: bool = False,
 ) -> list[str]:
     """Deploy an EFMI mod folder or archive directly into the XXMI EFMI Mods directory."""
     if explicit_dir:
@@ -269,6 +352,8 @@ def import_efmi_mod(
             mod_dir: Path,
             preferred_name: str | None = None,
             tree_root: Path | None = None,
+            *,
+            do_move: bool = False,
         ) -> Path:
             name = _clean_display_name(preferred_name or mod_dir.name)
             if not name or name in ('.', '..') or Path(name).name != name or ':' in name or '\\' in name:
@@ -286,62 +371,81 @@ def import_efmi_mod(
                     dest = unique_dest(mods_root, name)
                     if is_efmi_folder_ignored(ctx.data_root, mods_root, dest.name):
                         raise ValueError(tr('library.errors.ignored_mod', folder=dest.name))
-            shutil.copytree(mod_dir, dest)
-            if tree_root is not None and not find_preview_in_dir(dest):
+            anc_prev: Path | None = None
+            if tree_root is not None and not find_preview_in_dir(mod_dir):
                 cur_anc = mod_dir.parent
                 tree_res = tree_root.resolve()
                 while cur_anc == tree_res or tree_res in cur_anc.parents:
-                    anc_prev = find_preview_in_dir(cur_anc)
-                    if anc_prev is not None:
-                        shutil.copy2(anc_prev, dest / f'preview{anc_prev.suffix.lower()}')
+                    found_prev = find_preview_in_dir(cur_anc)
+                    if found_prev is not None:
+                        anc_prev = found_prev
                         break
                     if cur_anc == tree_res:
                         break
                     cur_anc = cur_anc.parent
+            if do_move:
+                shutil.move(str(mod_dir), str(dest))
+            else:
+                shutil.copytree(mod_dir, dest)
+            (dest / '.studio-staged').unlink(missing_ok=True)
+            if anc_prev is not None and not find_preview_in_dir(dest) and anc_prev.is_file():
+                shutil.copy2(anc_prev, dest / f'preview{anc_prev.suffix.lower()}')
             imported.append(str(dest))
             return dest
 
         if src.is_dir():
             if looks_like_efmi_character_mod(src) is not None:
-                _install_dir(src, preferred_name=meaningful_efmi_mod_name(src))
+                _install_dir(src, preferred_name=meaningful_efmi_mod_name(src), do_move=move_source)
             else:
                 nested = scan_efmi_mods_dir(src, include_disabled=True)
                 if not nested:
                     raise ValueError(f'No EFMI mod found in directory: {src}')
                 src_mods = [Path(item['path']) for item in nested]
-                dst_mods = [
-                    _install_dir(
-                        p,
-                        preferred_name=meaningful_efmi_mod_name(
-                            p, stop_at=src, fallback=src.name if len(src_mods) == 1 else ''
-                        ),
-                        tree_root=src,
-                    )
-                    for p in src_mods
-                ]
-                preserve_shared_namespace_assets(src, src_mods, target_mod_dirs=dst_mods)
+                if not move_source:
+                    dst_mods = [
+                        _install_dir(
+                            p,
+                            preferred_name=meaningful_efmi_mod_name(
+                                p, stop_at=src, fallback=src.name if len(src_mods) == 1 else ''
+                            ),
+                            tree_root=src,
+                            do_move=False,
+                        )
+                        for p in src_mods
+                    ]
+                    preserve_shared_namespace_assets(src, src_mods, target_mod_dirs=dst_mods)
+                else:
+                    # Staged trees already ran preserve_shared_namespace_assets during classification.
+                    for p in src_mods:
+                        _install_dir(
+                            p,
+                            preferred_name=meaningful_efmi_mod_name(
+                                p, stop_at=src, fallback=src.name if len(src_mods) == 1 else ''
+                            ),
+                            tree_root=src,
+                            do_move=True,
+                        )
+                    shutil.rmtree(src, ignore_errors=True)
         elif src.is_file() and src.suffix.lower() in ('.zip', '.7z', '.rar'):
-            with tempfile.TemporaryDirectory(prefix='efmi-import-') as td:
+            # Extract into a same-volume temp dir inside mods_root so moves are O(1) renames.
+            with tempfile.TemporaryDirectory(prefix='.efmi-import-', dir=mods_root) as td:
                 probe = Path(td)
                 safe_extract_archive(src, probe)
                 if looks_like_efmi_character_mod(probe) is not None:
-                    _install_dir(probe, preferred_name=src.stem)
+                    _install_dir(probe, preferred_name=src.stem, do_move=True)
                 else:
                     nested = scan_efmi_mods_dir(probe, include_disabled=True)
                     if not nested:
                         raise ValueError(f'No EFMI mod found in archive: {src.name}')
                     src_mods = [Path(item['path']) for item in nested]
-                    dst_mods: list[Path] = []
+                    preserve_shared_namespace_assets(probe, src_mods)
                     for p in src_mods:
                         preferred = meaningful_efmi_mod_name(
                             p,
                             stop_at=probe,
                             fallback=src.stem if len(src_mods) == 1 else '',
                         )
-                        dst_mods.append(
-                            _install_dir(p, preferred_name=preferred, tree_root=probe)
-                        )
-                    preserve_shared_namespace_assets(probe, src_mods, target_mod_dirs=dst_mods)
+                        _install_dir(p, preferred_name=preferred, tree_root=probe, do_move=True)
         else:
             raise ValueError(f'Unsupported EFMI import source: {src}')
     return imported

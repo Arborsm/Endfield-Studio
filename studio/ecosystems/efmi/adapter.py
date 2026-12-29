@@ -56,8 +56,17 @@ class EfmiAdapter:
         ctx.notify('ecosystem.mods.changed', {'ecosystem': 'efmi', 'scan': scan})
         return {'deleted': deleted, 'scan': scan}
 
-    def import_mod(self, ctx: Any, source_path: Path, *, overwrite: bool = False) -> dict[str, Any]:
-        imported = import_efmi_mod(ctx, source_path, overwrite=overwrite)
+    def import_mod(
+        self,
+        ctx: Any,
+        source_path: Path,
+        *,
+        overwrite: bool = False,
+        move_source: bool = False,
+    ) -> dict[str, Any]:
+        imported = import_efmi_mod(
+            ctx, source_path, overwrite=overwrite, move_source=move_source
+        )
         scan = self.scan_mods(ctx, force=False)
         ctx.notify('ecosystem.mods.changed', {'ecosystem': 'efmi', 'scan': scan})
         return {'imported': imported, 'scan': scan}

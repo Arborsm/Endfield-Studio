@@ -2,10 +2,13 @@ import { lazy, Suspense } from 'react';
 import { createRootRoute, createRoute, createRouter, Outlet } from '@tanstack/react-router';
 import { Spinner } from '@fluentui/react-components';
 import { Shell } from './components/Shell';
-import { HomePage } from './pages/home/HomePage';
+import { LibraryPage } from './pages/library/LibraryPage';
 
 // Route-level code splitting: keeps Three.js (~750 KB) and secondary pages
 // out of the initial entry chunk for noticeably faster app startup.
+const HomePage = lazy(() =>
+  import('./pages/home/HomePage').then((m) => ({ default: m.HomePage })),
+);
 const DepsPage = lazy(() =>
   import('./pages/deps/DepsPage').then((m) => ({ default: m.DepsPage })),
 );
@@ -17,9 +20,6 @@ const WorkspacePage = lazy(() =>
 );
 const QueuePage = lazy(() =>
   import('./pages/queue/QueuePage').then((m) => ({ default: m.QueuePage })),
-);
-const LibraryPage = lazy(() =>
-  import('./pages/library/LibraryPage').then((m) => ({ default: m.LibraryPage })),
 );
 const ViewerPage = lazy(() =>
   import('./pages/viewer/ViewerPage').then((m) => ({ default: m.ViewerPage })),

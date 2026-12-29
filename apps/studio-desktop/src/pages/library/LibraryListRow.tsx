@@ -1,5 +1,5 @@
 /** Virtualized 7-column list row for the unified EFF / EFMI / BEM Mod Library. */
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Menu,
@@ -68,7 +68,7 @@ function ListThumb({ url, onClick }: { url: string | null; onClick: () => void }
   );
 }
 
-export function LibraryListRow({
+export const LibraryListRow = memo(function LibraryListRow({
   item,
   charLabel,
   rowIndex,
@@ -116,6 +116,8 @@ export function LibraryListRow({
   onLightbox: (url: string) => void;
 }) {
   const { t } = useTranslation();
+  const [convertMenuOpen, setConvertMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const cover = item.info?.cover;
   const previewUrl = cover ?? (item.preview
     ? studioFileUrl(item.preview.rootId, item.preview.relativePath)
@@ -253,7 +255,7 @@ export function LibraryListRow({
             <SlidersIcon size={14} />
           </button>
         ) : (
-          <Menu>
+          <Menu open={convertMenuOpen} onOpenChange={(_ev, data) => setConvertMenuOpen(data.open)}>
             <MenuTrigger disableButtonEnhancement>
               <button
                 type="button"
@@ -265,50 +267,58 @@ export function LibraryListRow({
               </button>
             </MenuTrigger>
             <MenuPopover>
-              <MenuList>
-                <MenuItem onClick={() => onSendToConvert('eff')}>
-                  {t('efmi.convertToEff', '发送到 EFF 转换工作台')}
-                </MenuItem>
-                <MenuItem onClick={() => onSendToConvert('bem')}>
-                  {t('efmi.convertToBem', '转换为 BEM')}
-                </MenuItem>
-              </MenuList>
+              {convertMenuOpen ? (
+                <MenuList>
+                  <MenuItem onClick={() => onSendToConvert('eff')}>
+                    {t('efmi.convertToEff', '发送到 EFF 转换工作台')}
+                  </MenuItem>
+                  <MenuItem onClick={() => onSendToConvert('bem')}>
+                    {t('efmi.convertToBem', '转换为 BEM')}
+                  </MenuItem>
+                </MenuList>
+              ) : (
+                <span />
+              )}
             </MenuPopover>
           </Menu>
         )}
-        <Menu>
+        <Menu open={moreMenuOpen} onOpenChange={(_ev, data) => setMoreMenuOpen(data.open)}>
           <MenuTrigger disableButtonEnhancement>
             <button type="button" className="lib-icon-action" aria-label={t('common.more', '更多')}>⋯</button>
           </MenuTrigger>
           <MenuPopover>
-            <MenuList>
-              <MenuItem onClick={onEdit}>{t('library.editInfo')}</MenuItem>
-              {onGenerateCover ? (
-                <MenuItem onClick={onGenerateCover}>
-                  {t('library.generateCover', '生成封面')}
-                </MenuItem>
-              ) : null}
-              {onRename ? (
-                <MenuItem onClick={onRename}>
-                  {t('library.renameTitle', '重命名文件夹')}
-                </MenuItem>
-              ) : null}
-              {onAssignGroup ? (
-                <MenuItem onClick={onAssignGroup}>
-                  {t('library.groupsMenu', '分组…')}
-                </MenuItem>
-              ) : null}
-              <MenuItem disabled={!item.path} onClick={onOpenDir}>{t('library.openDir')}</MenuItem>
-              {onIgnore ? (
-                <MenuItem onClick={onIgnore}>
-                  {t('library.ignoreAction', '不再管理（忽略）')}
-                </MenuItem>
-              ) : null}
-              <MenuItem onClick={onDelete}>{t('library.deleteTitle')}</MenuItem>
-            </MenuList>
+            {moreMenuOpen ? (
+              <MenuList>
+                <MenuItem onClick={onEdit}>{t('library.editInfo')}</MenuItem>
+                {onGenerateCover ? (
+                  <MenuItem onClick={onGenerateCover}>
+                    {t('library.generateCover', '生成封面')}
+                  </MenuItem>
+                ) : null}
+                {onRename ? (
+                  <MenuItem onClick={onRename}>
+                    {t('library.renameTitle', '重命名文件夹')}
+                  </MenuItem>
+                ) : null}
+                {onAssignGroup ? (
+                  <MenuItem onClick={onAssignGroup}>
+                    {t('library.groupsMenu', '分组…')}
+                  </MenuItem>
+                ) : null}
+                <MenuItem disabled={!item.path} onClick={onOpenDir}>{t('library.openDir')}</MenuItem>
+                {onIgnore ? (
+                  <MenuItem onClick={onIgnore}>
+                    {t('library.ignoreAction', '不再管理（忽略）')}
+                  </MenuItem>
+                ) : null}
+                <MenuItem onClick={onDelete}>{t('library.deleteTitle')}</MenuItem>
+              </MenuList>
+            ) : (
+              <span />
+            )}
           </MenuPopover>
         </Menu>
       </div>
     </div>
   );
-}
+});

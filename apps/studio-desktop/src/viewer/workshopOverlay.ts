@@ -225,6 +225,7 @@ export class WorkshopOverlay {
     mat: THREE.MeshBasicMaterial;
   }> = [];
   private materialOverrides: WorkshopMaterialPreviewSpec[] = [];
+  private hasBreathOverride = false;
   private glowPreview: WorkshopGlowPreviewSpec | null = null;
   private glowMaskTex: THREE.Texture | null = null;
   private glowMaskUrl = '';
@@ -427,6 +428,9 @@ export class WorkshopOverlay {
 
   setSelectedBone(boneName: string | null): void {
     this.selectedBoneName = boneName;
+    if (!boneName) {
+      this.boneMarker.visible = false;
+    }
   }
 
   setGizmos(specs: WorkshopGizmoSpec[]): void {
@@ -482,6 +486,10 @@ export class WorkshopOverlay {
   setMaterialPreview(overrides: WorkshopMaterialPreviewSpec[], meshes: Map<string, THREE.Mesh>): void {
     this.restoreAllMaterials(meshes);
     this.materialOverrides = overrides;
+    this.hasBreathOverride = overrides.some((ov) => {
+      const fl = ov.floats ?? {};
+      return (fl._UseEmission ?? 0) >= 0.5 && (fl._EmissionAlphaBrightBreath ?? 0) >= 0.5;
+    });
     this.applyStaticMaterialOverrides(meshes);
   }
 
@@ -722,6 +730,18 @@ export class WorkshopOverlay {
     meshes: Map<string, THREE.Mesh>,
     skeletonRoots: Iterable<THREE.Object3D>,
   ): void {
+    const hasGlow = Boolean(this.glowPreview && this.glowPreview.enabled && this.glowPreview.partId);
+    const hasLookAt = Boolean(this.lookAtPreview && this.lookAtPreview.enabled);
+    if (
+      !this.selectedPartMesh &&
+      !this.selectedBoneName &&
+      !this.gizmoObjects.length &&
+      !hasGlow &&
+      !this.hasBreathOverride &&
+      !hasLookAt
+    ) {
+      return;
+    }
     const rootsArr = Array.from(skeletonRoots);
 
     // 1. Keep selected part highlight synced

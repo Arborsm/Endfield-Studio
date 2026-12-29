@@ -23,6 +23,7 @@ Architecture:
 from __future__ import annotations
 
 import base64
+import concurrent.futures
 import configparser
 import ctypes
 import hashlib
@@ -64,10 +65,12 @@ from studio.pipeline.efmi.vanilla_base import (
 )
 from studio.pipeline.shared.meshopt import (
     LOD_PRESETS,
+    EffmeshLodContext,
     classify_part_category,
     effective_part_ratio,
     is_meshopt_available,
     meshopt_version,
+    prepare_effmesh_lod_context,
     simplify_effmesh_dict,
 )
 from studio.viewer.warfarin_clips import resolve_character_key
@@ -338,11 +341,11 @@ class _TypedAuthorWriter:
             self.string(item)
 
 
-def _build_typed_author_input(
+def _build_typed_author_input_buffer(
     mod_id: str,
     templates: list[dict[str, Any]],
     meshes: list[dict[str, Any]],
-) -> bytes:
+) -> bytearray:
     writer = _TypedAuthorWriter()
     writer.string('EFF_AUTHOR_TYPED_INPUT/1')
     writer.string(mod_id)
@@ -384,7 +387,21 @@ def _build_typed_author_input(
             writer.blob(fields[name])
         writer.blob(row['authorData'])
     writer.integer(0)  # textures
-    return bytes(writer.data)
+    return writer.data
+
+
+def _build_typed_author_input(
+    mod_id: str,
+    templates: list[dict[str, Any]],
+    meshes: list[dict[str, Any]],
+) -> bytes:
+    return bytes(_build_typed_author_input_buffer(mod_id, templates, meshes))
+
+
+def _buffer_ubyte_ptr(buf: bytearray) -> Any:
+    if not buf:
+        return ctypes.POINTER(ctypes.c_ubyte)()
+    return (ctypes.c_ubyte * len(buf)).from_buffer(buf)
 
 
 _TYPED_EXPORT_MAX_CHUNK_BYTES = 512 * 1024 * 1024  # 512 MiB (DLL hard cap is 2 GiB)
@@ -503,11 +520,10 @@ def _export_typed_meshes_chunked(
                 seen_tpl.add(key)
                 chunk_templates.append(template_by_key[key])
         active_chunk = _unwrap_chunk(chunk) if legacy_v6_fallback else chunk
-        payload = _build_typed_author_input(mod_id, chunk_templates, active_chunk)
-        payload_buf = ctypes.create_string_buffer(payload, len(payload))
+        payload = _build_typed_author_input_buffer(mod_id, chunk_templates, active_chunk)
         resp = ctypes.create_string_buffer(65536)
         status = assets_dll.EFF_AuthorAssets_ExportTypedW(
-            ctypes.cast(payload_buf, ctypes.POINTER(ctypes.c_ubyte)),
+            _buffer_ubyte_ptr(payload),
             len(payload),
             str(root),
             resp,
@@ -522,11 +538,10 @@ def _export_typed_meshes_chunked(
         ):
             legacy_v6_fallback = True
             legacy_chunk = _unwrap_chunk(chunk)
-            payload = _build_typed_author_input(mod_id, chunk_templates, legacy_chunk)
-            payload_buf = ctypes.create_string_buffer(payload, len(payload))
+            payload = _build_typed_author_input_buffer(mod_id, chunk_templates, legacy_chunk)
             resp = ctypes.create_string_buffer(65536)
             status = assets_dll.EFF_AuthorAssets_ExportTypedW(
-                ctypes.cast(payload_buf, ctypes.POINTER(ctypes.c_ubyte)),
+                _buffer_ubyte_ptr(payload),
                 len(payload),
                 str(root),
                 resp,
@@ -1138,8 +1153,24 @@ def generate_package_lods(
         def _has_unique_mesh_template(path: str, asset: str) -> bool:
             return len(author_source.find_all('Mesh', path, asset)) == 1
 
-    # Read each unique LOD0 mesh once
+    # Read mesh headers once (fast, avoids decoding skipped/protected snapshots)
+    mesh_meta_cache: dict[str, tuple[str, int, int] | None] = {}
+    def _mesh_meta(mesh_id: str) -> tuple[str, int, int] | None:
+        msec = sec_by_name.get(mesh_id)
+        if msec is None:
+            raise KeyError(f'Mesh section missing: {mesh_id}')
+        rel = _kv(msec, 'path')
+        if rel not in mesh_meta_cache:
+            try:
+                meta = read_mesh_resource_meta(root / rel)
+                mesh_meta_cache[rel] = (rel, int(meta.vertex_count), int(meta.index_count // 3))
+            except (EffresError, OSError):
+                mesh_meta_cache[rel] = None
+        return mesh_meta_cache[rel]
+
+    # Lazily read each unique LOD0 mesh snapshot and hoist reusable NumPy arrays
     loaded_meshes: dict[str, dict[str, Any]] = {}
+    lod_contexts: dict[str, EffmeshLodContext] = {}
     def _load_mesh(mesh_id: str) -> tuple[str, dict[str, Any]]:
         msec = sec_by_name.get(mesh_id)
         if msec is None:
@@ -1172,8 +1203,12 @@ def generate_package_lods(
     typed_meshes: list[dict[str, Any]] = []
     templates_map: dict[tuple[str, str, str], dict[str, Any]] = {}
     generated_files: list[str] = []
-    # Cache simplified author bytes per (lod0_rel_path, level, effective_ratio_key)
+    # Cache simplified author dicts per (lod0_rel_path, level, effective_ratio_key)
     simplify_cache: dict[tuple[str, int, int], tuple[dict[str, Any], dict[str, Any]]] = {}
+    # Cache encoded EFFMESH v7 bytes per (lod0_rel_path, level, effective_ratio_key)
+    encoded_author_cache: dict[tuple[str, int, int], bytes] = {}
+    # Cache native typed payload fields per (sim_key, lod_path, lod_asset)
+    encoded_lod_cache: dict[tuple[tuple[str, int, int], str, str], tuple[bytes, dict[str, bytes]]] = {}
 
     lod0_total_tris = 0
     lod0_total_verts = 0
@@ -1212,6 +1247,7 @@ def generate_package_lods(
         used_mesh_paths.add(cand.lower())
         return cand
 
+    template_tree_cache: dict[tuple[str, str], Any] = {}
     def _register_template(target_path: str, target_asset: str) -> dict[str, Any]:
         if uses_wine:
             # Templates are resolved inside the Wine Blender against the DLL-backed source.
@@ -1233,8 +1269,11 @@ def generate_package_lods(
             }
         return res
 
-    total_rules = max(1, len(replace_sections))
-    for rule_idx, rsec in enumerate(replace_sections):
+    # Pass 1: plan all rules/levels/parts and collect unique simplify tasks.
+    # Skipped/protected/tiny meshes only read their lightweight .effres header here.
+    rule_plans: list[dict[str, Any]] = []
+    simplify_tasks: dict[tuple[str, int, int], tuple[str, float]] = {}  # key -> (mesh_id, eff_ratio)
+    for rsec in replace_sections:
         t_path = _kv(rsec, 'target.path')
         t_asset = _kv(rsec, 'target.asset')
         rule_lod = _lod_level_of_text(t_asset)
@@ -1249,7 +1288,7 @@ def generate_package_lods(
         fam = _lod_family_key(t_asset)
         fam_official = official_lods.get(fam, {})
 
-        # Account LOD0 totals for this rule
+        valid_parts: list[tuple[str, _Section, str, str, int, int]] = []
         for pid in part_ids:
             psec = sec_by_name.get(pid)
             if not psec:
@@ -1257,13 +1296,18 @@ def generate_package_lods(
             mid = _kv(psec, 'mesh')
             if not mid:
                 continue
-            _, author0 = _load_mesh(mid)
-            lod0_total_tris += len(author0['indices']) // 3
-            lod0_total_verts += int(author0['vertex_count'])
+            meta = _mesh_meta(mid)
+            if meta is not None:
+                rel0, vcount, tris = meta
+            else:
+                rel0, author0 = _load_mesh(mid)
+                vcount = int(author0['vertex_count'])
+                tris = len(author0['indices']) // 3
+            lod0_total_tris += tris
+            lod0_total_verts += vcount
+            valid_parts.append((pid, psec, mid, rel0, vcount, tris))
 
-        split_levels_for_rule: set[int] = set()
-        split_assets_for_rule: set[str] = set()
-
+        level_plans: list[dict[str, Any]] = []
         for lvl in target_levels:
             lod_spec = declared_lods.get(lvl) or fam_official.get(lvl)
             if not lod_spec:
@@ -1278,22 +1322,12 @@ def generate_package_lods(
             if (lod_path.lower(), lod_asset) in claimed_targets and lvl not in declared_lods:
                 # Another existing Replace rule already owns this LOD target
                 continue
-            # Ensure official source actually has a Mesh template for this LOD
             if not _has_unique_mesh_template(lod_path, lod_asset):
                 continue
 
             base_ratio = resolved_ratios.get(lvl, 0.5)
-            # First simplify all parts of this rule for LOD `lvl` to see if any shrank
-            per_part_plan: list[tuple[str, _Section, str, dict[str, Any], dict[str, Any]]] = []
-            any_simplified = False
-            for pid in part_ids:
-                psec = sec_by_name.get(pid)
-                if psec is None:
-                    continue
-                mid = _kv(psec, 'mesh')
-                if not mid:
-                    continue
-                rel0, author0 = _load_mesh(mid)
+            part_entries: list[dict[str, Any]] = []
+            for pid, psec, mid, rel0, vcount, tris in valid_parts:
                 category = classify_part_category(t_asset, pid)
                 eff_ratio = effective_part_ratio(
                     category,
@@ -1304,24 +1338,121 @@ def generate_package_lods(
                     hair_boost=hair_boost,
                 )
                 cache_key = (rel0, lvl, int(round(eff_ratio * 10000)))
-                cached = simplify_cache.get(cache_key)
-                if cached is None:
-                    sim_author, stats = simplify_effmesh_dict(
-                        author0,
-                        eff_ratio,
-                        target_error=err_limit,
-                        lock_border=lock_border,
-                        min_triangles=min_triangles,
-                        strip_shapes=True,
-                    )
-                    simplify_cache[cache_key] = (sim_author, stats)
+                needs_simplify = vcount > 0 and tris > min_triangles and eff_ratio < 0.995
+                if needs_simplify and cache_key not in simplify_tasks:
+                    simplify_tasks[cache_key] = (mid, eff_ratio)
+                part_entries.append({
+                    'pid': pid,
+                    'psec': psec,
+                    'mid': mid,
+                    'rel0': rel0,
+                    'vcount': vcount,
+                    'tris': tris,
+                    'category': category,
+                    'eff_ratio': eff_ratio,
+                    'cache_key': cache_key,
+                    'needs_simplify': needs_simplify,
+                })
+            level_plans.append({
+                'lvl': lvl,
+                'lod_path': lod_path,
+                'lod_asset': lod_asset,
+                'lod_bundle': lod_bundle,
+                'declared_lods': declared_lods,
+                'part_entries': part_entries,
+            })
+        rule_plans.append({
+            'rsec': rsec,
+            't_path': t_path,
+            't_asset': t_asset,
+            'part_ids': part_ids,
+            'level_plans': level_plans,
+        })
+
+    # Pre-load snapshots & hoist immutable LOD0 contexts serially for meshes that need simplification.
+    needed_rels: set[str] = set()
+    for mid, _ratio in simplify_tasks.values():
+        rel0, author0 = _load_mesh(mid)
+        if rel0 not in lod_contexts and author0 is not None:
+            needed_rels.add(rel0)
+    max_workers = max(1, min(4, os.cpu_count() or 1))
+    if len(needed_rels) > 1 and max_workers > 1:
+        def _prep_ctx(rel0: str) -> tuple[str, EffmeshLodContext]:
+            return rel0, prepare_effmesh_lod_context(loaded_meshes[rel0])
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(max_workers, len(needed_rels))) as ex:
+            for rel0, ctx in ex.map(_prep_ctx, sorted(needed_rels)):
+                lod_contexts[rel0] = ctx
+    else:
+        for rel0 in sorted(needed_rels):
+            lod_contexts[rel0] = prepare_effmesh_lod_context(loaded_meshes[rel0])
+
+    # Run independent mesh simplifications with bounded parallelism.
+    if simplify_tasks:
+        ordered_sim_keys = list(simplify_tasks.keys())
+        def _run_simplify(key: tuple[str, int, int]) -> tuple[dict[str, Any], dict[str, Any]]:
+            rel0, _lvl, _rk = key
+            _mid, eff_ratio = simplify_tasks[key]
+            return simplify_effmesh_dict(
+                loaded_meshes[rel0],
+                eff_ratio,
+                target_error=err_limit,
+                lock_border=lock_border,
+                min_triangles=min_triangles,
+                strip_shapes=True,
+                copy_unchanged=False,
+                context=lod_contexts.get(rel0),
+            )
+        if len(ordered_sim_keys) > 1 and max_workers > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(max_workers, len(ordered_sim_keys))) as ex:
+                sim_results = list(ex.map(_run_simplify, ordered_sim_keys))
+        else:
+            sim_results = [_run_simplify(k) for k in ordered_sim_keys]
+        for key, pair in zip(ordered_sim_keys, sim_results):
+            simplify_cache[key] = pair
+
+    # Pass 2: assemble deterministic stats/plans and collect unique encode tasks for split LODs.
+    split_plans: list[dict[str, Any]] = []
+    encode_tasks: dict[tuple[tuple[str, int, int], str, str], tuple[dict[str, Any], str, str]] = {}
+    author_encode_tasks: dict[tuple[str, int, int], dict[str, Any]] = {}
+    total_rules = max(1, len(rule_plans))
+    for rule_idx, rplan in enumerate(rule_plans):
+        rsec = rplan['rsec']
+        t_asset = rplan['t_asset']
+        part_ids = rplan['part_ids']
+        split_levels_for_rule: set[int] = set()
+        split_assets_for_rule: set[str] = set()
+
+        for lplan in rplan['level_plans']:
+            lvl = lplan['lvl']
+            lod_path = lplan['lod_path']
+            lod_asset = lplan['lod_asset']
+            lod_bundle = lplan['lod_bundle']
+            declared_lods = lplan['declared_lods']
+
+            per_part_plan: list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]] = []
+            any_simplified = False
+            for pe in lplan['part_entries']:
+                cache_key = pe['cache_key']
+                if cache_key in simplify_cache:
+                    sim_author, stats = simplify_cache[cache_key]
                 else:
-                    sim_author, stats = cached
+                    sim_author = None
+                    stats = {
+                        'orig_verts': pe['vcount'],
+                        'orig_tris': pe['tris'],
+                        'new_verts': pe['vcount'],
+                        'new_tris': pe['tris'],
+                        'ratio': 1.0,
+                        'error': 0.0,
+                        'simplified': False,
+                        'skipped_reason': (
+                            'empty' if (pe['vcount'] <= 0 or pe['tris'] <= 0)
+                            else 'protected' if pe['eff_ratio'] >= 0.995
+                            else 'below_min_triangles'
+                        ),
+                    }
                 if stats['simplified']:
                     any_simplified = True
-                per_part_plan.append((pid, psec, category, sim_author, stats))
-
-            for pid, _psec, category, _sim, stats in per_part_plan:
                 lod_totals[lvl]['orig_tris'] += stats['orig_tris']
                 lod_totals[lvl]['new_tris'] += stats['new_tris']
                 lod_totals[lvl]['orig_verts'] += stats['orig_verts']
@@ -1330,16 +1461,16 @@ def generate_package_lods(
                     lod_totals[lvl]['simplified_parts'] += 1
                 part_results.append(
                     {
-                        'partId': pid,
+                        'partId': pe['pid'],
                         'targetAsset': t_asset,
                         'lod': lvl,
-                        'category': category,
+                        'category': pe['category'],
                         **stats,
                     }
                 )
+                per_part_plan.append((pe, sim_author, stats))
 
             if not any_simplified:
-                # Keep this LOD shared with LOD0 (ensure lod.L.* is declared if missing)
                 if lvl not in declared_lods:
                     _set_kv(rsec, f'lod.{lvl}.path', lod_path)
                     _set_kv(rsec, f'lod.{lvl}.asset', lod_asset)
@@ -1348,79 +1479,40 @@ def generate_package_lods(
                     claimed_targets.add((lod_path.lower(), lod_asset))
                 continue
 
-            # At least one part shrank -> split out an independent [Replace*_autolod{lvl}]!
             split_levels_for_rule.add(lvl)
             split_assets_for_rule.add(lod_asset.lower())
             claimed_targets.add((lod_path.lower(), lod_asset))
 
-            template_res = _register_template(lod_path, lod_asset)
-            template_tree = None if uses_wine else author_source.tree(template_res)
+            # Resolve DLL-backed template tree serially on the main thread.
+            if not uses_wine:
+                tkey = (lod_path, lod_asset)
+                if tkey not in template_tree_cache:
+                    template_res = _register_template(lod_path, lod_asset)
+                    template_tree_cache[tkey] = author_source.tree(template_res)
+            else:
+                _register_template(lod_path, lod_asset)
 
-            lod_part_ids: list[str] = []
-            for pid, psec, _category, sim_author, _stats in per_part_plan:
-                new_part_id = _unique_section(f'{pid}_autolod{lvl}')
-                new_mesh_id = _unique_section(f'Mesh_{new_part_id}')
-                new_rel = _unique_mesh_rel(f'{pid}_autolod{lvl}')
+            # Ensure unsimplified sibling parts in a split rule have their author dict loaded.
+            resolved_entries: list[tuple[dict[str, Any], dict[str, Any]]] = []
+            for pe, sim_author, _stats in per_part_plan:
+                if sim_author is None:
+                    _rel, sim_author = _load_mesh(pe['mid'])
+                cache_key = pe['cache_key']
+                if cache_key not in author_encode_tasks:
+                    author_encode_tasks[cache_key] = sim_author
+                enc_key = (cache_key, lod_path, lod_asset)
+                if not uses_wine and enc_key not in encode_tasks:
+                    encode_tasks[enc_key] = (sim_author, lod_path, lod_asset)
+                resolved_entries.append((pe, sim_author))
 
-                # Encode editable EFFMESH v7 snapshot (with automatic v6 DLL fallback) & Unity native fields
-                author_bytes = _encode_effmesh_v7(eiem_format, sim_author)
-                if uses_wine:
-                    # Native fields need the DLL-backed official template; the
-                    # Wine Blender derives them from this snapshot.
-                    field_data = {}
-                    author_data: Any = base64.b64encode(author_bytes).decode('ascii')
-                else:
-                    assert template_tree is not None
-                    native_tree, _precision = build_mesh(template_tree, sim_author, lod_asset)
-                    field_data = {
-                        field: encode_value(native_tree[field]) for field in geometry_fields
-                    }
-                    author_data = author_bytes
-                part_material = _kv(psec, 'material')
+            split_plans.append({
+                'lvl': lvl,
+                'lod_path': lod_path,
+                'lod_asset': lod_asset,
+                'lod_bundle': lod_bundle,
+                'entries': resolved_entries,
+            })
 
-                typed_meshes.append(
-                    {
-                        'partId': new_part_id,
-                        'meshId': new_mesh_id,
-                        'path': new_rel,
-                        'material': part_material,
-                        'targetPath': lod_path,
-                        'targetAsset': lod_asset,
-                        'vertices': int(sim_author['vertex_count']),
-                        'indices': len(sim_author['indices']),
-                        'bonePaths': list(sim_author.get('bone_paths') or []),
-                        'shapeNames': [ch[0] for ch in (sim_author.get('blend_channels') or [])],
-                        'fieldData': field_data,
-                        'authorData': author_data,
-                    }
-                )
-                generated_files.append(new_rel)
-
-                new_sections.append(_Section(new_mesh_id, [f'path={new_rel}']))
-                new_sections.append(
-                    _rewrite_part_for_lod(
-                        psec,
-                        new_part_id=new_part_id,
-                        new_mesh_id=new_mesh_id,
-                        lod_target_path=lod_path,
-                        lod_target_asset=lod_asset,
-                        official_mat_bindings=official_mat_bindings,
-                        strip_shapes=True,
-                    )
-                )
-                lod_part_ids.append(new_part_id)
-
-            replace_name = _unique_section(f'Replace{lod_asset}')
-            replace_lines = [
-                f'target.path={lod_path}',
-                f'target.asset={lod_asset}',
-            ]
-            if lod_bundle:
-                replace_lines.append(f'target.bundle={lod_bundle}')
-            replace_lines.append('parts=' + ','.join(lod_part_ids))
-            new_sections.append(_Section(replace_name, replace_lines))
-
-        # Strip moved lod.{L}.* keys from the LOD0 Replace section & LOD0 Parts
         if split_levels_for_rule:
             prefixes = tuple(f'lod.{lvl}.' for lvl in split_levels_for_rule)
             rsec.lines = [
@@ -1440,8 +1532,110 @@ def generate_package_lods(
                 if psec is not None:
                     _strip_lod_material_bindings_from_lod0_part(psec, split_assets_for_rule)
 
-        pct = 20 + int(55 * (rule_idx + 1) / total_rules)
+        pct = 20 + int(40 * (rule_idx + 1) / total_rules)
         _emit('simplify', f'Processed {rule_idx + 1}/{total_rules} targets...', pct)
+
+    # Encode EFFMESH v7 once per unique simplified author dict (bounded parallelism).
+    if author_encode_tasks:
+        ordered_author_keys = list(author_encode_tasks.keys())
+        def _encode_author(key: tuple[str, int, int]) -> bytes:
+            return _encode_effmesh_v7(eiem_format, author_encode_tasks[key])
+        if len(ordered_author_keys) > 1 and max_workers > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(max_workers, len(ordered_author_keys))) as ex:
+                author_blobs = list(ex.map(_encode_author, ordered_author_keys))
+        else:
+            author_blobs = [_encode_author(k) for k in ordered_author_keys]
+        for key, blob in zip(ordered_author_keys, author_blobs):
+            encoded_author_cache[key] = blob
+
+    # Build native mesh + TypeTree fields once per unique (sim_key, lod_path, lod_asset).
+    if not uses_wine and encode_tasks:
+        ordered_enc_keys = list(encode_tasks.keys())
+        def _build_native_fields(
+            key: tuple[tuple[str, int, int], str, str],
+        ) -> tuple[bytes, dict[str, bytes]]:
+            sim_key, lod_path, lod_asset = key
+            sim_author = encode_tasks[key][0]
+            native_tree, _precision = build_mesh(template_tree_cache[(lod_path, lod_asset)], sim_author, lod_asset)
+            field_data = {
+                field: encode_value(native_tree[field]) for field in geometry_fields
+            }
+            return encoded_author_cache[sim_key], field_data
+        if len(ordered_enc_keys) > 1 and max_workers > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(max_workers, len(ordered_enc_keys))) as ex:
+                enc_results = list(ex.map(_build_native_fields, ordered_enc_keys))
+        else:
+            enc_results = [_build_native_fields(k) for k in ordered_enc_keys]
+        for key, res in zip(ordered_enc_keys, enc_results):
+            encoded_lod_cache[key] = res
+
+    # Pass 3: emit sections and typed_meshes in exact deterministic order.
+    for sp in split_plans:
+        lvl = sp['lvl']
+        lod_path = sp['lod_path']
+        lod_asset = sp['lod_asset']
+        lod_bundle = sp['lod_bundle']
+        lod_part_ids: list[str] = []
+        for pe, sim_author in sp['entries']:
+            pid = pe['pid']
+            psec = pe['psec']
+            cache_key = pe['cache_key']
+            new_part_id = _unique_section(f'{pid}_autolod{lvl}')
+            new_mesh_id = _unique_section(f'Mesh_{new_part_id}')
+            new_rel = _unique_mesh_rel(f'{pid}_autolod{lvl}')
+
+            if uses_wine:
+                author_bytes = encoded_author_cache[cache_key]
+                field_data: dict[str, bytes] = {}
+                author_data: Any = base64.b64encode(author_bytes).decode('ascii')
+            else:
+                author_bytes, field_data = encoded_lod_cache[(cache_key, lod_path, lod_asset)]
+                author_data = author_bytes
+            part_material = _kv(psec, 'material')
+
+            typed_meshes.append(
+                {
+                    'partId': new_part_id,
+                    'meshId': new_mesh_id,
+                    'path': new_rel,
+                    'material': part_material,
+                    'targetPath': lod_path,
+                    'targetAsset': lod_asset,
+                    'vertices': int(sim_author['vertex_count']),
+                    'indices': len(sim_author['indices']),
+                    'bonePaths': list(sim_author.get('bone_paths') or []),
+                    'shapeNames': [ch[0] for ch in (sim_author.get('blend_channels') or [])],
+                    'fieldData': field_data,
+                    'authorData': author_data,
+                }
+            )
+            generated_files.append(new_rel)
+
+            new_sections.append(_Section(new_mesh_id, [f'path={new_rel}']))
+            new_sections.append(
+                _rewrite_part_for_lod(
+                    psec,
+                    new_part_id=new_part_id,
+                    new_mesh_id=new_mesh_id,
+                    lod_target_path=lod_path,
+                    lod_target_asset=lod_asset,
+                    official_mat_bindings=official_mat_bindings,
+                    strip_shapes=True,
+                )
+            )
+            lod_part_ids.append(new_part_id)
+
+        replace_name = _unique_section(f'Replace{lod_asset}')
+        replace_lines = [
+            f'target.path={lod_path}',
+            f'target.asset={lod_asset}',
+        ]
+        if lod_bundle:
+            replace_lines.append(f'target.bundle={lod_bundle}')
+        replace_lines.append('parts=' + ','.join(lod_part_ids))
+        new_sections.append(_Section(replace_name, replace_lines))
+
+    _emit('simplify', f'Prepared {len(typed_meshes)} LOD meshes...', 75)
 
     if not typed_meshes:
         # Nothing qualified for simplification (e.g. face-only mod or tiny parts)

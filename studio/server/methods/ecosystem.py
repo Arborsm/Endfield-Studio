@@ -104,10 +104,33 @@ def register(registry: dict) -> None:
                 target = next((e for e in entries if str(e.get('id') or e.get('name') or '') == mod_id), None)
                 tchar = character_key(target or {})
                 if tchar:
-                    for e in entries:
-                        eid = str(e.get('id') or e.get('name') or '')
-                        if eid and eid != mod_id and e.get('enabled'):
-                            if character_key(e) == tchar:
+                    if eco == 'eff':
+                        from studio.core.mod_library.activation import deactivate_mod_to_library
+                        from studio.core.mod_library.service import LIBRARY_MUTATION_LOCK, resolve_plugin_dir
+
+                        with LIBRARY_MUTATION_LOCK:
+                            plugin = resolve_plugin_dir(ctx, None)
+                            for e in entries:
+                                eid = str(e.get('id') or e.get('name') or '')
+                                if eid and eid != mod_id and e.get('enabled') and character_key(e) == tchar:
+                                    try:
+                                        deactivate_mod_to_library(plugin, eid, data_root=ctx.data_root)
+                                    except (OSError, ValueError, RuntimeError) as exc:
+                                        ctx.log_warning('ecosystem.mods.toggle', f'exclusive disable {eco}/{eid}: {exc}')
+                    elif eco == 'efmi':
+                        from studio.ecosystems.efmi.library import set_efmi_mod_enabled
+
+                        for e in entries:
+                            eid = str(e.get('id') or e.get('name') or '')
+                            if eid and eid != mod_id and e.get('enabled') and character_key(e) == tchar:
+                                try:
+                                    set_efmi_mod_enabled(ctx, eid, False)
+                                except (OSError, ValueError, RuntimeError) as exc:
+                                    ctx.log_warning('ecosystem.mods.toggle', f'exclusive disable {eco}/{eid}: {exc}')
+                    else:
+                        for e in entries:
+                            eid = str(e.get('id') or e.get('name') or '')
+                            if eid and eid != mod_id and e.get('enabled') and character_key(e) == tchar:
                                 try:
                                     adapter.set_mod_enabled(ctx, eid, False, in_active_dir=bool(e.get('in_active_dir', True)))
                                 except (OSError, ValueError, RuntimeError) as exc:
@@ -179,7 +202,8 @@ def register(registry: dict) -> None:
         if not isinstance(params, dict) or not isinstance(params.get('paths'), list):
             raise invalid_params('ecosystem.drop requires a "paths" list')
         target_eco = str(params.get('ecosystem') or 'eff').strip().lower()
-        from studio.core.mod_library.drop import classify_and_prepare_drop
+        import shutil
+        from studio.core.mod_library.drop import classify_and_prepare_drop, find_staged_root
         staging_root = ctx.data_root / 'inputs' / 'efmi-mods' / '_staging'
         staging_root.mkdir(parents=True, exist_ok=True)
         outcomes = []
@@ -225,19 +249,33 @@ def register(registry: dict) -> None:
                     outcomes.append({'path': str(src_path), 'kind': 'error', 'error': str(exc)[:200]})
             elif kind == 'eff':
                 notify(src_path, index, 'import')
+                eff_target = targets[0] if targets else src_path
+                staged_root = find_staged_root(eff_target, staging_root) if targets else None
                 try:
-                    res = get_adapter('eff').import_mod(ctx, targets[0] if targets else src_path)
+                    res = get_adapter('eff').import_mod(
+                        ctx, eff_target, move_source=staged_root is not None
+                    )
                     outcomes.append({'path': str(src_path), 'kind': 'eff', 'imported': res.get('imported', [])})
                 except Exception as exc:  # noqa: BLE001 - Broad catch: isolate per-path EFF import failure
                     outcomes.append({'path': str(src_path), 'kind': 'error', 'error': str(exc)[:200]})
+                finally:
+                    if staged_root is not None and staged_root.exists():
+                        shutil.rmtree(staged_root, ignore_errors=True)
             elif kind == 'efmi':
                 if target_eco == 'efmi':
                     notify(src_path, index, 'import')
+                    staged_root = find_staged_root(targets[0], staging_root) if targets else None
+                    import_src = staged_root if staged_root is not None else (targets[0] if len(targets) == 1 else src_path)
                     try:
-                        res = get_adapter('efmi').import_mod(ctx, src_path)
+                        res = get_adapter('efmi').import_mod(
+                            ctx, import_src, move_source=staged_root is not None
+                        )
                         outcomes.append({'path': str(src_path), 'kind': 'efmi_imported', 'imported': res.get('imported', [])})
                     except Exception as exc:  # noqa: BLE001 - Broad catch: isolate per-path EFMI import failure
                         outcomes.append({'path': str(src_path), 'kind': 'error', 'error': str(exc)[:200]})
+                    finally:
+                        if staged_root is not None and staged_root.exists():
+                            shutil.rmtree(staged_root, ignore_errors=True)
                 else:
                     outcomes.append({
                         'path': str(src_path),

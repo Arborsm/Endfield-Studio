@@ -47,12 +47,13 @@ class BemHeader:
         return FORMAT_VERSIONS.get(self.minor, f'{self.major}.{self.minor}')
 
 
-def _decompress_zstd(raw: bytes, expected_size: int) -> bytes:
-    try:
-        import zstandard
-    except ImportError as exc:
-        raise BemFormatError('zstandard package is required to decode compressed BEM payloads') from exc
-    dctx = zstandard.ZstdDecompressor()
+def _decompress_zstd(raw: bytes, expected_size: int, dctx: Any = None) -> bytes:
+    if dctx is None:
+        try:
+            import zstandard
+        except ImportError as exc:
+            raise BemFormatError('zstandard package is required to decode compressed BEM payloads') from exc
+        dctx = zstandard.ZstdDecompressor()
     data = dctx.decompress(raw, max_output_size=max(expected_size, 1))
     if expected_size and len(data) != expected_size:
         raise BemFormatError(f'Zstd payload size mismatch: got {len(data)}, expected {expected_size}')
@@ -142,10 +143,12 @@ def _parse_binary_header_and_table(fh) -> tuple[BemHeader, dict[str, Any], list[
 def read_bem_manifest(path: Path) -> tuple[str, dict[str, Any], list[PayloadEntry]]:
     """Read version string, manifest dict, and payload table (empty for BEM-ZIP)."""
     p = Path(path)
-    if is_bem_binary(p):
-        with p.open('rb') as fh:
+    with p.open('rb') as fh:
+        magic = fh.read(8)
+        if magic == BEM_MAGIC:
+            fh.seek(0)
             hdr, manifest, entries = _parse_binary_header_and_table(fh)
-        return hdr.version, manifest, entries
+            return hdr.version, manifest, entries
     if p.suffix.lower() == '.zip':
         with zipfile.ZipFile(p, 'r') as zf:
             prefix = _zip_package_prefix(zf)
@@ -160,8 +163,10 @@ def read_bem_manifest(path: Path) -> tuple[str, dict[str, Any], list[PayloadEntr
 def read_bem_payload(path: Path, payload_id: int) -> bytes:
     """Decode and return a single payload by ID from a ``.bem`` or BEM-ZIP file."""
     p = Path(path)
-    if is_bem_binary(p):
-        with p.open('rb') as fh:
+    with p.open('rb') as fh:
+        magic = fh.read(8)
+        if magic == BEM_MAGIC:
+            fh.seek(0)
             _hdr, _manifest, entries = _parse_binary_header_and_table(fh)
             if payload_id < 0 or payload_id >= len(entries):
                 raise BemFormatError(f'payload_id out of range: {payload_id}')
@@ -189,10 +194,13 @@ def read_bem_payloads(path: Path, payload_ids: set[int] | list[int] | None = Non
     """Read multiple payloads in one file open for viewer/audit efficiency."""
     p = Path(path)
     out: dict[int, bytes] = {}
-    if is_bem_binary(p):
-        with p.open('rb') as fh:
+    with p.open('rb') as fh:
+        magic = fh.read(8)
+        if magic == BEM_MAGIC:
+            fh.seek(0)
             _hdr, _manifest, entries = _parse_binary_header_and_table(fh)
             want = sorted(payload_ids) if payload_ids is not None else list(range(len(entries)))
+            dctx: Any = None
             for pid in want:
                 if pid < 0 or pid >= len(entries):
                     raise BemFormatError(f'payload_id out of range: {pid}')
@@ -204,10 +212,16 @@ def read_bem_payloads(path: Path, payload_ids: set[int] | list[int] | None = Non
                 if ent.codec == 0:
                     out[pid] = raw
                 elif ent.codec == 1:
-                    out[pid] = _decompress_zstd(raw, ent.decoded_size)
+                    if dctx is None:
+                        try:
+                            import zstandard
+                        except ImportError as exc:
+                            raise BemFormatError('zstandard package is required to decode compressed BEM payloads') from exc
+                        dctx = zstandard.ZstdDecompressor()
+                    out[pid] = _decompress_zstd(raw, ent.decoded_size, dctx=dctx)
                 else:
                     raise BemFormatError(f'unsupported BEM payload codec: {ent.codec}')
-        return out
+            return out
     if p.suffix.lower() == '.zip':
         with zipfile.ZipFile(p, 'r') as zf:
             prefix = _zip_package_prefix(zf)

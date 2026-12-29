@@ -1,5 +1,5 @@
 /** Application shell: Wallpaper/Scrim layers, optional tri-strip, minimal frameless TitleBar, global drag-drop, routed outlet. */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -12,9 +12,16 @@ import {
   type DropUnknownEntry,
 } from '../files/dropFeedback';
 import { studioFileUrl } from '../files/studioFileUrl';
-import { ChangelogModal } from '../pages/deps/ChangelogModal';
-import { PostUpdateChangelogModal } from '../pages/deps/PostUpdateChangelogModal';
 import { call, onNotification } from '../rpc/client';
+
+const ChangelogModal = lazy(() =>
+  import('../pages/deps/ChangelogModal').then((m) => ({ default: m.ChangelogModal })),
+);
+const PostUpdateChangelogModal = lazy(() =>
+  import('../pages/deps/PostUpdateChangelogModal').then((m) => ({
+    default: m.PostUpdateChangelogModal,
+  })),
+);
 import { isEcosystemEnabled, useAppStore } from '../stores/appStore';
 import { formatBytes } from '../stores/downloadStore';
 import { isDarkMode, readAppearance, WALLPAPER_PRESETS } from '../theme';
@@ -638,17 +645,25 @@ export function Shell({ children }: { children: ReactNode }) {
             </StudioCard>
           </div>
         ) : null}
-        <PostUpdateChangelogModal
-          prompt={postUpdatePrompt}
-          onClose={() => dismissPostUpdatePrompt(false)}
-          onViewFullHistory={() => dismissPostUpdatePrompt(true)}
-        />
+        {postUpdatePrompt ? (
+          <Suspense fallback={null}>
+            <PostUpdateChangelogModal
+              prompt={postUpdatePrompt}
+              onClose={() => dismissPostUpdatePrompt(false)}
+              onViewFullHistory={() => dismissPostUpdatePrompt(true)}
+            />
+          </Suspense>
+        ) : null}
 
-        <ChangelogModal
-          open={fullChangelogOpen}
-          onClose={() => setFullChangelogOpen(false)}
-          incomingUpdate={studioUpdate}
-        />
+        {fullChangelogOpen ? (
+          <Suspense fallback={null}>
+            <ChangelogModal
+              open={fullChangelogOpen}
+              onClose={() => setFullChangelogOpen(false)}
+              incomingUpdate={studioUpdate}
+            />
+          </Suspense>
+        ) : null}
       </div>
     </>
   );

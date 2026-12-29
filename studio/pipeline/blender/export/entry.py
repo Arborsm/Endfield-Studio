@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import inspect
 import json
@@ -95,6 +96,9 @@ from studio.pipeline.blender.export.textures import _safe_float_prop  # noqa: E4
 from studio.pipeline.blender.export.textures import TTL_VARIANT_SOURCE  # noqa: E402
 from studio.pipeline.blender.export.textures import bake_ttl_colour_variants  # noqa: E402
 from studio.pipeline.blender.export.textures import bake_lightmap_channel, bake_ttl_diffuse  # noqa: E402
+from studio.pipeline.blender.export.textures import clear_ttl_decode_cache  # noqa: E402
+from studio.pipeline.blender.export.textures import find_texconv_for_ttl  # noqa: E402
+from studio.pipeline.blender.export.textures import ttl_decode_session  # noqa: E402
 from studio.pipeline.blender.export.textures import ttl_variants_are_stepped  # noqa: E402
 from studio.pipeline.blender.export.textures import decided_texture_overrides  # noqa: E402
 from studio.pipeline.blender.export.textures import decided_ttl_bake_plan  # noqa: E402
@@ -360,8 +364,12 @@ def assign_stable_material_ids(objects: list[Any]) -> dict[str, str]:
     they are compared.  The ids are stored in ``eiem_native_id``; the result
     is ``{material name: export id}`` for the materials given one.
     """
+    identity_cache: dict[str, str | None] = {}
+
     def path_identity(value: str) -> str | None:
-        return local_path_identity(value, file_sha256)
+        if value not in identity_cache:
+            identity_cache[value] = local_path_identity(value, file_sha256)
+        return identity_cache[value]
 
     materials: dict[str, Any] = {}
     users: dict[str, list[str]] = {}
@@ -379,16 +387,30 @@ def assign_stable_material_ids(objects: list[Any]) -> dict[str, str]:
                 continue
             materials[material.name] = material
             users.setdefault(material.name, []).append(f'{obj.name}#{slot}')
-    rows = {}
+    # Group by default id first so singleton non-name-derived materials skip
+    # hashing their properties and referenced texture files entirely.
+    meta: dict[str, tuple[str, bool]] = {}
+    groups: dict[str, list[str]] = {}
     for name, material in materials.items():
         section = str(material.get('eiem_section', '') or '')
         default = 'Material' + re.sub(
             r'[^A-Za-z0-9_.-]', '_', section or name
         ).removeprefix('Material')
-        props = {str(k): _id_property_value(material[k]) for k in material.keys()}
-        rows[name] = (
-            default, material_content_items(props, path_identity), users[name], not section
-        )
+        meta[name] = (default, not section)
+        groups.setdefault(default.casefold(), []).append(name)
+    needs_content: set[str] = set()
+    for members in groups.values():
+        if len(members) > 1 or meta[members[0]][1]:
+            needs_content.update(members)
+    rows = {}
+    for name, material in materials.items():
+        default, name_derived = meta[name]
+        if name in needs_content:
+            props = {str(k): _id_property_value(material[k]) for k in material.keys()}
+            items = material_content_items(props, path_identity)
+        else:
+            items = []
+        rows[name] = (default, items, users[name], name_derived)
     ids = stable_material_ids(rows)
     for name, export_id in ids.items():
         materials[name]['eiem_native_id'] = export_id
@@ -854,6 +876,11 @@ def installed_root_args(args: list[str]) -> tuple[Path, ...]:
 
 def main(argv: list[str] | None = None) -> int:
     """Export the attached EFMI conversion scene to an EFF Format 3 package."""
+    with ttl_decode_session():
+        return _main_impl(argv)
+
+
+def _main_impl(argv: list[str] | None = None) -> int:
     import bpy
 
     ensure_eff_addon()
@@ -952,6 +979,7 @@ def main(argv: list[str] | None = None) -> int:
             package=out,
             official_package=Path(slot_map.get('source_package') or ''),
             profile=export_profile,
+            adapter_switches=early_adapter_switches or None,
         ),
         switches=early_adapter_switches or None,
     )
@@ -1612,10 +1640,13 @@ def main(argv: list[str] | None = None) -> int:
 
     channel_transfer_reports: list[dict[str, Any]] = []
     texcoord_move_reports: list[dict[str, Any]] = []
+    official_vertex_cache: dict[int, Any] = {}
     for ef in reconstructed:
         token = target_token(ef)
         off = find_official(token)
-        transfer_result = transfer_author_channels(ef, off)
+        transfer_result = transfer_author_channels(
+            ef, off, official_cache=official_vertex_cache
+        )
         if transfer_result:
             transfer_result = dict(transfer_result)
             transfer_result['object'] = ef.name
@@ -1827,15 +1858,41 @@ def main(argv: list[str] | None = None) -> int:
                 if ttl_plan.variants:
                     variant_rows: list[dict[str, Any]] = []
                     default_baked: Path | None = None
-                    for st_idx, st_alpha in ttl_plan.variants:
-                        baked_p = bake_ttl_diffuse(
-                            raw_base_map,
-                            mask_path,
-                            ttl_channel,
-                            st_alpha,
-                            ttl_cache_dir,
-                            invert=ttl_invert,
-                        )
+                    if len(ttl_plan.variants) >= 2:
+                        find_texconv_for_ttl()
+                        with ThreadPoolExecutor(max_workers=2) as pool:
+                            futures = [
+                                (
+                                    st_idx,
+                                    pool.submit(
+                                        bake_ttl_diffuse,
+                                        raw_base_map,
+                                        mask_path,
+                                        ttl_channel,
+                                        st_alpha,
+                                        ttl_cache_dir,
+                                        invert=ttl_invert,
+                                    ),
+                                )
+                                for st_idx, st_alpha in ttl_plan.variants
+                            ]
+                            baked_pairs = [(st_idx, fut.result()) for st_idx, fut in futures]
+                    else:
+                        baked_pairs = [
+                            (
+                                st_idx,
+                                bake_ttl_diffuse(
+                                    raw_base_map,
+                                    mask_path,
+                                    ttl_channel,
+                                    st_alpha,
+                                    ttl_cache_dir,
+                                    invert=ttl_invert,
+                                ),
+                            )
+                            for st_idx, st_alpha in ttl_plan.variants
+                        ]
+                    for st_idx, baked_p in baked_pairs:
                         variant_rows.append({
                             'conditions': {ttl_plan.variable: st_idx},
                             'texture': str(baked_p),
@@ -1907,6 +1964,7 @@ def main(argv: list[str] | None = None) -> int:
                     if len(reachable_pairs) >= 2:
                         variant_rows: list[dict[str, Any]] = []
                         default_baked: Path | None = None
+                        state_alphas: list[tuple[int, float]] = []
                         for st_idx, fval in reachable_pairs:
                             env = dict(efmi_defaults)
                             env[fvar] = fval
@@ -1919,15 +1977,26 @@ def main(argv: list[str] | None = None) -> int:
                                     if resolved_ttl_alpha is not None
                                     else 1.0
                                 )
-                            st_alpha = max(0.0, float(st_alpha))
-                            baked_p = bake_ttl_diffuse(
-                                raw_base_map,
-                                mask_path,
-                                ttl_channel,
-                                st_alpha,
-                                ttl_cache_dir,
-                                invert=ttl_invert,
-                            )
+                            state_alphas.append((st_idx, max(0.0, float(st_alpha))))
+                        find_texconv_for_ttl()
+                        with ThreadPoolExecutor(max_workers=2) as pool:
+                            futures = [
+                                (
+                                    st_idx,
+                                    pool.submit(
+                                        bake_ttl_diffuse,
+                                        raw_base_map,
+                                        mask_path,
+                                        ttl_channel,
+                                        st_alpha,
+                                        ttl_cache_dir,
+                                        invert=ttl_invert,
+                                    ),
+                                )
+                                for st_idx, st_alpha in state_alphas
+                            ]
+                            baked_pairs = [(st_idx, fut.result()) for st_idx, fut in futures]
+                        for st_idx, baked_p in baked_pairs:
                             variant_rows.append({
                                 'conditions': {fvar: st_idx},
                                 'texture': str(baked_p),
@@ -2355,6 +2424,7 @@ def main(argv: list[str] | None = None) -> int:
                     (box, branch_path(kinds.get(kind, resource))) for box, kinds in cells
                 ]
 
+    official_vertex_cache.clear()
     if not use_efmi_color_switches and branch_handoffs:
         for obj in bound:
             if obj.name in branch_handoffs:
@@ -2675,6 +2745,7 @@ def main(argv: list[str] | None = None) -> int:
             }),
         )
 
+    clear_ttl_decode_cache()
     highlight_report = None
     if use_efmi_materials and bound:
         if highlight_policy == 'auto':
@@ -4255,6 +4326,7 @@ def main(argv: list[str] | None = None) -> int:
                 package=out,
                 official_package=Path(slot_map.get('source_package') or ''),
                 profile=export_profile,
+                adapter_switches=adapter_switches or None,
                 extras={
                     'shader_analysis_cache': shader_cache,
                     'mesh_reader': _mesh_format.read_format3_mesh_resource,
@@ -4311,7 +4383,11 @@ def main(argv: list[str] | None = None) -> int:
         nonlocal parsed_source
         try:
             with contextlib.redirect_stdout(_io.StringIO()):
-                parsed_source = parse_mod(mod_root)
+                parsed_source = parse_mod(
+                    mod_root,
+                    profile=export_profile,
+                    adapter_switches=adapter_switches or None,
+                )
         except Exception as exc:  # noqa: BLE001 - rules are optional post-export
             print('INI_RULES_PARSE_FAILED', exc)
         surface_rules = detect_surface_rules(parsed_source) if parsed_source else []
@@ -4571,7 +4647,11 @@ def main(argv: list[str] | None = None) -> int:
 
         # The slot map names the mod directory the scene was built from.
         with contextlib.redirect_stdout(io.StringIO()):
-            parsed = parse_mod(mod_root)
+            parsed = parse_mod(
+                mod_root,
+                profile=export_profile,
+                adapter_switches=adapter_switches or None,
+            )
             solved = solved_visibility(build_draw_plan(parsed), parsed.components)
         return export_report_section(parsed, solved)
 

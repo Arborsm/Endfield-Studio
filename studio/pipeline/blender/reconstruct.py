@@ -773,42 +773,59 @@ def add_vertex_groups(
         obj['efmi_vertex_group_count'] = 0
         return
 
-    groups: dict[int, Any] = {}
-    batches: dict[tuple[int, int], list[int]] = {}
-    unweighted: list[tuple[int, int]] = []
-    for vi, (wrow, irow) in enumerate(zip(weights, blend_indices)):
-        added = False
-        for weight, bone in zip(wrow, irow):
-            bone = int(bone)
-            if weight <= 0.0:
-                continue
-            weight_u16 = int(round(float(weight) * 65535.0))
-            if weight_u16 <= 0:
-                continue
-            batches.setdefault((bone, weight_u16), []).append(vi)
-            added = True
-        if not added:
-            fallback_bone = int(irow[0]) if len(irow) > 0 else 0
-            unweighted.append((vi, fallback_bone))
+    w = np.asarray(weights)
+    bi = np.asarray(blend_indices)
+    n_verts = len(w)
+    pos_mask = w > 0.0
+    wq = np.zeros(w.shape, dtype=np.int64)
+    if pos_mask.any():
+        wq[pos_mask] = np.rint(w[pos_mask].astype(np.float64) * 65535.0).astype(np.int64)
+    valid_mask = pos_mask & (wq > 0)
+    v_idx, c_idx = np.nonzero(valid_mask)
+    bones_arr = bi[v_idx, c_idx].astype(np.int64, copy=False)
+    quants_arr = wq[v_idx, c_idx]
 
-    if unweighted:
-        existing_bones = {b for b, _ in batches}
-        default_bone = next(iter(sorted(existing_bones)), 0)
-        for vi, fb in unweighted:
-            bone = (
-                fb
-                if (fb in existing_bones or not existing_bones)
-                else default_bone
+    unweighted_idx = np.flatnonzero(~valid_mask.any(axis=1))
+    if unweighted_idx.size:
+        existing_bones = set(np.unique(bones_arr).tolist()) if bones_arr.size else set()
+        default_bone = min(existing_bones) if existing_bones else 0
+        if bi.ndim == 2 and bi.shape[1] > 0:
+            fb_arr = bi[unweighted_idx, 0].astype(np.int64, copy=False)
+        else:
+            fb_arr = np.zeros(unweighted_idx.size, dtype=np.int64)
+        if existing_bones:
+            repair_bones = np.array(
+                [int(fb) if int(fb) in existing_bones else default_bone for fb in fb_arr.tolist()],
+                dtype=np.int64,
             )
-            batches.setdefault((bone, 65535), []).append(vi)
-        obj['unweighted_verts_repaired'] = len(unweighted)
+        else:
+            repair_bones = fb_arr
+        repair_quants = np.full(unweighted_idx.size, 65535, dtype=np.int64)
+        v_idx = np.concatenate([v_idx, unweighted_idx])
+        bones_arr = np.concatenate([bones_arr, repair_bones])
+        quants_arr = np.concatenate([quants_arr, repair_quants])
+        obj['unweighted_verts_repaired'] = int(unweighted_idx.size)
 
-    for (bone, weight_u16), vertex_ids in sorted(batches.items()):
-        group = groups.get(bone)
-        if group is None:
-            group = obj.vertex_groups.new(name=f'vg_{bone:03d}')
-            groups[bone] = group
-        group.add(vertex_ids, weight_u16 / 65535.0, 'REPLACE')
+    groups: dict[int, Any] = {}
+    if v_idx.size:
+        order = np.lexsort((v_idx, quants_arr, bones_arr))
+        b_sorted = bones_arr[order]
+        q_sorted = quants_arr[order]
+        v_sorted = v_idx[order]
+        changes = np.empty(b_sorted.size, dtype=np.bool_)
+        changes[0] = True
+        if b_sorted.size > 1:
+            changes[1:] = (b_sorted[1:] != b_sorted[:-1]) | (q_sorted[1:] != q_sorted[:-1])
+        starts = np.flatnonzero(changes)
+        ends = np.append(starts[1:], b_sorted.size)
+        for s_pos, e_pos in zip(starts.tolist(), ends.tolist()):
+            bone = int(b_sorted[s_pos])
+            weight_u16 = int(q_sorted[s_pos])
+            group = groups.get(bone)
+            if group is None:
+                group = obj.vertex_groups.new(name=f'vg_{bone:03d}')
+                groups[bone] = group
+            group.add(v_sorted[s_pos:e_pos].tolist(), weight_u16 / 65535.0, 'REPLACE')
 
     obj['efmi_vertex_group_meaning'] = (
         'numeric merged-skeleton bone slots; bone names are not present in the EFMI package'

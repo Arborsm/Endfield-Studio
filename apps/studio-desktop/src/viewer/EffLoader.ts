@@ -26,7 +26,7 @@ async function rangeRead(url: string, offset: number, length: number): Promise<A
   if (buffer.byteLength < length) {
     throw new Error(`short range read: ${buffer.byteLength} < ${length}`);
   }
-  return buffer.slice(0, length);
+  return buffer.byteLength === length ? buffer : buffer.slice(0, length);
 }
 
 export async function loadEffMesh(ref: MeshRef): Promise<EffMesh> {
@@ -52,30 +52,51 @@ export function computeSmoothedOutlineNormals(
     }
     return out;
   }
-  const buckets = new Map<string, [number, number, number]>();
-  const vertexBuckets = new Array<[number, number, number]>(count);
+  let capacity = 16;
+  const minCap = Math.max(16, count * 2);
+  while (capacity < minCap) {
+    capacity <<= 1;
+  }
+  const mask = capacity - 1;
+  const occupied = new Uint8Array(capacity);
+  const keys = new Int32Array(capacity * 3);
+  const sums = new Float64Array(capacity * 3);
+  const vertexBuckets = new Int32Array(count);
+
   for (let i = 0; i < count; i++) {
-    const px = Math.round(positions[i * 3 + 0] * 10000);
-    const py = Math.round(positions[i * 3 + 1] * 10000);
-    const pz = Math.round(positions[i * 3 + 2] * 10000);
-    const key = `${px},${py},${pz}`;
-    let acc = buckets.get(key);
-    if (!acc) {
-      acc = [0, 0, 0];
-      buckets.set(key, acc);
+    const px = Math.round(positions[i * 3 + 0] * 10000) | 0;
+    const py = Math.round(positions[i * 3 + 1] * 10000) | 0;
+    const pz = Math.round(positions[i * 3 + 2] * 10000) | 0;
+    let slot = (Math.imul(px, 73856093) ^ Math.imul(py, 19349663) ^ Math.imul(pz, 83492791)) & mask;
+    for (; ;) {
+      if (!occupied[slot]) {
+        occupied[slot] = 1;
+        keys[slot * 3 + 0] = px;
+        keys[slot * 3 + 1] = py;
+        keys[slot * 3 + 2] = pz;
+        break;
+      }
+      if (keys[slot * 3 + 0] === px && keys[slot * 3 + 1] === py && keys[slot * 3 + 2] === pz) {
+        break;
+      }
+      slot = (slot + 1) & mask;
     }
-    acc[0] += normals[i * 3 + 0];
-    acc[1] += normals[i * 3 + 1];
-    acc[2] += normals[i * 3 + 2];
-    vertexBuckets[i] = acc;
+    const base = slot * 3;
+    sums[base + 0] += normals[i * 3 + 0];
+    sums[base + 1] += normals[i * 3 + 1];
+    sums[base + 2] += normals[i * 3 + 2];
+    vertexBuckets[i] = slot;
   }
   for (let i = 0; i < count; i++) {
-    const acc = vertexBuckets[i];
-    const len = Math.hypot(acc[0], acc[1], acc[2]);
+    const base = vertexBuckets[i] * 3;
+    const ax = sums[base + 0];
+    const ay = sums[base + 1];
+    const az = sums[base + 2];
+    const len = Math.hypot(ax, ay, az);
     if (len > 1e-6) {
-      out[i * 3 + 0] = acc[0] / len;
-      out[i * 3 + 1] = acc[1] / len;
-      out[i * 3 + 2] = acc[2] / len;
+      out[i * 3 + 0] = ax / len;
+      out[i * 3 + 1] = ay / len;
+      out[i * 3 + 2] = az / len;
     } else {
       out[i * 3 + 0] = normals[i * 3 + 0];
       out[i * 3 + 1] = normals[i * 3 + 1];
@@ -89,16 +110,20 @@ export function computeSmoothedOutlineNormals(
  * Build a three.js BufferGeometry from a decoded mesh. Coordinate conversion
  * and winding reversal happen exactly once, here.
  */
-export function buildGeometry(mesh: EffMesh, conversionMode: MeshConversionMode = 'legacy-z-up'): THREE.BufferGeometry {
+export function buildGeometry(
+  mesh: EffMesh,
+  conversionMode: MeshConversionMode = 'legacy-z-up',
+  inPlace = false,
+): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
 
-  const positions = mesh.vertices.slice();
+  const positions = inPlace ? mesh.vertices : mesh.vertices.slice();
   convertVec3Attribute(positions, 3, conversionMode);
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
 
   let normals: Float32Array | undefined;
   if (mesh.normals.length >= positions.length) {
-    normals = mesh.normals.slice();
+    normals = inPlace ? mesh.normals : mesh.normals.slice();
     convertVec3Attribute(normals, 3, conversionMode);
     geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   }
@@ -108,7 +133,7 @@ export function buildGeometry(mesh: EffMesh, conversionMode: MeshConversionMode 
   );
 
   if (mesh.tangents.length >= mesh.vertexCount * 4) {
-    const tangents = mesh.tangents.slice();
+    const tangents = inPlace ? mesh.tangents : mesh.tangents.slice();
     for (let i = 0; i + 3 < tangents.length; i += 4) {
       const x = tangents[i];
       const y = tangents[i + 1];
@@ -126,7 +151,7 @@ export function buildGeometry(mesh: EffMesh, conversionMode: MeshConversionMode 
     geometry.setAttribute('tangent', new THREE.BufferAttribute(tangents, 4));
   }
   if (mesh.colors.length >= positions.length && mesh.colors.some((v) => v !== 0)) {
-    geometry.setAttribute('color', new THREE.BufferAttribute(mesh.colors.slice(), 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(inPlace ? mesh.colors : mesh.colors.slice(), 3));
   }
   for (const [channel, attribute] of ['uv', 'uv1'].entries()) {
     const values = mesh.uvs[channel];
@@ -138,7 +163,7 @@ export function buildGeometry(mesh: EffMesh, conversionMode: MeshConversionMode 
       continue;
     }
     if (stride === 2) {
-      geometry.setAttribute(attribute, new THREE.BufferAttribute(values.slice(), 2));
+      geometry.setAttribute(attribute, new THREE.BufferAttribute(inPlace ? values : values.slice(), 2));
       continue;
     }
     // Unity UV channels can pack extra shader data after each vertex's U and V.
@@ -150,7 +175,7 @@ export function buildGeometry(mesh: EffMesh, conversionMode: MeshConversionMode 
     geometry.setAttribute(attribute, new THREE.BufferAttribute(coordinates, 2));
   }
 
-  const indices = mesh.indices.slice();
+  const indices = inPlace ? mesh.indices : mesh.indices.slice();
   reverseWinding(indices, 0, indices.length);
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
 
@@ -163,7 +188,7 @@ export function buildGeometry(mesh: EffMesh, conversionMode: MeshConversionMode 
   return geometry;
 }
 
-export function buildSkinAttributes(mesh: EffMesh): {
+export function buildSkinAttributes(mesh: EffMesh, inPlace = false): {
   skinIndex: THREE.BufferAttribute;
   skinWeight: THREE.BufferAttribute;
 } | null {
@@ -177,7 +202,7 @@ export function buildSkinAttributes(mesh: EffMesh): {
   }
   return {
     skinIndex: new THREE.BufferAttribute(index16, 4),
-    skinWeight: new THREE.BufferAttribute(mesh.skinWeights.slice(), 4),
+    skinWeight: new THREE.BufferAttribute(inPlace ? mesh.skinWeights : mesh.skinWeights.slice(), 4),
   };
 }
 

@@ -128,10 +128,13 @@ class EffAdapter:
         source_path: Path,
         *,
         overwrite: bool = False,
+        move_source: bool = False,
     ) -> dict[str, Any]:
         with LIBRARY_MUTATION_LOCK:
             plugin = resolve_plugin_dir(ctx, None)
-            imported = import_eff_source(source_path, plugin, overwrite=overwrite)
+            imported = import_eff_source(
+                source_path, plugin, overwrite=overwrite, move_source=move_source
+            )
         scan = self.scan_mods(ctx, force=False)
         ctx.notify('mods.changed', scan.get('raw') or {})
         ctx.notify('ecosystem.mods.changed', {'ecosystem': 'eff', 'scan': scan})

@@ -90,7 +90,7 @@ async function buildSceneParts(
         );
       }
       const mode = packageIndex > 0 ? 'mirror-x' : 'legacy-z-up';
-      const geometry = buildGeometry(mesh, mode);
+      const geometry = buildGeometry(mesh, mode, true);
       let shared = packageSkeletons.get(packageIndex) ?? null;
       if (
         conflictingPackages.has(packageIndex) &&
@@ -114,7 +114,7 @@ async function buildSceneParts(
       }
       let skeleton: THREE.Skeleton | undefined;
       const skinningEnabled = window.localStorage.getItem('viewer.skin') !== '0';
-      const skinAttrs = skinningEnabled && shared ? buildSkinAttributes(mesh) : null;
+      const skinAttrs = skinningEnabled && shared ? buildSkinAttributes(mesh, true) : null;
       if (shared && skinAttrs && mesh.bonePaths.length) {
         geometry.setAttribute('skinIndex', skinAttrs.skinIndex);
         geometry.setAttribute('skinWeight', skinAttrs.skinWeight);
@@ -417,6 +417,72 @@ export function useViewerPackage({
             part,
           })),
         );
+        // Kick off skeleton fetches AND material/texture preparation concurrently
+        // with mesh range-reads & decoding so network/disk I/O overlaps fully.
+        const skeletonPromise = Promise.all(
+          packageModels.map(async (pkg) => {
+            const rootId = pkg.rootId;
+            const entries = Object.values(pkg.skeletons ?? {}).filter((item) => item.path);
+            if (!entries.length || !rootId) {
+              return [];
+            }
+            const groups = await Promise.all(
+              entries.map(async (entry) => {
+                try {
+                  const response = await fetch(studioFileUrl(rootId, entry.path));
+                  if (!response.ok) {
+                    return [];
+                  }
+                  return parseEffSkeleton(await response.arrayBuffer());
+                } catch {
+                  return [];
+                }
+              }),
+            );
+            return groups.flat();
+          }),
+        );
+
+        const baseFactoryIndex = result.baseParts ? sources.indexOf(result.baseParts) : -1;
+        const materialWarmupJobs: Promise<unknown>[] = [];
+        for (const { pkg, sourceIndex, packageIndex, partName, part } of meshJobs) {
+          const meta = pkg.meshMeta[part.mesh];
+          if (!meta || meta.error || meta.authorOffset === undefined || !meta.authorLength) {
+            continue;
+          }
+          const loadedName =
+            packageIndex === 0 ? partName : `companion${packageIndex - 1}_${partName}`;
+          const inherited = pkg === result ? result.inheritedMaterials?.[partName] : undefined;
+          const matPkg = inherited && result.baseParts ? result.baseParts : pkg;
+          const matFactory = inherited && baseFactoryIndex >= 0 ? factories[baseFactoryIndex] : factories[sourceIndex];
+          const matKey = inherited ?? part.material;
+          if (part.materials && part.materials.length > 1) {
+            part.materials.forEach((slotMatKey, sIdx) => {
+              const key = slotMatKey ?? matKey;
+              if (key) {
+                materialWarmupJobs.push(
+                  matFactory.materialsForPart(
+                    `${loadedName}_slot${sIdx}`,
+                    key,
+                    matPkg.materials?.[key],
+                    1,
+                  ),
+                );
+              }
+            });
+          } else if (matKey) {
+            materialWarmupJobs.push(
+              matFactory.materialsForPart(
+                loadedName,
+                matKey,
+                matPkg.materials?.[matKey],
+                1,
+              ),
+            );
+          }
+        }
+        const materialWarmupPromise = Promise.allSettled(materialWarmupJobs);
+
         await Promise.all(
           meshJobs.map(async ({ pkg, sourceIndex, packageIndex, partName, part }) => {
             const meta = pkg.meshMeta[part.mesh];
@@ -467,32 +533,13 @@ export function useViewerPackage({
           }),
         );
 
+        const [skeletonRestGroups] = await Promise.all([skeletonPromise, materialWarmupPromise]);
         if (request !== packageRequestRef.current) {
+          for (const f of factories) {
+            f.dispose();
+          }
           return;
-      }
-        const skeletonRestGroups = await Promise.all(
-          packageModels.map(async (pkg) => {
-            const rootId = pkg.rootId;
-            const entries = Object.values(pkg.skeletons ?? {}).filter((item) => item.path);
-            if (!entries.length || !rootId) {
-              return [];
-            }
-            const groups = await Promise.all(
-              entries.map(async (entry) => {
-                try {
-                  const response = await fetch(studioFileUrl(rootId, entry.path));
-                  if (!response.ok) {
-                    return [];
-                  }
-                  return parseEffSkeleton(await response.arrayBuffer());
-                } catch {
-                  return [];
-                }
-              }),
-            );
-            return groups.flat();
-          }),
-        );
+        }
 
         // Character and companion packages must not share one skeleton:
         // several rigs reuse detail bone names such as `L_ear_01_jnt`,

@@ -34,8 +34,9 @@ import { ModInfoDialog } from './ModInfoDialog';
 import { LibraryGridCard } from './LibraryGridCard';
 import { LibraryListRow } from './LibraryListRow';
 import { LibraryCharRail, LibraryToolbar } from './LibraryToolbar';
+import type { EcosystemLibraryScanResult, EffLibraryScanResult } from '../../rpc/schema';
 import { modLogicalKey } from './libraryModInfo';
-import { normalizeEcoScan, openLocalPath, type LibraryItem } from './libraryTypes';
+import { normalizeEcoScan, normalizeEffScan, openLocalPath, type LibraryItem } from './libraryTypes';
 import { useLibraryController } from './useLibraryController';
 
 export type { EffModEntry as ModEntry } from '../../rpc/schema';
@@ -278,7 +279,17 @@ export function LibraryPage({
               conflicts={ctl.conflicts}
               exclusive={ctl.exclusivePerChar}
               onChangeExclusive={ctl.setExclusivePerChar}
-              onApplied={() => ctl.refresh(true)}
+              onApplied={(nextScan) => {
+                if (nextScan && typeof nextScan === 'object' && Array.isArray((nextScan as { entries?: unknown }).entries)) {
+                  ctl.setScan(
+                    ecosystem === 'eff'
+                      ? normalizeEffScan(nextScan as EffLibraryScanResult)
+                      : normalizeEcoScan(nextScan as EcosystemLibraryScanResult),
+                  );
+                } else {
+                  ctl.refresh(true);
+                }
+              }}
               onSelectConflict={ctl.selectConflict}
             />
             <span className="lib-head-sep" aria-hidden="true" />

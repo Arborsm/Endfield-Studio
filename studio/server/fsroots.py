@@ -37,6 +37,28 @@ class FsRootRegistry:
             self._roots[root_id] = resolved
         return True
 
+    def register_dynamic_ex(self, prefix: str, path: str | Path) -> tuple[str | None, bool]:
+        """Register a caller-supplied directory under a deterministic id.
+
+        Returns ``(root_id, changed)`` without calling ``is_dir()`` on every
+        other registered root.
+        """
+        try:
+            resolved = Path(path).resolve()
+        except OSError:
+            return None, False
+        if not resolved.is_dir():
+            return None, False
+        digest = hashlib.sha256(str(resolved).lower().encode('utf-8')).hexdigest()[:10]
+        root_id = f'{prefix}-{digest}'
+        if not valid_root_id(root_id):
+            return None, False
+        with self._lock:
+            prev = self._roots.get(root_id)
+            self._roots[root_id] = resolved
+            changed = prev != resolved
+        return root_id, changed
+
     def register_dynamic(self, prefix: str, path: str | Path) -> str | None:
         """Register a caller-supplied directory under a deterministic id.
 
@@ -44,15 +66,7 @@ class FsRootRegistry:
         canonical path, so repeated registrations are idempotent and two
         different directories never collide.
         """
-        try:
-            resolved = Path(path).resolve()
-        except OSError:
-            return None
-        if not resolved.is_dir():
-            return None
-        digest = hashlib.sha256(str(resolved).lower().encode('utf-8')).hexdigest()[:10]
-        root_id = f'{prefix}-{digest}'
-        return root_id if self.register(root_id, resolved) else None
+        return self.register_dynamic_ex(prefix, path)[0]
 
     def unregister(self, root_id: str) -> None:
         with self._lock:
@@ -92,11 +106,12 @@ class FsRootRegistry:
             resolved = Path(path).resolve()
         except OSError:
             return None
-        for entry in self.snapshot():
-            base = Path(entry['path'])
+        with self._lock:
+            items = sorted(self._roots.items())
+        for root_id, base in items:
             try:
                 rel = resolved.relative_to(base)
             except ValueError:
                 continue
-            return {'rootId': entry['id'], 'relativePath': rel.as_posix()}
+            return {'rootId': root_id, 'relativePath': rel.as_posix()}
         return None

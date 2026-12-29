@@ -10,8 +10,13 @@ API facts verified against the live service and the nahida reference:
 """
 from __future__ import annotations
 
+from collections import OrderedDict
+import gzip
+import http.client
 import json
+import threading
 import time
+from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -24,35 +29,122 @@ GAME_ID = '21842'
 SKINS_CAT_ID = 35464
 OPERATORS_CAT_ID = 42770
 BASE = 'https://gamebanana.com/apiv13'
+BASE_HOST = 'gamebanana.com'
+BASE_PREFIX = '/apiv13'
 USER_AGENT = f'{PACKAGE_NAME}/{APP_VERSION} (+https://github.com/{GITHUB_REPO})'
 RATE_LIMIT_SECONDS = 0.35
 CATEGORY_CACHE_TTL = 600.0
+FEED_CACHE_TTL = 75.0
+DETAIL_CACHE_TTL = 90.0
+CACHE_MAX_ENTRIES = 128
 
-_last_request_ts = [0.0]
-_category_cache: dict = {'ts': 0.0, 'data': None}
+_throttle_lock = threading.Lock()
+_last_request_ts = 0.0
+_thread_local = threading.local()
+_cache_lock = threading.Lock()
+_category_cache: dict[str, Any] = {'ts': 0.0, 'data': None}
+_response_cache: OrderedDict[tuple[Any, ...], tuple[float, Any]] = OrderedDict()
 
 
 def _throttle() -> None:
-    now = time.monotonic()
-    wait = RATE_LIMIT_SECONDS - (now - _last_request_ts[0])
+    global _last_request_ts
+    with _throttle_lock:
+        now = time.monotonic()
+        target = max(now, _last_request_ts + RATE_LIMIT_SECONDS)
+        wait = target - now
+        _last_request_ts = target
     if wait > 0:
         time.sleep(wait)
-    _last_request_ts[0] = time.monotonic()
+
+
+def _cache_get(key: tuple[Any, ...], ttl: float) -> Any | None:
+    now = time.monotonic()
+    with _cache_lock:
+        entry = _response_cache.get(key)
+        if entry is None:
+            return None
+        ts, data = entry
+        if (now - ts) >= ttl:
+            _response_cache.pop(key, None)
+            return None
+        _response_cache.move_to_end(key)
+        return data
+
+
+def _cache_set(key: tuple[Any, ...], value: Any) -> None:
+    with _cache_lock:
+        _response_cache[key] = (time.monotonic(), value)
+        _response_cache.move_to_end(key)
+        while len(_response_cache) > CACHE_MAX_ENTRIES:
+            _response_cache.popitem(last=False)
+
+
+def clear_gb_cache() -> None:
+    with _cache_lock:
+        _category_cache['ts'] = 0.0
+        _category_cache['data'] = None
+        _response_cache.clear()
+
+
+def _get_conn() -> http.client.HTTPSConnection:
+    conn = getattr(_thread_local, 'gb_conn', None)
+    if conn is None:
+        conn = http.client.HTTPSConnection(BASE_HOST, 443, timeout=30)
+        _thread_local.gb_conn = conn
+    return conn
+
+
+def _reset_conn() -> None:
+    conn = getattr(_thread_local, 'gb_conn', None)
+    if conn is not None:
+        try:
+            conn.close()
+        except OSError:
+            pass
+        _thread_local.gb_conn = None
+
+
+def _decode_body(raw: bytes, encoding: str) -> bytes:
+    if 'gzip' in (encoding or '').lower():
+        return gzip.decompress(raw)
+    return raw
 
 
 def _get_json(path: str, params: dict | None = None) -> dict | list:
     _throttle()
-    url = f'{BASE}{path}'
-    if params:
-        url += '?' + urllib.parse.urlencode(params, doseq=True)
-    req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read())
-    except urllib.error.HTTPError as exc:
-        raise invalid_params(f'gamebanana http {exc.code} for {path}')
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise invalid_params(f'gamebanana request failed: {str(exc)[:120]}')
+    qs = ('?' + urllib.parse.urlencode(params, doseq=True)) if params else ''
+    req_path = f'{BASE_PREFIX}{path}{qs}'
+    headers = {
+        'User-Agent': USER_AGENT,
+        'Accept-Encoding': 'gzip',
+        'Connection': 'keep-alive',
+    }
+    for attempt in range(2):
+        try:
+            conn = _get_conn()
+            conn.request('GET', req_path, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+            status = resp.status
+            if status in (301, 302, 303, 307, 308):
+                url = f'{BASE}{path}{qs}'
+                req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
+                with urllib.request.urlopen(req, timeout=30) as uresp:
+                    return json.loads(uresp.read())
+            if status >= 400:
+                raise invalid_params(f'gamebanana http {status} for {path}')
+            body = _decode_body(raw, resp.getheader('Content-Encoding') or '')
+            return json.loads(body)
+        except (http.client.HTTPException, OSError, EOFError) as exc:
+            _reset_conn()
+            if attempt == 0:
+                continue
+            raise invalid_params(f'gamebanana request failed: {str(exc)[:120]}') from exc
+        except (urllib.error.HTTPError,) as exc:
+            raise invalid_params(f'gamebanana http {exc.code} for {path}') from exc
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            raise invalid_params(f'gamebanana request failed: {str(exc)[:120]}') from exc
+    raise invalid_params(f'gamebanana request failed for {path}')
 
 
 def _record_summary(rec: dict) -> dict:
@@ -105,8 +197,10 @@ def register(registry: dict) -> None:
         args = params if isinstance(params, dict) else {}
         force = bool(args.get('force'))
         now = time.monotonic()
-        if not force and _category_cache['data'] is not None and (now - _category_cache['ts']) < CATEGORY_CACHE_TTL:
-            return _category_cache['data']
+        if not force:
+            with _cache_lock:
+                if _category_cache['data'] is not None and (now - _category_cache['ts']) < CATEGORY_CACHE_TTL:
+                    return _category_cache['data']
 
         root_raw = _get_json('/Mod/Categories', {'_idGameRow': GAME_ID, '_sSort': 'a_to_z', '_bShowEmpty': 'false'})
         skins_raw = _get_json('/Mod/Categories', {'_idCategoryRow': SKINS_CAT_ID, '_sSort': 'a_to_z', '_bShowEmpty': 'false'})
@@ -117,8 +211,9 @@ def register(registry: dict) -> None:
             'skinsSubcategories': [_category_item(r) for r in skins_raw] if isinstance(skins_raw, list) else [],
             'operators': [_category_item(r) for r in ops_raw] if isinstance(ops_raw, list) else [],
         }
-        _category_cache['ts'] = now
-        _category_cache['data'] = result
+        with _cache_lock:
+            _category_cache['ts'] = time.monotonic()
+            _category_cache['data'] = result
         return result
 
     def gb_feed(ctx: ServerContext, params):
@@ -127,12 +222,18 @@ def register(registry: dict) -> None:
         silently returns empty pages for Generic_* sorts and errors on
         others."""
         args = params if isinstance(params, dict) else {}
+        force = bool(args.get('force'))
         page = max(1, int(args.get('page', 1)))
         sort = str(args.get('sort', 'default') or 'default')
         category_id = int(args.get('categoryId') or 0)
         per_page = max(15, min(50, int(args.get('perPage', 30) or 30)))
 
         idx_sort = 'Generic_Newest' if sort == 'default' else sort
+        cache_key = ('feed', page, idx_sort, category_id, per_page)
+        if not force:
+            cached = _cache_get(cache_key, FEED_CACHE_TTL)
+            if cached is not None:
+                return cached
         query: dict = {
             '_nPerpage': per_page,
             '_aFilters[Generic_Game]': GAME_ID,
@@ -145,7 +246,7 @@ def register(registry: dict) -> None:
         raw_records = data.get('_aRecords', []) if isinstance(data, dict) else []
         meta = (data.get('_aMetadata') or {}) if isinstance(data, dict) else {}
         records = [_record_summary(r) for r in raw_records]
-        return {
+        result = {
             'records': records,
             'page': page,
             'categoryId': category_id,
@@ -153,14 +254,23 @@ def register(registry: dict) -> None:
             'perPage': meta.get('_nPerpage', per_page),
             'isComplete': bool(meta.get('_bIsComplete')),
         }
+        _cache_set(cache_key, result)
+        return result
 
     def gb_detail(ctx: ServerContext, params):
         args = params if isinstance(params, dict) else {}
+        force = bool(args.get('force'))
         model = str(args.get('model') or 'Mod')
         item_id = args.get('id')
         if not item_id:
             raise invalid_params('gb.detail requires "id"')
-        data = _get_json(f'/{urllib.parse.quote(model)}/{int(item_id)}/ProfilePage')
+        item_id_int = int(item_id)
+        cache_key = ('detail', model, item_id_int)
+        if not force:
+            cached = _cache_get(cache_key, DETAIL_CACHE_TTL)
+            if cached is not None:
+                return cached
+        data = _get_json(f'/{urllib.parse.quote(model)}/{item_id_int}/ProfilePage')
         if not isinstance(data, dict):
             raise invalid_params('invalid detail payload')
         files = []
@@ -203,7 +313,7 @@ def register(registry: dict) -> None:
                 })
         submitter = data.get('_aSubmitter') or {}
         summary = _record_summary(data)
-        return {
+        result = {
             'id': data.get('_idRow'),
             'model': data.get('_sModelName', model),
             'name': data.get('_sName', ''),
@@ -231,6 +341,8 @@ def register(registry: dict) -> None:
             'credits': credits,
             'files': files,
         }
+        _cache_set(cache_key, result)
+        return result
 
     def _post_record(rec: dict) -> dict:
         poster = rec.get('_aPoster') or {}

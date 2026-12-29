@@ -368,6 +368,9 @@ export function EffScene({
     wireframes: Map<string, THREE.Mesh>;
     wireframeMat: THREE.MeshBasicMaterial;
     wireframeOverlay: boolean;
+    wireframesBuilt: boolean;
+    ensureWireframes: () => void;
+    renderables: THREE.Mesh[];
     extraPasses: Map<string, THREE.Mesh[]>;
     preDepths: Map<string, THREE.Mesh>;
     eyeClearHairMats: Set<THREE.Material>;
@@ -832,6 +835,35 @@ export function EffScene({
       showGrid: false,
     };
 
+    const ensureWireframes = () => {
+      const st = stateRef.current;
+      if (!st || st.wireframesBuilt) {
+        return;
+      }
+      st.wireframesBuilt = true;
+      for (const [partName, baseMesh] of st.meshes) {
+        if ((baseMesh.userData.packageIndex ?? 0) > 0) {
+          continue;
+        }
+        let wfMesh: THREE.Mesh;
+        if ((baseMesh as THREE.SkinnedMesh).isSkinnedMesh) {
+          const skinned = baseMesh as THREE.SkinnedMesh;
+          const skinnedWf = new THREE.SkinnedMesh(skinned.geometry, st.wireframeMat);
+          skinnedWf.bind(skinned.skeleton, new THREE.Matrix4());
+          wfMesh = skinnedWf;
+        } else {
+          wfMesh = new THREE.Mesh(baseMesh.geometry, st.wireframeMat);
+        }
+        wfMesh.frustumCulled = baseMesh.frustumCulled;
+        wfMesh.renderOrder = 3200;
+        wfMesh.name = `${partName}__wireframe`;
+        const vis = st.partVisibility.get(partName) ?? baseMesh.visible;
+        wfMesh.visible = vis && st.wireframeOverlay;
+        st.scene.add(wfMesh);
+        st.wireframes.set(partName, wfMesh);
+      }
+    };
+
     stateRef.current = {
       scene,
       camera,
@@ -844,6 +876,9 @@ export function EffScene({
       wireframes,
       wireframeMat,
       wireframeOverlay: false,
+      wireframesBuilt: false,
+      ensureWireframes,
+      renderables: [],
       extraPasses,
       preDepths,
       eyeClearHairMats,
@@ -999,6 +1034,7 @@ export function EffScene({
 
     const frameTimes: number[] = [];
     const softDepth = new ParticleDepth();
+    const lightDirScratch = new THREE.Vector3();
     depthByRenderer.set(renderer, softDepth);
     const gl = renderer.getContext() as WebGL2RenderingContext;
     let timer: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null | undefined;
@@ -1086,6 +1122,9 @@ export function EffScene({
           companionMixer.update(0);
         }
         if (st.faceRig) {
+          if (playback.active && !motion?.part.embeddedFace) {
+            st.faceRig.markDirty();
+          }
           st.faceRig.update(dt / 1000, motion?.sourceTime ?? (playback.active ? playback.currentTime : 0), motion?.part.embeddedFace);
         }
         st.boneInteract.stepAndApply(Math.min(dt / 1000, 0.05));
@@ -1136,7 +1175,7 @@ export function EffScene({
         const vw = Math.max(1, (mount.clientWidth || 1) * dpr);
         const vh = Math.max(1, (mount.clientHeight || 1) * dpr);
 
-        const lDir = computeLightDirection(studioCam.active, st.shading);
+        const lDir = computeLightDirection(studioCam.active, st.shading, undefined, undefined, lightDirScratch);
         st.shadowLight.position.copy(st.controls.target).addScaledVector(lDir, 4.5);
         st.shadowLight.target.position.copy(st.controls.target);
         st.shadowLight.target.updateMatrixWorld();
@@ -1149,11 +1188,9 @@ export function EffScene({
           axes.right.copy(axes.right0).transformDirection(axes.delta).normalize();
         }
 
-        for (const mesh of [
-          ...st.meshes.values(),
-          ...st.outlines.values(),
-          ...Array.from(st.extraPasses.values()).flat(),
-        ]) {
+        const renderables = st.renderables;
+        for (let ri = 0; ri < renderables.length; ri++) {
+          const mesh = renderables[ri];
           if (!mesh.visible) {
             continue;
           }
@@ -1200,7 +1237,7 @@ export function EffScene({
         if (timer && activeQuery) {
           gl.beginQuery(timer.TIME_ELAPSED_EXT, activeQuery);
         }
-        softDepth.capture(st.renderer, st.scene, studioCam.active);
+        softDepth.capture(st.renderer, st.scene, studioCam.active, Boolean(motion || particles));
         st.renderer.render(st.scene, studioCam.active);
         if (timer && activeQuery) {
           gl.endQuery(timer.TIME_ELAPSED_EXT);
@@ -1626,6 +1663,9 @@ export function EffScene({
         const st = stateRef.current;
         if (!st) return;
         st.wireframeOverlay = enabled;
+        if (enabled) {
+          st.ensureWireframes();
+        }
         for (const [partName, wf] of st.wireframes) {
           const base = st.meshes.get(partName);
           const vis = st.partVisibility.get(partName) ?? (base ? base.visible : true);
@@ -2007,11 +2047,15 @@ export function EffScene({
     for (const mesh of st.meshes.values()) {
       st.scene.remove(mesh);
     }
+    const disposedOutlineMats = new Set<THREE.Material>();
     for (const outline of st.outlines.values()) {
       st.scene.remove(outline);
       const oMats = Array.isArray(outline.material) ? outline.material : [outline.material];
       for (const m of oMats) {
-        m.dispose();
+        if (!disposedOutlineMats.has(m)) {
+          disposedOutlineMats.add(m);
+          m.dispose();
+        }
       }
     }
     for (const wf of st.wireframes.values()) {
@@ -2033,6 +2077,8 @@ export function EffScene({
     st.morphs.clear();
     st.outlines.clear();
     st.wireframes.clear();
+    st.wireframesBuilt = false;
+    st.renderables = [];
     st.extraPasses.clear();
     st.preDepths.clear();
     st.eyeClearHairMats.clear();
@@ -2060,6 +2106,7 @@ export function EffScene({
     );
     const addedSkeletonRoots = new Set<THREE.Bone>();
     const catalogRoots = new Set<THREE.Object3D>();
+    const outlineMatByBase = new Map<THREE.Material, THREE.ShaderMaterial>();
     const hasHairtPass = parts.some((p) => {
       const all = [...(p.materials ?? []), ...(p.extraPassMaterials ?? [])];
       return all.some((m) => m.userData?.role === 'hairt');
@@ -2213,29 +2260,33 @@ export function EffScene({
       const skipOutline = Boolean(primaryMat?.userData?.noCast || primaryMat?.userData?.isOverlay);
       if (!skipOutline) {
         const outlineMats = partMats.map((m) => {
-          const om = createEffOutlineMaterial({
-            diffuse: (m.userData?.diffuse as THREE.Texture | null) ?? null,
-            diffuseSrgb: m.userData?.diffuseSrgb !== false,
-            ramp: (m.userData?.ramp as THREE.Texture | null) ?? null,
-            outlineMask: (m.userData?.outlineMask as THREE.Texture | null) ?? null,
-            alphaCutoff: Number(m.userData?.alphaCutoff ?? 0),
-            role: m.userData?.role,
-            lighting: m.userData?.lighting as EffLighting | undefined,
-            width: st.shading.outlineWidth,
-            brightness: st.shading.outlineBrightness,
-            widthScale: Number(m.userData?.outlineWidthScale ?? 1.0),
-            brightnessScale: Number(m.userData?.outlineBrightnessScale ?? 1.0),
-            saturation: Number(m.userData?.outlineSaturation ?? 1.2),
-          });
-          if (m.userData?.role === 'hair') {
-            om.depthFunc = THREE.LessDepth;
-            if (hasHairtPass && m.userData?.drawUnderBrow !== false) {
-              st.hairOutlineMats.add(om);
+          let om = outlineMatByBase.get(m);
+          if (!om) {
+            om = createEffOutlineMaterial({
+              diffuse: (m.userData?.diffuse as THREE.Texture | null) ?? null,
+              diffuseSrgb: m.userData?.diffuseSrgb !== false,
+              ramp: (m.userData?.ramp as THREE.Texture | null) ?? null,
+              outlineMask: (m.userData?.outlineMask as THREE.Texture | null) ?? null,
+              alphaCutoff: Number(m.userData?.alphaCutoff ?? 0),
+              role: m.userData?.role,
+              lighting: m.userData?.lighting as EffLighting | undefined,
+              width: st.shading.outlineWidth,
+              brightness: st.shading.outlineBrightness,
+              widthScale: Number(m.userData?.outlineWidthScale ?? 1.0),
+              brightnessScale: Number(m.userData?.outlineBrightnessScale ?? 1.0),
+              saturation: Number(m.userData?.outlineSaturation ?? 1.2),
+            });
+            if (m.userData?.role === 'hair') {
+              om.depthFunc = THREE.LessDepth;
+              if (hasHairtPass && m.userData?.drawUnderBrow !== false) {
+                st.hairOutlineMats.add(om);
+              }
             }
+            applyShadingConfig(om, st.shading);
+            outlineMatByBase.set(m, om);
           }
           return om;
         });
-        outlineMats.forEach((om) => applyShadingConfig(om, st.shading));
         let outlineMesh: THREE.Mesh;
         if (part.skeleton) {
           const skinnedOutline = new THREE.SkinnedMesh(part.geometry, outlineMats);
@@ -2252,23 +2303,7 @@ export function EffScene({
         st.outlines.set(part.name, outlineMesh);
       }
 
-      // Lightweight wireframe overlay companion sharing part.geometry + skeleton
-      if (!part.packageIndex) {
-        let wfMesh: THREE.Mesh;
-        if (part.skeleton) {
-          const skinnedWf = new THREE.SkinnedMesh(part.geometry, st.wireframeMat);
-          skinnedWf.bind(part.skeleton, new THREE.Matrix4());
-          wfMesh = skinnedWf;
-        } else {
-          wfMesh = new THREE.Mesh(part.geometry, st.wireframeMat);
-        }
-        wfMesh.frustumCulled = mesh.frustumCulled;
-        wfMesh.renderOrder = 3200;
-        wfMesh.name = `${part.name}__wireframe`;
-        wfMesh.visible = initialVisible && st.wireframeOverlay;
-        st.scene.add(wfMesh);
-        st.wireframes.set(part.name, wfMesh);
-      }
+      // Wireframe overlay companions are created lazily on first enable.
 
       // Extra Unity multi-material passes over the same geometry (e.g. transparent hairt_01
       // drawn with LessDepth over the stencil-cleared eye/brow regions of opaque hair_01).
@@ -2298,6 +2333,16 @@ export function EffScene({
         });
         st.extraPasses.set(part.name, extraMeshes);
       }
+    }
+    const flatRenderables: THREE.Mesh[] = [];
+    for (const mesh of st.meshes.values()) flatRenderables.push(mesh);
+    for (const outline of st.outlines.values()) flatRenderables.push(outline);
+    for (const extras of st.extraPasses.values()) {
+      for (const extra of extras) flatRenderables.push(extra);
+    }
+    st.renderables = flatRenderables;
+    if (st.wireframeOverlay) {
+      st.ensureWireframes();
     }
     applyEyeThroughHairState(st.eyeClearHairMats, st.hairOutlineMats, st.shading.eyeThroughHair);
     const facePart = parts.find((part) => {

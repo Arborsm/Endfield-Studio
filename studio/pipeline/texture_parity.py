@@ -50,10 +50,12 @@ def _comparator():
         if not src or not dst:
             return {'result': 'missing_source' if not src else 'missing_dds'}
         try:
-            if max(src.stat().st_size, dst.stat().st_size) > 128 << 20:
+            src_size = src.stat().st_size
+            dst_size = dst.stat().st_size
+            if max(src_size, dst_size) > 128 << 20:
                 return {'result': 'unverified', 'reason': 'file exceeds budget'}
             info = {'dxgi': [dds_dxgi_format(src), dds_dxgi_format(dst)]}
-            if digest(src) == digest(dst):
+            if src_size == dst_size and digest(src) == digest(dst):
                 return dict(info, result='identical')
             from PIL import ImageChops, ImageStat
             a, ah, ap = pixels(src)

@@ -90,8 +90,10 @@ def crc32c_append(previous: int, data: bytes) -> int:
     lanes = _NP_LANES
     stripe_len = n // lanes
     used = stripe_len * lanes
-    arr = np.frombuffer(data, dtype=np.uint8, count=used).reshape(
-        lanes, stripe_len
+    # Transpose to C-contiguous (stripe_len, lanes) so each column step reads
+    # sequentially in L1 cache instead of striding across thousands of bytes.
+    arr_t = np.ascontiguousarray(
+        np.frombuffer(data, dtype=np.uint8, count=used).reshape(lanes, stripe_len).T
     )
     crcs = np.zeros(lanes, dtype=np.uint32)
     crcs[0] = np.uint32(previous ^ 0xFFFFFFFF)
@@ -99,7 +101,7 @@ def crc32c_append(previous: int, data: bytes) -> int:
     shift = np.uint32(8)
     table = _NP_TABLE
     for col in range(stripe_len):
-        crcs = table[(crcs ^ arr[:, col]) & mask] ^ (crcs >> shift)
+        crcs = table[(crcs ^ arr_t[col]) & mask] ^ (crcs >> shift)
     c0, c1, c2, c3 = _combine_tables_for(stripe_len)
     acc = int(crcs[0])
     for i in range(1, lanes):

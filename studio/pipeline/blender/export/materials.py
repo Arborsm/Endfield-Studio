@@ -216,7 +216,135 @@ def match_official_vertices(
     return matches, counts
 
 
-def transfer_author_channels(ef: Any, off: Any) -> dict[str, Any] | None:
+class _OfficialVertexIndex:
+    """Immutable per-official-mesh vertex/corner index shared across draws."""
+
+    __slots__ = (
+        'n_off',
+        'off_keys',
+        'by_key',
+        'by_position',
+        'off_frames',
+        'source_values',
+        '_off_mesh',
+        '_official_corners',
+        '_off_tris',
+    )
+
+    def __init__(
+        self,
+        off_mesh: Any,
+        n_off: int,
+        off_keys: list[tuple[int, ...]],
+        by_key: dict[tuple[int, ...], list[int]],
+        by_position: dict[tuple[int, ...], list[int]],
+        off_frames: Any,
+        source_values: dict[str, Any],
+    ) -> None:
+        self.n_off = n_off
+        self.off_keys = off_keys
+        self.by_key = by_key
+        self.by_position = by_position
+        self.off_frames = off_frames
+        self.source_values = source_values
+        self._off_mesh = off_mesh
+        self._official_corners: dict[tuple[Any, ...], set[int]] | None = None
+        self._off_tris: Any = None
+
+    def get_corners(self) -> dict[tuple[Any, ...], set[int]]:
+        """Lazily build the ambiguous-vertex triangle-corner lookup table."""
+        if self._official_corners is not None:
+            return self._official_corners
+        import numpy as np
+
+        mesh = self._off_mesh
+        if not mesh.loop_triangles:
+            mesh.calc_loop_triangles()
+        tris = np.empty(len(mesh.loop_triangles) * 3, dtype=np.int64)
+        mesh.loop_triangles.foreach_get('vertices', tris)
+        self._off_tris = tris.reshape(-1, 3)
+        corners: dict[tuple[Any, ...], set[int]] = {}
+        off_keys = self.off_keys
+        by_key = self.by_key
+        for a, b, c in self._off_tris.tolist():
+            for v, n1, n2 in ((a, b, c), (b, c, a), (c, a, b)):
+                if len(by_key[off_keys[v]]) > 1:
+                    corners.setdefault((off_keys[v], off_keys[n1], off_keys[n2]), set()).add(v)
+        self._official_corners = corners
+        return corners
+
+
+def _match_with_official_index(
+    ef_co_q: Any,
+    ef_uv_q: Any,
+    ef_tris: Any,
+    index_obj: _OfficialVertexIndex,
+) -> tuple[Any, dict[str, int]]:
+    import numpy as np
+
+    n_ef = len(ef_co_q)
+    by_key = index_obj.by_key
+    by_position = index_obj.by_position
+    frames = index_obj.off_frames
+
+    ef_keys = [
+        tuple(row)
+        for row in np.concatenate([ef_co_q, ef_uv_q], axis=1).tolist()
+    ]
+
+    if frames is not None:
+        def interchangeable(candidates: list[int]) -> bool:
+            values = frames[candidates]
+            return bool(np.abs(values - values[0]).max() <= 1e-5)
+    else:
+        def interchangeable(candidates: list[int]) -> bool:
+            return len(candidates) == 1
+
+    ambiguous = {
+        idx for idx, key in enumerate(ef_keys)
+        if len(by_key.get(key, ())) > 1
+    }
+    candidates: dict[int, set[int]] = {}
+    if ambiguous:
+        official_corners = index_obj.get_corners()
+        # A corner absent from the official mesh (an edited neighbour) is no
+        # evidence either way; corners that are present must all agree.
+        for a, b, c in np.asarray(ef_tris, dtype=np.int64).reshape(-1, 3).tolist():
+            for v, n1, n2 in ((a, b, c), (b, c, a), (c, a, b)):
+                if v in ambiguous:
+                    found = official_corners.get((ef_keys[v], ef_keys[n1], ef_keys[n2]))
+                    if found:
+                        candidates[v] = (
+                            set(found) if v not in candidates else candidates[v] & found
+                        )
+
+    matches = np.full(n_ef, -1, dtype=np.int32)
+    counts = {'exact': 0, 'corner': 0, 'position': 0, 'unmatched': 0}
+    for idx, key in enumerate(ef_keys):
+        same_key = by_key.get(key, ())
+        if len(same_key) == 1:
+            matches[idx] = same_key[0]
+            counts['exact'] += 1
+            continue
+        if same_key:
+            chosen = sorted(candidates.get(idx, ()))
+            if chosen and interchangeable(chosen):
+                matches[idx] = chosen[0]
+                counts['corner'] += 1
+                continue
+        else:
+            same_position = by_position.get(key[:3], [])
+            if same_position and interchangeable(same_position):
+                matches[idx] = same_position[0]
+                counts['position'] += 1
+                continue
+        counts['unmatched'] += 1
+    return matches, counts
+
+
+def transfer_author_channels(
+    ef: Any, off: Any, *, official_cache: dict[int, Any] | None = None,
+) -> dict[str, Any] | None:
     """Transfer lossless official Tangent/TangentSign/SourceNormal to vertices that are official.
 
     ``match_official_vertices`` decides which official vertex (if any) each
@@ -247,24 +375,6 @@ def transfer_author_channels(ef: Any, off: Any) -> dict[str, Any] | None:
         out[vidx[::-1]] = uvs[::-1]
         return out
 
-    off_co = np.empty(n_off * 3, dtype=np.float32)
-    off.data.vertices.foreach_get('co', off_co)
-    off_co_q = np.rint(off_co.reshape(-1, 3).astype(np.float64) * 100000.0).astype(
-        np.int64
-    )
-    off_uv_q = np.rint(
-        first_uvs_np(off.data, off_uv, n_off).astype(np.float64) * 100000.0
-    ).astype(np.int64)
-
-    ef_co = np.empty(n_ef * 3, dtype=np.float32)
-    ef.data.vertices.foreach_get('co', ef_co)
-    ef_co_q = np.rint(ef_co.reshape(-1, 3).astype(np.float64) * 100000.0).astype(
-        np.int64
-    )
-    ef_uv_q = np.rint(
-        first_uvs_np(ef.data, ef_uv, n_ef).astype(np.float64) * 100000.0
-    ).astype(np.int64)
-
     def point_values_np(
         mesh: Any, name: str, data_type: str, count: int
     ) -> Any:
@@ -290,22 +400,62 @@ def transfer_author_channels(ef: Any, off: Any) -> dict[str, Any] | None:
         mesh.loop_triangles.foreach_get('vertices', tris)
         return tris.reshape(-1, 3)
 
-    off_frame_columns = [
-        values.reshape(n_off, -1)
-        for values in (
-            point_values_np(off.data, name, data_type, n_off)
-            for name, data_type in (
-                ('Tangent', 'FLOAT_VECTOR'),
-                ('TangentSign', 'FLOAT'),
-                ('SourceNormal', 'FLOAT_VECTOR'),
-            )
+    off_ptr = off.data.as_pointer() if hasattr(off.data, 'as_pointer') else id(off.data)
+    off_index: _OfficialVertexIndex | None = (
+        official_cache.get(off_ptr) if official_cache is not None else None
+    )
+    if off_index is None:
+        off_co = np.empty(n_off * 3, dtype=np.float32)
+        off.data.vertices.foreach_get('co', off_co)
+        off_co_q = np.rint(off_co.reshape(-1, 3).astype(np.float64) * 100000.0).astype(
+            np.int64
         )
-        if values is not None
-    ]
-    matches, match_counts = match_official_vertices(
-        ef_co_q, ef_uv_q, triangles_np(ef.data),
-        off_co_q, off_uv_q, triangles_np(off.data),
-        np.concatenate(off_frame_columns, axis=1) if off_frame_columns else None,
+        off_uv_q = np.rint(
+            first_uvs_np(off.data, off_uv, n_off).astype(np.float64) * 100000.0
+        ).astype(np.int64)
+        off_keys = [
+            tuple(row)
+            for row in np.concatenate([off_co_q, off_uv_q], axis=1).tolist()
+        ]
+        by_key: dict[tuple[int, ...], list[int]] = {}
+        by_position: dict[tuple[int, ...], list[int]] = {}
+        for idx, key in enumerate(off_keys):
+            by_key.setdefault(key, []).append(idx)
+            by_position.setdefault(key[:3], []).append(idx)
+
+        source_values_map: dict[str, Any] = {}
+        off_frame_columns = []
+        for name, data_type in (
+            ('Tangent', 'FLOAT_VECTOR'),
+            ('TangentSign', 'FLOAT'),
+            ('SourceNormal', 'FLOAT_VECTOR'),
+        ):
+            values = point_values_np(off.data, name, data_type, n_off)
+            if values is not None:
+                source_values_map[name] = values
+                off_frame_columns.append(values.reshape(n_off, -1))
+        off_frames = (
+            np.concatenate(off_frame_columns, axis=1).astype(np.float64, copy=False)
+            if off_frame_columns
+            else None
+        )
+        off_index = _OfficialVertexIndex(
+            off.data, n_off, off_keys, by_key, by_position, off_frames, source_values_map,
+        )
+        if official_cache is not None:
+            official_cache[off_ptr] = off_index
+
+    ef_co = np.empty(n_ef * 3, dtype=np.float32)
+    ef.data.vertices.foreach_get('co', ef_co)
+    ef_co_q = np.rint(ef_co.reshape(-1, 3).astype(np.float64) * 100000.0).astype(
+        np.int64
+    )
+    ef_uv_q = np.rint(
+        first_uvs_np(ef.data, ef_uv, n_ef).astype(np.float64) * 100000.0
+    ).astype(np.int64)
+
+    matches, match_counts = _match_with_official_index(
+        ef_co_q, ef_uv_q, triangles_np(ef.data), off_index,
     )
     coverage = match_counts['exact'] / n_ef
     # Authored frame deltas are relative to the mod's decoded VB0, not the
@@ -339,7 +489,7 @@ def transfer_author_channels(ef: Any, off: Any) -> dict[str, Any] | None:
         ef_normals_fallback = ef_normals_fallback.reshape(-1, 3)
 
     transferred: list[str] = []
-    source_normals_cached = None
+    normalized_source_normals = None
     ef_source_normals = point_values_np(
         ef.data, 'SourceNormal', 'FLOAT_VECTOR', n_ef
     )
@@ -357,16 +507,16 @@ def transfer_author_channels(ef: Any, off: Any) -> dict[str, Any] | None:
                 if usable_normal(candidate):
                     return candidate
         return np.asarray((0.0, 0.0, 1.0), dtype=np.float32)
+
+    off_sources = off_index.source_values
     for name, data_type in (
         ('Tangent', 'FLOAT_VECTOR'),
         ('TangentSign', 'FLOAT'),
         ('SourceNormal', 'FLOAT_VECTOR'),
     ):
-        source_values = point_values_np(off.data, name, data_type, n_off)
+        source_values = off_sources.get(name)
         if source_values is None:
             continue
-        if name == 'SourceNormal':
-            source_normals_cached = source_values
         if data_type == 'FLOAT_VECTOR':
             if name == 'SourceNormal' and ef_normals_fallback is not None:
                 out_arr = ef_normals_fallback.copy()
@@ -386,29 +536,16 @@ def transfer_author_channels(ef: Any, off: Any) -> dict[str, Any] | None:
             lengths = np.linalg.norm(out_arr, axis=1)
             nonzero = lengths > 1e-6
             out_arr[nonzero] = out_arr[nonzero] / lengths[nonzero][:, None]
+            normalized_source_normals = out_arr
         write_points_np(ef.data, name, data_type, out_arr)
         transferred.append(name)
 
-    if source_normals_cached is not None:
+    if normalized_source_normals is not None:
         from studio.pipeline.blender.export.transfer import (
             record_normal_baseline,
         )
 
-        if ef_normals_fallback is not None:
-            norm_arr = ef_normals_fallback.copy()
-        else:
-            norm_arr = np.zeros((n_ef, 3), dtype=np.float32)
-        norm_arr[matched_mask] = source_normals_cached[matched_src]
-        lengths = np.linalg.norm(norm_arr, axis=1)
-        bad_normals = np.flatnonzero(
-            (~np.isfinite(lengths)) | (lengths <= 1e-6)
-        )
-        for index in bad_normals:
-            norm_arr[index] = fallback_normal(int(index))
-        lengths = np.linalg.norm(norm_arr, axis=1)
-        nonzero = lengths > 1e-6
-        norm_arr[nonzero] = norm_arr[nonzero] / lengths[nonzero][:, None]
-        ef.data.normals_split_custom_set_from_vertices(norm_arr)
+        ef.data.normals_split_custom_set_from_vertices(normalized_source_normals)
         ef.data.update()
         record_normal_baseline(ef.data)
     return {

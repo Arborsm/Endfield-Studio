@@ -155,6 +155,35 @@ const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in 
 const textureLoader = new THREE.TextureLoader();
 
 async function loadThreeTexture(url: string, clamp = false, mipmaps = true): Promise<THREE.Texture> {
+  if (typeof createImageBitmap === 'function' && typeof fetch === 'function') {
+    try {
+      const response = await fetch(url);
+      if (response.ok) {
+        const blob = await response.blob();
+        const bitmap = await createImageBitmap(blob, {
+          imageOrientation: 'flipY',
+          premultiplyAlpha: 'none',
+          colorSpaceConversion: 'none',
+        });
+        const texture = new THREE.Texture(bitmap);
+        // Shader handles sRGB->linear decoding explicitly for diffuse/ramp/emissive maps.
+        texture.colorSpace = THREE.NoColorSpace;
+        texture.flipY = false;
+        texture.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+        texture.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+        if (!mipmaps) {
+          texture.minFilter = THREE.LinearFilter;
+          texture.magFilter = THREE.LinearFilter;
+          texture.generateMipmaps = false;
+        }
+        texture.needsUpdate = true;
+        texture.addEventListener('dispose', () => bitmap.close());
+        return texture;
+      }
+    } catch {
+      // Fall back to HTMLImageElement loader if createImageBitmap fails (e.g. test/legacy environment).
+    }
+  }
   const texture = await textureLoader.loadAsync(url);
   // Shader handles sRGB->linear decoding explicitly for diffuse/ramp/emissive maps.
   texture.colorSpace = THREE.NoColorSpace;
@@ -242,6 +271,7 @@ export function resolveMaterialAlphaState(
 export class MaterialFactory {
   private textureCache = new Map<string, Promise<THREE.Texture | null>>();
   private materialCache = new Map<string, THREE.Material>();
+  private parsedBindingsCache = new Map<string, Record<string, string>>();
   private lighting: EffLighting;
   private texStarted = 0;
   private texDone = 0;
@@ -265,6 +295,32 @@ export class MaterialFactory {
 
   getLighting(): EffLighting {
     return this.lighting;
+  }
+
+  private getEffmatBindings(materialKey: string): Record<string, string> {
+    const precomputed = this.materialProps[materialKey]?.effmatTextures;
+    if (precomputed) {
+      return precomputed;
+    }
+    let cached = this.parsedBindingsCache.get(materialKey);
+    if (!cached) {
+      cached = parseEffmatBindings(this.materialPayloads[materialKey] ?? '');
+      this.parsedBindingsCache.set(materialKey, cached);
+    }
+    return cached;
+  }
+
+  dispose(): void {
+    const materials = new Set(this.materialCache.values());
+    this.materialCache.clear();
+    for (const mat of materials) {
+      mat.dispose();
+    }
+    const pending = [...this.textureCache.values()];
+    this.textureCache.clear();
+    for (const promise of pending) {
+      void promise.then((tex) => tex?.dispose(), () => {});
+    }
   }
 
   private trackTextureLoad<T>(promise: Promise<T>): Promise<T> {
@@ -407,7 +463,7 @@ export class MaterialFactory {
     mipmaps = true,
   ): Promise<{ texture: THREE.Texture; srgb: boolean } | null> {
     const iniBindings = section?.textureBindings ?? {};
-    const effmatBindings = parseEffmatBindings(this.materialPayloads[materialKey] ?? '');
+    const effmatBindings = this.getEffmatBindings(materialKey);
     let bindingName = '';
     for (const s of slotNames) {
       if (iniBindings[s]) {

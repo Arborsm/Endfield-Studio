@@ -148,6 +148,16 @@ class _FileToken:
     nlink: int
 
 
+@dataclass(frozen=True)
+class _StageToken:
+    ino: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+    mode: int
+    nlink: int
+
+
 @dataclass
 class _Manifest:
     originals: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -246,6 +256,17 @@ def _rel_text(rel: str | PurePosixPath) -> str:
 
 def _file_token(info: os.stat_result) -> _FileToken:
     return _FileToken(
+        size=int(info.st_size),
+        mtime_ns=int(info.st_mtime_ns),
+        ctime_ns=int(info.st_ctime_ns),
+        mode=int(stat.S_IMODE(info.st_mode)),
+        nlink=int(info.st_nlink),
+    )
+
+
+def _stage_token(info: os.stat_result) -> _StageToken:
+    return _StageToken(
+        ino=int(info.st_ino),
         size=int(info.st_size),
         mtime_ns=int(info.st_mtime_ns),
         ctime_ns=int(info.st_ctime_ns),
@@ -463,7 +484,7 @@ def _ensure_real_directory(path: Path) -> os.stat_result:
     return info
 
 
-def _copy_regular_writable(src: Path, dst: Path) -> None:
+def _copy_regular_writable(src: Path, dst: Path) -> _StageToken:
     info = src.lstat()
     if _is_link_info(info) or not stat.S_ISREG(info.st_mode):
         raise UnsafePackageError(f'Expected a regular file: {src}')
@@ -472,14 +493,16 @@ def _copy_regular_writable(src: Path, dst: Path) -> None:
     mode = stat.S_IMODE(info.st_mode) | stat.S_IWUSR
     os.chmod(dst, mode)
     os.utime(dst, ns=(int(info.st_atime_ns), int(info.st_mtime_ns)))
+    return _stage_token(dst.lstat())
 
 
-def _copy_tree(src: Path, dst: Path) -> None:
+def _copy_tree(src: Path, dst: Path) -> dict[str, _StageToken]:
     """Copy a complete visible package tree without following links."""
     info = dst.lstat() if dst.exists() else None
     if info is None:
         dst.mkdir()
         os.chmod(dst, stat.S_IRWXU)
+    copied_tokens: dict[str, _StageToken] = {}
 
     def walk(source: Path, target: Path, rel_dir: PurePosixPath) -> None:
         with os.scandir(source) as entries:
@@ -498,11 +521,12 @@ def _copy_tree(src: Path, dst: Path) -> None:
                     os.chmod(child, mode | stat.S_IRWXU)
                     walk(source / name, child, rel)
                 elif entry.is_file(follow_symlinks=False):
-                    _copy_regular_writable(source / name, target / name)
+                    copied_tokens[rel.as_posix()] = _copy_regular_writable(source / name, target / name)
                 else:
                     raise UnsafePackageError(f'Unsupported package entry: {source / name}')
 
     walk(src, dst, PurePosixPath())
+    return copied_tokens
 
 
 def _create_stage(root: Path) -> tuple[Path, Path]:
@@ -714,7 +738,9 @@ def _scan_managed_files(
     return found
 
 
-def _managed_snapshot(root: Path) -> dict[str, _FileToken]:
+def _managed_snapshot_with_paths(
+    root: Path,
+) -> tuple[dict[str, _FileToken], dict[str, Path]]:
     # Include both manifest aliases so a concurrent edit cannot be mistaken for
     # a rebind source; the commit planner still acts only on the live alias.
     files = _scan_managed_files(
@@ -726,6 +752,11 @@ def _managed_snapshot(root: Path) -> dict[str, _FileToken]:
         if _is_link_info(info) or not stat.S_ISREG(info.st_mode):
             raise UnsafePackageError(f'Unsafe optimization file: {path}')
         snapshot[rel] = _file_token(info)
+    return snapshot, files
+
+
+def _managed_snapshot(root: Path) -> dict[str, _FileToken]:
+    snapshot, _files = _managed_snapshot_with_paths(root)
     return snapshot
 
 
@@ -1062,16 +1093,46 @@ def _regular_file(path: Path) -> bool:
     return bool(info is not None and not _is_link_info(info) and stat.S_ISREG(info.st_mode))
 
 
+def _stage_file_untouched(
+    rel: str,
+    stage_path: Path,
+    staged_tokens: dict[str, _StageToken] | None,
+) -> bool:
+    if not staged_tokens:
+        return False
+    expected = staged_tokens.get(rel)
+    if expected is None:
+        return False
+    try:
+        info = stage_path.lstat()
+    except OSError:
+        return False
+    if _is_link_info(info) or not stat.S_ISREG(info.st_mode):
+        return False
+    return _stage_token(info) == expected
+
+
 def _plan_operations(
-    root: Path, stage: Path, prior: _Manifest | None,
+    root: Path,
+    stage: Path,
+    prior: _Manifest | None,
+    *,
+    live_files_all: dict[str, Path] | None = None,
+    staged_tokens: dict[str, _StageToken] | None = None,
 ) -> list[_Operation]:
     stage_files = _scan_managed_files(
         stage, require_single_link=True, include_inactive_manifest=True
     )
-    live_files = _scan_managed_files(root, require_single_link=True)
+    live_manifest = _live_manifest_rel(root)
+    if live_files_all is not None:
+        live_files = {
+            rel: path for rel, path in live_files_all.items()
+            if rel not in _MANIFEST_RELS or rel == live_manifest
+        }
+    else:
+        live_files = _scan_managed_files(root, require_single_link=True)
     declared = _declared_paths(stage) | _declared_paths(root)
     ops: dict[str, _Operation] = {}
-    live_manifest = _live_manifest_rel(root)
     manifest_source = _choose_manifest_source(root, stage, live_manifest)
     if live_manifest is not None and manifest_source is not None:
         stage_manifest = stage / manifest_source
@@ -1090,7 +1151,9 @@ def _plan_operations(
         live_path = live_files.get(rel)
         audit = _is_audit_rel(rel)
         if stage_path is not None:
-            if live_path is None or not _same_stage_and_live(stage_path, live_path):
+            if live_path is None:
+                ops[rel] = _Operation(rel, 'install')
+            elif not _stage_file_untouched(rel, stage_path, staged_tokens) and not _same_stage_and_live(stage_path, live_path):
                 ops[rel] = _Operation(rel, 'install')
         elif live_path is not None:
             if not audit or (prior is not None and rel in prior.generated):
@@ -1568,6 +1631,7 @@ class TextureTransaction:
         self._stage_parent: Path | None = None
         self._lock: _PackageLock | None = None
         self._snapshot: dict[str, _FileToken] | None = None
+        self._staged_tokens: dict[str, _StageToken] | None = None
         self._backup_token: _FileToken | None = None
         self._entered = False
         self._committed = False
@@ -1603,7 +1667,7 @@ class TextureTransaction:
                     f'Invalid texture transaction manifest: {_manifest_path(root)}'
                 )
             stage_parent, stage = _create_stage(root)
-            _copy_tree(root, stage)
+            staged_tokens = _copy_tree(root, stage)
             current = _managed_snapshot(root)
             if current != baseline:
                 raise ConcurrentModificationError(
@@ -1617,6 +1681,8 @@ class TextureTransaction:
                 )
             if self.restore_original:
                 _apply_restore_original(root, stage)
+                # Restored files differ from the initial live copy; force full comparison.
+                staged_tokens = {}
         except BaseException:
             if stage_parent is not None:
                 _discard_tree(stage_parent)
@@ -1627,6 +1693,7 @@ class TextureTransaction:
         self._stage_parent = stage_parent
         self._lock = lock
         self._snapshot = current
+        self._staged_tokens = staged_tokens
         self._backup_token = current_token
         self._entered = True
         return self
@@ -1651,7 +1718,7 @@ class TextureTransaction:
             raise RuntimeError('TextureTransaction has already been committed')
         root = self._root
         stage = self._stage
-        current = _managed_snapshot(root)
+        current, live_files = _managed_snapshot_with_paths(root)
         if self._snapshot is None or current != self._snapshot:
             raise ConcurrentModificationError(
                 f'Optimization files changed during transaction: {root}'
@@ -1662,7 +1729,13 @@ class TextureTransaction:
             raise ConcurrentModificationError(f'Texture backup changed during transaction: {root}')
 
         prior = _load_manifest(root)
-        ops = _plan_operations(root, stage, prior)
+        ops = _plan_operations(
+            root,
+            stage,
+            prior,
+            live_files_all=live_files,
+            staged_tokens=self._staged_tokens,
+        )
         if not ops:
             self._committed = True
             return {

@@ -9,9 +9,11 @@ the author snapshot through studiofs).
 from __future__ import annotations
 
 import hashlib
+import os
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import BinaryIO
 
 HEADER_STRUCT = struct.Struct('<16sIIQQ32s')
 HEADER_SIZE = HEADER_STRUCT.size  # 72
@@ -96,43 +98,54 @@ class _MetadataReader:
             raise EffresError('metadata has trailing bytes')
 
 
-def _read_envelope(path: Path) -> tuple[int, int, int, bytes]:
-    with path.open('rb') as stream:
-        header = stream.read(HEADER_SIZE)
-        if len(header) != HEADER_SIZE:
-            raise EffresError('resource header is truncated')
-        magic, version, kind, metadata_bytes, payload_bytes, digest = HEADER_STRUCT.unpack(header)
-        if magic != MAGIC_ENVELOPE or version != 3:
-            raise EffresError('resource envelope differs')
-        if HEADER_SIZE + metadata_bytes + payload_bytes != path.stat().st_size:
-            raise EffresError('resource extent differs')
-        stream.seek(HEADER_SIZE)
-        metadata = stream.read(metadata_bytes)
+def _read_envelope_from_stream(
+    stream: BinaryIO,
+    header: bytes,
+    file_size: int,
+) -> tuple[int, int, int, bytes]:
+    if len(header) != HEADER_SIZE:
+        raise EffresError('resource header is truncated')
+    magic, version, kind, metadata_bytes, payload_bytes, digest = HEADER_STRUCT.unpack(header)
+    if magic != MAGIC_ENVELOPE or version != 3:
+        raise EffresError('resource envelope differs')
+    if HEADER_SIZE + metadata_bytes + payload_bytes != file_size:
+        raise EffresError('resource extent differs')
+    stream.seek(HEADER_SIZE)
+    metadata = stream.read(metadata_bytes)
     if len(metadata) != metadata_bytes or hashlib.sha256(metadata).digest() != digest:
         raise EffresError('resource metadata checksum differs')
     return kind, metadata_bytes, payload_bytes, metadata
+
+
+def _read_envelope(path: Path) -> tuple[int, int, int, bytes]:
+    with path.open('rb') as stream:
+        file_size = os.fstat(stream.fileno()).st_size
+        header = stream.read(HEADER_SIZE)
+        return _read_envelope_from_stream(stream, header, file_size)
 
 
 def read_mesh_resource_meta(path: Path) -> MeshResourceMeta:
     """Parse envelope+metadata of a kind=1 mesh resource (or raw EFFMESH) without touching payload."""
     path = Path(path)
     with path.open('rb') as stream:
-        head = stream.read(8)
-    if head == b'EFFMESH\x00':
-        size = path.stat().st_size
-        return MeshResourceMeta(
-            part=path.stem,
-            vertex_count=0,
-            index_count=0,
-            bone_paths=[],
-            shape_names=[],
-            native_bytes=0,
-            author_bytes=size,
-            author_hash='',
-            author_offset=0,
-            material='',
+        file_size = os.fstat(stream.fileno()).st_size
+        head = stream.read(HEADER_SIZE)
+        if head.startswith(b'EFFMESH\x00'):
+            return MeshResourceMeta(
+                part=path.stem,
+                vertex_count=0,
+                index_count=0,
+                bone_paths=[],
+                shape_names=[],
+                native_bytes=0,
+                author_bytes=file_size,
+                author_hash='',
+                author_offset=0,
+                material='',
+            )
+        kind, metadata_bytes, payload_bytes, metadata = _read_envelope_from_stream(
+            stream, head, file_size
         )
-    kind, metadata_bytes, payload_bytes, metadata = _read_envelope(path)
     if kind != KIND_MESH:
         raise EffresError(f'not a mesh resource (kind={kind})')
     reader = _MetadataReader(metadata)
@@ -174,24 +187,27 @@ def read_material_resource(path: Path, *, include_payload: bool = True) -> Mater
     """Parse a kind=2 material resource (or plain-text EFFMAT); optionally inline the payload."""
     path = Path(path)
     with path.open('rb') as stream:
-        head = stream.read(16)
-    if head.startswith(b'format=EFFMAT'):
-        raw = path.read_bytes() if include_payload else b''
-        meta = MaterialResourceMeta(payload_offset=0, payload_bytes=path.stat().st_size)
+        file_size = os.fstat(stream.fileno()).st_size
+        head = stream.read(HEADER_SIZE)
+        if head.startswith(b'format=EFFMAT'):
+            meta = MaterialResourceMeta(payload_offset=0, payload_bytes=file_size)
+            if include_payload:
+                rest = stream.read()
+                raw = head + rest
+                meta.effmat_text = raw.decode('utf-8-sig', 'replace')
+            return meta
+        kind, metadata_bytes, payload_bytes, _metadata = _read_envelope_from_stream(
+            stream, head, file_size
+        )
+        if kind != KIND_MATERIAL:
+            raise EffresError(f'not a material resource (kind={kind})')
+        payload_offset = HEADER_SIZE + metadata_bytes
+        meta = MaterialResourceMeta(payload_offset=payload_offset, payload_bytes=payload_bytes)
         if include_payload:
-            meta.effmat_text = raw.decode('utf-8-sig', 'replace')
-        return meta
-    kind, metadata_bytes, payload_bytes, metadata = _read_envelope(path)
-    if kind != KIND_MATERIAL:
-        raise EffresError(f'not a material resource (kind={kind})')
-    payload_offset = HEADER_SIZE + metadata_bytes
-    meta = MaterialResourceMeta(payload_offset=payload_offset, payload_bytes=payload_bytes)
-    if include_payload:
-        with path.open('rb') as stream:
             stream.seek(payload_offset)
             raw = stream.read(payload_bytes)
-        try:
-            meta.effmat_text = raw.decode('utf-8-sig', 'strict')
-        except UnicodeDecodeError as exc:
-            raise EffresError('EFFMAT payload is not UTF-8') from exc
-    return meta
+            try:
+                meta.effmat_text = raw.decode('utf-8-sig', 'strict')
+            except UnicodeDecodeError as exc:
+                raise EffresError('EFFMAT payload is not UTF-8') from exc
+        return meta

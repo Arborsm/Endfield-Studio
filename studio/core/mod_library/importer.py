@@ -176,16 +176,17 @@ def _is_reparse_or_symlink(entry_path: Path) -> bool:
     return False
 
 
-def _validate_extracted_tree(staging_dir: Path) -> int:
+def _validate_extracted_tree_with_bytes(staging_dir: Path) -> tuple[int, int]:
     """Audit an extracted staging directory for traversal, symlinks, and reparse points.
 
-    Returns the number of extracted filesystem entries (files + directories).
+    Returns ``(entry_count, total_file_bytes)`` in a single directory walk.
     """
     root_resolved = staging_dir.resolve()
     if _is_reparse_or_symlink(staging_dir):
         raise RuntimeError(tr('library.errors.unsafe_archive_path', member=str(staging_dir)))
 
     entry_count = 0
+    total_bytes = 0
     stack = [staging_dir]
     while stack:
         cur = stack.pop()
@@ -203,7 +204,21 @@ def _validate_extracted_tree(staging_dir: Path) -> int:
                 entry_count += 1
                 if entry.is_dir(follow_symlinks=False):
                     stack.append(entry_path)
-    return entry_count
+                elif entry.is_file(follow_symlinks=False):
+                    try:
+                        total_bytes += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+    return entry_count, total_bytes
+
+
+def _validate_extracted_tree(staging_dir: Path) -> int:
+    """Audit an extracted staging directory for traversal, symlinks, and reparse points.
+
+    Returns the number of extracted filesystem entries (files + directories).
+    """
+    count, _total_bytes = _validate_extracted_tree_with_bytes(staging_dir)
+    return count
 
 
 def _move_staged_tree(staging_dir: Path, target_dir: Path) -> None:
@@ -421,10 +436,9 @@ def _try_external_backend(
             return False, -1, str(exc)
         if cp.returncode != 0:
             return False, cp.returncode, cp.stdout or ''
-        count = _validate_extracted_tree(stage_dir)
+        count, extracted_bytes = _validate_extracted_tree_with_bytes(stage_dir)
         if expect_non_empty and count == 0:
             return False, 1, (cp.stdout or '') + '\nArchive extraction produced 0 files.'
-        extracted_bytes = _dir_bytes(stage_dir)
         _move_staged_tree(stage_dir, target_dir)
         if progress:
             progress(extracted_bytes, extracted_bytes)
@@ -472,8 +486,6 @@ def safe_extract_archive(
 
     if ext == '.zip' and _extract_zip_py(archive_path, target_dir, progress=progress):
         return
-    if ext == '.7z' and _extract_7z_py(archive_path, target_dir, progress=progress):
-        return
 
     try:
         expect_non_empty = archive_path.stat().st_size > 0
@@ -484,7 +496,7 @@ def safe_extract_archive(
     last_code = 1
     last_output = ''
 
-    # 1. 7-Zip backends (full 7z.exe has Formats/Rar.dll; 7za.exe is skipped for .rar).
+    # 1. Native multithreaded 7-Zip backends first (much faster than single-threaded py7zr).
     for seven_z in _iter_7z_candidates(require_rar=(ext == '.rar')):
         attempted = True
         ok, code, out = _try_external_backend(
@@ -496,6 +508,10 @@ def safe_extract_archive(
         if ok:
             return
         last_code, last_output = code, out
+
+    # 1b. Pure-Python py7zr fallback for .7z when native 7z is unavailable or fails.
+    if ext == '.7z' and _extract_7z_py(archive_path, target_dir, progress=progress):
+        return
 
     # 2. System bsdtar / Windows System32\tar.exe (libarchive supports RAR4/RAR5, 7z, ZIP, TAR).
     for tar_exe in _iter_tar_candidates():
@@ -574,15 +590,36 @@ def discover_eff_packages_in_tree(base: Path) -> list[Path]:
     return roots
 
 
-def import_eff_source(src_path: Path, plugin_dir: Path, overwrite: bool = False) -> list[Path]:
+def import_eff_source(
+    src_path: Path,
+    plugin_dir: Path,
+    overwrite: bool = False,
+    *,
+    move_source: bool = False,
+) -> list[Path]:
     """Import an EFF mod folder or archive (.zip/.7z/.rar) into ``<plugin_dir>/mod_library/``."""
     src = Path(src_path).resolve()
     lib_dir = Path(plugin_dir).resolve() / 'mod_library'
     lib_dir.mkdir(parents=True, exist_ok=True)
 
+    def _copy_sibling_preview(pkg: Path, dst: Path, tree_root: Path) -> None:
+        if find_preview_in_dir(dst):
+            return
+        if pkg != tree_root and pkg.parent != tree_root:
+            sib_prev = find_preview_in_dir(pkg.parent)
+            if sib_prev:
+                shutil.copy2(sib_prev, dst / f'preview{sib_prev.suffix.lower()}')
+                return
+        if pkg != tree_root:
+            sib_prev = find_preview_in_dir(tree_root)
+            if sib_prev:
+                shutil.copy2(sib_prev, dst / f'preview{sib_prev.suffix.lower()}')
+
     imported: list[Path] = []
     if src.is_file():
-        with tempfile.TemporaryDirectory(prefix='eff_import_') as td:
+        # Extract into a same-volume temporary directory inside lib_dir so moving
+        # the extracted package is an O(1) rename instead of a cross-volume copy.
+        with tempfile.TemporaryDirectory(prefix='.eff_import_', dir=lib_dir) as td:
             staging = Path(td)
             safe_extract_archive(src, staging)
             pkgs = discover_eff_packages_in_tree(staging)
@@ -593,16 +630,12 @@ def import_eff_source(src_path: Path, plugin_dir: Path, overwrite: bool = False)
                 dst = (lib_dir / name) if overwrite else unique_dest(lib_dir, name)
                 if overwrite and dst.exists():
                     shutil.rmtree(dst)
-                shutil.copytree(pkg, dst)
-                # Also grab sibling preview image if archive had preview beside single inner folder
-                if not find_preview_in_dir(dst) and pkg.parent != staging:
-                    sib_prev = find_preview_in_dir(pkg.parent)
-                    if sib_prev:
-                        shutil.copy2(sib_prev, dst / f'preview{sib_prev.suffix.lower()}')
-                elif not find_preview_in_dir(dst):
-                    sib_prev = find_preview_in_dir(staging)
-                    if sib_prev:
-                        shutil.copy2(sib_prev, dst / f'preview{sib_prev.suffix.lower()}')
+                if pkg == staging:
+                    _move_staged_tree(staging, dst)
+                else:
+                    shutil.move(str(pkg), str(dst))
+                    _copy_sibling_preview(pkg, dst, staging)
+                (dst / '.studio-staged').unlink(missing_ok=True)
                 set_folder_inis_live(dst, make_live=False)
                 imported.append(dst)
         return imported
@@ -616,13 +649,25 @@ def import_eff_source(src_path: Path, plugin_dir: Path, overwrite: bool = False)
             dst = (lib_dir / name) if overwrite else unique_dest(lib_dir, name)
             if overwrite and dst.exists():
                 shutil.rmtree(dst)
-            shutil.copytree(pkg, dst)
-            if not find_preview_in_dir(dst) and pkg != src:
-                sib_prev = find_preview_in_dir(src)
-                if sib_prev:
+            if move_source:
+                sib_prev = None
+                if pkg != src:
+                    if pkg.parent != src:
+                        sib_prev = find_preview_in_dir(pkg.parent)
+                    if sib_prev is None:
+                        sib_prev = find_preview_in_dir(src)
+                shutil.move(str(pkg), str(dst))
+                if sib_prev is not None and not find_preview_in_dir(dst) and sib_prev.is_file():
                     shutil.copy2(sib_prev, dst / f'preview{sib_prev.suffix.lower()}')
+                (dst / '.studio-staged').unlink(missing_ok=True)
+            else:
+                shutil.copytree(pkg, dst)
+                _copy_sibling_preview(pkg, dst, src)
+                (dst / '.studio-staged').unlink(missing_ok=True)
             set_folder_inis_live(dst, make_live=False)
             imported.append(dst)
+        if move_source and src.exists():
+            shutil.rmtree(src, ignore_errors=True)
         return imported
 
     raise RuntimeError(tr('library.errors.path_missing', path=src))

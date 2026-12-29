@@ -145,6 +145,48 @@ export function fillMissingSameRigRestTracks(
   return new THREE.AnimationClip(`${clip.name}:same-rig-rest`, clip.duration, tracks);
 }
 
+export function collapseConstantTrack(
+  name: string,
+  kind: 'vector' | 'quaternion',
+  times: Float32Array,
+  staticTimes: Float32Array,
+  values: Float32Array,
+  epsilon = 1e-6,
+): THREE.KeyframeTrack {
+  const stride = kind === 'quaternion' ? 4 : 3;
+  const frames = Math.floor(values.length / stride);
+  if (frames > 2) {
+    let constant = true;
+    for (let c = 0; c < stride; c++) {
+      let minV = values[c];
+      let maxV = values[c];
+      for (let f = 1; f < frames; f++) {
+        const v = values[f * stride + c];
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+      }
+      if (maxV - minV >= epsilon) {
+        constant = false;
+        break;
+      }
+    }
+    if (constant) {
+      const collapsed = new Float32Array(stride * 2);
+      const lastOff = (frames - 1) * stride;
+      for (let c = 0; c < stride; c++) {
+        collapsed[c] = values[c];
+        collapsed[stride + c] = values[lastOff + c];
+      }
+      return kind === 'quaternion'
+        ? new THREE.QuaternionKeyframeTrack(name, staticTimes, collapsed)
+        : new THREE.VectorKeyframeTrack(name, staticTimes, collapsed);
+    }
+  }
+  return kind === 'quaternion'
+    ? new THREE.QuaternionKeyframeTrack(name, times, values)
+    : new THREE.VectorKeyframeTrack(name, times, values);
+}
+
 export function bakeClipForSkeleton(
   loaded: LoadedClip,
   effRoot: THREE.Bone,
@@ -423,18 +465,21 @@ export function bakeClipForSkeleton(
   }
   effRoot.updateMatrixWorld(true);
 
+  const staticTimes = times.length > 2
+    ? new Float32Array([times[0], times[times.length - 1]])
+    : times;
   const tracks: THREE.KeyframeTrack[] = [];
   for (const socket of sockets) {
-    tracks.push(new THREE.VectorKeyframeTrack(socket.name + '.position', times, socket.p));
-    tracks.push(new THREE.QuaternionKeyframeTrack(socket.name + '.quaternion', times, socket.q));
-    tracks.push(new THREE.VectorKeyframeTrack(socket.name + '.scale', times, socket.s));
+    tracks.push(collapseConstantTrack(socket.name + '.position', 'vector', times, staticTimes, socket.p));
+    tracks.push(collapseConstantTrack(socket.name + '.quaternion', 'quaternion', times, staticTimes, socket.q));
+    tracks.push(collapseConstantTrack(socket.name + '.scale', 'vector', times, staticTimes, socket.s));
   }
   const resolved = targetEntries.length;
   for (const entry of targetEntries) {
-    tracks.push(new THREE.VectorKeyframeTrack(`${entry.name}.position`, times, entry.p));
-    tracks.push(new THREE.QuaternionKeyframeTrack(`${entry.name}.quaternion`, times, entry.q));
+    tracks.push(collapseConstantTrack(`${entry.name}.position`, 'vector', times, staticTimes, entry.p));
+    tracks.push(collapseConstantTrack(`${entry.name}.quaternion`, 'quaternion', times, staticTimes, entry.q));
     if (entry.s) {
-      tracks.push(new THREE.VectorKeyframeTrack(`${entry.name}.scale`, times, entry.s));
+      tracks.push(collapseConstantTrack(`${entry.name}.scale`, 'vector', times, staticTimes, entry.s));
     }
   }
 

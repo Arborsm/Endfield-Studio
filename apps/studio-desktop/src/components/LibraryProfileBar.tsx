@@ -56,7 +56,7 @@ export function LibraryProfileBar({
   conflicts?: LibraryConflicts | null;
   exclusive: boolean;
   onChangeExclusive: (next: boolean) => void;
-  onApplied: () => void;
+  onApplied: (scan?: unknown) => void;
   onSelectConflict?: (conflict: ModConflictInfo) => void;
 }) {
   const { t } = useTranslation();
@@ -98,8 +98,8 @@ export function LibraryProfileBar({
     }
     setBusy(true);
     try {
-      await call('library.profiles.apply', { id, ecosystem });
-      onApplied();
+      const res = await call('library.profiles.apply', { id, ecosystem });
+      onApplied((res as { scan?: unknown } | undefined)?.scan);
     } finally {
       setBusy(false);
     }

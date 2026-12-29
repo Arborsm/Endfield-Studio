@@ -8,6 +8,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useExclusivePerCharacter } from '../../components/LibraryProfileBar';
 import type { EcosystemId } from '../../ecosystems/types';
 import { call, onNotification } from '../../rpc/client';
+import { ensureCatalogChars } from '../../rpc/events';
 import type {
   EcosystemLibraryScanResult,
   EffLibraryScanResult,
@@ -43,9 +44,9 @@ export function useLibraryController(ecosystem: EcosystemId) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const settings = useAppStore((s) => s.settings);
+  const backendState = useAppStore((s) => s.backendState);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const catalogChars = useAppStore((s) => s.catalogChars);
-  const setCatalogChars = useAppStore((s) => s.setCatalogChars);
   const setViewerTarget = useAppStore((s) => s.setViewerTarget);
   const setPendingWorkspaceMod = useAppStore((s) => s.setPendingWorkspaceMod);
   const setPendingBemMod = useAppStore((s) => s.setPendingBemMod);
@@ -140,13 +141,20 @@ export function useLibraryController(ecosystem: EcosystemId) {
     setNotice('');
     setError('');
     setImportOpen(false);
+    // Wait until backend bootstrap has hydrated settings.game_dir so cold start
+    // issues a single library.scan instead of scanning twice.
+    if (backendState !== 'ready') {
+      return;
+    }
     refresh(false);
-  }, [ecosystem, refresh, scanCacheKey]);
+  }, [backendState, ecosystem, refresh, scanCacheKey]);
 
   useEffect(() => {
-    if (ecosystem !== 'eff') {
-      setGroups([]);
-      setGroupsState('ready');
+    if (ecosystem !== 'eff' || backendState !== 'ready') {
+      if (ecosystem !== 'eff') {
+        setGroups([]);
+        setGroupsState('ready');
+      }
       return undefined;
     }
     let active = true;
@@ -166,24 +174,14 @@ export function useLibraryController(ecosystem: EcosystemId) {
     return () => {
       active = false;
     };
-  }, [ecosystem]);
+  }, [backendState, ecosystem]);
 
   useEffect(() => {
-    if (catalogChars.length > 0) {
-      return undefined;
+    if (backendState !== 'ready' || catalogChars.length > 0) {
+      return;
     }
-    let active = true;
-    call('chars.list')
-      .then((res) => {
-        if (active && Array.isArray(res.characters)) {
-          setCatalogChars(res.characters, i18n.language);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [catalogChars.length, setCatalogChars, i18n.language]);
+    void ensureCatalogChars(i18n.language);
+  }, [backendState, catalogChars.length, i18n.language]);
 
   useEffect(() => {
     if (ecosystem === 'eff') {
@@ -319,6 +317,8 @@ export function useLibraryController(ecosystem: EcosystemId) {
     [scan?.conflicts, entries, displayTargetOf, otherDisplay],
   );
 
+  const collator = useMemo(() => new Intl.Collator(i18n.language), [i18n.language]);
+
   const charStats = useMemo(() => {
     const map = new Map<string, { count: number; hasActive: boolean; charId: string }>();
     for (const e of entries) {
@@ -339,14 +339,14 @@ export function useLibraryController(ecosystem: EcosystemId) {
       }
       map.set(label, cur);
     }
-    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0], i18n.language));
+    return [...map.entries()].sort((a, b) => collator.compare(a[0], b[0]));
   }, [
     entries,
     displayCharOf,
     groupNameByKey,
     charOverrides,
     ungroupedSet,
-    i18n.language,
+    collator,
   ]);
 
   const groupStats = useMemo(
@@ -434,19 +434,19 @@ export function useLibraryController(ecosystem: EcosystemId) {
         if (a.enabled !== b.enabled) {
           return a.enabled ? -1 : 1;
         }
-        const ch = displayCharOf(a).localeCompare(displayCharOf(b), i18n.language);
-        return ch !== 0 ? ch : a.name.localeCompare(b.name, i18n.language);
+        const ch = collator.compare(displayCharOf(a), displayCharOf(b));
+        return ch !== 0 ? ch : collator.compare(a.name, b.name);
       }
       if (sortMode === 'size') {
         return b.sizeMb - a.sizeMb;
       }
       if (sortMode === 'switches') {
-        return b.switchCount - a.switchCount || a.name.localeCompare(b.name, i18n.language);
+        return b.switchCount - a.switchCount || collator.compare(a.name, b.name);
       }
-      return a.name.localeCompare(b.name, i18n.language);
+      return collator.compare(a.name, b.name);
     });
     return sorted;
-  }, [scopedByCharAndQuery, statusFilter, sortMode, displayCharOf, i18n.language]);
+  }, [scopedByCharAndQuery, statusFilter, sortMode, displayCharOf, collator]);
 
   const hasActiveFilters = Boolean(
     query.trim() || charFilter || groupFilter || statusFilter !== 'all' || conflictIds.length > 0,

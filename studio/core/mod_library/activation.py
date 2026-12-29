@@ -103,6 +103,8 @@ def activate_mod_in_library(
     folder_name: str,
     *,
     data_root: Path | None = None,
+    roster: list[dict[str, Any]] | None = None,
+    token_map: list[tuple[str, str, str]] | None = None,
 ) -> dict[str, Any]:
     """Activate one mod (move from mod_library -> mods, rename mod.ini live, enforce per-char mutex)."""
     plugin_dir = Path(plugin_dir).resolve()
@@ -123,8 +125,10 @@ def activate_mod_in_library(
     if not target_dir.is_dir():
         raise RuntimeError(tr('library.errors.mod_not_found', folder=folder_name))
 
-    roster = list_characters(root)
-    token_map = build_char_token_map(root, characters=roster)
+    if roster is None:
+        roster = list_characters(root)
+    if token_map is None:
+        token_map = build_char_token_map(root, characters=roster)
     target_char = detect_mod_folder_char(root, target_dir, token_map, roster=roster)
 
     # Disable & move other active mods of the same character into mod_library (scanning only mods_dir, never mod_library).

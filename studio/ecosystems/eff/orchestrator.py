@@ -24,6 +24,7 @@ from studio.deps import native_tools
 from studio.deps.constants import ANIMESTUDIO_VERSION
 from studio.deps.progress import emit_progress
 from studio.deps.resolver import DependencyResolver
+from studio.ecosystems.eff.blender_runner import _TeeTextStream
 from studio.ecosystems.eff.blender_runner import blender_scripts_root
 from studio.ecosystems.eff.blender_runner import default_addon_parent
 from studio.ecosystems.eff.blender_runner import default_blender
@@ -44,6 +45,7 @@ from studio.paths import export_data_root_env, Work
 from studio.pipeline.blender.export.entry import ttl_export_args
 from studio.pipeline.blender.export.outguard import installed_roots_for
 from studio.pipeline.blender.export.outguard import installed_roots_from_game
+from studio.pipeline.efmi.parser import mod_parse_session
 from studio.pipeline.efmi.texture_heuristics import shared_probe_dir, texture_probe_session
 
 
@@ -89,7 +91,7 @@ def run_conversion(
     """Execute the full EFMI -> EFF conversion pipeline for parsed CLI ``args``."""
     data_dir = export_data_root_env(args.data_root)
     probe_dir = None if args.dry_run else shared_probe_dir(data_dir)
-    with texture_probe_session(probe_dir):
+    with texture_probe_session(probe_dir), mod_parse_session():
         return _run_conversion(args, root, run_python_fn, run_blender_fn, probe_dir, data_dir)
 
 
@@ -434,12 +436,44 @@ def _run_conversion(args: argparse.Namespace, root: Path, run_python_fn: Callabl
         slot_map_args.extend(['--profile', resolved_profile_path])
     if adapters:
         slot_map_args.extend(['--adapters', json.dumps(adapters)])
-    run_python_fn(
-        root / 'studio' / 'pipeline' / 'blender' / 'bone_slots.py',
-        slot_map_args,
-        logs / '00_slotmap.log',
-        args.dry_run,
-    )
+    slot_map_script = root / 'studio' / 'pipeline' / 'blender' / 'bone_slots.py'
+    if args.dry_run:
+        run_python_fn(
+            slot_map_script,
+            slot_map_args,
+            logs / '00_slotmap.log',
+            args.dry_run,
+        )
+    else:
+        import contextlib
+        import logging
+        import sys as _sys
+        from studio.pipeline.blender import bone_slots as _bone_slots
+
+        slot_log = logs / '00_slotmap.log'
+        slot_log.parent.mkdir(parents=True, exist_ok=True)
+        print('+', slot_map_script, *slot_map_args, flush=True)
+        old_argv = _sys.argv[:]
+        root_logger = logging.getLogger()
+        prev_handlers = list(root_logger.handlers)
+        try:
+            _sys.argv = [str(slot_map_script), *(str(x) for x in slot_map_args)]
+            with slot_log.open('w', encoding='utf-8', errors='replace') as stream:
+                tee = _TeeTextStream(stream, _sys.stdout)
+                with contextlib.redirect_stdout(tee), contextlib.redirect_stderr(tee):
+                    _bone_slots.build_bone_slot_map(
+                        mod,
+                        eff,
+                        slot_map,
+                        profile=profile or None,
+                        adapter_switches=adapters or None,
+                    )
+        except SystemExit as exc:
+            if int(exc.code or 0):
+                raise RuntimeError(f'python stage failed ({exc.code}): {slot_log}') from exc
+        finally:
+            _sys.argv = old_argv
+            root_logger.handlers[:] = prev_handlers
 
     blender_slot_map = slot_map
     if bridge is not None and bridge.uses_wine and not args.dry_run:
@@ -519,7 +553,11 @@ def _run_conversion(args: argparse.Namespace, root: Path, run_python_fn: Callabl
             and opts.get('color_switches', True)
         )
         diffuse_manifest = bake_diffuse_variants(
-            mod, work, unconditional_only=not color_switches_enabled
+            mod,
+            work,
+            unconditional_only=not color_switches_enabled,
+            profile=profile or None,
+            adapter_switches=adapters or None,
         )
 
     if use_fast_single_session:
@@ -1084,7 +1122,15 @@ def _run_conversion(args: argparse.Namespace, root: Path, run_python_fn: Callabl
         from studio.pipeline.texture_parity import check_texture_parity
         try:
             report_data['texture_parity'] = check_texture_parity(
-                mod, out, parse_mod(mod, profile=profile), report_data,
+                mod,
+                out,
+                parse_mod(
+                    mod,
+                    profile=profile or None,
+                    adapter_switches=adapters or None,
+                    copy=False,
+                ),
+                report_data,
             )
         except Exception as exc:  # A diagnostic cannot invalidate a completed export.
             report_data['texture_parity'] = {'status': 'skip', 'reason': str(exc)[:240]}

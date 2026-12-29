@@ -52,6 +52,7 @@ from studio.core.texture_optimizer import (
     texconv_png_decode_format,
 )
 from studio.ecosystems.eff.exact_texture_opt import package_exact_textures
+from studio.ecosystems.eff.texture_symmetry import _InvalidDDS, _parse as _parse_dds_layout
 from studio.ecosystems.eff.texture_graph import analyze_graph
 from studio.ecosystems.eff.texture_transaction import (
     TextureTransaction, clear_transaction_backup, revert_transaction, TEX_BACKUP_DIR, TEX_OPT_META_FILE,
@@ -76,6 +77,7 @@ from studio.ecosystems.eff.lod_generator import (
 from studio.paths import data_root as default_data_root
 from studio.paths import Work
 from studio.paths import resource_root as default_resource_root
+from studio.pipeline.blender.export.writer_fastpaths import native_mesh_builder
 from studio.pipeline.efmi.vanilla_base import _Section, _read_ini, _write_ini
 
 _RASTER_GRID = 512
@@ -198,11 +200,14 @@ def _discover_texture_groups(
     detailed: bool = False,
     exact_rows: list[dict] | None = None,
     allow_split: bool = True,
+    graph: dict[str, Any] | None = None,
+    dds_inventory: dict[str, dict[str, Any] | None] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], dict[str, Any]]:
     """Build texture inventory, Replace/Part/Mesh graph, and shared-UV groups."""
     sec_by_name = {s.name: s for s in sections}
 
-    graph = analyze_graph(root, sections, detailed=detailed, exact_rows=exact_rows)
+    if graph is None:
+        graph = analyze_graph(root, sections, detailed=detailed, exact_rows=exact_rows)
     tex_by_id: dict[str, dict[str, Any]] = {}
     for sec in sections:
         if not sec.name.startswith('Texture'):
@@ -213,7 +218,15 @@ def _discover_texture_groups(
         dds_path = root / dds_rel
         if not _inside(root, dds_rel):
             continue
-        info = read_dds_info(dds_path) if dds_path.is_file() else None
+        if dds_inventory is not None:
+            if dds_rel in dds_inventory:
+                info = dds_inventory[dds_rel]
+            elif dds_rel.casefold() in dds_inventory:
+                info = dds_inventory[dds_rel.casefold()]
+            else:
+                info = read_dds_info(dds_path) if dds_path.is_file() else None
+        else:
+            info = read_dds_info(dds_path) if dds_path.is_file() else None
         if not info:
             continue
         tex_by_id[sec.name] = {
@@ -565,8 +578,9 @@ def _extract_uv_clusters_from_meshes(
         seen_uv_topologies[topo_key] = rel
         chart_vertices[rel] = np.full(len(uv0), -1, dtype=np.int32)
 
-        uv_q = np.round(uv0 * uv_quant).astype(np.int64)
-        _, inv = np.unique(uv_q, axis=0, return_inverse=True)
+        uv_q = np.round(uv0 * uv_quant).astype(np.uint64)
+        uv_key = (uv_q[:, 0] << np.uint64(32)) | uv_q[:, 1]
+        _, inv = np.unique(uv_key, return_inverse=True)
         inv = inv.reshape(-1)
         n_u = int(inv.max()) + 1
         parent = list(range(n_u))
@@ -704,11 +718,20 @@ def _extract_uv_clusters_from_meshes(
 def _mask_rows_to_bitboards(mask: np.ndarray) -> list[tuple[int, list[int]]]:
     """Encode boolean mask rows as bitsets plus their occupied column lists."""
     rows: list[tuple[int, list[int]]] = []
-    for row in mask:
-        columns = [int(x) for x in np.flatnonzero(row)]
-        value = 0
-        for x in columns:
-            value |= 1 << x
+    packed = np.packbits(mask, axis=1, bitorder='little')
+    row_bytes = packed.shape[1]
+    buf = packed.tobytes()
+    for i in range(packed.shape[0]):
+        value = int.from_bytes(buf[i * row_bytes : (i + 1) * row_bytes], 'little')
+        if not value:
+            rows.append((0, []))
+            continue
+        columns: list[int] = []
+        rem = value
+        while rem:
+            lsb = rem & -rem
+            columns.append(lsb.bit_length() - 1)
+            rem ^= lsb
         rows.append((value, columns))
     return rows
 
@@ -1136,42 +1159,53 @@ def _plans(grp, cinfo, records, graph, *, tiers):
 
 
 def _dilate_rgba(canvas: np.ndarray, alpha_mask: np.ndarray, iterations: int = 8) -> np.ndarray:
-    """Copy whole RGBA pixels only along the newly reached edge of each pass."""
+    """Frontier-based BFS dilation preserving exact (up, left, down, right) priority."""
     if iterations <= 0 or alpha_mask.all() or not alpha_mask.any():
         return canvas.copy()
-    # A permanently empty border keeps flattened neighbour offsets inside the image.
-    filled = np.pad(np.ascontiguousarray(alpha_mask, dtype=bool), 1)
-    stride = filled.shape[1]
-    rgba = np.ascontiguousarray(canvas).view(np.uint32).reshape(alpha_mask.shape)
+    h, w = alpha_mask.shape
+    # state: 0 = empty, 1 = filled, 2 = permanently blocked 1-pixel outer border.
+    state = np.full((h + 2, w + 2), 2, dtype=np.uint8)
+    inner = state[1:-1, 1:-1]
+    inner[:] = alpha_mask
+    stride = w + 2
+    rgba = np.ascontiguousarray(canvas).view(np.uint32).reshape(h, w)
     pixels = np.pad(rgba, 1).ravel()
-    next_mask = filled.copy()
+    sflat = state.ravel()
+
+    # Initial frontier: filled pixels that border at least one empty interior pixel.
+    has_empty = (
+        (state[:-2, 1:-1] == 0)
+        | (state[1:-1, :-2] == 0)
+        | (state[2:, 1:-1] == 0)
+        | (state[1:-1, 2:] == 0)
+    )
+    fr, fc = np.nonzero(has_empty & (inner == 1))
+    frontier = (fr + 1) * stride + (fc + 1)
+    if frontier.size == 0:
+        return canvas.copy()
+
+    # Push from previous-pass frontier in order that matches destination lookup
+    # priority (up=dst-stride, left=dst-1, down=dst+stride, right=dst+1):
+    # src=dst-stride => dn=+stride; src=dst-1 => dn=+1; src=dst+stride => dn=-stride; src=dst+1 => dn=-1.
+    offsets = (stride, 1, -stride, -1)
     for _ in range(iterations):
-        edge = next_mask[1:-1, 1:-1]
-        np.logical_or(filled[:-2, 1:-1], filled[1:-1, :-2], out=edge)
-        edge |= filled[2:, 1:-1]
-        edge |= filled[1:-1, 2:]
-        edge |= filled[1:-1, 1:-1]
-        live = filled.ravel()
-        reached = next_mask.ravel()
-        changed = False
-        # Bound temporary index arrays even for a checkerboard mask. Read only
-        # previous-pass neighbours, in the original up, left, down, right order.
-        block = 1 << 18
-        for start in range(0, live.size, block):
-            stop = start + block
-            dst = np.flatnonzero(reached[start:stop] ^ live[start:stop])
-            if not dst.size:
-                continue
-            changed = True
-            dst += start
-            src = np.where(live[dst - stride], dst - stride,
-                           np.where(live[dst - 1], dst - 1,
-                                    np.where(live[dst + stride], dst + stride, dst + 1)))
-            pixels[dst] = pixels[src]
-        if not changed:
+        if frontier.size == 0:
             break
-        filled, next_mask = next_mask, filled
-    out = pixels.reshape(filled.shape)[1:-1, 1:-1]
+        chunks: list[np.ndarray] = []
+        for dn in offsets:
+            cand = frontier + dn
+            hit = sflat[cand] == 0
+            if np.any(hit):
+                src = frontier[hit]
+                dst = cand[hit]
+                pixels[dst] = pixels[src]
+                sflat[dst] = 1
+                chunks.append(dst)
+        if not chunks:
+            break
+        frontier = chunks[0] if len(chunks) == 1 else np.concatenate(chunks)
+
+    out = pixels.reshape((h + 2, w + 2))[1:-1, 1:-1]
     return np.ascontiguousarray(out.view(np.uint8).reshape(canvas.shape))
 
 
@@ -1337,6 +1371,7 @@ def _rewrite_meshes_format3(
     author_core = np_mods['author_source'].AuthorCore(runtime['core_dll'])
     author_source = np_mods['author_source'].AuthorSource(official_source, author_core)
     encode_value = np_mods['type_tree'].encode
+    build_mesh = native_mesh_builder(np_mods['mesh'].native_mesh)
     geometry_fields = np_mods['delta_apply'].GEOMETRY_FIELDS
 
     templates_map: dict[tuple[str, str, str], dict[str, Any]] = {}
@@ -1370,7 +1405,7 @@ def _rewrite_meshes_format3(
         template_tree = template_trees[key]
         author_dict = item['author']
         author_bytes = _encode_effmesh_v7(eiem_format, author_dict)
-        native_tree, _precision = np_mods['mesh'].native_mesh(
+        native_tree, _precision = build_mesh(
             template_tree, author_dict, item['targetAsset']
         )
         field_data = {field: encode_value(native_tree[field]) for field in geometry_fields}
@@ -1436,6 +1471,9 @@ def inspect_package_optimization(
     refresh_uv_analysis: bool = False,
     mip_policy: str = 'auto',
     compress_rgba: bool = True,
+    sections: list[_Section] | None = None,
+    dds_inventory: dict[str, dict[str, Any] | None] | None = None,
+    graph: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Inspect a Format 3 EFF mod directory for VRAM/renderer health and UV atlas packing potential.
 
@@ -1446,14 +1484,20 @@ def inspect_package_optimization(
     """
     root = Path(package_dir).resolve()
     ini_path = _package_ini_path(root)
-    _, sections, _ = _read_ini(ini_path)
+    if sections is None:
+        _, sections, _ = _read_ini(ini_path)
     sec_by_name = {s.name: s for s in sections}
     mod_sec = sec_by_name.get('Mod')
     mod_id = _kv(mod_sec, 'id') if mod_sec else root.name
 
     exact_rows = package_exact_textures(root, ini_path)['textures'] if include_uv_analysis else None
     groups, mesh_records, summary = _discover_texture_groups(
-        root, sections, detailed=include_uv_analysis, exact_rows=exact_rows,
+        root,
+        sections,
+        detailed=include_uv_analysis,
+        exact_rows=exact_rows,
+        graph=graph if not include_uv_analysis else None,
+        dds_inventory=dds_inventory,
     )
     tex_by_id = summary['texById']
     graph = summary['graph']
@@ -1551,7 +1595,9 @@ def inspect_package_optimization(
     elif cache_doc and (cache_doc.get('exact') or {}).get('key') == proof_key:
         exact_rows = cache_doc['exact']['rows']
         if any(row['constant'] for row in exact_rows):
-            groups, mesh_records, summary = _discover_texture_groups(root, sections, detailed=True, exact_rows=exact_rows)
+            groups, mesh_records, summary = _discover_texture_groups(
+                root, sections, detailed=True, exact_rows=exact_rows, dds_inventory=dds_inventory
+            )
             graph = summary['graph']
     public_groups: list[dict[str, Any]] = []
     for grp in groups:
@@ -1749,6 +1795,35 @@ def _block_safe(grp, bins):
     return True
 
 
+def _try_direct_bc7_decode(path: Path) -> Image.Image | None:
+    """Decode BC7 DDS mip 0 directly via Pillow (bit-exact with texconv on real BC7).
+
+    Returns ``None`` for non-BC7 codecs, D3D11 reserved mode-8 blocks, or any
+    parse/decode error so the caller falls back to ``texconv``.
+    """
+    try:
+        size = path.stat().st_size
+        with path.open('rb') as stream:
+            dds = _parse_dds_layout(stream, size)
+            if dds.codec != 7 or not dds.mips:
+                return None
+            mip = dds.mips[0]
+            w, h = mip.width, mip.height
+            expected = dds.row_bytes(w) * ((h + 3) // 4)
+            stream.seek(mip.offset)
+            raw = stream.read(expected)
+            if len(raw) != expected:
+                return None
+            # Fall back to texconv on D3D11 reserved mode-8 blocks (byte 0 == 0).
+            if np.any(np.frombuffer(raw, dtype=np.uint8)[::16] == 0):
+                return None
+        im = Image.frombytes('RGBA', (w, h), raw, 'bcn', (7, 'BC7'))
+        im.load()
+        return im
+    except (OSError, ValueError, _InvalidDDS):
+        return None
+
+
 def _encode_atlas(src, dst, layout, scale, samples, info, fmt, mips, texconv, overlay):
     placements, source_size, target_size = layout
     bc5 = info['is_bc5']
@@ -1756,6 +1831,9 @@ def _encode_atlas(src, dst, layout, scale, samples, info, fmt, mips, texconv, ov
         tmp = Path(td)
         # ASCII basenames on both sides of texconv, including for non-ASCII package names.
         def decode(path, stem):
+            direct = _try_direct_bc7_decode(path)
+            if direct is not None:
+                return direct
             local = tmp / (stem + '.dds')
             shutil.copyfile(path, local)
             args = ['-ft', 'dds', '-dx10', '-m', '1', '-sx', '_unpacked',
@@ -1888,37 +1966,58 @@ def _write_layout(root, grp, bins, cinfo, records, sections, runtime, streams, m
             updated.extend(meshes)
             # A sample failure rejects the whole group. Try linear maps before
             # encoding sRGB variants, but keep published paths in original order.
+            bucket_jobs = []
             for tid in sorted(bucket['ids'], key=lambda k: (tex[k]['info']['is_srgb'], k)):
                 item = tex[tid]
                 info, src = item['info'], item['path']
                 layout = _texture_layout(grp, bucket, item)
                 tw, th = layout[2]
-                idx = len(created)
+                idx = len(created) + len(bucket_jobs)
                 dest = tmp / f'{idx}.dds'
                 overlay = tmp / f'{idx}.png'
                 mips, raw = _atlas_mips(info, tw, th, bucket.get('raw', False), mip_policy,
                                         streams.get(item['rel'].casefold()))
-                if raw:
-                    move_blocks(src, dest, *layout, samples=samples)
-                    check = overlay_raw(src, dest, *layout, samples, overlay, bc5=info['is_bc5'])
-                    if not check['ok'] or check.get('sampleMismatches'):
-                        raise AtlasSampleError(f'Raw atlas sample mismatch: {src.name}')
-                    raw_count += 1
-                else:
+                if not raw:
                     if tier == 'strict':
                         raise ValueError('mip-alignment')
                     if texconv is None:
                         texconv = find_texconv(data_root or default_data_root())
                     if not texconv:
                         raise FileNotFoundError('texconv.exe not found')
+                bucket_jobs.append((tid, item, info, src, layout, tw, th, dest, overlay, mips, raw))
+
+            def _run_bucket_job(job):
+                tid, item, info, src, layout, tw, th, dest, overlay, mips, raw = job
+                if raw:
+                    move_blocks(src, dest, *layout, samples=samples)
+                    check = overlay_raw(src, dest, *layout, samples, overlay, bc5=info['is_bc5'])
+                    if not check['ok'] or check.get('sampleMismatches'):
+                        raise AtlasSampleError(f'Raw atlas sample mismatch: {src.name}')
+                    err = None
+                    is_raw = True
+                else:
                     codec = _target_codec(info, compress)
                     fmt, _ = _texconv_format(codec, _encoded_srgb(item['rel'].casefold(), info, linear, codec))
-                    errors.append(_encode_atlas(src, dest, layout, bucket['scale'], samples, info, fmt,
-                                                 mips, texconv, overlay))
+                    err = _encode_atlas(src, dest, layout, bucket['scale'], samples, info, fmt,
+                                        mips, texconv, overlay)
+                    is_raw = False
                 result = read_dds_info(dest)
                 if not result or not result['eff_supported'] or (result['width'], result['height'], result['mips']) != (tw, th, mips):
                     raise ValueError(f"Incorrect atlas size, format or mip count: {item['rel']}")
-                created.append((dest, i, tid, overlay))
+                return dest, i, tid, overlay, err, is_raw
+
+            if len(bucket_jobs) > 1:
+                workers = max(1, min(4, os.cpu_count() or 1, len(bucket_jobs)))
+                with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+                    job_results = list(ex.map(_run_bucket_job, bucket_jobs))
+            else:
+                job_results = [_run_bucket_job(j) for j in bucket_jobs]
+            for dest, bi, tid, overlay, err, is_raw in job_results:
+                if is_raw:
+                    raw_count += 1
+                else:
+                    errors.append(err)
+                created.append((dest, bi, tid, overlay))
         # bind_bins writes material envelopes. Do not create even a single clone
         # until *all* maps in all bins have passed. Subsequent errors are fatal.
         paths = bind_bins(root, sections, bins, records, tex)
@@ -1989,15 +2088,38 @@ def _project_atlas(group, target, inventory, streams, tier, mip_policy, compress
     return before, after, all_raw
 
 
-def estimate_package_plan(root, inspection, *, mip_policy='auto', compress_rgba=True, data_root=None):
+def estimate_package_plan(
+    root,
+    inspection,
+    *,
+    mip_policy='auto',
+    compress_rgba=True,
+    data_root=None,
+    sections=None,
+    linear_map=None,
+    dds_inventory=None,
+    graph=None,
+):
     """Combine disjoint DDS targets once. Unanalyzed UV groups get no speculative atlas credit."""
     root = Path(root).resolve()
-    _, sections, _ = _read_ini(_package_ini_path(root))
-    graph = analyze_graph(root, sections)
+    if sections is None:
+        _, sections, _ = _read_ini(_package_ini_path(root))
+    if graph is None:
+        graph = analyze_graph(root, sections)
     flags = inspection.get('templateFlags', {})
     streams = source_template_streaming(root, sections, template_flags=flags)
     groups = inspection['textureGroups']
-    inventory = {path: read_dds_info(root / path) for g in groups for path in g['texturePaths'] if _inside(root, path)}
+    inventory = {}
+    for g in groups:
+        for path in g['texturePaths']:
+            if not _inside(root, path):
+                continue
+            if dds_inventory is not None and path in dds_inventory:
+                inventory[path] = dds_inventory[path]
+            elif dds_inventory is not None and path.casefold() in dds_inventory:
+                inventory[path] = dds_inventory[path.casefold()]
+            else:
+                inventory[path] = read_dds_info(root / path)
     exact = {r['path'].casefold(): int(r['eligibleBytes']) for r in inspection.get('exactTextures', [])
              if r.get('eligibleBytes')}
     estimates = {}
@@ -2024,7 +2146,8 @@ def estimate_package_plan(root, inspection, *, mip_policy='auto', compress_rgba=
                     used.add(key)
                     candidates += 1
         direct = plan_direct_textures(root, tier=tier, mip_policy=mip_policy, compress_rgba=compress_rgba,
-                                      skip_rel_paths=used, data_root=data_root, graph=graph, template_flags=flags)
+                                      skip_rel_paths=used, data_root=data_root, graph=graph, template_flags=flags,
+                                      sections=sections, linear_map=linear_map, dds_inventory=dds_inventory)
         for row in direct['textures']:
             before += row['beforeBytes']
             after += row['estAfterBytes']
@@ -2085,10 +2208,68 @@ def optimize_package_textures(
     if tier == 'original' or group_ids == []:
         return result
     _check_lod_order(root)
+    # Read-only pre-check when there is no backup to restore: avoids copying an
+    # entire package into a staging directory just to return NO_CHANGES_NEEDED.
+    pre_restore = group_ids is None and tier != 'exact'
+    if not (pre_restore and (root / TEX_BACKUP_DIR).is_dir()):
+        ro_ini = _package_ini_path(root)
+        _, ro_sections, _ = _read_ini(ro_ini)
+        ro_index = {s.name: s for s in ro_sections}
+        if 'Mod' not in ro_index or _kv(ro_index['Mod'], 'format') != '3':
+            raise ValueError(f'Package {root.name} is not an EFF Format 3 mod')
+        if len(ro_index) != len(ro_sections):
+            raise ValueError('Duplicate INI section in package')
+        ro_exact = package_exact_textures(root, ro_ini)['textures'] if tier != 'downscale' else None
+        ro_groups, _ro_records, ro_summary = _discover_texture_groups(
+            root, ro_sections, detailed=ro_exact is not None, exact_rows=ro_exact,
+            allow_split=not (root / '.auto-lod-backup.ini').exists(),
+        )
+        ro_selected = set(group_ids) if group_ids is not None else None
+        if ro_selected is not None and not ro_selected.issubset(g['groupId'] for g in ro_groups):
+            raise ValueError('Unknown or outdated UV group; refresh the texture analysis')
+        ro_allowed = {p.casefold() for g in ro_groups if ro_selected is None or g['groupId'] in ro_selected for p in g['texturePaths']}
+        ro_has_exact = bool(ro_exact and any(r['eligibleBytes'] and r['path'].casefold() in ro_allowed for r in ro_exact))
+        ro_has_atlas = tier not in ('downscale', 'exact') and any(
+            (ro_selected is None or g['groupId'] in ro_selected) and not g['wrapUnsafe'] and max(g['width'], g['height']) >= 1024
+            for g in ro_groups
+        )
+        ro_has_direct = False
+        if tier not in ('strict', 'exact') and not ro_has_exact and not ro_has_atlas:
+            ro_tex_paths = {item['rel']: item['info'] for item in ro_summary['texById'].values()}
+            ro_excl = {p.casefold() for p in ro_tex_paths} - ro_allowed
+            ro_excl.update(
+                p.relative_to(root).as_posix().casefold() for p in (root / 'textures').rglob('*.dds')
+                if p.relative_to(root).as_posix().casefold() not in ro_allowed
+            )
+            ro_plan = plan_direct_textures(
+                root, tier=None if tier == 'downscale' else tier,
+                max_dim=max_dim if tier == 'downscale' else None, mip_policy=policy, compress_rgba=compress_rgba,
+                skip_rel_paths=ro_excl, tool_root=data_root, graph=ro_summary['graph'],
+                explicit_source=explicit_source, data_root=data_root, resource_root=resource_root,
+                sections=ro_sections,
+            )
+            ro_has_direct = bool(ro_plan.get('textures'))
+            if not ro_has_direct:
+                ro_reasons = set()
+                for g in ro_groups:
+                    if ro_selected is None or g['groupId'] in ro_selected:
+                        ro_reasons.update(g['skipReasons'])
+                ro_reasons.update(
+                    reason.removeprefix('blocked:') for reason in (ro_plan.get('skippedReasons') or {}).values()
+                    if reason not in ('no-change', 'skipped-by-caller')
+                )
+                result['skipReasons'] = sorted(ro_reasons)
+                result['maxDim'] = max_dim if tier == 'downscale' else TIER_MAX_DIM.get(tier, 0)
+                emit('done', 'No safe texture changes', 100)
+                return result
+        if not ro_has_exact and not ro_has_atlas and not ro_has_direct:
+            result['maxDim'] = max_dim if tier == 'downscale' else TIER_MAX_DIM.get(tier, 0)
+            emit('done', 'No safe texture changes', 100)
+            return result
     emit('init', 'Staging texture resources', 1)
     # Partial selections must not roll back unrelated groups to an old generation.
     keep_backup = backup or (root / TEX_BACKUP_DIR).is_dir()
-    with TextureTransaction(root, backup=keep_backup, restore_original=group_ids is None and tier != 'exact') as tx:
+    with TextureTransaction(root, backup=keep_backup, restore_original=pre_restore) as tx:
         stage = tx.stage
         ini = _package_ini_path(stage)
         header, sections, crlf = _read_ini(ini)
@@ -2193,7 +2374,9 @@ def optimize_package_textures(
             candidates = (candidates & allowed) - excluded
             if candidates:
                 emit('textures', 'Compacting identical DDS blocks', 73)
-                exact = package_exact_textures(stage, ini, apply=True, allowed_paths=candidates)
+                exact = package_exact_textures(
+                    stage, ini, apply=True, allowed_paths=candidates, precomputed_rows=exact_rows,
+                )
                 result['optimized'] = exact['optimized']
                 result['textures'] = exact['textures']
                 result['changedPaths'].extend(r['path'] for r in exact['textures'])

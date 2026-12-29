@@ -21,7 +21,11 @@ import struct
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from studio.ecosystems.bem.reader import read_bem_manifest, read_bem_payloads
+
+_SKIN12_DTYPE = np.dtype([('w', '<u2', (4,)), ('b', 'u1', (4,))])
 
 # Matches upstream Better-Endfield tools/CustomModel/bem_v1.py:146
 MANIFEST_FLOAT_ALLOWED_KEYS = frozenset({
@@ -351,8 +355,36 @@ def validate_bem_manifest(
 
 def audit_bem_package(bem_path: Path) -> dict[str, Any]:
     p = Path(bem_path).resolve()
-    version, manifest, _entries = read_bem_manifest(p)
-    payloads = read_bem_payloads(p)
+    version, manifest, entries = read_bem_manifest(p)
+
+    # For binary BEM packages, only decompress mesh stream & index payloads —
+    # skipping 50–200 MB of DDS texture payloads while still validating every
+    # payload's decoded_size via the payload table entries.
+    if entries:
+        needed_pids: set[int] = set()
+        for mesh in manifest.get('meshes') or []:
+            for stream in mesh.get('streams') or []:
+                pid = int(stream['payload'])
+                if 0 <= pid < len(entries):
+                    needed_pids.add(pid)
+            if 'indices' in mesh:
+                pid = int(mesh['indices'])
+                if 0 <= pid < len(entries):
+                    needed_pids.add(pid)
+            else:
+                for d in mesh.get('draws') or []:
+                    pid = int(d['indices'])
+                    if 0 <= pid < len(entries):
+                        needed_pids.add(pid)
+        payloads = read_bem_payloads(p, needed_pids) if needed_pids else {}
+        payload_count = len(entries)
+        payload_lengths: dict[int, int] = {
+            pid: ent.decoded_size for pid, ent in enumerate(entries)
+        }
+    else:
+        payloads = read_bem_payloads(p)
+        payload_count = len(payloads)
+        payload_lengths = {pid: len(raw) for pid, raw in payloads.items()}
 
     parsed_minor: int | None = None
     if '.' in version:
@@ -365,8 +397,8 @@ def audit_bem_package(bem_path: Path) -> dict[str, Any]:
     target_comps = {int(c['id']): c for c in (target.get('components') or [])}
     errors: list[str] = validate_bem_manifest(
         manifest,
-        payload_count=len(payloads),
-        payload_lengths={pid: len(raw) for pid, raw in payloads.items()},
+        payload_count=payload_count,
+        payload_lengths=payload_lengths,
         minor=parsed_minor,
     )
     mesh_reports: list[dict[str, Any]] = []
@@ -405,7 +437,7 @@ def audit_bem_package(bem_path: Path) -> dict[str, Any]:
                 errors.append(f'mesh[{midx}].streams[{sidx}]: length {len(raw)} != {expected_len}')
 
         # Verify index buffer bounds (BEM 1.0 mesh-level OR BEM 1.1+ per-draw indices)
-        fmt = '<H' if isize == 2 else '<I'
+        idx_dtype = np.dtype('<u2' if isize == 2 else '<u4')
         if 'indices' in mesh:
             icount = int(mesh['index_count'])
             ib_pid = int(mesh['indices'])
@@ -415,7 +447,7 @@ def audit_bem_package(bem_path: Path) -> dict[str, Any]:
             elif len(ib_raw) != icount * isize:
                 errors.append(f'mesh[{midx}].indices: length {len(ib_raw)} != {icount * isize}')
             else:
-                oob = sum(1 for (vi,) in struct.iter_unpack(fmt, ib_raw) if vi >= vcount)
+                oob = int(np.count_nonzero(np.frombuffer(ib_raw, dtype=idx_dtype) >= vcount))
                 if oob:
                     errors.append(f'mesh[{midx}].indices: {oob} out-of-range vertex indices')
         else:
@@ -430,7 +462,7 @@ def audit_bem_package(bem_path: Path) -> dict[str, Any]:
                 elif len(dib) != dcnt * isize:
                     errors.append(f'mesh[{midx}].draws[{didx}].indices: length {len(dib)} != {dcnt * isize}')
                 else:
-                    oob = sum(1 for (vi,) in struct.iter_unpack(fmt, dib) if vi >= vcount)
+                    oob = int(np.count_nonzero(np.frombuffer(dib, dtype=idx_dtype) >= vcount))
                     if oob:
                         errors.append(f'mesh[{midx}].draws[{didx}].indices: {oob} out-of-range vertex indices')
 
@@ -444,17 +476,19 @@ def audit_bem_package(bem_path: Path) -> dict[str, Any]:
             stride = int(skin['stride'])
             sbuf = payloads.get(int(skin['payload']))
             if sbuf is not None:
+                nbones = len(bones)
                 if stride == 4:
-                    for pos in range(0, len(sbuf), 4):
-                        if sbuf[pos] >= len(bones):
-                            bad_bone_refs += 1
+                    usable = (len(sbuf) // 4) * 4
+                    if usable:
+                        bone_ids = np.frombuffer(sbuf, dtype=np.uint8, count=usable).reshape(-1, 4)[:, 0]
+                        bad_bone_refs = int(np.count_nonzero(bone_ids >= nbones))
                 elif stride == 12:
-                    for pos in range(0, len(sbuf), 12):
-                        w0, w1, w2, w3, b0, b1, b2, b3 = struct.unpack_from('<4H4B', sbuf, pos)
-                        if abs((w0 + w1 + w2 + w3) - 65535) > 655:
-                            bad_weight_sums += 1
-                        if max(b0, b1, b2, b3) >= len(bones):
-                            bad_bone_refs += 1
+                    usable = (len(sbuf) // 12) * 12
+                    if usable:
+                        skin_arr = np.frombuffer(sbuf, dtype=_SKIN12_DTYPE, count=usable // 12)
+                        wsum = skin_arr['w'].astype(np.int32).sum(axis=1)
+                        bad_weight_sums = int(np.count_nonzero(np.abs(wsum - 65535) > 655))
+                        bad_bone_refs = int(np.count_nonzero(skin_arr['b'].max(axis=1) >= nbones))
             if bad_bone_refs:
                 errors.append(f'mesh[{midx}].skin: {bad_bone_refs} vertices reference out-of-range palette bone')
             if bad_weight_sums:

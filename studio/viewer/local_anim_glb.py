@@ -97,6 +97,27 @@ def _bytes_from_csharp(arr) -> bytes:
         return bytes(arr)
 
 
+def _floats_from_csharp(arr) -> np.ndarray:
+    """Fast copy from a .NET ``Single[]`` (or Python sequence) to a float32 numpy array."""
+    if arr is None:
+        return np.zeros(0, dtype=np.float32)
+    if isinstance(arr, np.ndarray):
+        return arr.astype(np.float32, copy=False)
+    n = len(arr)
+    if n == 0:
+        return np.zeros(0, dtype=np.float32)
+    if isinstance(arr, (list, tuple)):
+        return np.asarray(arr, dtype=np.float32)
+    try:
+        from System import IntPtr
+        from System.Runtime.InteropServices import Marshal
+        out = np.empty(n, dtype=np.float32)
+        Marshal.Copy(arr, 0, IntPtr(int(out.ctypes.data)), n)
+        return out
+    except Exception:  # noqa: BLE001 - Broad catch: CLR Marshal.Copy fallback
+        return np.asarray(list(arr), dtype=np.float32)
+
+
 def _typetree_tools(exporter: EndfieldExporter):
     key = id(exporter.runtime)
     tools = _TYPETREE_HELPERS.get(key)
@@ -464,8 +485,8 @@ def _decode_standard_channels(
     streamed_curves = int(getattr(sc, 'curveCount', 0) or 0) if sc else 0
     dense_frames = int(getattr(dc, 'm_FrameCount', 0) or 0) if dc else 0
     dense_curves = int(getattr(dc, 'm_CurveCount', 0) or 0) if dc else 0
-    dense_samples = np.asarray(list(dc.m_SampleArray), dtype=np.float32) if (dc and dc.m_SampleArray and len(dc.m_SampleArray)) else np.zeros(0, dtype=np.float32)
-    const_vals = np.asarray(list(cc.data), dtype=np.float32) if (cc and cc.data and len(cc.data)) else np.zeros(0, dtype=np.float32)
+    dense_samples = _floats_from_csharp(dc.m_SampleArray) if (dc and dc.m_SampleArray and len(dc.m_SampleArray)) else np.zeros(0, dtype=np.float32)
+    const_vals = _floats_from_csharp(cc.data) if (cc and cc.data and len(cc.data)) else np.zeros(0, dtype=np.float32)
 
     n_frames = max(dense_frames, 2)
     if dense_frames >= 2:

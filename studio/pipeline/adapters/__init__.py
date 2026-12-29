@@ -58,6 +58,7 @@ class AdapterContext:
     official_package: Any
     parsed: Any = None
     profile: Mapping[str, Any] | None = None
+    adapter_switches: Mapping[str, bool] | None = None
     #: Keyword arguments the export passes through to stage hooks.
     #: ``apply_adapters`` stores the adapter's own ``evidence`` result under
     #: ``"evidence"`` before calling ``preconditions`` and ``apply``.
@@ -68,7 +69,15 @@ class AdapterContext:
         if self.parsed is None:
             from studio.pipeline.efmi.parser import parse_mod
 
-            self.parsed = parse_mod(Path(self.mod_root))
+            self.parsed = parse_mod(
+                Path(self.mod_root),
+                profile=dict(self.profile) if self.profile is not None else None,
+                adapter_switches=(
+                    dict(self.adapter_switches)
+                    if self.adapter_switches is not None
+                    else None
+                ),
+            )
         return self.parsed
 
     def load_profile(self) -> dict[str, Any]:

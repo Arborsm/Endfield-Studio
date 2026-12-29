@@ -12,15 +12,80 @@
 //! - single-range `Range: bytes=a-b` requests are supported (206); invalid
 //!   or unsatisfiable ranges get 416.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use tauri::http::{Method, Request, Response, StatusCode};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, UriSchemeResponder};
 
 use crate::roots::RootRegistry;
+
+const MAX_CONCURRENT_REQUESTS: usize = 16;
+
+struct SemaphoreState {
+    available: usize,
+    waiters: VecDeque<tauri::async_runtime::Sender<()>>,
+}
+
+struct AsyncSemaphore {
+    state: Mutex<SemaphoreState>,
+}
+
+struct SemaphorePermit<'a> {
+    sem: &'a AsyncSemaphore,
+}
+
+impl AsyncSemaphore {
+    fn new(permits: usize) -> Self {
+        Self {
+            state: Mutex::new(SemaphoreState {
+                available: permits,
+                waiters: VecDeque::new(),
+            }),
+        }
+    }
+
+    async fn acquire(&self) -> SemaphorePermit<'_> {
+        let mut rx = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.available > 0 {
+                state.available -= 1;
+                return SemaphorePermit { sem: self };
+            }
+            let (tx, rx) = tauri::async_runtime::channel(1);
+            state.waiters.push_back(tx);
+            rx
+        };
+        let _ = rx.recv().await;
+        SemaphorePermit { sem: self }
+    }
+
+    fn release(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while let Some(waiter) = state.waiters.pop_front() {
+            // Transfer the permit directly to the first live waiter.
+            if waiter.try_send(()).is_ok() {
+                return;
+            }
+        }
+        state.available += 1;
+    }
+}
+
+impl Drop for SemaphorePermit<'_> {
+    fn drop(&mut self) {
+        self.sem.release();
+    }
+}
+
+fn request_semaphore() -> &'static AsyncSemaphore {
+    static SEM: OnceLock<AsyncSemaphore> = OnceLock::new();
+    SEM.get_or_init(|| AsyncSemaphore::new(MAX_CONCURRENT_REQUESTS))
+}
 
 fn hex_val(b: u8) -> Option<u8> {
     match b {
@@ -101,7 +166,7 @@ fn mime_for(path: &std::path::Path) -> &'static str {
 }
 
 fn cache_control_for(root_id: &str) -> &'static str {
-    if root_id == "resource" {
+    if root_id == "resource" || root_id.starts_with("thumbnails-") {
         return "public, max-age=86400, immutable";
     }
     if root_id.starts_with("weapon-icons") || root_id.starts_with("viewer-") {
@@ -206,7 +271,7 @@ fn parse_range(header: Option<&str>, len: u64) -> Result<Option<(u64, u64)>, ()>
     Ok(Some((start, end)))
 }
 
-fn resolve_request(
+fn resolve_canonical_path(
     app: &AppHandle,
     uri_path: &str,
 ) -> Result<(String, PathBuf, String), StatusCode> {
@@ -235,10 +300,32 @@ fn resolve_request(
     if !canonical.starts_with(&root) {
         return Err(StatusCode::FORBIDDEN);
     }
+    Ok((root_id.to_string(), canonical, rel_parts.join("/")))
+}
+
+fn resolve_request(
+    app: &AppHandle,
+    uri_path: &str,
+) -> Result<(String, PathBuf, String), StatusCode> {
+    let (root_id, canonical, rel) = resolve_canonical_path(app, uri_path)?;
     if !canonical.is_file() {
         return Err(StatusCode::NOT_FOUND);
     }
-    Ok((root_id.to_string(), canonical, rel_parts.join("/")))
+    Ok((root_id, canonical, rel))
+}
+
+pub fn handle_request_async(
+    app: AppHandle,
+    request: Request<Vec<u8>>,
+    responder: UriSchemeResponder,
+) {
+    tauri::async_runtime::spawn(async move {
+        let _permit = request_semaphore().acquire().await;
+        let response = tauri::async_runtime::spawn_blocking(move || handle_request(&app, request))
+            .await
+            .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR));
+        responder.respond(response);
+    });
 }
 
 pub fn handle_request(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -247,15 +334,22 @@ pub fn handle_request(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Ve
         return error_response(StatusCode::METHOD_NOT_ALLOWED);
     }
 
-    let (root_id, path, _rel) = match resolve_request(app, request.uri().path()) {
+    let (root_id, path, _rel) = match resolve_canonical_path(app, request.uri().path()) {
         Ok(v) => v,
         Err(status) => return error_response(status),
     };
 
-    let meta = match std::fs::metadata(&path) {
+    let mut file = match File::open(&path) {
+        Ok(f) => f,
+        Err(_) => return error_response(StatusCode::NOT_FOUND),
+    };
+    let meta = match file.metadata() {
         Ok(m) => m,
         Err(_) => return error_response(StatusCode::NOT_FOUND),
     };
+    if !meta.is_file() {
+        return error_response(StatusCode::NOT_FOUND);
+    }
     let len = meta.len();
     let mime = mime_for(&path);
     let cache_control = cache_control_for(&root_id);
@@ -303,7 +397,7 @@ pub fn handle_request(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Ve
     let body = if method == Method::HEAD {
         Vec::new()
     } else {
-        match read_range(&path, start, end) {
+        match read_range(&mut file, start, end) {
             Some(bytes) => bytes,
             None => return error_response(StatusCode::INTERNAL_SERVER_ERROR),
         }
@@ -318,15 +412,20 @@ pub fn handle_request(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Ve
     build_response(status, mime, cache_control, body, &extra)
 }
 
-fn read_range(path: &std::path::Path, start: u64, end: u64) -> Option<Vec<u8>> {
+/// Precondition: `file` is positioned at byte 0 (freshly opened handle).
+fn read_range(file: &mut File, start: u64, end: u64) -> Option<Vec<u8>> {
     if end < start {
         return Some(Vec::new());
     }
-    let mut file = File::open(path).ok()?;
-    file.seek(SeekFrom::Start(start)).ok()?;
+    if start > 0 {
+        file.seek(SeekFrom::Start(start)).ok()?;
+    }
     let count = end - start + 1;
-    let mut buf = vec![0u8; count as usize];
-    file.read_exact(&mut buf).ok()?;
+    let mut buf = Vec::with_capacity(count as usize);
+    file.by_ref().take(count).read_to_end(&mut buf).ok()?;
+    if buf.len() as u64 != count {
+        return None;
+    }
     Some(buf)
 }
 
@@ -352,14 +451,25 @@ pub fn studiofs_check(
 
 #[cfg(test)]
 mod tests {
+    use std::fs::{self, File};
+    use std::io::Write;
     use std::path::Path;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::{cache_control_for, if_none_match_matches, mime_for, parse_range};
+    use super::{cache_control_for, if_none_match_matches, mime_for, parse_range, read_range};
 
     #[test]
-    fn cache_control_caches_bundled_and_icon_roots() {
+    fn cache_control_caches_bundled_thumbnails_and_icon_roots() {
         assert_eq!(
             cache_control_for("resource"),
+            "public, max-age=86400, immutable"
+        );
+        assert_eq!(
+            cache_control_for("thumbnails-1"),
+            "public, max-age=86400, immutable"
+        );
+        assert_eq!(
+            cache_control_for("thumbnails-abc"),
             "public, max-age=86400, immutable"
         );
         assert_eq!(cache_control_for("weapon-icons-1"), "public, max-age=3600");
@@ -368,10 +478,45 @@ mod tests {
             "public, max-age=3600"
         );
         assert_eq!(cache_control_for("mods"), "private, no-cache");
+        assert_eq!(cache_control_for("thumbnails"), "private, no-cache");
         assert!(if_none_match_matches(Some("\"a-b\""), "\"a-b\""));
         assert!(if_none_match_matches(Some("W/\"a-b\""), "\"a-b\""));
         assert!(if_none_match_matches(Some("*"), "\"a-b\""));
         assert!(!if_none_match_matches(Some("\"c-d\""), "\"a-b\""));
+    }
+
+    #[test]
+    fn read_range_reads_exact_slices_without_zero_fill() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "studiofs_read_range_{}_{nonce}.bin",
+            std::process::id()
+        ));
+        let data: Vec<u8> = (0u8..=99).collect();
+        {
+            let mut f = File::create(&path).unwrap();
+            f.write_all(&data).unwrap();
+        }
+
+        let open = || File::open(&path).unwrap();
+        assert_eq!(read_range(&mut open(), 0, 99), Some(data.clone()));
+        assert_eq!(read_range(&mut open(), 0, 0), Some(vec![0]));
+        assert_eq!(
+            read_range(&mut open(), 10, 24),
+            Some(data[10..=24].to_vec())
+        );
+        assert_eq!(
+            read_range(&mut open(), 90, 99),
+            Some(data[90..=99].to_vec())
+        );
+        assert_eq!(read_range(&mut open(), 5, 4), Some(Vec::new()));
+        // Beyond EOF must fail rather than return truncated bytes matching Content-Length.
+        assert_eq!(read_range(&mut open(), 95, 105), None);
+
+        let _ = fs::remove_file(&path);
     }
 
     #[test]

@@ -1,14 +1,18 @@
 """DDS support detection, texconv transcoding, emissive activation, and slot mapping."""
 from __future__ import annotations
 
+from collections import OrderedDict
+from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 import shutil
 import struct
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+import threading
 from typing import Any
 
 import numpy as np
@@ -34,6 +38,56 @@ _TRANSCODED_REPORT: list[dict[str, str]] = []
 _EMISSIVE_NONBLACK_CACHE: dict[str, bool] = {}
 _CUTOUT_BAKE_CACHE: dict[tuple[Any, ...], Path] = {}
 _FILE_SHA256_CACHE: dict[tuple[str, int, int], str] = {}
+_TEXCONV_LOCK = threading.Lock()
+_PUBLISH_LOCK = threading.Lock()
+_TTL_SESSION_LOCK = threading.Lock()
+_TTL_SESSION_DEPTH = 0
+_TTL_DECODE_MAX_ITEMS = 4
+_TTL_DECODE_CACHE: OrderedDict[tuple[str, int, int], np.ndarray] = OrderedDict()
+_TTL_RESIZE_CACHE: OrderedDict[tuple[Any, ...], np.ndarray] = OrderedDict()
+_TTL_TOOL_DIGEST_CACHE: dict[tuple[str, int, int], bytes] = {}
+
+
+def _seed_file_sha256_cache(path: Path, digest_hex: str) -> None:
+    """Record a freshly written or verified file's SHA-256 in ``_FILE_SHA256_CACHE``."""
+    try:
+        st = path.stat()
+    except OSError:
+        return
+    _FILE_SHA256_CACHE[(str(path), st.st_size, st.st_mtime_ns)] = digest_hex
+
+
+@contextmanager
+def ttl_decode_session(max_items: int = 4):
+    """Reuse decoded TTL RGBA buffers and tool digests within one export phase.
+
+    All cached arrays are cleared as soon as the outermost session exits so 4K/8K
+    working buffers do not linger into Blender export.
+    """
+    global _TTL_SESSION_DEPTH, _TTL_DECODE_MAX_ITEMS
+    with _TTL_SESSION_LOCK:
+        prev_max = _TTL_DECODE_MAX_ITEMS
+        _TTL_DECODE_MAX_ITEMS = max(1, int(max_items))
+        _TTL_SESSION_DEPTH += 1
+    try:
+        yield
+    finally:
+        with _TTL_SESSION_LOCK:
+            _TTL_SESSION_DEPTH -= 1
+            if _TTL_SESSION_DEPTH <= 0:
+                _TTL_SESSION_DEPTH = 0
+                _TTL_DECODE_CACHE.clear()
+                _TTL_RESIZE_CACHE.clear()
+                _TTL_TOOL_DIGEST_CACHE.clear()
+            _TTL_DECODE_MAX_ITEMS = prev_max
+
+
+def clear_ttl_decode_cache() -> None:
+    """Drop all in-memory TTL decoded textures, resized mask planes, and tool digests."""
+    with _TTL_SESSION_LOCK:
+        _TTL_DECODE_CACHE.clear()
+        _TTL_RESIZE_CACHE.clear()
+        _TTL_TOOL_DIGEST_CACHE.clear()
 
 #: Hex digits of the content digest in a generated texture's file name
 #: (``Cutout_``, ``TTL_``, ``LayerMix_`` and transcoded DDS).  The EFF
@@ -75,21 +129,26 @@ _CUTOUT_ONLY_KINDS = frozenset({'FXMap', 'Cutout', 'CutoutMask'})
 def _find_texconv() -> Path | None:
     global _TEXCONV_PATH, _TEXCONV_SEARCHED
     if not _TEXCONV_SEARCHED:
-        _TEXCONV_SEARCHED = True
-        try:
-            tools_dir = DependencyResolver(
-                _data_root(),
-                interactive=False,
-                assume_yes=False,
-                allow_download=False,
-            ).find_eff_native_tools()
-            if tools_dir and (tools_dir / 'nativepack' / 'texconv.exe').is_file():
-                _TEXCONV_PATH = (
-                    tools_dir / 'nativepack' / 'texconv.exe'
-                ).resolve()
-        except (ImportError, OSError, RuntimeError, ValueError):
-            _TEXCONV_PATH = None
+        with _TEXCONV_LOCK:
+            if not _TEXCONV_SEARCHED:
+                try:
+                    tools_dir = DependencyResolver(
+                        _data_root(),
+                        interactive=False,
+                        assume_yes=False,
+                        allow_download=False,
+                    ).find_eff_native_tools()
+                    if tools_dir and (tools_dir / 'nativepack' / 'texconv.exe').is_file():
+                        _TEXCONV_PATH = (
+                            tools_dir / 'nativepack' / 'texconv.exe'
+                        ).resolve()
+                except (ImportError, OSError, RuntimeError, ValueError):
+                    _TEXCONV_PATH = None
+                _TEXCONV_SEARCHED = True
     return _TEXCONV_PATH
+
+
+find_texconv_for_ttl = _find_texconv
 
 
 def _dds_is_eff_supported(path: Path) -> tuple[bool, str]:
@@ -181,9 +240,11 @@ def bake_untinted_diffuse(
     )
     parts = rgba8_dds_parts(composed)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    target = cache_dir / f'LayerMix_{_parts_digest(parts).hex()[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
+    digest = _parts_digest(parts).hex()
+    target = cache_dir / f'LayerMix_{digest[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
     if not target.is_file():
         _publish_parts(target, parts)
+        _seed_file_sha256_cache(target, digest)
     return target
 
 
@@ -437,6 +498,120 @@ def _ttl_digest(path: Path) -> bytes:
         return hashlib.file_digest(stream, 'sha256').digest()
 
 
+def _ttl_tool_digest(tool: Path) -> bytes:
+    """Cache tool executable digest only within an active ``ttl_decode_session``."""
+    with _TTL_SESSION_LOCK:
+        active = _TTL_SESSION_DEPTH > 0
+    if not active:
+        return _ttl_digest(tool)
+    st = tool.stat()
+    key = (str(tool), st.st_size, st.st_mtime_ns)
+    with _TTL_SESSION_LOCK:
+        cached = _TTL_TOOL_DIGEST_CACHE.get(key)
+    if cached is not None:
+        return cached
+    digest = _ttl_digest(tool)
+    with _TTL_SESSION_LOCK:
+        if _TTL_SESSION_DEPTH > 0:
+            _TTL_TOOL_DIGEST_CACHE[key] = digest
+    return digest
+
+
+def _ttl_decode_cached(path: Path) -> np.ndarray | None:
+    """Decode ``path`` once per ``(path, size, mtime_ns)`` inside a ``ttl_decode_session``.
+
+    Callers MUST treat the returned array as read-only and copy before mutating.
+    """
+    with _TTL_SESSION_LOCK:
+        active = _TTL_SESSION_DEPTH > 0
+    if not active:
+        return _decode_rgba(path)
+    try:
+        st = path.stat()
+    except OSError:
+        return _decode_rgba(path)
+    key = (str(path), st.st_size, st.st_mtime_ns)
+    with _TTL_SESSION_LOCK:
+        cached = _TTL_DECODE_CACHE.get(key)
+        if cached is not None:
+            _TTL_DECODE_CACHE.move_to_end(key)
+            return cached
+    decoded = _decode_rgba(path)
+    if decoded is not None:
+        with _TTL_SESSION_LOCK:
+            if _TTL_SESSION_DEPTH > 0:
+                _TTL_DECODE_CACHE[key] = decoded
+                _TTL_DECODE_CACHE.move_to_end(key)
+                while len(_TTL_DECODE_CACHE) > _TTL_DECODE_MAX_ITEMS:
+                    _TTL_DECODE_CACHE.popitem(last=False)
+    return decoded
+
+
+def _ttl_resize_mask_cached(
+    mask_path: Path, mask_rgba: np.ndarray, channel: int,
+    target_h: int, target_w: int, *, opacity: float = 1.0, invert: bool = False,
+) -> np.ndarray:
+    """Reuse the bilinearly interpolated mask float32 plane across opacity variants."""
+    plane = mask_rgba[..., channel]
+    src_h, src_w = plane.shape
+    with _TTL_SESSION_LOCK:
+        active = _TTL_SESSION_DEPTH > 0
+    if not active or (src_h, src_w) == (target_h, target_w):
+        return _resize_plane_bilinear(plane, target_h, target_w, opacity=opacity, invert=invert)
+    try:
+        st = mask_path.stat()
+    except OSError:
+        return _resize_plane_bilinear(plane, target_h, target_w, opacity=opacity, invert=invert)
+    key = (str(mask_path), st.st_size, st.st_mtime_ns, int(channel), int(target_h), int(target_w))
+    with _TTL_SESSION_LOCK:
+        interp = _TTL_RESIZE_CACHE.get(key)
+        if interp is not None:
+            _TTL_RESIZE_CACHE.move_to_end(key)
+    if interp is None:
+        ys = np.clip(
+            (np.arange(target_h, dtype=np.float32) + 0.5) * (src_h / target_h) - 0.5,
+            0.0, src_h - 1.0,
+        )
+        xs = np.clip(
+            (np.arange(target_w, dtype=np.float32) + 0.5) * (src_w / target_w) - 0.5,
+            0.0, src_w - 1.0,
+        )
+        y0 = np.floor(ys).astype(np.int32)
+        x0 = np.floor(xs).astype(np.int32)
+        y1 = np.minimum(y0 + 1, src_h - 1)
+        x1 = np.minimum(x0 + 1, src_w - 1)
+        wy = (ys - y0)[:, None]
+        wx = (xs - x0)[None, :]
+        interp = np.empty((target_h, target_w), dtype=np.float32)
+        step = max(1, 524288 // target_w)
+        step = max(1, min(step, step * target_h // src_h))
+        for start in range(0, target_h, step):
+            rows = slice(start, start + step)
+            first = y0[start]
+            strip = plane[first:y1[rows][-1] + 1]
+            horizontal = strip[:, x0] * (1.0 - wx) + strip[:, x1] * wx
+            top = horizontal[y0[rows] - first]
+            bot = horizontal[y1[rows] - first]
+            interp[rows] = top * (1.0 - wy[rows]) + bot * wy[rows]
+        with _TTL_SESSION_LOCK:
+            if _TTL_SESSION_DEPTH > 0:
+                _TTL_RESIZE_CACHE[key] = interp
+                _TTL_RESIZE_CACHE.move_to_end(key)
+                while len(_TTL_RESIZE_CACHE) > 2:
+                    _TTL_RESIZE_CACHE.popitem(last=False)
+    out = np.empty((target_h, target_w), dtype=np.uint8)
+    step = max(1, 524288 // target_w)
+    for start in range(0, target_h, step):
+        rows = slice(start, start + step)
+        values = interp[rows]
+        if invert:
+            values = 255.0 - values
+        if opacity != 1.0:
+            values = values * opacity
+        out[rows] = np.rint(np.clip(values, 0.0, 255.0))
+    return out
+
+
 def _ttl_index(cache_dir: Path, base: Path, mask: Path | None, channel: int,
                opacity: float, invert: bool, compress: bool, tool: Path | None) -> Path:
     try:
@@ -448,7 +623,7 @@ def _ttl_index(cache_dir: Path, base: Path, mask: Path | None, channel: int,
     recipe = (
         base.suffix.lower(), base_digest, mask.suffix.lower() if mask else None, mask_digest,
         int(channel), float(opacity).hex(), bool(invert), bool(compress),
-        pillow, _ttl_digest(tool) if tool else None,
+        pillow, _ttl_tool_digest(tool) if tool else None,
     )
     key = hashlib.sha256(repr(recipe).encode()).hexdigest()
     return cache_dir / '.ttl-v1' / key
@@ -468,6 +643,7 @@ def bake_lightmap_channel(base: Path, cache_dir: Path, *, channel: str, value: i
     target = cache_dir / f'MOR_{digest.hex()[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
     if not target.is_file() or _ttl_digest(target) != digest:
         _publish_parts(target, parts)
+    _seed_file_sha256_cache(target, digest.hex())
     return target
 
 
@@ -496,21 +672,23 @@ def bake_ttl_diffuse(
         if len(digest) == 32:
             target = cache_dir / f'TTL_{digest.hex()[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
             if _ttl_digest(target) == digest:
+                _seed_file_sha256_cache(target, digest.hex())
                 return target
     except OSError:
         pass
 
-    pixels = _decode_rgba(base_path)
-    if pixels is None:
+    base_rgba = _ttl_decode_cached(base_path)
+    if base_rgba is None:
         raise ValueError('invalid TTL diffuse, mask channel or opacity')
+    pixels = base_rgba.copy()
     if mask_path is None:
         pixels[..., 3] = round(255 * max(0.0, min(1.0, float(opacity))))
     else:
-        mask_rgba = pixels if mask_path == base_path else _decode_rgba(mask_path)
+        mask_rgba = base_rgba if mask_path == base_path else _ttl_decode_cached(mask_path)
         if mask_rgba is None:
             raise ValueError(f'could not decode TTL mask {mask}')
-        pixels[..., 3] = _resize_plane_bilinear(
-            mask_rgba[..., channel], *pixels.shape[:2], opacity=opacity, invert=invert
+        pixels[..., 3] = _ttl_resize_mask_cached(
+            mask_path, mask_rgba, channel, *pixels.shape[:2], opacity=opacity, invert=invert
         )
         del mask_rgba
     is_srgb = _dds_is_srgb(base_path) or base_path.suffix.lower() != '.dds'
@@ -521,14 +699,16 @@ def bake_ttl_diffuse(
     cache_dir.mkdir(parents=True, exist_ok=True)
     digest = _parts_digest(parts)
     target = cache_dir / f'TTL_{digest.hex()[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
-    if not target.is_file() or _ttl_digest(target) != digest:
-        _publish_parts(target, parts)
-    if index is not None:
-        try:
-            index.parent.mkdir(exist_ok=True)
-            _publish_parts(index, (digest,))
-        except OSError:
-            pass  # The DDS is usable even when the optional index cannot be written.
+    with _PUBLISH_LOCK:
+        if not target.is_file() or _ttl_digest(target) != digest:
+            _publish_parts(target, parts)
+        _seed_file_sha256_cache(target, digest.hex())
+        if index is not None:
+            try:
+                index.parent.mkdir(exist_ok=True)
+                _publish_parts(index, (digest,))
+            except OSError:
+                pass  # The DDS is usable even when the optional index cannot be written.
     return target
 
 
@@ -718,6 +898,7 @@ def bake_cutout_diffuse(
 
     parts, _ = _baked_parts(pixels, is_srgb, texconv, mips=1)
     _publish_parts(target, parts)
+    _seed_file_sha256_cache(target, _parts_digest(parts).hex())
     _CUTOUT_BAKE_CACHE[cache_key] = target
     return target
 
@@ -898,9 +1079,11 @@ def bake_alpha_masked_emissive(
     texconv = _find_texconv() if compress_bc7 else None
     parts, _ = _baked_parts(rgba, is_srgb, texconv, mips=0)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    target = cache_dir / f'GLOWMASK_{_parts_digest(parts).hex()[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
+    digest_hex = _parts_digest(parts).hex()
+    target = cache_dir / f'GLOWMASK_{digest_hex[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
     if not target.is_file():
         _publish_parts(target, parts)
+        _seed_file_sha256_cache(target, digest_hex)
     result = str(target)
     _GLOW_ALPHA_MASK_CACHE[key] = result
     _EMISSIVE_NONBLACK_CACHE[result] = int(rgba[..., :3].max()) > 2
@@ -1067,19 +1250,41 @@ def bake_ttl_colour_variants(
         mask = None
     alpha_raw = obj.get('efmi_ttl_alpha')
     alpha = float(alpha_raw) if alpha_raw is not None else 1.0
+    channel = int(obj.get('efmi_ttl_mask_channel', 0) or 0)
+    invert = bool(obj.get('efmi_ttl_mask_invert', False))
+    tex_list = list(textures)
+    unique_textures = list(dict.fromkeys(tex_list))
+    if len(unique_textures) >= 2:
+        _find_texconv()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = {
+                texture: pool.submit(
+                    bake_ttl_diffuse,
+                    texture,
+                    mask,
+                    channel,
+                    alpha,
+                    cache_dir,
+                    invert=invert,
+                    compress_bc7=compress_bc7,
+                )
+                for texture in unique_textures
+            }
+            resolved = {texture: str(fut.result().resolve()) for texture, fut in futures.items()}
+        return [resolved[texture] for texture in tex_list]
     return [
         str(
             bake_ttl_diffuse(
                 texture,
                 mask,
-                int(obj.get('efmi_ttl_mask_channel', 0) or 0),
+                channel,
                 alpha,
                 cache_dir,
-                invert=bool(obj.get('efmi_ttl_mask_invert', False)),
+                invert=invert,
                 compress_bc7=compress_bc7,
             ).resolve()
         )
-        for texture in textures
+        for texture in tex_list
     ]
 
 

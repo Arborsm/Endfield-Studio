@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+import os
 import re
 import zlib
 from graphlib import CycleError, TopologicalSorter
@@ -963,7 +964,9 @@ def _material_feature_diagnostics(
 def extract_material_props(
     material_payloads: dict[str, str],
     material_bindings: dict[str, dict[str, str]] | None = None,
-    *, material_sections: dict[str, dict[str, str]] | None = None,
+    *,
+    material_sections: dict[str, dict[str, str]] | None = None,
+    parsed_imports: dict[str, dict[str, Any] | None] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Decode EFFMAT text and embedded Unity JSON dumps into viewer shader properties."""
     out: dict[str, dict[str, Any]] = {}
@@ -991,7 +994,12 @@ def extract_material_props(
         #    below (e.g. float._UseEmission=1/0, value4._EmissionColor,
         #    keyword._EMISSION=0/1) override the vanilla snapshot rather than
         #    getting clobbered by it.
-        doc = parse_eff_material_import(payload)
+        if parsed_imports is not None and mat_key in parsed_imports:
+            doc = parsed_imports[mat_key]
+        else:
+            doc = parse_eff_material_import(payload)
+            if parsed_imports is not None:
+                parsed_imports[mat_key] = doc
         if doc:
             try:
                 val = doc.get('value') or {}
@@ -1521,7 +1529,11 @@ def resolve_package_ini(pkg_dir: Path) -> Path | None:
     return None
 
 
-def describe_package(pkg_dir: Path) -> dict[str, Any]:
+def describe_package(
+    pkg_dir: Path,
+    *,
+    parsed_imports: dict[str, dict[str, Any] | None] | None = None,
+) -> dict[str, Any]:
     """Parse an EFF Format-3 or unpacked official `.eff` package into a viewer model."""
     pkg_dir = Path(pkg_dir).resolve()
     ini_path = resolve_package_ini(pkg_dir)
@@ -1863,6 +1875,7 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
         material_payloads,
         {key: info.get('textureBindings') or {} for key, info in materials.items()},
         material_sections=sections,
+        parsed_imports=parsed_imports,
     )
     switch_groups = _build_switch_groups(
         constants,
@@ -1983,7 +1996,12 @@ def describe_package(pkg_dir: Path) -> dict[str, Any]:
     }
 
 
-def resolve_toon_textures(ctx: Any, model: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def resolve_toon_textures(
+    ctx: Any,
+    model: dict[str, Any],
+    *,
+    parsed_imports: dict[str, dict[str, Any] | None] | None = None,
+) -> dict[str, dict[str, Any]]:
     """Map material toon/character-source texture slots to PNGs under official character sources."""
     payloads = model.get('materialPayloads') or {}
     actor = str(model.get('actor') or '')
@@ -2034,6 +2052,25 @@ def resolve_toon_textures(ctx: Any, model: dict[str, Any]) -> dict[str, dict[str
             '_FurMap',
         }
     )
+    tex_dir = src_dir / 'textures'
+    existing_exact: set[str] = set()
+    existing_casefold: set[str] | None = set() if os.name == 'nt' else None
+    try:
+        with os.scandir(tex_dir) as entries:
+            for entry in entries:
+                if entry.is_file():
+                    name = entry.name
+                    existing_exact.add(name)
+                    if existing_casefold is not None:
+                        existing_casefold.add(name.casefold())
+    except OSError:
+        return {}
+
+    def _has_tex(fname: str) -> bool:
+        if fname in existing_exact:
+            return True
+        return existing_casefold is not None and fname.casefold() in existing_casefold
+
     out: dict[str, dict[str, Any]] = {}
     for mat_key, payload in payloads.items():
         if not payload:
@@ -2052,12 +2089,15 @@ def resolve_toon_textures(ctx: Any, model: dict[str, Any]) -> dict[str, dict[str
             asset = re.sub(r'_\d+$', '', asset)
             if not asset:
                 continue
-            rel = f'textures/{asset}.png'
-            if (src_dir / rel).is_file():
-                slots[slot] = {'rootId': root_id, 'relativePath': rel, 'ref': asset}
+            fname = f'{asset}.png'
+            if _has_tex(fname):
+                slots[slot] = {'rootId': root_id, 'relativePath': f'textures/{fname}', 'ref': asset}
 
         # 2. Embedded Unity EFF_MATERIAL_IMPORT texture patches
-        doc = parse_eff_material_import(payload)
+        if parsed_imports is not None and mat_key in parsed_imports:
+            doc = parsed_imports[mat_key]
+        else:
+            doc = parse_eff_material_import(payload)
         if doc:
             value = doc.get('value') or {}
             props = value.get('m_SavedProperties') or {}
@@ -2091,9 +2131,9 @@ def resolve_toon_textures(ctx: Any, model: dict[str, Any]) -> dict[str, dict[str
                 slot = slot_names.get(idx, '')
                 if slot not in interesting:
                     continue
-                rel = f'textures/{asset}.png'
-                if (src_dir / rel).is_file():
-                    slots[slot] = {'rootId': root_id, 'relativePath': rel, 'ref': asset}
+                fname = f'{asset}.png'
+                if _has_tex(fname):
+                    slots[slot] = {'rootId': root_id, 'relativePath': f'textures/{fname}', 'ref': asset}
 
             # 3. Converter-embedded IMPORT `textures` table: each slot carries
             # the absolute `importedFile` of the official-source PNG captured
@@ -2114,11 +2154,10 @@ def resolve_toon_textures(ctx: Any, model: dict[str, Any]) -> dict[str, dict[str
                     fname = imported.replace(chr(92), '/').rsplit('/', 1)[-1]
                     if not fname:
                         continue
-                    rel = f'textures/{fname}'
-                    if (src_dir / rel).is_file():
+                    if _has_tex(fname):
                         slots.setdefault(
                             slot,
-                            {'rootId': root_id, 'relativePath': rel, 'ref': fname[:-4] if fname.lower().endswith('.png') else fname},
+                            {'rootId': root_id, 'relativePath': f'textures/{fname}', 'ref': fname[:-4] if fname.lower().endswith('.png') else fname},
                         )
         if slots:
             out[mat_key] = slots

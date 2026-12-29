@@ -471,7 +471,9 @@ def _draw_geometry_conditions(draw: Any) -> list[str]:
     return list(getattr(draw, 'conditions', ()) or ())
 
 
-def _expanded_conditions(draw: Any, parsed: Any) -> str:
+def _expanded_conditions(
+    draw: Any, parsed: Any, alias_sources: dict[str, str] | None = None
+) -> str:
     """A draw's geometry condition stack with ``[CommandListProcessToggles]`` aliases expanded.
 
     The parser folds a compound alias (``$draw_x = ($a == -1) && ($b == 0)``)
@@ -479,7 +481,7 @@ def _expanded_conditions(draw: Any, parsed: Any) -> str:
     expression back lets ``draw_switch_conditions`` report the real switches.
     """
     conditions = _draw_geometry_conditions(draw)
-    sources = expand_toggle_aliases(parsed)
+    sources = expand_toggle_aliases(parsed) if alias_sources is None else alias_sources
     return expand_condition(' && '.join(conditions), sources)
 
 
@@ -561,6 +563,9 @@ def _collect_texture_payloads(
     return by_original_name, textures_list, warnings
 
 
+_SPARSE_DELTA_DTYPE = np.dtype([('idx', '<u4'), ('delta', '<f4', (3,))])
+
+
 def encode_sparse_position_deltas(dense_deltas: np.ndarray, *, epsilon: float = 1e-6) -> tuple[bytes, int]:
     """Encode dense (N, 3) float32 position deltas to BEM 1.3 ``sparse-position-f32`` payload.
 
@@ -572,25 +577,31 @@ def encode_sparse_position_deltas(dense_deltas: np.ndarray, *, epsilon: float = 
     active_idx = np.flatnonzero(np.isfinite(mag) & (mag > epsilon))
     count = int(active_idx.size)
     hdr = json.dumps({'count': count, 'encoding': 'sparse-position-f32'}, separators=(',', ':')).encode('utf-8')
-    out = bytearray()
-    out.extend(struct.pack('<I', len(hdr)))
-    out.extend(hdr)
-    for vi in active_idx:
-        dx, dy, dz = float(arr[vi, 0]), float(arr[vi, 1]), float(arr[vi, 2])
-        out.extend(struct.pack('<I3f', int(vi), dx, dy, dz))
-    return bytes(out), count
+    prefix = struct.pack('<I', len(hdr)) + hdr
+    if count == 0:
+        return prefix, 0
+    records = np.empty(count, dtype=_SPARSE_DELTA_DTYPE)
+    records['idx'] = active_idx.astype(np.uint32, copy=False)
+    records['delta'] = arr[active_idx]
+    return prefix + records.tobytes(), count
 
 
 def _choice_id(val: int) -> str:
     return f'v{val}' if val >= 0 else f'n{abs(val)}'
 
 
-def _analyze_switch_groups(parsed: Any, matched_by_efmi: dict[int, dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+def _analyze_switch_groups(
+    parsed: Any,
+    matched_by_efmi: dict[int, dict[str, Any]],
+    *,
+    alias_sources: dict[str, str] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     """Build BEM 1.1 ``option_groups`` and ``var -> {group_id, values, default}`` lookup."""
     comp_counts = {cid: len(comp.draws) for cid, comp in parsed.components.items()}
     groups_by_var: dict[str, list[dict[str, Any]]] = {}
     var_values_seen: dict[str, set[int]] = {}
     candidates: list[tuple[str, Any]] = []
+    sources = expand_toggle_aliases(parsed) if alias_sources is None else alias_sources
 
     condition_cache: dict[tuple[int, str], list[Any]] = {}
     for efmi_cid in sorted(matched_by_efmi):
@@ -598,7 +609,7 @@ def _analyze_switch_groups(parsed: Any, matched_by_efmi: dict[int, dict[str, Any
         if comp is None:
             continue
         for draw in comp.draws:
-            cond_text = _expanded_conditions(draw, parsed)
+            cond_text = _expanded_conditions(draw, parsed, sources)
             cache_key = (efmi_cid, cond_text)
             if cache_key not in condition_cache:
                 obj = {'efmi_component': efmi_cid, 'efmi_conditions': cond_text}
@@ -648,9 +659,11 @@ def _draw_bem_predicate(
     draw: Any,
     parsed: Any,
     var_meta: dict[str, dict[str, Any]],
+    *,
+    alias_sources: dict[str, str] | None = None,
 ) -> Any:
     """Compile an EFMI draw's switch conditions into a BEM 1.1 boolean predicate (or ``False`` if dead)."""
-    obj = {'efmi_component': efmi_cid, 'efmi_conditions': _expanded_conditions(draw, parsed)}
+    obj = {'efmi_component': efmi_cid, 'efmi_conditions': _expanded_conditions(draw, parsed, alias_sources)}
     conds = draw_switch_conditions(obj, parsed.toggle_aliases, parsed.key_swaps)
     clauses: list[Any] = []
     for var, states in conds:
@@ -800,7 +813,12 @@ def convert_efmi_to_bem(
         for efmi_cid, comp in matched_by_efmi.items()
         if _unsupported_source_layout_reason(catalog, comp) is None
     }
-    option_groups, var_meta = _analyze_switch_groups(parsed, convertible_matched) if enable_options else ([], {})
+    alias_sources = expand_toggle_aliases(parsed)
+    option_groups, var_meta = (
+        _analyze_switch_groups(parsed, convertible_matched, alias_sources=alias_sources)
+        if enable_options
+        else ([], {})
+    )
 
     # Discover optional packed EFMI shape keys keyed by resolved base VB0 path
     shapes_by_vb0: dict[Path, list[tuple[str, str, np.ndarray]]] = {}
@@ -903,7 +921,9 @@ def convert_efmi_to_bem(
             cond_text = ' && '.join(_draw_geometry_conditions(d))
             if composable:
                 if cond_text not in pred_cache:
-                    pred_cache[cond_text] = _draw_bem_predicate(efmi_cid, d, parsed, var_meta)
+                    pred_cache[cond_text] = _draw_bem_predicate(
+                        efmi_cid, d, parsed, var_meta, alias_sources=alias_sources
+                    )
                 pred = pred_cache[cond_text]
             else:
                 pred = True

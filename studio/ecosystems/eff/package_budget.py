@@ -6,7 +6,7 @@ import os
 import re
 import stat
 import struct
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -81,6 +81,10 @@ class _SnapshotStats:
     orphan_vertices: int = 0
 
 
+_SNAPSHOT_CACHE_LIMIT = 512
+_SNAPSHOT_CACHE: OrderedDict[tuple[bytes, int, bool], _SnapshotStats] = OrderedDict()
+
+
 def _duplicate_base_vertices(vertices: int, streams: list[memoryview]) -> tuple[int, int]:
     """Count byte-exact same-mesh rows across every base stream, including skin."""
     streams = [stream for stream in streams if stream]
@@ -101,6 +105,29 @@ def _duplicate_base_vertices(vertices: int, streams: list[memoryview]) -> tuple[
         width = rows.shape[1]
         keys[:, offset:offset + width] = rows
         offset += width
+    # Pre-bucket with a fast vectorized 64-bit hash so the exact byte-for-byte
+    # V{stride} sort only runs on rows that share a hash. Collisions fall
+    # through to the exact comparison, keeping counts 100% identical.
+    if vertices >= 64 and stride >= 16:
+        words = keys.view(np.uint32)
+        n_words = words.shape[1]
+        h = words[:, 0].astype(np.uint64) * np.uint64(0x9E3779B185EBCA87)
+        for col in range(1, n_words):
+            h ^= words[:, col].astype(np.uint64) + np.uint64(0x9E3779B97F4A7C15)
+            h *= np.uint64(0xBF58476D1CE4E5B9)
+            h ^= h >> np.uint64(31)
+        order = np.argsort(h, kind='quicksort')
+        hs = h[order]
+        eq = hs[1:] == hs[:-1]
+        if not np.any(eq):
+            return 0, 0
+        cand_mask = np.zeros(vertices, dtype=bool)
+        cand_mask[1:] |= eq
+        cand_mask[:-1] |= eq
+        cand_rows = np.ascontiguousarray(keys[order[cand_mask]]).view(f'V{stride}').ravel()
+        cand_rows.sort()
+        duplicates = int(np.count_nonzero(cand_rows[1:] == cand_rows[:-1]))
+        return duplicates, duplicates * stride
     rows = keys.view(f'V{stride}').ravel()
     rows.sort()
     duplicates = int(np.count_nonzero(rows[1:] == rows[:-1]))
@@ -366,9 +393,19 @@ def package_budget(root: Path, *, detailed: bool = False) -> dict:
                     raw = stream.read(meta.author_bytes)
                 if len(raw) != meta.author_bytes:
                     raise ValueError('truncated editable snapshot range')
-                if meta.author_hash and hashlib.sha256(raw).hexdigest().upper() != meta.author_hash:
+                digest = hashlib.sha256(raw).digest()
+                if meta.author_hash and digest.hex().upper() != meta.author_hash:
                     raise ValueError('editable snapshot checksum differs')
-                stats = _snapshot_stats(raw, detailed=detailed)
+                cache_key = (digest, len(raw), detailed)
+                cached_stats = _SNAPSHOT_CACHE.get(cache_key)
+                if cached_stats is not None:
+                    _SNAPSHOT_CACHE.move_to_end(cache_key)
+                    stats = cached_stats
+                else:
+                    stats = _snapshot_stats(raw, detailed=detailed)
+                    _SNAPSHOT_CACHE[cache_key] = stats
+                    if len(_SNAPSHOT_CACHE) > _SNAPSHOT_CACHE_LIMIT:
+                        _SNAPSHOT_CACHE.popitem(last=False)
                 if meta.author_offset and (stats.vertices, stats.indices) != (vertices, indices):
                     raise ValueError('editable snapshot geometry counts differ from native metadata')
             except (ValueError, OSError) as exc:

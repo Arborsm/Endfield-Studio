@@ -1,5 +1,5 @@
 /** Unified 4:3 Mod Library grid card supporting EFF, EFMI, and BEM ecosystems. */
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Menu,
@@ -20,7 +20,7 @@ import { studioFileUrl } from '../../files/studioFileUrl';
 import { ExportStaleBadge } from './EffModActions';
 import { hasBemPresetOptions, type LibraryItem } from './libraryTypes';
 
-export function LibraryGridCard({
+export const LibraryGridCard = memo(function LibraryGridCard({
   item,
   charLabel,
   coverHeight,
@@ -73,6 +73,8 @@ export function LibraryGridCard({
 }) {
   const { t } = useTranslation();
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [convertMenuOpen, setConvertMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const cover = item.info?.cover;
   const previewUrl = cover ?? (item.preview
     ? studioFileUrl(item.preview.rootId, item.preview.relativePath)
@@ -209,7 +211,7 @@ export function LibraryGridCard({
               <SlidersIcon size={14} />
             </button>
           ) : (
-            <Menu>
+            <Menu open={convertMenuOpen} onOpenChange={(_ev, data) => setConvertMenuOpen(data.open)}>
               <MenuTrigger disableButtonEnhancement>
                 <button
                   type="button"
@@ -221,18 +223,22 @@ export function LibraryGridCard({
                 </button>
               </MenuTrigger>
               <MenuPopover>
-                <MenuList>
-                  <MenuItem onClick={() => onSendToConvert('eff')}>
-                    {t('efmi.convertToEff', '发送到 EFF 转换工作台')}
-                  </MenuItem>
-                  <MenuItem onClick={() => onSendToConvert('bem')}>
-                    {t('efmi.convertToBem', '转换为 BEM')}
-                  </MenuItem>
-                </MenuList>
+                {convertMenuOpen ? (
+                  <MenuList>
+                    <MenuItem onClick={() => onSendToConvert('eff')}>
+                      {t('efmi.convertToEff', '发送到 EFF 转换工作台')}
+                    </MenuItem>
+                    <MenuItem onClick={() => onSendToConvert('bem')}>
+                      {t('efmi.convertToBem', '转换为 BEM')}
+                    </MenuItem>
+                  </MenuList>
+                ) : (
+                  <span />
+                )}
               </MenuPopover>
             </Menu>
           )}
-          <Menu>
+          <Menu open={moreMenuOpen} onOpenChange={(_ev, data) => setMoreMenuOpen(data.open)}>
             <MenuTrigger disableButtonEnhancement>
               <button
                 type="button"
@@ -244,72 +250,76 @@ export function LibraryGridCard({
               </button>
             </MenuTrigger>
             <MenuPopover>
-              <MenuList>
-                <MenuItem onClick={onEdit}>{t('library.editInfo')}</MenuItem>
-                {onGenerateCover ? (
-                  <MenuItem onClick={onGenerateCover}>
-                    {t('library.generateCover', '生成封面')}
-                  </MenuItem>
-                ) : null}
-                {onRename ? (
-                  <MenuItem onClick={onRename}>
-                    {t('library.renameTitle', '重命名文件夹')}
-                  </MenuItem>
-                ) : null}
-                {onAssignGroup ? (
-                  <MenuItem onClick={onAssignGroup}>
-                    {t('library.groupsMenu', '分组…')}
-                  </MenuItem>
-                ) : null}
-                <MenuItem onClick={onPreview3d}>
-                  {t('library.preview3d', '在 3D 查看器中打开')}
-                </MenuItem>
-                {item.ecosystem === 'eff' && onOptimizeLod ? (
-                  <MenuItem onClick={onOptimizeLod}>
-                    {t('library.optimizeLod', 'LOD 预览与自动生成')}
-                  </MenuItem>
-                ) : null}
-                {item.ecosystem === 'efmi' ? (
-                  <>
-                    <MenuItem onClick={() => onSendToConvert('eff')}>
-                      {t('efmi.convertToEff', '发送到 EFF 转换工作台')}
+              {moreMenuOpen ? (
+                <MenuList>
+                  <MenuItem onClick={onEdit}>{t('library.editInfo')}</MenuItem>
+                  {onGenerateCover ? (
+                    <MenuItem onClick={onGenerateCover}>
+                      {t('library.generateCover', '生成封面')}
                     </MenuItem>
+                  ) : null}
+                  {onRename ? (
+                    <MenuItem onClick={onRename}>
+                      {t('library.renameTitle', '重命名文件夹')}
+                    </MenuItem>
+                  ) : null}
+                  {onAssignGroup ? (
+                    <MenuItem onClick={onAssignGroup}>
+                      {t('library.groupsMenu', '分组…')}
+                    </MenuItem>
+                  ) : null}
+                  <MenuItem onClick={onPreview3d}>
+                    {t('library.preview3d', '在 3D 查看器中打开')}
+                  </MenuItem>
+                  {item.ecosystem === 'eff' && onOptimizeLod ? (
+                    <MenuItem onClick={onOptimizeLod}>
+                      {t('library.optimizeLod', 'LOD 预览与自动生成')}
+                    </MenuItem>
+                  ) : null}
+                  {item.ecosystem === 'efmi' ? (
+                    <>
+                      <MenuItem onClick={() => onSendToConvert('eff')}>
+                        {t('efmi.convertToEff', '发送到 EFF 转换工作台')}
+                      </MenuItem>
+                      <MenuItem onClick={() => onSendToConvert('bem')}>
+                        {t('efmi.convertToBem', '转换为 BEM')}
+                      </MenuItem>
+                    </>
+                  ) : item.ecosystem === 'eff' && item.path ? (
                     <MenuItem onClick={() => onSendToConvert('bem')}>
-                      {t('efmi.convertToBem', '转换为 BEM')}
+                      {t('library.convertToBem', '转换为 BEM')}
                     </MenuItem>
-                  </>
-                ) : item.ecosystem === 'eff' && item.path ? (
-                  <MenuItem onClick={() => onSendToConvert('bem')}>
-                    {t('library.convertToBem', '转换为 BEM')}
+                  ) : hasBemOpts && onOpenBemOptions ? (
+                    <MenuItem onClick={onOpenBemOptions}>
+                      {t('bem.optionsBtn', '选项')}
+                    </MenuItem>
+                  ) : null}
+                  {item.path ? (
+                    <MenuItem onClick={onOpenDir}>
+                      {t('library.openDir', '打开目录')}
+                    </MenuItem>
+                  ) : null}
+                  {item.ecosystem === 'eff' && item.inActiveDir && onArchive ? (
+                    <MenuItem onClick={onArchive}>
+                      {t('library.archive', '归档')}
+                    </MenuItem>
+                  ) : null}
+                  {onIgnore ? (
+                    <MenuItem onClick={onIgnore}>
+                      {t('library.ignoreAction', '不再管理（忽略）')}
+                    </MenuItem>
+                  ) : null}
+                  <MenuItem onClick={onDelete}>
+                    {t('library.deleteTitle', '删除模组')}
                   </MenuItem>
-                ) : hasBemOpts && onOpenBemOptions ? (
-                  <MenuItem onClick={onOpenBemOptions}>
-                    {t('bem.optionsBtn', '选项')}
-                  </MenuItem>
-                ) : null}
-                {item.path ? (
-                  <MenuItem onClick={onOpenDir}>
-                    {t('library.openDir', '打开目录')}
-                  </MenuItem>
-                ) : null}
-                {item.ecosystem === 'eff' && item.inActiveDir && onArchive ? (
-                  <MenuItem onClick={onArchive}>
-                    {t('library.archive', '归档')}
-                  </MenuItem>
-                ) : null}
-                {onIgnore ? (
-                  <MenuItem onClick={onIgnore}>
-                    {t('library.ignoreAction', '不再管理（忽略）')}
-                  </MenuItem>
-                ) : null}
-                <MenuItem onClick={onDelete}>
-                  {t('library.deleteTitle', '删除模组')}
-                </MenuItem>
-              </MenuList>
+                </MenuList>
+              ) : (
+                <span />
+              )}
             </MenuPopover>
           </Menu>
         </div>
       </div>
     </div>
   );
-}
+});

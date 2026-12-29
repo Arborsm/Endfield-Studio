@@ -8,11 +8,13 @@
 use std::collections::hash_map::DefaultHasher;
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
-use std::io::BufReader;
+use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use image::codecs::png::{CompressionType, FilterType as PngFilterType, PngEncoder};
 use image::imageops::{flip_vertical_in_place, resize, FilterType};
+use image::{ExtendedColorType, ImageEncoder};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -128,8 +130,7 @@ pub fn decode_dds_to_cache_sync(
 
     let (width, height) = (img.width(), img.height());
     let tmp_path: PathBuf = cache_dir.join(format!("{key}.{}.tmp.png", std::process::id()));
-    img.save(&tmp_path)
-        .map_err(|e| format!("write png failed: {e}"))?;
+    write_fast_png(&tmp_path, img.as_raw(), width, height)?;
     if let Err(err) = fs::rename(&tmp_path, &out_path) {
         if !out_path.is_file() {
             let _ = fs::remove_file(&tmp_path);
@@ -144,4 +145,59 @@ pub fn decode_dds_to_cache_sync(
         height,
         cached: false,
     })
+}
+
+fn write_fast_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
+    let file = File::create(path).map_err(|e| format!("write png failed: {e}"))?;
+    let mut writer = BufWriter::new(file);
+    let encoder =
+        PngEncoder::new_with_quality(&mut writer, CompressionType::Fast, PngFilterType::NoFilter);
+    if let Err(e) = encoder.write_image(rgba, width, height, ExtendedColorType::Rgba8) {
+        drop(writer);
+        let _ = fs::remove_file(path);
+        return Err(format!("write png failed: {e}"));
+    }
+    if let Err(e) = writer.flush() {
+        drop(writer);
+        let _ = fs::remove_file(path);
+        return Err(format!("flush png failed: {e}"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::SystemTime;
+
+    #[test]
+    fn write_fast_png_roundtrips_exact_rgba_pixels() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "studio_dds_fast_png_{}_{nonce}.png",
+            std::process::id()
+        ));
+        let (w, h) = (16u32, 8u32);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                rgba.extend_from_slice(&[
+                    (x * 16) as u8,
+                    (y * 32) as u8,
+                    ((x + y) * 10) as u8,
+                    if (x + y) % 2 == 0 { 255 } else { 128 },
+                ]);
+            }
+        }
+
+        write_fast_png(&path, &rgba, w, h).expect("write fast png");
+        let decoded = image::open(&path).expect("decode written png").into_rgba8();
+        assert_eq!(decoded.dimensions(), (w, h));
+        assert_eq!(decoded.as_raw(), &rgba);
+
+        let _ = fs::remove_file(&path);
+    }
 }

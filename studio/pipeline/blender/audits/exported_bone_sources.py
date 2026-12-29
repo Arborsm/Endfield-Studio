@@ -217,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
     rows: list[dict[str, Any]] = []
     mismatches: list[dict[str, Any]] = []
     unmatched: list[str] = []
+    payload_cache: dict[Path, Any] = {}
     recon_objects = sorted(
         (
             o
@@ -239,9 +240,12 @@ def main(argv: list[str] | None = None) -> int:
         if not section or not cp.has_section(section) or not cp[section].get('path'):
             unmatched.append(obj.name)
             continue
-        payload = eiem_format.read_format3_mesh_resource(
-            package / cp[section]['path']
-        )
+        mesh_res_path = (package / cp[section]['path']).resolve()
+        if mesh_res_path not in payload_cache:
+            payload_cache[mesh_res_path] = eiem_format.read_format3_mesh_resource(
+                mesh_res_path
+            )
+        payload = payload_cache[mesh_res_path]
         paths = payload.get('bone_paths') or []
         sources = [norm_donor(v) for v in payload.get('bone_sources') or []]
         index = {path: i for i, path in enumerate(paths)}

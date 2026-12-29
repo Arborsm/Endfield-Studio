@@ -888,7 +888,7 @@ def _write_overlay(before: Image.Image, after: Image.Image, path: Path, *,
             markers += 1
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(path, format='PNG')
+    canvas.save(path, format='PNG', compress_level=1)
     return {'overlay': str(path), 'width': width, 'height': height,
             'panels': labels, 'markers': markers}
 

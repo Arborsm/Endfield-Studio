@@ -19,8 +19,8 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(roots::RootRegistry::new())
         .manage(sidecar::SidecarState::new())
-        .register_uri_scheme_protocol("studiofs", |ctx, request| {
-            studiofs::handle_request(ctx.app_handle(), request)
+        .register_asynchronous_uri_scheme_protocol("studiofs", |ctx, request, responder| {
+            studiofs::handle_request_async(ctx.app_handle().clone(), request, responder);
         })
         .invoke_handler(tauri::generate_handler![
             sidecar::studio_invoke,

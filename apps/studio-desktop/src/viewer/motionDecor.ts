@@ -268,6 +268,7 @@ async function particleSampler(gltf: GLTF, system: ParticleSystem, textures: Set
   const birthPos = new THREE.Vector3(), nextPos = new THREE.Vector3(), birthRot = new THREE.Quaternion(), nextRot = new THREE.Quaternion();
   const mountScale = new THREE.Vector3(), modelScale = new THREE.Vector3();
   const gravityAxis = new THREE.Vector3(), inverseBasis = new THREE.Matrix3();
+  const velocityMatrix = new THREE.Matrix3();
   return (time: number, clipFile: string) => {
     effect.clock.value = time;
     const delay = main.startDelay?.c ?? 0;
@@ -379,7 +380,7 @@ async function particleSampler(gltf: GLTF, system: ParticleSystem, textures: Set
           .premultiply(modelSpace.matrixWorld).premultiply(worldToEmitter);
         s.position.applyMatrix4(birthMatrix);
         if (velocity) {
-          velocity.applyMatrix3(new THREE.Matrix3().setFromMatrix4(birthMatrix));
+          velocity.applyMatrix3(velocityMatrix.setFromMatrix4(birthMatrix));
         }
       }
       if (initial.Q54s) {

@@ -201,13 +201,15 @@ def run_python_stage(
     dry: bool = False,
     root: Path | None = None,
     expose_disk_pkg: Callable[[], None] | None = None,
+    in_process: bool | None = None,
 ) -> None:
-    """Execute a pure-Python pipeline stage in-process (when frozen) or via subprocess."""
+    """Execute a pure-Python pipeline stage in-process (when requested/frozen) or via subprocess."""
     print('+', script, *args, flush=True)
     if dry:
         return
     log.parent.mkdir(parents=True, exist_ok=True)
-    if getattr(sys, 'frozen', False):
+    run_inline = getattr(sys, 'frozen', False) if in_process is None else bool(in_process)
+    if run_inline:
         old_argv = sys.argv[:]
         if expose_disk_pkg is not None:
             expose_disk_pkg()

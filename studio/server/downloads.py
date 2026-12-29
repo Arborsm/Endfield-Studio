@@ -377,7 +377,8 @@ class DownloadManager:
         deploy_job_id = ''
         fallback_path = ''
         try:
-            from studio.core.mod_library.drop import classify_and_prepare_drop
+            import shutil
+            from studio.core.mod_library.drop import classify_and_prepare_drop, find_staged_root
             from studio.ecosystems.registry import get_adapter
 
             staging_root = self.ctx.data_root / 'inputs' / 'efmi-mods' / '_staging'
@@ -388,6 +389,10 @@ class DownloadManager:
                     outcome['staged'] = [str(t) for t in targets]
                     fallback_path = str(targets[0]) if targets else str(dest)
                 else:
+                    if kind == 'eff' and targets:
+                        staged_eff = find_staged_root(targets[0], staging_root)
+                        if staged_eff is not None and staged_eff.exists():
+                            shutil.rmtree(staged_eff, ignore_errors=True)
                     outcome['saved'] = str(dest)
                 return kind, outcome, 'saved', '', fallback_path
 
@@ -405,31 +410,46 @@ class DownloadManager:
                     fallback_path = str(dest)
                     deploy_state = 'failed_fallback_ready'
             elif kind == 'eff':
-                if target_eco in ('', 'eff'):
-                    from studio.server.methods.library import import_into_library
-                    outcome['imported'] = import_into_library(
-                        self.ctx,
-                        list(targets or [dest]),
-                        params={},
-                    )
-                    outcome['ecosystem'] = 'eff'
-                    deploy_state = 'deployed'
-                else:
-                    outcome['mismatch'] = (
-                        f'EFF package cannot be deployed to {target_eco.upper()}; '
-                        'deploy to EFF instead'
-                    )
-                    fallback_path = str(dest)
-                    deploy_state = 'failed_fallback_ready'
+                eff_targets = list(targets or [dest])
+                staged_eff = find_staged_root(eff_targets[0], staging_root) if targets else None
+                try:
+                    if target_eco in ('', 'eff'):
+                        from studio.server.methods.library import import_into_library
+                        outcome['imported'] = import_into_library(
+                            self.ctx,
+                            eff_targets,
+                            params={},
+                            move_source=staged_eff is not None,
+                        )
+                        outcome['ecosystem'] = 'eff'
+                        deploy_state = 'deployed'
+                    else:
+                        outcome['mismatch'] = (
+                            f'EFF package cannot be deployed to {target_eco.upper()}; '
+                            'deploy to EFF instead'
+                        )
+                        fallback_path = str(dest)
+                        deploy_state = 'failed_fallback_ready'
+                finally:
+                    if staged_eff is not None and staged_eff.exists():
+                        shutil.rmtree(staged_eff, ignore_errors=True)
             elif kind == 'efmi':
                 staged = [str(t) for t in targets]
                 outcome['staged'] = staged
                 fallback_path = staged[0] if staged else str(dest)
                 if target_eco == 'efmi':
-                    res = get_adapter('efmi').import_mod(self.ctx, dest)
-                    outcome['imported'] = res.get('imported', [])
-                    outcome['ecosystem'] = 'efmi'
-                    deploy_state = 'deployed'
+                    staged_efmi = find_staged_root(targets[0], staging_root) if targets else None
+                    import_src = staged_efmi if staged_efmi is not None else (targets[0] if len(targets) == 1 else dest)
+                    try:
+                        res = get_adapter('efmi').import_mod(
+                            self.ctx, import_src, move_source=staged_efmi is not None
+                        )
+                        outcome['imported'] = res.get('imported', [])
+                        outcome['ecosystem'] = 'efmi'
+                        deploy_state = 'deployed'
+                    finally:
+                        if staged_efmi is not None and staged_efmi.exists():
+                            shutil.rmtree(staged_efmi, ignore_errors=True)
                 elif target_eco == 'eff':
                     from studio.core.characters import auto_detect_character
                     from studio.server.methods.queue import queue_for

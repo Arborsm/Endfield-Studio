@@ -67,16 +67,20 @@ export function TitleBar() {
   const setEcosystemStatus = useAppStore((s) => s.setEcosystemStatus);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const setDropToast = useAppStore((s) => s.setDropToast);
-  const jobs = useJobStore((s) => s.jobs);
+  const runningJobs = useJobStore((s) => {
+    let count = 0;
+    for (const j of Object.values(s.jobs)) {
+      if (j.status === 'running' && (j.kind === 'convert' || j.kind === 'bem-convert')) {
+        count += 1;
+      }
+    }
+    return count;
+  });
 
   const [maximized, setMaximized] = useState(false);
   const [popOpen, setPopOpen] = useState(false);
   const [jobsOpen, setJobsOpen] = useState(false);
   const [busyEco, setBusyEco] = useState<string | null>(null);
-
-  const runningJobs = Object.values(jobs).filter(
-    (j) => j.status === 'running' && (j.kind === 'convert' || j.kind === 'bem-convert'),
-  ).length;
   const updateCount = (updateReport?.modules ?? []).filter(
     (m) => m.has_update && isUpdateModuleRelevant(m.key, settings),
   ).length;

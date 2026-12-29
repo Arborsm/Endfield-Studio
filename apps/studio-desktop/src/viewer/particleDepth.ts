@@ -4,12 +4,22 @@ export const depthByRenderer = new WeakMap<THREE.WebGLRenderer, ParticleDepth>()
 // Share one opaque depth image between all soft particles in this viewer.
 export class ParticleDepth {
   private target?: THREE.WebGLRenderTarget;
+  private hidden: THREE.Object3D[] = [];
   readonly texture = { value: null as THREE.DepthTexture | null };
   readonly size = { value: new THREE.Vector2(1, 1) };
 
-  capture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+  capture(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+    mayHaveSoftParticles = true,
+  ) {
+    if (!mayHaveSoftParticles) {
+      return;
+    }
     let needed = false;
-    const hidden: THREE.Object3D[] = [];
+    const hidden = this.hidden;
+    hidden.length = 0;
     scene.traverseVisible(object => {
       const mesh = object as THREE.Mesh;
       if (!mesh.material) {
@@ -24,6 +34,7 @@ export class ParticleDepth {
       }
     });
     if (!needed) {
+      hidden.length = 0;
       return;
     }
     renderer.getDrawingBufferSize(this.size.value);
@@ -46,8 +57,13 @@ export class ParticleDepth {
       for (const object of hidden) {
         object.visible = true;
       }
+      hidden.length = 0;
       this.texture.value = this.target.depthTexture;
     }
   }
-  dispose() { this.target?.dispose(); this.texture.value = null; }
+  dispose() {
+    this.hidden.length = 0;
+    this.target?.dispose();
+    this.texture.value = null;
+  }
 }

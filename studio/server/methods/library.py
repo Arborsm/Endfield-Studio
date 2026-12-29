@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 
+from studio.core.characters import list_characters
 from studio.core.mod_library.activation import (
     activate_mod_in_library,
     archive_mods_to_library,
@@ -32,7 +33,10 @@ from studio.core.mod_library.prefs import (
     save_group_assignments,
 )
 from studio.core.mod_library.rename import rename_eff_mod
-from studio.core.mod_library.scanner import scan_eff_library as scan_raw_eff_library
+from studio.core.mod_library.scanner import (
+    build_char_token_map,
+    scan_eff_library as scan_raw_eff_library,
+)
 from studio.core.mod_library.trash import (
     list_eff_trash,
     list_efmi_trash,
@@ -50,8 +54,14 @@ from studio.core.mod_library.service import (
     thumbnail_for,
 )
 from studio.core.mod_library.switches import load_eff_mod_switches, save_eff_mod_switches
-from studio.core.texture_optimizer import scan_dds_inventory
+from studio.core.texture_optimizer import (
+    _package_ini_path,
+    _texture_linear_settings_from_sections,
+    scan_dds_inventory,
+)
 from studio.ecosystems.eff.atlas_repacker import estimate_package_plan, inspect_package_optimization
+from studio.ecosystems.eff.texture_graph import analyze_graph
+from studio.pipeline.efmi.vanilla_base import _read_ini
 from studio.core.mod_profiles import (
     character_key,
     delete_mod_profile,
@@ -160,14 +170,25 @@ def import_into_library(
     ctx: ServerContext,
     targets: list,
     params: dict | None = None,
+    *,
+    emit: bool = True,
+    move_source: bool = False,
 ) -> list[str]:
     """Module-level EFF import shared by ``library.drop`` and ``gb.download``."""
     with LIBRARY_MUTATION_LOCK:
         plugin = _plugin_dir(ctx, params or {})
         imported = []
         for target in targets:
-            imported.extend(import_eff_source(Path(target), plugin, overwrite=False))
-    _changed(ctx)
+            imported.extend(
+                import_eff_source(
+                    Path(target),
+                    plugin,
+                    overwrite=False,
+                    move_source=move_source,
+                )
+            )
+    if emit:
+        _changed(ctx)
     return [str(p) for p in imported]
 
 
@@ -570,8 +591,23 @@ def register(registry: dict) -> None:
                 'skipReasons': [],
                 'error': None,
             }
+            resolved_root = root.resolve()
+            dds_map: dict[str, dict | None] | None = None
             try:
-                inventory = scan_dds_inventory(root)
+                inventory = scan_dds_inventory(resolved_root)
+                dds_map = {}
+                for item in inventory:
+                    item_path = item.get('path')
+                    if isinstance(item_path, Path):
+                        try:
+                            rel_posix = item_path.relative_to(resolved_root).as_posix()
+                        except ValueError:
+                            continue
+                        info_only = {k: v for k, v in item.items() if k != 'path'}
+                        dds_map[rel_posix.casefold()] = info_only
+                        low_key = rel_posix.lower()
+                        if low_key not in dds_map:
+                            dds_map[low_key] = info_only
                 row['textureCount'] = len(inventory)
                 tex_bytes = sum(int(x.get('size') or 0) for x in inventory)
                 row['textureMb'] = round(tex_bytes / 1048576, 1)
@@ -588,11 +624,22 @@ def register(registry: dict) -> None:
                 row['error'] = str(exc)
 
             try:
+                ini_path = _package_ini_path(resolved_root)
+                sections = None
+                linear_map = None
+                graph = None
+                if ini_path is not None:
+                    _, sections, _ = _read_ini(ini_path)
+                    linear_map = _texture_linear_settings_from_sections(sections)
+                    graph = analyze_graph(resolved_root, sections)
                 quick = inspect_package_optimization(
-                    root,
+                    resolved_root,
                     include_uv_analysis=False,
                     data_root=ctx.data_root,
                     resource_root=ctx.resource_root,
+                    sections=sections,
+                    dds_inventory=dds_map,
+                    graph=graph,
                 )
                 health = quick.get('health') or {}
                 row['meshMb'] = float(health.get('totalMeshMb') or 0.0)
@@ -633,11 +680,15 @@ def register(registry: dict) -> None:
                 # One shared planner feeds all six presets, so the numbers a user
                 # sees match the optimizer decisions instead of a flat bpp guess.
                 plan_estimates = estimate_package_plan(
-                    root,
+                    resolved_root,
                     quick,
                     mip_policy=mip_policy,
                     compress_rgba=compress_rgba,
                     data_root=ctx.data_root,
+                    sections=sections,
+                    linear_map=linear_map,
+                    dds_inventory=dds_map,
+                    graph=graph,
                 )
                 if isinstance(plan_estimates, dict) and plan_estimates:
                     row['estimates'] = {
@@ -808,7 +859,8 @@ def register(registry: dict) -> None:
         """Classify dropped paths: import EFF packages or stage EFMI mods."""
         if not isinstance(params, dict) or not isinstance(params.get('paths'), list):
             raise invalid_params('library.drop requires a "paths" list')
-        from studio.core.mod_library.drop import classify_and_prepare_drop
+        import shutil
+        from studio.core.mod_library.drop import classify_and_prepare_drop, find_staged_root
         staging_root = ctx.data_root / 'inputs' / 'efmi-mods' / '_staging'
         staging_root.mkdir(parents=True, exist_ok=True)
         outcomes = []
@@ -867,10 +919,22 @@ def register(registry: dict) -> None:
                 continue
             if kind == 'eff':
                 notify(src_path, index, 'import')
-                imported = import_into_library(ctx, targets or [src_path], params)
-                outcomes.append(
-                    {'path': str(src_path), 'kind': 'eff', 'imported': imported}
-                )
+                eff_targets = targets or [src_path]
+                staged_root = find_staged_root(eff_targets[0], staging_root) if targets else None
+                try:
+                    imported = import_into_library(
+                        ctx,
+                        eff_targets,
+                        params,
+                        emit=False,
+                        move_source=staged_root is not None,
+                    )
+                    outcomes.append(
+                        {'path': str(src_path), 'kind': 'eff', 'imported': imported}
+                    )
+                finally:
+                    if staged_root is not None and staged_root.exists():
+                        shutil.rmtree(staged_root, ignore_errors=True)
             elif kind == 'efmi':
                 outcomes.append(
                     {
@@ -1028,14 +1092,24 @@ def register(registry: dict) -> None:
                                 'library.profiles.apply',
                                 f'deactivate {fname}: {exc}',
                             )
+                roster: list[dict] | None = None
+                token_map: list[tuple[str, str, str]] | None = None
                 for e in entries:
                     fname = str(e.get('folder_name') or '')
                     if not fname or fname not in wanted:
                         continue
                     if not e.get('active'):
+                        if roster is None:
+                            roster = list_characters(ctx.resource_root)
+                            token_map = build_char_token_map(ctx.resource_root, characters=roster)
                         try:
                             activate_mod_in_library(
-                                ctx.resource_root, plugin, fname, data_root=ctx.data_root
+                                ctx.resource_root,
+                                plugin,
+                                fname,
+                                data_root=ctx.data_root,
+                                roster=roster,
+                                token_map=token_map,
                             )
                             activated.append(fname)
                         except (OSError, RuntimeError, ValueError) as exc:
@@ -1051,6 +1125,58 @@ def register(registry: dict) -> None:
                             except OSError:
                                 pass
             snap = _changed(ctx)
+            return {
+                'ok': True,
+                'profile': profile,
+                'activated': activated,
+                'deactivated': deactivated,
+                'scan': snap,
+            }
+        if eco == 'bem':
+            from studio.ecosystems.bem.library import scan_bem_library, set_bem_mods_enabled_batch
+
+            scan = scan_bem_library(ctx, force=True)
+            desired: dict[str, bool] = {}
+            for e in scan.get('entries') or []:
+                mid = str(e.get('id') or e.get('name') or '')
+                if mid:
+                    desired[mid] = mid in wanted
+            try:
+                activated, deactivated = set_bem_mods_enabled_batch(ctx, desired)
+            except (OSError, RuntimeError, ValueError) as exc:
+                ctx.log_warning('library.profiles.apply', f'bem batch: {exc}')
+            snap = scan_bem_library(ctx, force=False)
+            ctx.notify('ecosystem.mods.changed', {'ecosystem': 'bem', 'scan': snap})
+            return {
+                'ok': True,
+                'profile': profile,
+                'activated': activated,
+                'deactivated': deactivated,
+                'scan': snap,
+            }
+        if eco == 'efmi':
+            from studio.ecosystems.efmi.library import scan_efmi_library, set_efmi_mod_enabled
+
+            scan = scan_efmi_library(ctx, force=True)
+            for e in scan.get('entries') or []:
+                mid = str(e.get('id') or e.get('name') or '')
+                if not mid:
+                    continue
+                is_on = bool(e.get('enabled'))
+                if is_on and mid not in wanted:
+                    try:
+                        set_efmi_mod_enabled(ctx, mid, False)
+                        deactivated.append(mid)
+                    except (OSError, RuntimeError, ValueError) as exc:
+                        ctx.log_warning('library.profiles.apply', f'disable efmi/{mid}: {exc}')
+                elif not is_on and mid in wanted:
+                    try:
+                        set_efmi_mod_enabled(ctx, mid, True)
+                        activated.append(mid)
+                    except (OSError, RuntimeError, ValueError) as exc:
+                        ctx.log_warning('library.profiles.apply', f'enable efmi/{mid}: {exc}')
+            snap = scan_efmi_library(ctx, force=False)
+            ctx.notify('ecosystem.mods.changed', {'ecosystem': 'efmi', 'scan': snap})
             return {
                 'ok': True,
                 'profile': profile,

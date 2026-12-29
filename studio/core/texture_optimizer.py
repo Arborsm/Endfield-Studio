@@ -309,13 +309,7 @@ def parse_ini_texture_linear_map(mod_dir: Path) -> dict[str, bool]:
     return _texture_linear_settings(mod_dir)[0]
 
 
-def _texture_linear_settings(mod_dir: Path) -> tuple[dict[str, bool], set[str]]:
-    ini = _package_ini_path(Path(mod_dir))
-    if ini is None:
-        return {}, set()
-    from studio.pipeline.efmi.vanilla_base import _read_ini
-
-    _, sections, _ = _read_ini(ini)
+def _texture_linear_settings_from_sections(sections: list[Any]) -> tuple[dict[str, bool], set[str]]:
     by_path: dict[str, set[bool | None]] = {}
     for section in sections:
         if not section.name.startswith('Texture'):
@@ -329,6 +323,16 @@ def _texture_linear_settings(mod_dir: Path) -> tuple[dict[str, bool], set[str]]:
         {rel: True in values for rel, values in by_path.items() if len(values) == 1 and None not in values},
         {rel for rel, values in by_path.items() if len(values) > 1},
     )
+
+
+def _texture_linear_settings(mod_dir: Path) -> tuple[dict[str, bool], set[str]]:
+    ini = _package_ini_path(Path(mod_dir))
+    if ini is None:
+        return {}, set()
+    from studio.pipeline.efmi.vanilla_base import _read_ini
+
+    _, sections, _ = _read_ini(ini)
+    return _texture_linear_settings_from_sections(sections)
 
 
 def _iter_package_dds(mod_dir: Path) -> list[Path]:
@@ -758,6 +762,9 @@ def plan_direct_textures(
     data_root: Path | None = None,
     resource_root: Path | None = None,
     tool_root: Path | str | None = None,
+    sections: list[Any] | None = None,
+    linear_map: tuple[dict[str, bool], set[str]] | dict[str, bool] | None = None,
+    dds_inventory: Mapping[str, dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     """Build the read-only direct optimization plan for one EFF package.
 
@@ -803,8 +810,14 @@ def plan_direct_textures(
         return result
     from studio.pipeline.efmi.vanilla_base import _read_ini
 
-    _, sections, _ = _read_ini(ini_path)
-    linear_map, mixed_paths = _texture_linear_settings(root)
+    if sections is None:
+        _, sections, _ = _read_ini(ini_path)
+    if linear_map is None:
+        resolved_linear_map, mixed_paths = _texture_linear_settings(root)
+    elif isinstance(linear_map, tuple):
+        resolved_linear_map, mixed_paths = linear_map
+    else:
+        resolved_linear_map, mixed_paths = dict(linear_map), set()
     graph_data = graph if isinstance(graph, dict) else _analyze_texture_graph(root, sections)
     result['blocked'] = dict(graph_data.get('blocked') or {})
     result['protected'] = sorted(graph_data.get('protected') or ())
@@ -835,7 +848,15 @@ def plan_direct_textures(
             backup_candidate = root / backup_source_dir / rel_path
             if backup_candidate.is_file():
                 source_path = backup_candidate
-        info = read_dds_info(source_path)
+        if dds_inventory is not None and source_path == dds_path:
+            if rel in dds_inventory:
+                info = dds_inventory[rel]
+            elif rel_path in dds_inventory:
+                info = dds_inventory[rel_path]
+            else:
+                info = read_dds_info(source_path)
+        else:
+            info = read_dds_info(source_path)
         if info is None:
             result['skippedReasons'][rel] = 'unreadable'
             continue
@@ -853,7 +874,7 @@ def plan_direct_textures(
             rel,
             source_path,
             info,
-            linear_map,
+            resolved_linear_map,
             cap=cap,
             half_step=bool(half_step),
             compress_rgba=bool(compress_rgba),
@@ -1248,22 +1269,52 @@ def optimize_eff_packages(
         if transaction_cls is not None:
             package_dir = Path(str(plan['packageDir']))
             with transaction_cls(package_dir, backup=backup, restore_original=False) as txn:
-                staged = plan_direct_textures(
-                    txn.stage,
-                    tier=tier,
-                    max_dim=max_dim,
-                    mip_policy=policy,
-                    compress_rgba=compress_rgba,
-                    half_step=half_step,
-                    skip_rel_paths=skip_low,
-                    backup_source_dir=backup_source_dir,
-                    explicit_source=explicit_source,
-                    template_flags=template_flags,
-                    graph=graph,
-                    data_root=stream_root,
-                    resource_root=res_root,
-                    tool_root=root,
-                )
+                staged_textures: list[dict[str, Any]] | None = None
+                if not backup_source_dir:
+                    rebound: list[dict[str, Any]] = []
+                    for item in plan.get('textures') or ():
+                        rel_path = str(item.get('relPath') or item['rel'])
+                        src_live = Path(str(item['source']))
+                        src_stage = txn.stage / rel_path
+                        dst_stage = txn.stage / rel_path
+                        try:
+                            if (
+                                src_stage.is_file()
+                                and src_live.is_file()
+                                and src_stage.stat().st_size == int(item['beforeBytes'])
+                                and src_live.stat().st_size == int(item['beforeBytes'])
+                            ):
+                                rebound.append({
+                                    **item,
+                                    'path': str(dst_stage),
+                                    'source': str(src_stage),
+                                })
+                                continue
+                        except OSError:
+                            pass
+                        rebound = []
+                        break
+                    if rebound and len(rebound) == len(plan.get('textures') or ()):
+                        staged_textures = rebound
+                if staged_textures is not None:
+                    staged = {**plan, 'packageDir': str(txn.stage), 'textures': staged_textures}
+                else:
+                    staged = plan_direct_textures(
+                        txn.stage,
+                        tier=tier,
+                        max_dim=max_dim,
+                        mip_policy=policy,
+                        compress_rgba=compress_rgba,
+                        half_step=half_step,
+                        skip_rel_paths=skip_low,
+                        backup_source_dir=backup_source_dir,
+                        explicit_source=explicit_source,
+                        template_flags=template_flags,
+                        graph=graph,
+                        data_root=stream_root,
+                        resource_root=res_root,
+                        tool_root=root,
+                    )
                 applied = apply_direct_textures(
                     staged,
                     backup=False,

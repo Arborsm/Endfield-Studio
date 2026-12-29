@@ -30,9 +30,13 @@ otherwise ``{"ok": false, "error": "..."}``.
 from __future__ import annotations
 
 import base64
+import copy
 import ctypes
+from functools import lru_cache
+import hashlib
 import importlib
 import importlib.util
+import inspect
 import json
 import struct
 import sys
@@ -105,7 +109,7 @@ class _TypedAuthorWriter:
             self.string(item)
 
 
-def _build_typed_author_input(mod_id: str, templates: list, meshes: list) -> bytes:
+def _build_typed_author_input_buffer(mod_id: str, templates: list, meshes: list) -> bytearray:
     writer = _TypedAuthorWriter()
     writer.string('EFF_AUTHOR_TYPED_INPUT/1')
     writer.string(mod_id)
@@ -137,7 +141,63 @@ def _build_typed_author_input(mod_id: str, templates: list, meshes: list) -> byt
             writer.blob(fields[name])
         writer.blob(row['authorData'])
     writer.integer(0)  # textures
-    return bytes(writer.data)
+    return writer.data
+
+
+def _build_typed_author_input(mod_id: str, templates: list, meshes: list) -> bytes:
+    return bytes(_build_typed_author_input_buffer(mod_id, templates, meshes))
+
+
+def _buffer_ubyte_ptr(buf: bytearray):
+    if not buf:
+        return ctypes.POINTER(ctypes.c_ubyte)()
+    return (ctypes.c_ubyte * len(buf)).from_buffer(buf)
+
+
+# Self-contained copy of writer_fastpaths.native_mesh_builder (this script runs
+# inside Wine Blender without the repository root on sys.path).
+_NATIVE_MESH_SHA = '335a319026eeec8c519862a94beb08e5156bac2cda2e0b07bfa16010391eb6e9'
+_REPLACED_ARRAYS = {'m_BindPose', 'm_BoneNameHashes', 'm_BonesAABB', 'm_IndexBuffer'}
+
+
+@lru_cache(maxsize=4)
+def _mesh_writer_verified(fn) -> bool:
+    try:
+        return hashlib.sha256(inspect.getsource(fn).strip().encode()).hexdigest() == _NATIVE_MESH_SHA
+    except (OSError, TypeError):
+        return False
+
+
+def _clone_tree_node(node, *, discard: bool = False):
+    value = copy.copy(node)
+    if discard and node.schema.type == 'Array':
+        value.data = []
+    elif isinstance(node.data, dict):
+        value.data = {
+            k: _clone_tree_node(v, discard=discard or k in _REPLACED_ARRAYS)
+            for k, v in node.data.items()
+        }
+    elif isinstance(node.data, list):
+        value.data = [_clone_tree_node(v) for v in node.data]
+    return value
+
+
+class _FastTemplate:
+    def __init__(self, tree) -> None:
+        self.tree = tree
+
+    def __deepcopy__(self, memo):
+        return _clone_tree_node(self.tree)
+
+
+def _wrap_native_mesh_builder(build):
+    if not _mesh_writer_verified(build):
+        return build
+
+    def compact(tree, author, name):
+        return build(_FastTemplate(tree), author, name)
+
+    return compact
 
 
 def _load_assets_dll(path: Path):
@@ -210,11 +270,10 @@ def _export_chunk(
         ]
 
     active_meshes = _unwrap_rows(meshes) if legacy_v6_fallback else meshes
-    payload = _build_typed_author_input(mod_id, chunk_templates, active_meshes)
-    payload_buf = ctypes.create_string_buffer(payload, len(payload))
+    payload = _build_typed_author_input_buffer(mod_id, chunk_templates, active_meshes)
     resp = ctypes.create_string_buffer(65536)
     status = lib.EFF_AuthorAssets_ExportTypedW(
-        ctypes.cast(payload_buf, ctypes.POINTER(ctypes.c_ubyte)),
+        _buffer_ubyte_ptr(payload),
         len(payload),
         str(mod_root),
         resp,
@@ -228,11 +287,10 @@ def _export_chunk(
         and any(_is_effmesh_v7(m.get('authorData') or b'') for m in meshes)
     ):
         legacy_v6_fallback = True
-        payload = _build_typed_author_input(mod_id, chunk_templates, _unwrap_rows(meshes))
-        payload_buf = ctypes.create_string_buffer(payload, len(payload))
+        payload = _build_typed_author_input_buffer(mod_id, chunk_templates, _unwrap_rows(meshes))
         resp = ctypes.create_string_buffer(65536)
         status = lib.EFF_AuthorAssets_ExportTypedW(
-            ctypes.cast(payload_buf, ctypes.POINTER(ctypes.c_ubyte)),
+            _buffer_ubyte_ptr(payload),
             len(payload),
             str(mod_root),
             resp,
@@ -282,13 +340,29 @@ def _resolve_templates(author_source, source_package: Path, targets: list) -> li
     return list(rows.values())
 
 
-def _fill_native_fields(mods, eiem_format, author_source, mesh: dict) -> None:
+def _fill_native_fields(
+    mods,
+    eiem_format,
+    author_source,
+    mesh: dict,
+    *,
+    tree_cache: dict | None = None,
+    build_mesh=None,
+) -> None:
     """Build the Unity native geometry fields for one simplified mesh against its LOD template."""
     author = mesh.get('author')
     if author is None:
         author = eiem_format.decode_mesh(_unwrap_effmesh_v7(mesh['authorData']))
-    res = author_source.resolve('Mesh', mesh['targetPath'], mesh['targetAsset'])
-    native_tree, _precision = mods['mesh'].native_mesh(author_source.tree(res), author, mesh['targetAsset'])
+    key = (mesh['targetPath'], mesh['targetAsset'])
+    if tree_cache is not None and key in tree_cache:
+        template_tree = tree_cache[key]
+    else:
+        res = author_source.resolve('Mesh', mesh['targetPath'], mesh['targetAsset'])
+        template_tree = author_source.tree(res)
+        if tree_cache is not None:
+            tree_cache[key] = template_tree
+    builder = build_mesh if build_mesh is not None else _wrap_native_mesh_builder(mods['mesh'].native_mesh)
+    native_tree, _precision = builder(template_tree, author, mesh['targetAsset'])
     encode_value = mods['type_tree'].encode
     mesh['fieldData'] = {
         field: encode_value(native_tree[field])
@@ -339,9 +413,18 @@ def run(job_path: str, result_path: str) -> dict:
     meshes = job['meshes']
 
     # Native field encoding needs the official template tree of each LOD target.
+    tree_cache: dict = {}
+    build_mesh = _wrap_native_mesh_builder(mods['mesh'].native_mesh)
     for mesh in meshes:
         mesh['authorData'] = base64.b64decode(mesh['authorData'])
-        _fill_native_fields(mods, eiem_format, author_source, mesh)
+        _fill_native_fields(
+            mods,
+            eiem_format,
+            author_source,
+            mesh,
+            tree_cache=tree_cache,
+            build_mesh=build_mesh,
+        )
 
     templates = _resolve_templates(author_source, source_package, [
         (m['targetPath'], m['targetAsset']) for m in meshes

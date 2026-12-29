@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import os
 from pathlib import Path
 import shutil
 import tempfile
+import time
 
 from studio.core.mod_library.efmi_scan import looks_like_efmi_character_mod
 from studio.core.mod_library.efmi_scan import preserve_shared_namespace_assets
 from studio.core.mod_library.efmi_scan import scan_efmi_mods_dir
 from studio.core.mod_library.importer import discover_eff_packages_in_tree
 from studio.core.mod_library.importer import safe_extract_archive
+from studio.core.mod_library.importer import unique_dest
 
 # progress callback signature: (phase, bytes_done, bytes_total)
 # phase is 'extract' (archive decompression) or 'stage' (copy into staging);
@@ -18,45 +21,91 @@ from studio.core.mod_library.importer import safe_extract_archive
 DropProgress = Callable[[str, int, int], None]
 
 STAGED_MARKER = '.studio-staged'
+_PROGRESS_INTERVAL_S = 0.08
+
+
+def _make_throttled_progress(progress: DropProgress | None) -> DropProgress | None:
+    if progress is None:
+        return None
+    last_ts = -1.0
+    last_phase = ''
+
+    def emit(phase: str, done: int, total: int) -> None:
+        nonlocal last_ts, last_phase
+        now = time.monotonic()
+        is_edge = done == 0 or (total > 0 and done >= total) or phase != last_phase
+        if is_edge or (now - last_ts) >= _PROGRESS_INTERVAL_S:
+            last_ts = now
+            last_phase = phase
+            progress(phase, done, total)
+
+    return emit
+
+
+def find_staged_root(path: Path, staging_root: Path) -> Path | None:
+    """Return the staged wrapper directory under ``staging_root`` if ``path`` carries ``STAGED_MARKER``."""
+    try:
+        resolved = Path(path).resolve()
+        stage_base = Path(staging_root).resolve()
+    except OSError:
+        return None
+    if resolved == stage_base or stage_base not in resolved.parents:
+        return None
+    cur = resolved
+    while cur != stage_base and stage_base in cur.parents:
+        if (cur / STAGED_MARKER).is_file():
+            return cur
+        cur = cur.parent
+    return None
 
 
 def _dir_file_bytes(base: Path) -> tuple[int, int]:
     total_files = 0
     total_bytes = 0
-    for p in base.rglob('*'):
-        if p.is_file():
+    for _root, _dirs, files in os.walk(base):
+        for fname in files:
             total_files += 1
             try:
-                total_bytes += p.stat().st_size
+                total_bytes += os.stat(os.path.join(_root, fname)).st_size
             except OSError:
                 pass
     return total_files, total_bytes
 
 
 def _copy_tree_progress(src: Path, dst: Path, progress: DropProgress | None) -> None:
-    """copytree equivalent that reports byte-level progress."""
-    files = [p for p in src.rglob('*') if p.is_file()]
+    """Single-walk copytree equivalent that reports throttled byte-level progress."""
+    files: list[tuple[Path, Path, int]] = []
+    dirs: list[Path] = []
     total = 0
-    for p in files:
-        try:
-            total += p.stat().st_size
-        except OSError:
-            pass
+    for root, dirnames, filenames in os.walk(src):
+        root_p = Path(root)
+        rel_root = root_p.relative_to(src)
+        if rel_root.parts:
+            dirs.append(dst / rel_root)
+        for d in dirnames:
+            dirs.append(dst / rel_root / d)
+        for fname in filenames:
+            src_f = root_p / fname
+            try:
+                sz = src_f.stat().st_size
+            except OSError:
+                sz = 0
+            files.append((src_f, dst / rel_root / fname, sz))
+            total += sz
+
+    dst.mkdir(parents=True, exist_ok=True)
+    for d in dirs:
+        d.mkdir(parents=True, exist_ok=True)
+
     done = 0
-    for p in files:
-        rel = p.relative_to(src)
-        target = dst / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(p, target)
-        try:
-            done += p.stat().st_size
-        except OSError:
-            pass
+    if progress:
+        progress('stage', 0, total)
+    for src_f, dst_f, sz in files:
+        dst_f.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_f, dst_f)
+        done += sz
         if progress:
             progress('stage', done, total)
-    for d in src.rglob('*'):
-        if d.is_dir():
-            (dst / d.relative_to(src)).mkdir(parents=True, exist_ok=True)
 
 
 def _needs_shared_namespace_staging(tree_root: Path, mod_dirs: list[Path]) -> bool:
@@ -101,6 +150,7 @@ def classify_and_prepare_drop(
     from studio.ecosystems.bem.reader import classify_bem_file
 
     src = Path(src_path).resolve()
+    throttled = _make_throttled_progress(progress)
     if src.is_file():
         bem_kind = classify_bem_file(src)
         if bem_kind in ('bem', 'bem_zip'):
@@ -131,7 +181,7 @@ def classify_and_prepare_drop(
                 dest_root = staging_base / src.name
                 if dest_root.exists():
                     shutil.rmtree(dest_root, ignore_errors=True)
-                _copy_tree_progress(src, dest_root, progress)
+                _copy_tree_progress(src, dest_root, throttled)
                 try:
                     (dest_root / STAGED_MARKER).write_text(str(src), encoding='utf-8')
                 except OSError:
@@ -162,13 +212,25 @@ def classify_and_prepare_drop(
         moved = False
         try:
             def extract_progress(done: int, total: int) -> None:
-                if progress:
-                    progress('extract', done, total)
+                if throttled:
+                    throttled('extract', done, total)
 
             safe_extract_archive(src, probe_dir, progress=extract_progress)
             eff_pkgs = discover_eff_packages_in_tree(probe_dir)
             if eff_pkgs:
-                return 'eff', [src], ''
+                # Keep the already-extracted tree so EFF import moves instead of re-extracting.
+                dest_root = unique_dest(staging_base, src.stem)
+                try:
+                    probe_dir.rename(dest_root)
+                    moved = True
+                except OSError:
+                    dest_root.mkdir(parents=True, exist_ok=True)
+                    _copy_tree_progress(probe_dir, dest_root, throttled)
+                try:
+                    (dest_root / STAGED_MARKER).write_text(str(src), encoding='utf-8')
+                except OSError:
+                    pass
+                return 'eff', [dest_root], ''
             efmi_mods = scan_efmi_mods_dir(probe_dir, include_disabled=True)
             if not efmi_mods and looks_like_efmi_character_mod(probe_dir) is not None:
                 efmi_mods = [{'path': str(probe_dir)}]
@@ -181,7 +243,7 @@ def classify_and_prepare_drop(
                     moved = True
                 except OSError:
                     dest_root.mkdir(parents=True, exist_ok=True)
-                    _copy_tree_progress(probe_dir, dest_root, progress)
+                    _copy_tree_progress(probe_dir, dest_root, throttled)
                 try:
                     (dest_root / STAGED_MARKER).write_text(str(src), encoding='utf-8')
                 except OSError:

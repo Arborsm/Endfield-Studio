@@ -28,7 +28,7 @@ if str(ROOT) not in sys.path:
 from studio.core.characters import official_ib_aliases  # noqa: E402
 from studio.core.effmesh_io import MAGIC_EFFMESH, unwrap_effmesh_bytes  # noqa: E402
 from studio.core.effres import EffresError, read_mesh_resource_meta  # noqa: E402
-from studio.paths import data_root as _data_root  # noqa: E402
+from studio.paths import Work, data_root as _data_root  # noqa: E402
 from studio.pipeline.efmi.boss_palettes import boss_palette_plan  # noqa: E402
 from studio.pipeline.efmi.boss_palettes import index_hash  # noqa: E402
 from studio.pipeline.efmi.dds_files import resolve_case_folded  # noqa: E402
@@ -671,6 +671,89 @@ def _apply_part_local_bone_palettes(
     return reports
 
 
+_SLOT_META_CACHE_VERSION = 1
+
+
+def _slot_meta_cache_path(pkg_dir: Path, data_root: Path | None = None) -> Path:
+    base = Path(data_root) if data_root is not None else _data_root()
+    key = hashlib.sha256(str(pkg_dir.resolve()).encode('utf-8')).hexdigest()[:16]
+    return base / Work.CACHE / 'blender' / 'official-mesh-slots-v1' / f'{key}.json'
+
+
+def _load_slot_meta_cache(cache_file: Path) -> dict[str, dict[str, Any]]:
+    if not cache_file.is_file():
+        return {}
+    try:
+        doc = json.loads(cache_file.read_text(encoding='utf-8'))
+    except (OSError, UnicodeError, ValueError):
+        return {}
+    if not isinstance(doc, dict) or doc.get('version') != _SLOT_META_CACHE_VERSION:
+        return {}
+    entries = doc.get('entries')
+    return entries if isinstance(entries, dict) else {}
+
+
+def _save_slot_meta_cache(cache_file: Path, entries: dict[str, dict[str, Any]]) -> None:
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_file.with_suffix(f'.{os.getpid()}.tmp')
+        tmp.write_text(
+            json.dumps({'version': _SLOT_META_CACHE_VERSION, 'entries': entries}, separators=(',', ':')),
+            encoding='utf-8',
+        )
+        tmp.replace(cache_file)
+    except OSError:
+        pass
+
+
+def _read_mesh_slot_meta_cached(
+    path: Path,
+    eiem_format: Any,
+    cache_entries: dict[str, dict[str, Any]],
+    *,
+    need_indices: bool = False,
+) -> tuple[dict[str, Any], bool]:
+    """Return ``(meta, cache_mutated)``, reusing header metadata when ``not need_indices``."""
+    if need_indices:
+        return _read_mesh_slot_meta(path, eiem_format, need_indices=True), False
+    try:
+        st = path.stat()
+    except OSError:
+        return _read_mesh_slot_meta(path, eiem_format, need_indices=False), False
+    fname = path.name
+    cached = cache_entries.get(fname)
+    if (
+        isinstance(cached, dict)
+        and cached.get('size') == st.st_size
+        and cached.get('mtime_ns') == st.st_mtime_ns
+        and isinstance(cached.get('meta'), dict)
+    ):
+        raw_meta = cached['meta']
+        return {
+            'name': str(raw_meta.get('name') or path.stem),
+            'vertex_count': int(raw_meta.get('vertex_count', 0)),
+            'index_count': int(raw_meta.get('index_count', 0)),
+            'indices': [],
+            'submeshes': [tuple(s) for s in (raw_meta.get('submeshes') or ())],
+            'bone_paths': list(raw_meta.get('bone_paths') or ()),
+            'bone_index_paths': list(raw_meta.get('bone_index_paths') or ()),
+        }, False
+    meta = _read_mesh_slot_meta(path, eiem_format, need_indices=False)
+    cache_entries[fname] = {
+        'size': st.st_size,
+        'mtime_ns': st.st_mtime_ns,
+        'meta': {
+            'name': meta['name'],
+            'vertex_count': int(meta['vertex_count']),
+            'index_count': int(meta['index_count']),
+            'submeshes': [list(s) for s in (meta['submeshes'] or ())],
+            'bone_paths': list(meta['bone_paths'] or ()),
+            'bone_index_paths': list(meta['bone_index_paths'] or ()),
+        },
+    }
+    return meta, True
+
+
 def build_bone_slot_map(
     mod_root: Path,
     pkg_dir: Path,
@@ -689,13 +772,19 @@ def build_bone_slot_map(
     ranges = parse_merged_skeleton_ranges(parsed)
     boss_target = pkg_dir.name.casefold() == 'eny_0134_jsspsi_postmodel.eff'
 
+    slot_cache_file = _slot_meta_cache_path(pkg_dir)
+    slot_cache_entries = _load_slot_meta_cache(slot_cache_file)
+    slot_cache_dirty = False
     meshes: list[dict[str, Any]] = []
     hash_only = _needs_ib_hashes(parsed.components)
     for mesh_path in _discover_package_meshes(pkg_dir):
         lod_match = _LOD_TOKEN_RE.search(mesh_path.stem)
         lod = int(lod_match.group(1)) if lod_match else 0
         need_idx = hash_only or (boss_target and lod == 0)
-        meta = _read_mesh_slot_meta(mesh_path, eiem_format, need_indices=need_idx)
+        meta, mutated = _read_mesh_slot_meta_cached(
+            mesh_path, eiem_format, slot_cache_entries, need_indices=need_idx,
+        )
+        slot_cache_dirty = slot_cache_dirty or mutated
         meshes.append({
             'file': mesh_path.name,
             'path': mesh_path,
@@ -708,6 +797,8 @@ def build_bone_slot_map(
             'bone_paths': meta['bone_paths'],
             'bone_index_paths': meta['bone_index_paths'],
         })
+    if slot_cache_dirty:
+        _save_slot_meta_cache(slot_cache_file, slot_cache_entries)
 
     collisions = collision_counts(parsed.components, meshes)
     for mesh in meshes:

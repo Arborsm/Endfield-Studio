@@ -118,6 +118,7 @@ def dedupe_mesh_resources(package: Path | str) -> list[dict[str, object]]:
     rewritten = 0
     removed_sections: set[str] = set()
     removed_files: set[str] = set()
+    mesh_remap: dict[str, str] = {}
     saved = 0
     for rows in groups.values():
         if len(rows) < 2:
@@ -128,10 +129,7 @@ def dedupe_mesh_resources(package: Path | str) -> list[dict[str, object]]:
         for section, relative in rows:
             if section.name == keeper.name:
                 continue
-            for part in sections:
-                if part.name.startswith('Part') and _kv(part, 'mesh') == section.name:
-                    _set_kv(part, 'mesh', keeper.name)
-                    rewritten += 1
+            mesh_remap[section.name] = keeper.name
             removed_sections.add(section.name)
             if relative != keeper_relative:
                 removed_files.add(relative)
@@ -141,6 +139,12 @@ def dedupe_mesh_resources(package: Path | str) -> list[dict[str, object]]:
                     pass
     if not removed_sections:
         return []
+    for part in sections:
+        if part.name.startswith('Part'):
+            target = mesh_remap.get(_kv(part, 'mesh'))
+            if target is not None:
+                _set_kv(part, 'mesh', target)
+                rewritten += 1
     remaining = [section for section in sections if section.name not in removed_sections]
     _write_ini(ini_path, header, remaining, crlf)
     for relative in removed_files:
@@ -217,10 +221,6 @@ def dedupe_material_resources(package: Path | str) -> list[dict[str, object]]:
         for section, relative in rows:
             if section.name == keeper.name:
                 continue
-            for part in sections:
-                if part.name.startswith('Part') and _kv(part, 'material') == section.name:
-                    _set_kv(part, 'material', keeper.name)
-                    rewritten += 1
             removed_sections.add(section.name)
             remapped[section.name] = keeper.name
             if relative != keeper_relative:
@@ -231,6 +231,12 @@ def dedupe_material_resources(package: Path | str) -> list[dict[str, object]]:
                     pass
     if not removed_sections:
         return []
+    for part in sections:
+        if part.name.startswith('Part'):
+            target = remapped.get(_kv(part, 'material'))
+            if target is not None:
+                _set_kv(part, 'material', target)
+                rewritten += 1
     remaining = [section for section in sections if section.name not in removed_sections]
     # Keep a resource if anything outside a Part still names it explicitly.
     # Whole ids only: a removed ``MaterialX_0`` is a substring of a kept

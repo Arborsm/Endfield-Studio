@@ -193,6 +193,11 @@ export function GbDetailPage() {
     }
   }, [tab, posts, updates, detail, loadPosts]);
 
+  const sanitizedOverviewHtml = useMemo(
+    () => (detail?.textHtml ? sanitizeGbHtml(detail.textHtml) : ''),
+    [detail?.textHtml],
+  );
+
   if (error) {
     return (
       <PageContainer>
@@ -306,11 +311,11 @@ export function GbDetailPage() {
                     {detail.description}
                   </Text>
                 ) : null}
-                {detail.textHtml ? (
+                {sanitizedOverviewHtml ? (
                   <div
                     className="gb-rich-text"
                     dangerouslySetInnerHTML={{
-                      __html: sanitizeGbHtml(detail.textHtml),
+                      __html: sanitizedOverviewHtml,
                     }}
                   />
                 ) : (

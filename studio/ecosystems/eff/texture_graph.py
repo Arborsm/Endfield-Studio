@@ -52,6 +52,7 @@ import re
 import stat
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -162,6 +163,7 @@ def _kv(section: _Section, key: str) -> str:
     return case_match
 
 
+@lru_cache(maxsize=4096)
 def _norm_rel(value: str) -> str:
     text = str(value or '').strip().replace('\\', '/')
     if not text:
@@ -170,6 +172,7 @@ def _norm_rel(value: str) -> str:
     return '' if text == '.' else text
 
 
+@lru_cache(maxsize=4096)
 def _fold_rel(value: str) -> str:
     return _norm_rel(value).casefold()
 
@@ -294,17 +297,23 @@ def _lookup(mapping: dict[str, Any], name: str) -> Any:
     return None
 
 
-def _eval(expr: _Expr, env: dict[str, Any]) -> bool | None:
+def _eval(
+    expr: _Expr,
+    env: dict[str, Any],
+    *,
+    var_names: tuple[str, ...] | None = None,
+) -> bool | None:
     """Evaluate with True/False/None (unknown) semantics."""
-    filled = dict(env)
-    # The shared evaluator raises on an absent variable; namespace/leaf
-    # fallbacks are resolved here before evaluation.
-    for name in _expr_vars(expr):
+    names = var_names if var_names is not None else tuple(_expr_vars(expr))
+    filled: dict[str, Any] = env
+    for name in names:
         if name in filled:
             continue
         value = _lookup(env, name)
         if value is None:
             return None
+        if filled is env:
+            filled = dict(env)
         filled[name] = value
     try:
         value = _eval_expr(expr, filled)
@@ -1320,21 +1329,105 @@ def analyze_graph(
             worst_bytes = sum(size_by_folded.get(folded, 0) for folded in worst_set)
             budget_conservative = True
         else:
-            combos = itertools.product(*(domains[var] for var in ordered_vars)) if ordered_vars else [()]
-            for combo in combos:
-                env = dict(default_env)
-                env.update(dict(zip(ordered_vars, combo)))
-                active: set[str] = set(unknown_consumer_textures)
-                for part in parts:
-                    if part.expr is not None:
-                        value = _eval(part.expr, env)
+            ordered_vars = sorted(domains)
+            # Pre-fold constant parts and deduplicate variable-dependent expressions.
+            base_active: set[str] = set(unknown_consumer_textures)
+            dynamic_groups: list[tuple[_Expr, tuple[str, ...], frozenset[str]]] = []
+            expr_rels: dict[str, tuple[_Expr, tuple[str, ...], set[str]]] = {}
+            for part in parts:
+                if not part.texture_rels:
+                    continue
+                if part.expr is None:
+                    base_active.update(part.texture_rels)
+                    continue
+                evars = tuple(_expr_vars(part.expr))
+                if not evars:
+                    val = _eval(part.expr, default_env, var_names=())
+                    if val is not False:
+                        base_active.update(part.texture_rels)
+                        if val is None:
+                            budget_conservative = True
+                    continue
+                ekey = _visibility_text(part.expr)
+                entry = expr_rels.get(ekey)
+                if entry is None:
+                    expr_rels[ekey] = (part.expr, evars, set(part.texture_rels))
+                else:
+                    entry[2].update(part.texture_rels)
+            for expr_node, evars, rels in expr_rels.values():
+                dynamic_groups.append((expr_node, evars, frozenset(rels)))
+
+            # Resolve namespace/leaf fallback mappings once against the known env keys.
+            env = dict(default_env)
+            resolved_vars_map: dict[str, str | None] = {}
+            for _expr_node, evars, _rels in dynamic_groups:
+                for name in evars:
+                    if name in resolved_vars_map:
+                        continue
+                    if name in env or name in ordered_vars:
+                        resolved_vars_map[name] = name
+                    else:
+                        folded = name.casefold()
+                        target_key: str | None = None
+                        if folded in env:
+                            target_key = folded
+                        elif '\\' in folded:
+                            leaf = '$' + folded.rsplit('\\', 1)[-1]
+                            if leaf in env:
+                                target_key = leaf
+                        else:
+                            suffix = '\\' + folded[1:]
+                            for key in env:
+                                if key.endswith(suffix):
+                                    target_key = key
+                                    break
+                        resolved_vars_map[name] = target_key
+
+            base_bytes = sum(size_by_folded.get(folded, 0) for folded in base_active)
+            # Strip base_active from dynamic groups so only delta textures are summed per state.
+            delta_groups: list[tuple[_Expr, tuple[str, ...], frozenset[str], bool]] = []
+            for expr_node, evars, rels in dynamic_groups:
+                rem = rels - base_active
+                # Only skip empty rem when expression cannot flip budget_conservative to True.
+                needs_eval = bool(rem) or (not budget_conservative)
+                if needs_eval:
+                    delta_groups.append((expr_node, evars, rem, any(resolved_vars_map.get(v) is None for v in evars)))
+
+            if not delta_groups:
+                worst_bytes = max(worst_bytes, base_bytes)
+            else:
+                combos = itertools.product(*(domains[var] for var in ordered_vars)) if ordered_vars else [()]
+                for combo in combos:
+                    for var, val in zip(ordered_vars, combo):
+                        env[var] = val
+                    extra: set[str] = set()
+                    for expr_node, evars, rem, has_missing in delta_groups:
+                        if has_missing:
+                            value = None
+                        else:
+                            eval_env = env
+                            for name in evars:
+                                if name not in eval_env:
+                                    src_key = resolved_vars_map[name]
+                                    if src_key is None:
+                                        value = None
+                                        break
+                                    if eval_env is env:
+                                        eval_env = dict(env)
+                                    eval_env[name] = env[src_key]
+                            else:
+                                try:
+                                    value = bool(_eval_expr(expr_node, eval_env))
+                                except (KeyError, TypeError, ZeroDivisionError):
+                                    value = None
                         if value is not False:
-                            active.update(part.texture_rels)
+                            if rem:
+                                extra.update(rem)
                             if value is None:
                                 budget_conservative = True
-                    else:
-                        active.update(part.texture_rels)
-                worst_bytes = max(worst_bytes, sum(size_by_folded.get(folded, 0) for folded in active))
+                    total_state = base_bytes + sum(size_by_folded.get(folded, 0) for folded in extra)
+                    if total_state > worst_bytes:
+                        worst_bytes = total_state
             # Unknown Part conditions can always be visible in an unmodelled
             # state; the default/current sets already include them.
             if any(part.expr is None and part.texture_rels for part in parts):

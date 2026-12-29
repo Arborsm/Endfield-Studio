@@ -11,15 +11,18 @@ use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
+use serde_json::value::RawValue;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::roots::RootRegistry;
 
+const STDOUT_BUF_CAPACITY: usize = 64 * 1024;
+
 pub struct SidecarState {
-    stdin: Mutex<Option<ChildStdin>>,
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
     child: Mutex<Option<Child>>,
 }
 
@@ -32,7 +35,7 @@ impl Default for SidecarState {
 impl SidecarState {
     pub fn new() -> Self {
         Self {
-            stdin: Mutex::new(None),
+            stdin: Arc::new(Mutex::new(None)),
             child: Mutex::new(None),
         }
     }
@@ -297,26 +300,32 @@ pub fn spawn_backend(app: &AppHandle) {
     if let Some(stdout) = child_stdout {
         let handle = app.clone();
         thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines() {
-                let line = match line {
-                    Ok(l) => l,
-                    Err(_) => break,
-                };
+            let mut reader = BufReader::with_capacity(STDOUT_BUF_CAPACITY, stdout);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
                     continue;
                 }
-                let parsed: serde_json::Value = match serde_json::from_str(trimmed) {
-                    Ok(v) => v,
-                    Err(_) => continue,
+                let raw = match parse_rpc_raw(trimmed) {
+                    Some(v) => v,
+                    None => continue,
                 };
                 // Update the local root registry before the frontend can
                 // observe the roots, so studiofs never lags behind.
-                if parsed.get("method").and_then(|m| m.as_str()) == Some("fs.roots") {
-                    update_roots(&handle, &parsed);
+                if maybe_fs_roots(raw.get()) {
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(raw.get()) {
+                        if parsed.get("method").and_then(|m| m.as_str()) == Some("fs.roots") {
+                            update_roots(&handle, &parsed);
+                        }
+                    }
                 }
-                let _ = handle.emit("studio-rpc", &parsed);
+                let _ = handle.emit("studio-rpc", raw);
             }
             let _ = handle.emit("studio-backend-exit", serde_json::json!({}));
         });
@@ -350,16 +359,32 @@ fn update_roots(app: &AppHandle, message: &serde_json::Value) {
     }
 }
 
+fn parse_rpc_raw(trimmed: &str) -> Option<&RawValue> {
+    serde_json::from_str::<&RawValue>(trimmed).ok()
+}
+
+fn maybe_fs_roots(raw_json: &str) -> bool {
+    raw_json.contains("\"fs.roots\"")
+}
+
 #[tauri::command]
-pub fn studio_invoke(state: State<SidecarState>, message: serde_json::Value) -> Result<(), String> {
-    let line = serde_json::to_string(&message).map_err(|e| e.to_string())?;
-    let mut guard = state.stdin.lock().map_err(|_| "sidecar lock poisoned")?;
-    let stdin = guard.as_mut().ok_or("backend is not running")?;
-    stdin
-        .write_all(line.as_bytes())
-        .and_then(|_| stdin.write_all(b"\n"))
-        .and_then(|_| stdin.flush())
-        .map_err(|e| format!("failed to write to backend stdin: {e}"))
+pub async fn studio_invoke(
+    state: State<'_, SidecarState>,
+    message: serde_json::Value,
+) -> Result<(), String> {
+    let mut buf = serde_json::to_vec(&message).map_err(|e| e.to_string())?;
+    buf.push(b'\n');
+    let stdin = Arc::clone(&state.stdin);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = stdin.lock().map_err(|_| "sidecar lock poisoned")?;
+        let stdin = guard.as_mut().ok_or("backend is not running")?;
+        stdin
+            .write_all(&buf)
+            .and_then(|_| stdin.flush())
+            .map_err(|e| format!("failed to write to backend stdin: {e}"))
+    })
+    .await
+    .map_err(|e| format!("sidecar write task failed: {e}"))?
 }
 
 #[cfg(test)]
@@ -440,5 +465,21 @@ mod tests {
             envs.get("LD_LIBRARY_PATH"),
             Some(&Some("/usr/lib".to_string()))
         );
+    }
+
+    #[test]
+    fn raw_value_rpc_preserves_json_verbatim_and_detects_fs_roots() {
+        let rpc = r#"{"jsonrpc":"2.0","id":7,"result":{"items":[1,2,3],"note":"hello"}}"#;
+        let raw = parse_rpc_raw(rpc).expect("valid rpc json");
+        assert!(!maybe_fs_roots(raw.get()));
+        // Tauri's `Emitter::emit` serializes `&RawValue` via `serde_json::to_string`.
+        assert_eq!(serde_json::to_string(&raw).unwrap(), rpc);
+
+        let roots = r#"{"jsonrpc":"2.0","method":"fs.roots","params":{"roots":[]}}"#;
+        let raw_roots = parse_rpc_raw(roots).expect("valid roots json");
+        assert!(maybe_fs_roots(raw_roots.get()));
+        assert_eq!(serde_json::to_string(&raw_roots).unwrap(), roots);
+
+        assert!(parse_rpc_raw("{not valid json").is_none());
     }
 }

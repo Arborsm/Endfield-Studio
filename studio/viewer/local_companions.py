@@ -218,7 +218,8 @@ def attach_actor_companions(
             continue
         seen.add(comp_dir)
         try:
-            comp_model = describe_package(comp_dir)
+            comp_imports: dict[str, dict[str, Any] | None] = {}
+            comp_model = describe_package(comp_dir, parsed_imports=comp_imports)
         except (FileNotFoundError, OSError, ValueError):
             continue
         comp_root_id = ctx.register_dynamic_root('viewer-companion', comp_dir)
@@ -226,7 +227,9 @@ def attach_actor_companions(
         comp_model['packageDir'] = str(comp_dir)
         comp_model['texCacheDir'] = str(cache_dir)
         comp_model['texCacheRootId'] = tex_cache_root_id
-        comp_model['toonTextures'] = resolve_toon_textures(ctx, comp_model)
+        comp_model['toonTextures'] = resolve_toon_textures(
+            ctx, comp_model, parsed_imports=comp_imports
+        )
         companions.append(comp_model)
     if companions:
         model['companions'] = companions
@@ -685,12 +688,13 @@ def resolve_local_companion_and_decor(
                     'decoMap': deco_map,
                     'clips': merged_clips,
                 }
-                tmp = deco_cache.with_suffix(f'.{os.getpid()}.tmp')
-                tmp.write_text(
-                    json.dumps(payload, ensure_ascii=False, separators=(',', ':')),
-                    encoding='utf-8',
-                )
-                tmp.replace(deco_cache)
+                if existing_doc != payload:
+                    tmp = deco_cache.with_suffix(f'.{os.getpid()}.tmp')
+                    tmp.write_text(
+                        json.dumps(payload, ensure_ascii=False, separators=(',', ':')),
+                        encoding='utf-8',
+                    )
+                    tmp.replace(deco_cache)
             except OSError:
                 pass
 

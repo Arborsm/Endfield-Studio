@@ -40,6 +40,8 @@ def _regular_texture(root: Path, rel: str) -> Path | None:
 def package_exact_textures(
     root: Path, ini_path: Path, *, apply: bool = False, backup_root: Path | None = None,
     allowed_paths: set[str] | None = None,
+    mirror: bool = False,
+    precomputed_rows: list[dict] | None = None,
 ) -> dict:
     """Inspect declared DDS files; rewrite only independently safe material inputs."""
     _, sections, _ = _read_ini(ini_path)
@@ -75,6 +77,11 @@ def package_exact_textures(
         for section in sections
     )
 
+    precomputed_by_path = (
+        {str(row['path']).casefold(): row for row in precomputed_rows}
+        if precomputed_rows is not None
+        else None
+    )
     rows = []
     count = saved = 0
     for folded, entries in paths.items():
@@ -85,7 +92,11 @@ def package_exact_textures(
         if path is None:
             continue
         source = any(_kv(section, 'source.path') for _, section in entries)
-        info = inspect_dds(path, preserve_longest=source)
+        cached = precomputed_by_path.get(folded) if precomputed_by_path is not None else None
+        if cached is not None and cached.get('preserveLongest', False) == bool(source):
+            info = cached
+        else:
+            info = inspect_dds(path, mirror=mirror, preserve_longest=source)
         slots = consumers[folded]
         safe = bool(slots) and slots <= _NORMALIZED_SLOTS and not runtime_custom and all(
             ref == rel and not _kv(section, 'path')
