@@ -15,6 +15,7 @@ from studio.core.mod_library.scanner import (
     build_char_token_map,
     detect_mod_folder_char,
     find_mod_inis,
+    inactive_base,
     scan_eff_library,
     set_folder_inis_live,
 )
@@ -30,7 +31,11 @@ def _check_folder_name(name: str) -> None:
 def checked_eff_mod_folder(plugin_dir: Path, name: str, in_mods: bool) -> Path:
     """Only delete real packages; junction detachment is handled separately."""
     _check_folder_name(name)
-    path = plugin_dir / ('mods' if in_mods else 'mod_library') / name
+    if (plugin_dir/'ui_texture_state/links').is_dir():
+        from studio.textures.packages import model_links
+        if name.casefold() in model_links(plugin_dir):
+            raise ValueError('请先解除贴图联动，再删除模型包')
+    path = (plugin_dir/'mods' if in_mods else inactive_base(plugin_dir, name)) / name
     if path.is_symlink() or is_mod_junction(path) or not any(find_mod_inis(path)):
         raise ValueError(tr('library.errors.mod_not_found', folder=name))
     return path
@@ -78,10 +83,15 @@ def archive_mods_to_library(
     moved: list[str] = []
     failed: list[tuple[str, str]] = []
     for name in target_names:
+        if name.startswith('.'):
+            continue
         src = mods_dir / name
         if not src.is_dir():
             continue
         try:
+            if toggle_linked_model(plugin_dir, name, False):
+                moved.append(name)
+                continue
             if is_mod_junction(src):
                 remove_mod_junction(src)
                 moved.append(name)
@@ -91,9 +101,20 @@ def archive_mods_to_library(
             dst = unique_dest(lib_dir, name)
             shutil.move(str(src), str(dst))
             moved.append(dst.name)
-        except (OSError, RuntimeError) as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             failed.append((name, str(exc)))
     return {'moved': moved, 'failed': failed}
+
+
+def toggle_linked_model(plugin_dir: Path, folder: str, enabled: bool, *, root=None, data_root=None) -> bool:
+    if not (plugin_dir/'ui_texture_state/links').is_dir():
+        return False
+    from studio.textures.packages import linked_toggle, model_links
+    record = model_links(plugin_dir).get(folder.casefold())
+    if not record:
+        return False
+    linked_toggle(plugin_dir, record['textureId'], enabled, from_model=True, root=root, data_root=data_root)
+    return True
 
 
 def activate_mod_in_library(
@@ -118,9 +139,11 @@ def activate_mod_in_library(
     if target_dir.is_dir():
         in_mods = True
     else:
-        target_dir = lib_dir / folder_name
+        target_dir = inactive_base(plugin_dir, folder_name) / folder_name
     if not target_dir.is_dir():
         raise RuntimeError(tr('library.errors.mod_not_found', folder=folder_name))
+    if toggle_linked_model(plugin_dir, folder_name, True, root=root, data_root=data_root):
+        return {'activated': folder_name, 'disabled': []}
 
     token_map = build_char_token_map(root)
     target_char = detect_mod_folder_char(root, target_dir, token_map)
@@ -140,6 +163,9 @@ def activate_mod_in_library(
             other_src = Path(dent.path)
             if detect_mod_folder_char(root, other_src, token_map) != target_char:
                 continue
+            if toggle_linked_model(plugin_dir, dent.name, False):
+                disabled.append(dent.name)
+                continue
             if is_mod_junction(other_src):
                 try:
                     remove_mod_junction(other_src)
@@ -156,7 +182,7 @@ def activate_mod_in_library(
             disabled.append(dent.name)
 
     if not in_mods:
-        src = lib_dir / folder_name
+        src = target_dir
         dst = unique_dest(mods_dir, folder_name)
         shutil.move(str(src), str(dst))
         final_dir = dst
@@ -193,6 +219,8 @@ def deactivate_mod_to_library(
     lib_dir.mkdir(parents=True, exist_ok=True)
     if not src.is_dir() and not is_mod_junction(src):
         raise RuntimeError(tr('library.errors.mods_not_found', folder=folder_name))
+    if toggle_linked_model(plugin_dir, folder_name, False):
+        return folder_name
     if is_mod_junction(src):
         # Detach top-level NTFS junction safely without modifying external library target.
         remove_mod_junction(src)
@@ -215,8 +243,7 @@ def delete_eff_mod(
     _check_folder_name(folder_name)
     if is_folder_ignored(data_root, plugin_dir, folder_name):
         raise ValueError(tr('library.errors.ignored_mod', folder=folder_name))
-    sub = 'mods' if in_mods else 'mod_library'
-    target = plugin_dir / sub / folder_name
+    target = (plugin_dir/'mods' if in_mods else inactive_base(plugin_dir, folder_name)) / folder_name
     if is_mod_junction(target):
         remove_mod_junction(target)
         return

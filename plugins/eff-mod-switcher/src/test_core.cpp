@@ -272,6 +272,7 @@ void RunControlTests(const fs::path& plugin) {
 void RunExclusionTests(const fs::path& plugin) {
   std::printf("== Scan exclusion list (config-driven, no hard-coded folders) ==\n");
   SwitcherCore::SetScanExclusions({});
+  CHECK(SwitcherCore::IsExcludedFolderName(L".Textures"), "reserved texture packages");
   CHECK(!SwitcherCore::IsExcludedFolderName(L"ExternalTool-Live"),
         "no hard-coded third-party exclusions by default");
   SwitcherCore::SetScanExclusions({L" ExternalTool-Live ", L".ExternalTool-Live*", L"Tool ?"});

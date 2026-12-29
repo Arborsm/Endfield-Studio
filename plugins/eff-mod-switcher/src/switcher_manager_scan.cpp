@@ -88,6 +88,7 @@ void SetScanExclusions(std::vector<std::wstring> names) {
 
 bool IsExcludedFolderName(const std::wstring& name) {
   if (name.empty()) return false;
+  if (_wcsicmp(name.c_str(), L".textures") == 0) return true;
   std::lock_guard<std::mutex> lk(ScanExclusionsMutex());
   for (const auto& pattern : ScanExclusions()) {
     if (GlobMatch(pattern, name)) return true;

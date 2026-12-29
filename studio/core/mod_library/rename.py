@@ -101,7 +101,11 @@ def rename_eff_mod(
     if is_folder_ignored(data_root, plugin_dir, clean_new):
         raise ValueError(tr('library.errors.ignored_target', name=clean_new))
 
-    base = plugin_dir / ('mods' if in_mods else 'mod_library')
+    from studio.core.mod_library.scanner import inactive_base
+    from studio.textures.packages import model_links
+    if old.casefold() in model_links(plugin_dir):
+        raise ValueError('请先解除贴图联动，再重命名模型')
+    base = plugin_dir/'mods' if in_mods else inactive_base(plugin_dir, old)
     src = base / old
     if not src.is_dir():
         raise ValueError(tr('library.errors.mod_not_found', folder=old))

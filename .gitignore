@@ -69,3 +69,4 @@ apps/*/src-tauri/gen/
 !/tests/fixtures/corpus/*.json
 !/tests/fixtures/corpus_textures/*.json
 /staged/
+plugins/eff-ui-textures/bin/

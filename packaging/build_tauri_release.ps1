@@ -6,6 +6,7 @@ param(
   [switch]$SkipFrontend,
   [switch]$SkipFreeze,
   [switch]$SkipSmokeTest,
+  [string]$EffSource = "",
   [string]$AddonSource = ""
 )
 # Tauri-era portable release assembly.
@@ -54,9 +55,16 @@ try {
   }
 
   if (-not $SkipPluginBuild) {
+    & "./plugins/eff-ui-textures/build-bundle.ps1" -EffSource $EffSource
     Write-Host "=== Building eff_mod_switcher.dll ==="
     cmd /c "plugins\eff-mod-switcher\build.bat"
     if ($LASTEXITCODE -ne 0) { throw "plugins/eff-mod-switcher/build.bat failed ($LASTEXITCODE)" }
+  }
+  $textureBin = "plugins/eff-ui-textures/bin"
+  $textureVersion = Get-Content -Raw "$textureBin/version.json" | ConvertFrom-Json
+  if (!$textureVersion.version -or $textureVersion.host -ne '2.0.43') { throw 'Invalid texture bridge manifest' }
+  foreach ($dll in 'eff.dll','eff_ui_textures.dll') {
+    if ((Get-FileHash "$textureBin/$dll").Hash -ne $textureVersion.$dll) { throw "Invalid bundled $dll" }
   }
   $switcherDll = "plugins/eff-mod-switcher/bin/eff_mod_switcher.dll"
   if (-not (Test-Path $switcherDll)) {
@@ -125,6 +133,10 @@ try {
   }
 
   New-Item -ItemType Directory -Force "$Output/plugins/eff-mod-switcher/bin" | Out-Null
+  New-Item -ItemType Directory -Force "$Output/$textureBin" | Out-Null
+  foreach ($file in 'version.json','eff.dll','eff_ui_textures.dll') {
+    Copy-Item "$textureBin/$file" "$Output/$textureBin/"
+  }
   Copy-Item $switcherDll "$Output/plugins/eff-mod-switcher/bin/eff_mod_switcher.dll"
   if (Test-Path "plugins/eff-mod-switcher/README.md") {
     Copy-Item "plugins/eff-mod-switcher/README.md" "$Output/plugins/eff-mod-switcher/README.md"

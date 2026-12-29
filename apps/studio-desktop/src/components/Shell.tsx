@@ -261,6 +261,10 @@ export function Shell({ children }: { children: ReactNode }) {
             }
             void (async () => {
               const route = pathnameRef.current;
+              if (route === '/textures') {
+                window.dispatchEvent(new CustomEvent('textures-drop', { detail: paths }));
+                return;
+              }
               const tr = tRef.current;
               const rawInstallDir = settingsRef.current.install_dir;
               const installDir =

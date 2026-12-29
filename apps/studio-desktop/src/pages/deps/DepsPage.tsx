@@ -12,6 +12,7 @@ import { Button, makeStyles, ProgressBar, Spinner, Switch, Text } from '@fluentu
 import { DownloadIcon, ExternalLinkIcon, HistoryIcon, RefreshIcon } from '../../components/Icons';
 import { MarkdownView } from '../../components/MarkdownView';
 import { StatusPill, StudioCard } from '../../components/StudioPrimitives';
+import { PluginCard } from '../textures/PluginCard';
 import { ECOSYSTEM_SPECS } from '../../ecosystems/registry';
 import type { EcosystemId } from '../../ecosystems/types';
 import { call } from '../../rpc/client';
@@ -496,7 +497,7 @@ export function DepsPage() {
             ) : null}
           </div>
 
-          {renderCard(GAME_DIR_CARD)}
+          <div id="game-dir">{renderCard(GAME_DIR_CARD)}</div>
 
           {visibleEcos.length > 1 ? (
             <div
@@ -569,7 +570,7 @@ export function DepsPage() {
               />
             </>
           ) : (
-            <>{ECO_DEP_CARDS.eff.map(renderCard)}</>
+            <>{ECO_DEP_CARDS.eff.map(renderCard)}<PluginCard /></>
           )}
 
           {!IS_WINDOWS_HOST ? (

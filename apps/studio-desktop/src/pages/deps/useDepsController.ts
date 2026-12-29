@@ -32,7 +32,9 @@ export function useDepsController() {
   const updateReport = useAppStore((s) => s.updateReport);
   const setUpdateReport = useAppStore((s) => s.setUpdateReport);
   const setDropToast = useAppStore((s) => s.setDropToast);
-  const [tab, setTab] = useState<EcosystemId>(() => readStoredDepsTab(activeEcosystem));
+  const [tab, setTab] = useState<EcosystemId>(() =>
+    location.hash === '#texture-plugin' ? 'eff' : readStoredDepsTab(activeEcosystem),
+  );
   const [deps, setDeps] = useState<Record<string, DepProbeEntry> | null>(null);
   const [wine, setWine] = useState<WineStatusInfo | null>(null);
   const [runtimes, setRuntimes] = useState<EcosystemStatusSnapshot | null>(null);

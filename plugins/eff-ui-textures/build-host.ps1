@@ -1,4 +1,4 @@
-param([string]$EffSource)
+param([string]$EffSource,[switch]$Bundle)
 $ErrorActionPreference='Stop'
 $root=Resolve-Path "$PSScriptRoot/../.."
 $src=if($EffSource){(Resolve-Path $EffSource).Path}else{Join-Path $root 'upstream/EFF'}
@@ -37,6 +37,7 @@ Replace-Panel 'if(DrawNavPill(perfLbl,showPerf,palette)){' @'
 if(hasTextures){
       if(DrawNavPill(texturesLbl,showUiTextures,palette)){
         showUiTextures=!showUiTextures;
+        if(!showUiTextures)ClosePick(true);
         showPerf=false;
         showSettings=false;
         saveLayoutAt=GetTickCount64()+500;
@@ -45,9 +46,12 @@ if(hasTextures){
       ImGui::SameLine(0.f,sp);
     }
     if(DrawNavPill(perfLbl,showPerf,palette)){
+      if(showUiTextures)ClosePick(true);
       showUiTextures=false;
 '@
-Replace-Panel 'showSettings=!showSettings;' 'showUiTextures=false;showSettings=!showSettings;'
+Replace-Panel 'StopHold();ShowWindow(hwnd,SW_HIDE);' 'if(showUiTextures)ClosePick(true);StopHold();ShowWindow(hwnd,SW_HIDE);'
+Replace-Panel '~Window(){' '~Window(){if(pickOverlay)ClosePick(true);'
+Replace-Panel 'showSettings=!showSettings;' 'if(showUiTextures)ClosePick(true);showUiTextures=false;showSettings=!showSettings;'
 Replace-Panel 'if(showSettings)Settings();' 'if(showUiTextures)DrawUiTexturesPage(); else if(showSettings)Settings();'
 Replace-Panel '!panel->showPerf&&panel->restoreCharacter' '!panel->showPerf&&!panel->showUiTextures&&panel->restoreCharacter'
 Push-Location $out
@@ -55,3 +59,6 @@ try {
     cmd /c build.bat
     if($LASTEXITCODE){throw 'EFF host build failed'}
 } finally {Pop-Location}
+if($Bundle){
+    & "$PSScriptRoot/stage.ps1" -HostPath "$out/bin/resource-directory-entry-format3/eff.dll"
+}

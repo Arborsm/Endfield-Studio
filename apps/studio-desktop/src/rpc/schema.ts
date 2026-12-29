@@ -1669,6 +1669,58 @@ export interface GbDownloadStartParams {
   targetEcosystem?: DeployTarget;
 }
 
+export interface TextureSlot {model:string; material:string;slot:string;texture:string}
+export interface TextureAsset {
+  width?: number | null; height?: number | null;
+  assetId: number; version: string; name: string; kind: 'Texture2D' | 'Sprite';
+  target: string; category: string; pathId: string;
+}
+export interface TextureDetail extends TextureAsset {
+  showingAtlas?: boolean; regionError?: string;
+  atlasRegion?: {rect:number[];rotation:number;offset:number[];scale?:number;flip?:string;manual?:boolean};
+  width: number; height: number; textureWidth: number; textureHeight: number;
+  texture: string; rect?: string; border?: string; pivot?: number[]; ppu?: number; preview: string; alpha?: number[];
+}
+export interface TextureFrame {
+  id: string; rowId?:string; source: string; name: string; width: number; height: number;
+  fit?: 'contain' | 'stretch' | 'crop'; condition?: string; section?: string; ini?: string;
+  defaults?: Record<string,number>; variables?:string[]; activeDefault?:boolean; branch?:number;
+  line?: number; excerpt?: string; entry?: string; trace?: string[]; importId?: string; resourceIni?: string; resource?: string; file?: string;
+  alias?: string; error?: string; unreferenced?: boolean; excluded?: boolean; original?: boolean;
+  region?: { rect: number[]; rotation?: number; offset?: number[] };
+}
+export interface TextureRule {
+  textureWidth?:number;textureHeight?:number;dynamic?:boolean;exportRequested?:boolean;
+  rank?: number;
+  id: string; name: string; type: 'Sprite' | 'RawImage'; scope: 'control' | 'resource';
+  page?: string; control?: string; all?: number; target?: string; width: number; height: number;
+  rect?: string; border?: string; pivot?: number[]; ppu?: number; uv?: string; texture?: string; frames: TextureFrame[];
+  variant?: 'manual'|'conditions'|'carousel'|'fixed'; values?:Record<string,number>; fallback?:string;
+  assetId?: number; version?: string; group?: string; master?: number; order?: string; playback?: string; interval_seconds?: number;
+}
+export interface TextureDraft {
+  id: string; name: string; author: string; version: string; priority: number;
+  rows: TextureFrame[]; rules: TextureRule[]; cover?: string; efmi?: string[];
+}
+export interface TextureUpdate {
+  token: string; active: boolean; version?: string; priority: number;
+  changes: {id: string; name: string; previousName?: string; kind: 'added'|'modified'|'unchanged'|'removed'}[];
+  progress: {key: string; current: string; effect: 'retained'|'removed'|'detached'|'unknown'; before: number|null; after: number|null}[];
+}
+export interface TexturePackage {
+  updateReview?: TextureUpdate | null;
+  reviewScope?: string; partial?: boolean;
+  linkedModel?: string;
+  conflicts?: {target:string;source:string;winner:string|null;binding?:string;otherBinding?:string;group?:string;winningBinding?:string}[];
+  id: string; name: string; version: string; author: string; priority: number; path: string;
+  coverPreview?:string; error?: string; folder: string; active: boolean | null; revision: string;
+  rules: (TextureRule & { files: string[]; fixed_item?: string })[];
+}
+export interface TextureStatus {
+  state: string; game: string; bundled: string; installed?: string; tag?: string;
+  preview?: string; managed?: boolean; replaceHost?: boolean; busy?: boolean; live?: { instance?: string; active?: Record<string,number>; observed?:Record<string,{matches:number;changed:boolean;ambiguous:boolean;paths:string[]}>; hits?:number; filtered?:number; visibilityLimited?:boolean; discoveries?:number; revisits?:number; pictures?:number; bytes?:number; durationMs?:number; decodes?:number; peakDecodes?:number; totalDeferred?:number; queue?:number; conflicts?:number; failed?:number };
+}
+
 export interface RpcEndpoint<P, R> {
   params: P;
   result: R;
@@ -2062,15 +2114,15 @@ export interface RpcMethodMap {
   'library.scan': RpcEndpoint<{ force?: boolean } | void, EffLibraryScanResult>;
   'library.activate': RpcEndpoint<
     { folder: string; inMods?: boolean; exclusive?: boolean },
-    { scan?: EffLibraryScanResult }
+    { scan?: EffLibraryScanResult; linkedTexture?: {id:string; revision:string; disabled:boolean}|null }
   >;
   'library.deactivate': RpcEndpoint<
     { folder: string; inMods?: boolean },
-    { scan?: EffLibraryScanResult }
+    { scan?: EffLibraryScanResult; linkedTexture?: {id:string; revision:string; disabled:boolean}|null }
   >;
   'library.archive': RpcEndpoint<
     { folder: string; inMods?: boolean },
-    { scan?: EffLibraryScanResult }
+    { scan?: EffLibraryScanResult; linkedTexture?: {id:string; revision:string; disabled:boolean}|null }
   >;
   'library.delete': RpcEndpoint<
     {
@@ -2160,6 +2212,27 @@ export interface RpcMethodMap {
     },
     { jobId: string; modCount: number }
   >;
+  'textures.status': RpcEndpoint<void, TextureStatus>;
+  'textures.plugin': RpcEndpoint<{preview: string; recover?: boolean; remove?: boolean; confirmHost?: boolean}, TextureStatus>;
+  'textures.refresh': RpcEndpoint<{id: string; revision: string; disabled?: boolean}, {result: string; hits?: number; conflicts?: number; failures?: number; waiting?: number; skipped?: number}>;
+  'textures.list': RpcEndpoint<void, {drafts: string[]; packages: TexturePackage[]; legacy: string[]; picks: TextureRule[];pickErrors?:string[];linkErrors?:string[]}>;
+  'textures.pick': RpcEndpoint<{id:string;offset?:number}|{id:string;assetId:number;version:string;output?:string},TextureAsset[]|TextureDetail|{path:string}>;
+  'textures.versions': RpcEndpoint<void, {version: string; current: boolean; label: string}[]>;
+  'textures.search': RpcEndpoint<{query?: string; category?: string; kind?: string; offset?: number; limit?: number; ids?: number[]; width?: number; height?: number; version?: string}, TextureAsset[]>;
+  'textures.thumbnail': RpcEndpoint<{assetId: number; version: string; limit?: number}, string>;
+  'textures.detail': RpcEndpoint<{assetId: number; version: string; limit?: number; atlas?: boolean;allowManual?:boolean;manual?:TextureFrame['region']}, TextureDetail>;
+  'textures.material': RpcEndpoint<{assetId:number;version:string;id?:string;frame?:TextureFrame;selection?:TextureSlot;output?:string}, TextureSlot[] | {path:string}>;
+  'textures.batch': RpcEndpoint<{assets: TextureAsset[]; output?: string; measure?: boolean} | {retry: string; output?: string}, {jobId:string}>;
+  'textures.sources': RpcEndpoint<{id: string; paths: string[]; efmi?: boolean}, TextureFrame[]>;
+  'textures.preview': RpcEndpoint<{id: string; frame: TextureFrame; size?: number[]; limit?: number; border?:string; controlSize?:number[]}, string>;
+  'textures.load': RpcEndpoint<{id: string}, TextureDraft>;
+  'textures.save': RpcEndpoint<{id: string; draft: TextureDraft}, object>;
+  'textures.variant': RpcEndpoint<{rule:TextureRule}, {id:string;original:boolean}>;
+  'textures.release': RpcEndpoint<{confirmedUpdate?:string;confirmedScope?:string;action:'check'|'export'|'publish';id:string;draft:TextureDraft;output?:string;update?:boolean;confirmed?:TexturePackage['conflicts']}, {jobId:string}>;
+  'textures.check': RpcEndpoint<{id: string; draft: TextureDraft}, TexturePackage>;
+  'textures.export': RpcEndpoint<{confirmedScope?:string;id: string; draft: TextureDraft; output: string}, TexturePackage>;
+  'textures.publish': RpcEndpoint<{confirmedUpdate?:string;confirmedScope?:string;id: string; draft: TextureDraft; update?: boolean; confirmed?:TexturePackage['conflicts']}, TexturePackage>;
+  'textures.package': RpcEndpoint<({path: string; inspect?:boolean; edit?:boolean; update?: boolean; confirmedUpdate?:string; disabled?:boolean; newId?: string; priority?: number} | {id: string; enabled: boolean} | {id:string;model:string} | {removePick:string}) & {confirmed?: TexturePackage['conflicts']}, object>;
   'texturePerf.import': RpcEndpoint<{ path: string }, TexturePerfImportResult>;
   'texturePerf.compare': RpcEndpoint<
     {
@@ -2219,7 +2292,7 @@ export interface RpcMethodMap {
     { jobId?: string } | void,
     { job?: BackendJobSummary; jobs?: BackendJobSummary[] }
   >;
-  'job.cancel': RpcEndpoint<{ jobId: string }, { ok?: boolean }>;
+  'job.cancel': RpcEndpoint<{ jobId: string }, { cancelled: boolean }>;
   'job.clearFinished': RpcEndpoint<void, { cleared: number }>;
   'logs.list': RpcEndpoint<void, { files: Array<{ name: string; path: string; size?: number }> }>;
   'logs.read': RpcEndpoint<{ path: string; maxBytes?: number }, { content: string }>;
