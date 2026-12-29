@@ -1128,6 +1128,30 @@ def _resolve_tracked_conditions(
 _is_shadow_only_guard = is_non_main_pass_condition
 
 
+_SKIP_HELPER_SUBSTRINGS = (
+    'efmiv1\\',
+    'rabbitfx\\',
+    'efmittl\\',
+    'restore',
+    'texturesend',
+    'cutoutend',
+    'nativeend',
+    'exit',
+    'customshader_',
+    'mergedskeleton',
+    'clear',
+)
+_DRAW_COMP_EXACT_RE = re.compile(r'CommandList_Draw_Component\d+')
+_HELPER_ALIAS_RE = re.compile(
+    rf'^(Resource[^\s=;]+)\s*=\s*{_REF_KW}(Resource[^\s;]+)', re.IGNORECASE
+)
+_HELPER_PS_ASSIGN_RE = re.compile(
+    rf'^(ps-t(?:\d+|\[[^\]]+\]))\s*=\s*{_REF_KW}(Resource[^\s;]+)',
+    re.IGNORECASE,
+)
+_HELPER_RUN_RE = re.compile(r'run\s*=\s*(\S+)', re.IGNORECASE)
+
+
 class TextureHelperTracer:
     """Tracer for non-draw texture setup helpers."""
 
@@ -1152,6 +1176,7 @@ class TextureHelperTracer:
         self.infer_texture_kind = infer_texture_kind
         self.key_swaps = key_swaps or {}
         self.dynamic_variables = set(dynamic_variables or ())
+        self._dynamic_cf = frozenset(str(v).casefold() for v in self.dynamic_variables)
 
     @staticmethod
     def _record_alias_arms(
@@ -1203,25 +1228,10 @@ class TextureHelperTracer:
         if helper_name in visited or len(visited) > 8:
             return
         low_name = helper_name.lower()
-        if any(
-            skip in low_name
-            for skip in (
-                'efmiv1\\',
-                'rabbitfx\\',
-                'efmittl\\',
-                'restore',
-                'texturesend',
-                'cutoutend',
-                'nativeend',
-                'exit',
-                'customshader_',
-                'mergedskeleton',
-                'clear',
-            )
-        ):
+        if any(skip in low_name for skip in _SKIP_HELPER_SUBSTRINGS):
             return
         sec = resolve_section_name(self.section_map, helper_name)
-        if sec is None or re.fullmatch(r'CommandList_Draw_Component\d+', sec.name):
+        if sec is None or _DRAW_COMP_EXACT_RE.fullmatch(sec.name):
             return
         if any(
             self.draw_re.search(raw.strip()) or self.ttl_run_re.match(raw.strip())
@@ -1245,14 +1255,9 @@ class TextureHelperTracer:
         # Namespaced aliases (``Resource\Ns\CurrentD = ref Resource\Ns\Outfit_D``,
         # Perlica Velvet Nocturne) are aliases too; the RabbitFX/EFMITTL handoff
         # namespaces keep their own path below.
-        alias_re = re.compile(
-            rf'^(Resource[^\s=;]+)\s*=\s*{_REF_KW}(Resource[^\s;]+)', re.IGNORECASE
-        )
-        ps_assign_re = re.compile(
-            rf'^(ps-t(?:\d+|\[[^\]]+\]))\s*=\s*{_REF_KW}(Resource[^\s;]+)',
-            re.IGNORECASE,
-        )
-        dynamic_cf = {str(v).casefold() for v in self.dynamic_variables}
+        alias_re = _HELPER_ALIAS_RE
+        ps_assign_re = _HELPER_PS_ASSIGN_RE
+        dynamic_cf = self._dynamic_cf
 
         # Object-system texture dispatch (Si Ink Mist CommandList019 style):
         # helpers branch on plain integer variables such as ``$v076`` that the
@@ -1352,7 +1357,7 @@ class TextureHelperTracer:
                         # conditional arms of this alias.
                         alias_colors.pop(alias_name, None)
                 continue
-            rm = re.fullmatch(r'run\s*=\s*(\S+)', st, re.IGNORECASE)
+            rm = _HELPER_RUN_RE.fullmatch(st)
             if rm:
                 self._trace_texture_helper(
                     rm.group(1),

@@ -152,6 +152,50 @@ export function WorkshopPage() {
 
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const [maskPreviewUrls, setMaskPreviewUrls] = useState<Record<string, string>>({});
+  const isMountedRef = useRef(true);
+  const draftTimerRef = useRef<number | null>(null);
+  const pendingDraftRef = useRef<Parameters<typeof saveWorkshopDraft>[0] | null>(null);
+
+  const flushPendingDraft = useCallback(() => {
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    const payload = pendingDraftRef.current;
+    if (!payload) return;
+    pendingDraftRef.current = null;
+    if (saveWorkshopDraft(payload) && isMountedRef.current) {
+      setDraftSavedAt(payload.savedAt);
+    }
+  }, []);
+
+  const cancelPendingDraft = useCallback((forPackageDir?: string) => {
+    if (
+      forPackageDir &&
+      pendingDraftRef.current &&
+      normalizeDraftKey(pendingDraftRef.current.packageDir) !== normalizeDraftKey(forPackageDir)
+    ) {
+      return;
+    }
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    pendingDraftRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const onUnload = () => flushPendingDraft();
+    window.addEventListener('beforeunload', onUnload);
+    window.addEventListener('pagehide', onUnload);
+    return () => {
+      isMountedRef.current = false;
+      window.removeEventListener('beforeunload', onUnload);
+      window.removeEventListener('pagehide', onUnload);
+      flushPendingDraft();
+    };
+  }, [flushPendingDraft]);
 
   const currentSnap = getCurrentSnapshot(history);
   const spec = currentSnap.spec;
@@ -203,8 +247,9 @@ export function WorkshopPage() {
     async (dir: string) => {
       const trimmed = dir.trim();
       if (!trimmed) return;
-      // Immediately detach previous mod's history BEFORE changing packageDir so auto-save can NEVER
-      // stamp Mod A's edits into Mod B's draft key during the async inspect roundtrip!
+      // Flush any debounced draft belonging to the outgoing mod before detaching history,
+      // so auto-save can NEVER stamp Mod A's edits into Mod B's draft key during inspect!
+      flushPendingDraft();
       activeHistoryDirRef.current = '';
       setInfo(null);
       setDraftSavedAt(null);
@@ -275,7 +320,7 @@ export function WorkshopPage() {
         setInspecting(false);
       }
     },
-    [toast, t],
+    [toast, t, flushPendingDraft],
   );
 
   const handlePackageDirResolved = useCallback(
@@ -390,7 +435,7 @@ export function WorkshopPage() {
     };
   }, [info, pkg.parts]);
 
-  // Strictly per-mod auto-save draft to localStorage (only when history genuinely belongs to packageDir!)
+  // Strictly per-mod debounced auto-save draft to localStorage (only when history genuinely belongs to packageDir!)
   useEffect(() => {
     if (inspecting || !packageDir || !info) return;
     const normPkg = normalizeDraftKey(packageDir);
@@ -401,24 +446,38 @@ export function WorkshopPage() {
       return;
     }
     if (history.index === 0) {
+      cancelPendingDraft(packageDir);
       clearWorkshopDraft(packageDir);
       setDraftSavedAt(null);
       return;
     }
-    const now = Date.now();
-    if (
-      saveWorkshopDraft({
-        packageDir,
-        spec,
-        partVisibility: customVisibility,
-        selectedPartId,
-        inspectorTab,
-        savedAt: now,
-      })
-    ) {
-      setDraftSavedAt(now);
+    pendingDraftRef.current = {
+      packageDir,
+      spec,
+      partVisibility: customVisibility,
+      selectedPartId,
+      inspectorTab,
+      savedAt: Date.now(),
+    };
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
     }
-  }, [inspecting, packageDir, info, history.index, spec, customVisibility, selectedPartId, inspectorTab]);
+    draftTimerRef.current = window.setTimeout(() => {
+      draftTimerRef.current = null;
+      flushPendingDraft();
+    }, 450);
+  }, [
+    inspecting,
+    packageDir,
+    info,
+    history.index,
+    spec,
+    customVisibility,
+    selectedPartId,
+    inspectorTab,
+    cancelPendingDraft,
+    flushPendingDraft,
+  ]);
 
   // Evaluate conditional whenExpr against live mod switches/variables
   const isWhenActive = useCallback(
@@ -964,6 +1023,7 @@ export function WorkshopPage() {
                 className="ws-draft-pill"
                 onClick={() => {
                   if (!packageDir) return;
+                  cancelPendingDraft(packageDir);
                   clearWorkshopDraft(packageDir);
                   setDraftSavedAt(null);
                   setCompareOriginal(false);
@@ -1625,6 +1685,7 @@ export function WorkshopPage() {
         onClose={() => setDiffOpen(false)}
         onApplied={(outDir, mode) => {
           if (packageDir) {
+            cancelPendingDraft(packageDir);
             clearWorkshopDraft(packageDir);
             setDraftSavedAt(null);
           }
@@ -1634,6 +1695,7 @@ export function WorkshopPage() {
         }}
         onRestored={() => {
           if (packageDir) {
+            cancelPendingDraft(packageDir);
             clearWorkshopDraft(packageDir);
             setDraftSavedAt(null);
             void loadModIntoWorkshop(packageDir, info?.modName);

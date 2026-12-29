@@ -65,6 +65,8 @@ export interface ScenePart {
   morphs?: MeshMorphs;
   shapeBindings?: Record<string, string>;
   defaultVisible?: boolean;
+  /** True while an initially-hidden switch variant awaits on-demand material loading. */
+  materialsDeferred?: boolean;
 }
 
 function applyEyeThroughHairState(
@@ -349,6 +351,8 @@ export function EffScene({
   const [orbit, setOrbit] = useState<StudioCamera | null>(null);
   const mountRef = useRef<HTMLDivElement>(null);
   const prevPartsRef = useRef<ScenePart[]>([]);
+  const compileEpochRef = useRef(0);
+  const compilingRef = useRef(false);
   const onStatsRef = useRef(onStats);
   const onPlaybackRef = useRef(onPlayback);
   const onProgressFrameRef = useRef(onProgressFrame);
@@ -421,6 +425,9 @@ export function EffScene({
       antialias: true,
       preserveDrawingBuffer: false,
     });
+    // Skip synchronous gl.getProgramInfoLog() readbacks in production so
+    // ANGLE can link shaders across parallel threads via KHR_parallel_shader_compile.
+    renderer.debug.checkShaderErrors = !import.meta.env.PROD;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.setClearColor(0x000000, 0);
@@ -1042,6 +1049,8 @@ export function EffScene({
     let pending = false;
     let cpuTotal = 0, cpuSamples = 0, gpuTotal = 0, gpuSamples = 0;
     const resetTiming = () => {
+      compileEpochRef.current += 1;
+      compilingRef.current = false;
       if (query) {
         gl.deleteQuery(query);
       }
@@ -1233,19 +1242,21 @@ export function EffScene({
             pending = false;
           }
         }
-        const activeQuery = pending ? null : query;
-        if (timer && activeQuery) {
-          gl.beginQuery(timer.TIME_ELAPSED_EXT, activeQuery);
-        }
-        softDepth.capture(st.renderer, st.scene, studioCam.active, Boolean(motion || particles));
-        st.renderer.render(st.scene, studioCam.active);
-        if (timer && activeQuery) {
-          gl.endQuery(timer.TIME_ELAPSED_EXT);
-          pending = true;
-        }
-        if (measuring) {
-          cpuTotal += performance.now() - now;
-          cpuSamples++;
+        if (!compilingRef.current) {
+          const activeQuery = pending ? null : query;
+          if (timer && activeQuery) {
+            gl.beginQuery(timer.TIME_ELAPSED_EXT, activeQuery);
+          }
+          softDepth.capture(st.renderer, st.scene, studioCam.active, Boolean(motion || particles));
+          st.renderer.render(st.scene, studioCam.active);
+          if (timer && activeQuery) {
+            gl.endQuery(timer.TIME_ELAPSED_EXT);
+            pending = true;
+          }
+          if (measuring) {
+            cpuTotal += performance.now() - now;
+            cpuSamples++;
+          }
         }
 
         if (onStatsRef.current && now - lastStatsPush > 240) {
@@ -1254,7 +1265,7 @@ export function EffScene({
           const avg = sorted.reduce((acc, v) => acc + v, 0) / Math.max(1, sorted.length);
           const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? avg;
           onStatsRef.current({
-            cpuMs: cpuTotal / cpuSamples,
+            cpuMs: cpuSamples > 0 ? cpuTotal / cpuSamples : 0,
             gpuMs: gpuSamples ? gpuTotal / gpuSamples : null,
             frameAvgMs: avg,
             frameP95Ms: p95,
@@ -2108,11 +2119,15 @@ export function EffScene({
     const catalogRoots = new Set<THREE.Object3D>();
     const outlineMatByBase = new Map<THREE.Material, THREE.ShaderMaterial>();
     const hasHairtPass = parts.some((p) => {
+      if (p.materialsDeferred) return false;
       const all = [...(p.materials ?? []), ...(p.extraPassMaterials ?? [])];
       return all.some((m) => m.userData?.role === 'hairt');
     });
 
     for (const part of parts) {
+      if (part.materialsDeferred) {
+        continue;
+      }
       if (part.catalogMesh) {
         const mesh = part.catalogMesh;
         let root: THREE.Object3D = mesh;
@@ -2375,7 +2390,40 @@ export function EffScene({
     st.boneInteract.configure(st.interactDefs, st.bonePullRules, st.skeletonRoots ?? []);
     disposeSceneParts(prevParts, parts);
     prevPartsRef.current = parts;
+
+    const compileEpoch = ++compileEpochRef.current;
+    compilingRef.current = false;
+    const glCtx = st.renderer.getContext?.();
+    const hasRenderableVisible = parts.some(
+      (part) => !part.materialsDeferred && (part.catalogMesh ? part.catalogMesh.visible : part.defaultVisible !== false),
+    );
+    if (
+      hasRenderableVisible &&
+      typeof st.renderer.compileAsync === 'function' &&
+      !glCtx?.isContextLost?.()
+    ) {
+      compilingRef.current = true;
+      const fallbackTimer = window.setTimeout(() => {
+        if (compileEpochRef.current === compileEpoch) {
+          compilingRef.current = false;
+        }
+      }, 8000);
+      const finishCompile = () => {
+        window.clearTimeout(fallbackTimer);
+        if (compileEpochRef.current === compileEpoch) {
+          compilingRef.current = false;
+        }
+      };
+      try {
+        Promise.resolve(st.renderer.compileAsync(st.scene, st.camera)).then(finishCompile, finishCompile);
+      } catch {
+        finishCompile();
+      }
+    }
+
     return () => {
+      compileEpochRef.current += 1;
+      compilingRef.current = false;
       for (const root of catalogRoots) {
         root.removeFromParent();
       }

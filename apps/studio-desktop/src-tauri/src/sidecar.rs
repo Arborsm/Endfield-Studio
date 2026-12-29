@@ -21,9 +21,132 @@ use crate::roots::RootRegistry;
 
 const STDOUT_BUF_CAPACITY: usize = 64 * 1024;
 
+#[derive(Default)]
+struct EarlyBuffer {
+    pending_error: Option<String>,
+    pending_roots: Vec<(String, PathBuf)>,
+    pending_rpc: Vec<String>,
+    pending_stderr: Vec<String>,
+    pending_exit: bool,
+}
+
+struct DispatchState<S> {
+    sink: Option<S>,
+    buffer: EarlyBuffer,
+}
+
+impl<S> Default for DispatchState<S> {
+    fn default() -> Self {
+        Self {
+            sink: None,
+            buffer: EarlyBuffer::default(),
+        }
+    }
+}
+
+trait DispatchSink {
+    fn register_root(&self, id: &str, path: &std::path::Path);
+    fn emit_error(&self, err: &str);
+    fn emit_rpc(&self, raw_json: &str);
+    fn emit_stderr(&self, line: &str);
+    fn emit_exit(&self);
+}
+
+struct TauriSink {
+    app: AppHandle,
+}
+
+impl DispatchSink for TauriSink {
+    fn register_root(&self, id: &str, path: &std::path::Path) {
+        let registry = self.app.state::<RootRegistry>();
+        registry.register(id, path);
+    }
+
+    fn emit_error(&self, err: &str) {
+        let _ = self.app.emit("studio-backend-error", err);
+    }
+
+    fn emit_rpc(&self, raw_json: &str) {
+        if let Some(raw) = parse_rpc_raw(raw_json) {
+            let _ = self.app.emit("studio-rpc", raw);
+        }
+    }
+
+    fn emit_stderr(&self, line: &str) {
+        let _ = self
+            .app
+            .emit("studio-backend-stderr", serde_json::json!({ "line": line }));
+    }
+
+    fn emit_exit(&self) {
+        let _ = self.app.emit("studio-backend-exit", serde_json::json!({}));
+    }
+}
+
+impl<S: DispatchSink> DispatchState<S> {
+    fn attach(&mut self, sink: S) {
+        let buf = std::mem::take(&mut self.buffer);
+        if let Some(err) = buf.pending_error {
+            sink.emit_error(&err);
+        }
+        for (id, path) in buf.pending_roots {
+            sink.register_root(&id, &path);
+        }
+        for raw_json in buf.pending_rpc {
+            sink.emit_rpc(&raw_json);
+        }
+        for line in buf.pending_stderr {
+            sink.emit_stderr(&line);
+        }
+        if buf.pending_exit {
+            sink.emit_exit();
+        }
+        self.sink = Some(sink);
+    }
+
+    fn send_error(&mut self, err: String) {
+        if let Some(sink) = &self.sink {
+            sink.emit_error(&err);
+        } else {
+            self.buffer.pending_error = Some(err);
+        }
+    }
+
+    fn send_rpc(&mut self, raw_json: &str, roots: &[(String, PathBuf)]) {
+        if let Some(sink) = &self.sink {
+            for (id, path) in roots {
+                sink.register_root(id, path);
+            }
+            sink.emit_rpc(raw_json);
+        } else {
+            if !roots.is_empty() {
+                self.buffer.pending_roots.extend(roots.iter().cloned());
+            }
+            self.buffer.pending_rpc.push(raw_json.to_string());
+        }
+    }
+
+    fn send_stderr(&mut self, line: String) {
+        if let Some(sink) = &self.sink {
+            sink.emit_stderr(&line);
+        } else {
+            self.buffer.pending_stderr.push(line);
+        }
+    }
+
+    fn send_exit(&mut self) {
+        if let Some(sink) = &self.sink {
+            sink.emit_exit();
+        } else {
+            self.buffer.pending_exit = true;
+        }
+    }
+}
+
 pub struct SidecarState {
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     child: Mutex<Option<Child>>,
+    dispatch: Arc<Mutex<DispatchState<TauriSink>>>,
 }
 
 impl Default for SidecarState {
@@ -37,6 +160,115 @@ impl SidecarState {
         Self {
             stdin: Arc::new(Mutex::new(None)),
             child: Mutex::new(None),
+            dispatch: Arc::new(Mutex::new(DispatchState::default())),
+        }
+    }
+
+    /// Spawn the Python backend immediately (before Tauri/WebView2 starts).
+    /// Early protocol frames and `fs.roots` updates are buffered until
+    /// [`attach_app`] binds the `AppHandle` in `.setup()`.
+    pub fn spawn_early(&self) {
+        if let Ok(guard) = self.child.lock() {
+            if guard.is_some() {
+                return;
+            }
+        }
+        let launch = match resolve_backend_launch() {
+            Ok(l) => l,
+            Err(err) => {
+                if let Ok(mut d) = self.dispatch.lock() {
+                    d.send_error(err);
+                }
+                return;
+            }
+        };
+
+        let mut command = Command::new(&launch.program);
+        command
+            .args(&launch.args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        apply_clean_backend_env(&mut command, std::env::vars_os(), launch.is_frozen);
+        if let Some(cwd) = &launch.cwd {
+            command.current_dir(cwd);
+        }
+        // Avoid flashing a console window for the console-subsystem python.exe.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let mut child = match command.spawn() {
+            Ok(c) => c,
+            Err(err) => {
+                if let Ok(mut d) = self.dispatch.lock() {
+                    d.send_error(format!("failed to spawn backend: {err}"));
+                }
+                return;
+            }
+        };
+
+        let child_stdin = child.stdin.take();
+        let child_stdout = child.stdout.take();
+        let child_stderr = child.stderr.take();
+
+        if let Ok(mut guard) = self.stdin.lock() {
+            *guard = child_stdin;
+        }
+        if let Ok(mut guard) = self.child.lock() {
+            *guard = Some(child);
+        }
+
+        // stdout reader: the only protocol channel.
+        if let Some(stdout) = child_stdout {
+            let dispatch = Arc::clone(&self.dispatch);
+            thread::spawn(move || {
+                let mut reader = BufReader::with_capacity(STDOUT_BUF_CAPACITY, stdout);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    match reader.read_line(&mut line) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if parse_rpc_raw(trimmed).is_none() {
+                        continue;
+                    }
+                    // Extract any fs.roots entries before emitting so studiofs
+                    // never lags behind the webview observing the notification.
+                    let roots = if maybe_fs_roots(trimmed) {
+                        extract_fs_roots(trimmed)
+                    } else {
+                        Vec::new()
+                    };
+                    if let Ok(mut d) = dispatch.lock() {
+                        d.send_rpc(trimmed, &roots);
+                    }
+                }
+                if let Ok(mut d) = dispatch.lock() {
+                    d.send_exit();
+                }
+            });
+        }
+
+        // stderr reader: free-form diagnostics, forwarded for the logs page.
+        if let Some(stderr) = child_stderr {
+            let dispatch = Arc::clone(&self.dispatch);
+            thread::spawn(move || {
+                let reader = BufReader::new(stderr);
+                for line in reader.lines().map_while(Result::ok) {
+                    if let Ok(mut d) = dispatch.lock() {
+                        d.send_stderr(line);
+                    }
+                }
+            });
         }
     }
 }
@@ -246,117 +478,48 @@ fn resolve_backend_launch() -> Result<BackendLaunch, String> {
     Err("no usable studio backend found".into())
 }
 
-pub fn spawn_backend(app: &AppHandle) {
-    let launch = match resolve_backend_launch() {
-        Ok(l) => l,
-        Err(err) => {
-            let _ = app.emit("studio-backend-error", err);
-            return;
-        }
-    };
-
-    let mut command = Command::new(&launch.program);
-    command
-        .args(&launch.args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    apply_clean_backend_env(&mut command, std::env::vars_os(), launch.is_frozen);
-    if let Some(cwd) = &launch.cwd {
-        command.current_dir(cwd);
-    }
-    // Avoid flashing a console window for the console-subsystem python.exe.
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let mut child = match command.spawn() {
-        Ok(c) => c,
-        Err(err) => {
-            let _ = app.emit(
-                "studio-backend-error",
-                format!("failed to spawn backend: {err}"),
-            );
-            return;
-        }
-    };
-
-    let child_stdin = child.stdin.take();
-    let child_stdout = child.stdout.take();
-    let child_stderr = child.stderr.take();
-
+/// Bind the Tauri `AppHandle` to the early-spawned sidecar, immediately
+/// registering any buffered `fs.roots` in `RootRegistry` before flushing
+/// queued protocol frames to the webview.
+pub fn attach_app(app: &AppHandle) {
     let state = app.state::<SidecarState>();
-    if let Ok(mut guard) = state.stdin.lock() {
-        *guard = child_stdin;
+    // Fallback if a caller skipped `spawn_early()`.
+    let needs_spawn = state.child.lock().map(|g| g.is_none()).unwrap_or(false)
+        && state
+            .dispatch
+            .lock()
+            .map(|d| d.buffer.pending_error.is_none() && !d.buffer.pending_exit)
+            .unwrap_or(false);
+    if needs_spawn {
+        state.spawn_early();
     }
-    if let Ok(mut guard) = state.child.lock() {
-        *guard = Some(child);
-    }
-
-    // stdout reader: the only protocol channel.
-    if let Some(stdout) = child_stdout {
-        let handle = app.clone();
-        thread::spawn(move || {
-            let mut reader = BufReader::with_capacity(STDOUT_BUF_CAPACITY, stdout);
-            let mut line = String::new();
-            loop {
-                line.clear();
-                match reader.read_line(&mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {}
-                }
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                let raw = match parse_rpc_raw(trimmed) {
-                    Some(v) => v,
-                    None => continue,
-                };
-                // Update the local root registry before the frontend can
-                // observe the roots, so studiofs never lags behind.
-                if maybe_fs_roots(raw.get()) {
-                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(raw.get()) {
-                        if parsed.get("method").and_then(|m| m.as_str()) == Some("fs.roots") {
-                            update_roots(&handle, &parsed);
-                        }
-                    }
-                }
-                let _ = handle.emit("studio-rpc", raw);
-            }
-            let _ = handle.emit("studio-backend-exit", serde_json::json!({}));
-        });
-    }
-
-    // stderr reader: free-form diagnostics, forwarded for the logs page.
-    if let Some(stderr) = child_stderr {
-        let handle = app.clone();
-        thread::spawn(move || {
-            let reader = BufReader::new(stderr);
-            for line in reader.lines().map_while(Result::ok) {
-                let _ = handle.emit("studio-backend-stderr", serde_json::json!({ "line": line }));
-            }
-        });
-    }
+    if let Ok(mut d) = state.dispatch.lock() {
+        d.attach(TauriSink { app: app.clone() });
+    };
 }
 
-fn update_roots(app: &AppHandle, message: &serde_json::Value) {
-    let roots = message
+fn extract_fs_roots(raw_json: &str) -> Vec<(String, PathBuf)> {
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(raw_json) else {
+        return Vec::new();
+    };
+    if parsed.get("method").and_then(|m| m.as_str()) != Some("fs.roots") {
+        return Vec::new();
+    }
+    let Some(roots) = parsed
         .get("params")
         .and_then(|p| p.get("roots"))
-        .and_then(|r| r.as_array());
-    let Some(roots) = roots else { return };
-    let registry = app.state::<RootRegistry>();
-    for entry in roots {
-        let id = entry.get("id").and_then(|v| v.as_str());
-        let path = entry.get("path").and_then(|v| v.as_str());
-        if let (Some(id), Some(path)) = (id, path) {
-            registry.register(id, std::path::Path::new(path));
-        }
-    }
+        .and_then(|r| r.as_array())
+    else {
+        return Vec::new();
+    };
+    roots
+        .iter()
+        .filter_map(|entry| {
+            let id = entry.get("id").and_then(|v| v.as_str())?;
+            let path = entry.get("path").and_then(|v| v.as_str())?;
+            Some((id.to_string(), PathBuf::from(path)))
+        })
+        .collect()
 }
 
 fn parse_rpc_raw(trimmed: &str) -> Option<&RawValue> {
@@ -481,5 +644,89 @@ mod tests {
         assert_eq!(serde_json::to_string(&raw_roots).unwrap(), roots);
 
         assert!(parse_rpc_raw("{not valid json").is_none());
+    }
+
+    #[derive(Default)]
+    struct MockSink {
+        events: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl DispatchSink for MockSink {
+        fn register_root(&self, id: &str, path: &std::path::Path) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("root:{id}:{}", path.display()));
+        }
+
+        fn emit_error(&self, err: &str) {
+            self.events.lock().unwrap().push(format!("err:{err}"));
+        }
+
+        fn emit_rpc(&self, raw_json: &str) {
+            self.events.lock().unwrap().push(format!("rpc:{raw_json}"));
+        }
+
+        fn emit_stderr(&self, line: &str) {
+            self.events.lock().unwrap().push(format!("stderr:{line}"));
+        }
+
+        fn emit_exit(&self) {
+            self.events.lock().unwrap().push("exit".to_string());
+        }
+    }
+
+    #[test]
+    fn early_dispatch_buffers_and_registers_roots_before_flushing_rpc() {
+        let mut state: DispatchState<MockSink> = DispatchState::default();
+        let roots_msg = r#"{"jsonrpc":"2.0","method":"fs.roots","params":{"roots":[{"id":"data","path":"/tmp/data"}]}}"#;
+        let rpc_msg = r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#;
+        let roots = extract_fs_roots(roots_msg);
+        assert_eq!(
+            roots,
+            vec![("data".to_string(), PathBuf::from("/tmp/data"))]
+        );
+
+        state.send_rpc(roots_msg, &roots);
+        state.send_stderr("boot line".to_string());
+        state.send_rpc(rpc_msg, &[]);
+        state.send_exit();
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        state.attach(MockSink {
+            events: Arc::clone(&events),
+        });
+
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                "root:data:/tmp/data".to_string(),
+                format!("rpc:{roots_msg}"),
+                format!("rpc:{rpc_msg}"),
+                "stderr:boot line".to_string(),
+                "exit".to_string(),
+            ]
+        );
+
+        // Post-attach messages forward directly without buffering.
+        state.send_rpc(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#, &[]);
+        assert_eq!(
+            events.lock().unwrap().last().map(String::as_str),
+            Some(r#"rpc:{"jsonrpc":"2.0","id":2,"result":{}}"#)
+        );
+    }
+
+    #[test]
+    fn early_dispatch_flushes_pending_error_on_attach() {
+        let mut state: DispatchState<MockSink> = DispatchState::default();
+        state.send_error("missing backend".to_string());
+        let events = Arc::new(Mutex::new(Vec::new()));
+        state.attach(MockSink {
+            events: Arc::clone(&events),
+        });
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec!["err:missing backend".to_string()]
+        );
     }
 }

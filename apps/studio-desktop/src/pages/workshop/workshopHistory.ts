@@ -39,9 +39,72 @@ export interface WorkshopHistoryState {
 const MAX_HISTORY_ENTRIES = 80;
 const COALESCE_WINDOW_MS = 650;
 
+function cloneMaterialOverride(item: WorkshopSpec['materialOverrides'][number]) {
+  return {
+    ...item,
+    staticEdits: { ...item.staticEdits },
+    liveControls: item.liveControls.map((c) => ({ ...c })),
+  };
+}
+
+function cloneGlowFlow(item: WorkshopSpec['glowFlows'][number]) {
+  return {
+    ...item,
+    stops: item.stops.map((s) => ({ ...s })),
+    maskConfig: item.maskConfig
+      ? {
+          ...item.maskConfig,
+          keyRgb: [...item.maskConfig.keyRgb] as [number, number, number],
+        }
+      : undefined,
+  };
+}
+
+function cloneInteract(item: WorkshopSpec['interacts'][number]) {
+  return {
+    ...item,
+    offset: [...item.offset] as [number, number, number],
+    offsetA: item.offsetA ? ([...item.offsetA] as [number, number, number]) : undefined,
+    offsetB: item.offsetB ? ([...item.offsetB] as [number, number, number]) : undefined,
+  };
+}
+
+function cloneSpec(spec: WorkshopSpec): WorkshopSpec {
+  return {
+    ...spec,
+    materialOverrides: spec.materialOverrides.map(cloneMaterialOverride),
+    glowFlows: spec.glowFlows.map(cloneGlowFlow),
+    interacts: spec.interacts.map(cloneInteract),
+    lookAts: spec.lookAts.map((x) => ({ ...x })),
+    springs: spec.springs.map((x) => ({ ...x })),
+    faceRules: spec.faceRules.map((x) => ({ ...x })),
+    dissolve: {
+      ...spec.dissolve,
+      sweepAxis: [...spec.dissolve.sweepAxis] as [number, number, number],
+    },
+    weather: { ...spec.weather },
+    colliders: spec.colliders.map((x) => ({ ...x })),
+    physicsProfiles: spec.physicsProfiles.map((x) => ({
+      ...x,
+      matchBones: [...x.matchBones],
+    })),
+    audioLinks: spec.audioLinks.map((x) => ({ ...x })),
+    switchEdits: spec.switchEdits.map((x) => ({ ...x })),
+    // Share immutable base64 `dataUrl` strings by reference instead of JSON round-tripping
+    // megabytes of painted texture payloads on every undo/redo history entry.
+    paintedTextures: spec.paintedTextures ? spec.paintedTextures.map((x) => ({ ...x })) : undefined,
+    lookPresets: spec.lookPresets
+      ? spec.lookPresets.map((p) => ({ ...p, switchValues: { ...p.switchValues } }))
+      : undefined,
+    replacedOriginalSections: spec.replacedOriginalSections
+      ? [...spec.replacedOriginalSections]
+      : undefined,
+  };
+}
+
 function cloneSnapshot(snap: WorkshopSnapshot): WorkshopSnapshot {
   return {
-    spec: JSON.parse(JSON.stringify(snap.spec)) as WorkshopSpec,
+    spec: cloneSpec(snap.spec),
     partVisibility: { ...snap.partVisibility },
   };
 }

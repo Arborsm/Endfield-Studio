@@ -177,7 +177,13 @@ async function loadThreeTexture(url: string, clamp = false, mipmaps = true): Pro
           texture.generateMipmaps = false;
         }
         texture.needsUpdate = true;
-        texture.addEventListener('dispose', () => bitmap.close());
+        let bitmapClosed = false;
+        texture.addEventListener('dispose', () => {
+          if (!bitmapClosed) {
+            bitmapClosed = true;
+            bitmap.close();
+          }
+        });
         return texture;
       }
     } catch {
@@ -268,9 +274,30 @@ export function resolveMaterialAlphaState(
   return { alphaCutoff, transparent };
 }
 
+const EMPTY_MATERIAL_SET: ReadonlySet<string> = new Set();
+
+/**
+ * Canonicalize viewer dynamic root aliases that resolve to the same directory
+ * (`viewer-pkg-<hash>`, `viewer-base-<hash>`, `viewer-charsrc-<hash>`) so
+ * package PNG and toon-texture lookups share one decoded bitmap/texture entry.
+ */
+export function canonicalTextureRootId(rootId: string): string {
+  const match = /^viewer-(?:pkg|base|charsrc)-([0-9a-f]{10})$/i.exec(rootId);
+  return match ? `viewer-dir-${match[1].toLowerCase()}` : rootId;
+}
+
+export function createSharedTextureCache(): Map<string, Promise<THREE.Texture | null>> {
+  return new Map<string, Promise<THREE.Texture | null>>();
+}
+
+function normalizeTextureRelPath(relPath: string): string {
+  return relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+}
+
 export class MaterialFactory {
-  private textureCache = new Map<string, Promise<THREE.Texture | null>>();
+  private textureCache: Map<string, Promise<THREE.Texture | null>>;
   private materialCache = new Map<string, THREE.Material>();
+  private materialPromises = new Map<string, Promise<THREE.Material>>();
   private parsedBindingsCache = new Map<string, Record<string, string>>();
   private lighting: EffLighting;
   private texStarted = 0;
@@ -289,8 +316,11 @@ export class MaterialFactory {
     private packageRootId = '',
     private onTextureProgress?: (done: number, started: number) => void,
     private renderer?: THREE.WebGLRenderer,
+    sharedTextureCache?: Map<string, Promise<THREE.Texture | null>>,
+    private partSpecificMaterials: ReadonlySet<string> = EMPTY_MATERIAL_SET,
   ) {
     this.lighting = resolveCharacterLighting(actor);
+    this.textureCache = sharedTextureCache ?? createSharedTextureCache();
   }
 
   getLighting(): EffLighting {
@@ -313,13 +343,20 @@ export class MaterialFactory {
   dispose(): void {
     const materials = new Set(this.materialCache.values());
     this.materialCache.clear();
+    this.materialPromises.clear();
     for (const mat of materials) {
       mat.dispose();
     }
     const pending = [...this.textureCache.values()];
     this.textureCache.clear();
+    const disposed = new Set<THREE.Texture>();
     for (const promise of pending) {
-      void promise.then((tex) => tex?.dispose(), () => {});
+      void promise.then((tex) => {
+        if (tex && !disposed.has(tex)) {
+          disposed.add(tex);
+          tex.dispose();
+        }
+      }, () => {});
     }
   }
 
@@ -338,18 +375,24 @@ export class MaterialFactory {
     return promise;
   }
 
-  private async resolvePackagePng(relPath: string, clamp = false, mipmaps = true): Promise<THREE.Texture | null> {
-    if (!this.packageRootId || !relPath) {
-      return null;
+  private resolveCachedImageTexture(
+    rootId: string,
+    relPath: string,
+    clamp = false,
+    mipmaps = true,
+  ): Promise<THREE.Texture | null> {
+    if (!rootId || !relPath) {
+      return Promise.resolve(null);
     }
-    const key = `pkgpng|${this.packageRootId}|${relPath}|${clamp ? 1 : 0}|${mipmaps ? 1 : 0}`;
+    const normalizedRel = normalizeTextureRelPath(relPath);
+    const key = `img|${canonicalTextureRootId(rootId)}|${normalizedRel}|${clamp ? 1 : 0}|${mipmaps ? 1 : 0}`;
     let cached = this.textureCache.get(key);
     if (!cached) {
       cached = this.trackTextureLoad(
         (async () => {
           try {
             return await loadThreeTexture(
-              studioFileUrl(this.packageRootId, relPath),
+              studioFileUrl(rootId, normalizedRel),
               clamp,
               mipmaps,
             );
@@ -361,6 +404,10 @@ export class MaterialFactory {
       this.textureCache.set(key, cached);
     }
     return cached;
+  }
+
+  private resolvePackagePng(relPath: string, clamp = false, mipmaps = true): Promise<THREE.Texture | null> {
+    return this.resolveCachedImageTexture(this.packageRootId, relPath, clamp, mipmaps);
   }
 
   private async resolvePackageTexture(ddsPath: string): Promise<THREE.Texture | null> {
@@ -433,25 +480,7 @@ export class MaterialFactory {
     if (!entry) {
       return null;
     }
-    const key = `slot|${slot}|${entry.rootId}|${entry.relativePath}`;
-    let cached = this.textureCache.get(key);
-    if (!cached) {
-      cached = this.trackTextureLoad(
-        (async () => {
-          try {
-            return await loadThreeTexture(
-              studioFileUrl(entry.rootId, entry.relativePath),
-              clamp,
-              mipmaps,
-            );
-          } catch {
-            return null;
-          }
-        })(),
-      );
-      this.textureCache.set(key, cached);
-    }
-    return cached;
+    return this.resolveCachedImageTexture(entry.rootId, entry.relativePath, clamp, mipmaps);
   }
 
   private async resolveSlot(
@@ -500,32 +529,72 @@ export class MaterialFactory {
     return null;
   }
 
+  private resolveMaterialCacheKey(
+    partName: string,
+    materialKey: string,
+    section: MaterialSection | undefined,
+  ): string {
+    const props = this.materialProps[materialKey] ?? {};
+    if (props.isShadowOverlay || this.partSpecificMaterials.has(materialKey)) {
+      return `${partName}|${materialKey}`;
+    }
+    const role = classifyMaterialRole(
+      materialKey,
+      `${props.name ?? ''} ${props.source ?? ''} ${section?.sourcePath ?? ''}`,
+      props,
+    );
+    // Face materials receive per-part measured faceForward/faceRight uniforms.
+    if (role === 'face') {
+      return `${partName}|${materialKey}`;
+    }
+    return `shared|${materialKey}|${section?.path ?? ''}`;
+  }
+
   async materialsForPart(
     partName: string,
     materialKey: string,
     section: MaterialSection | undefined,
     slotCount: number,
   ): Promise<THREE.Material[]> {
-    const cacheKey = `${partName}|${materialKey}`;
+    const cacheKey = this.resolveMaterialCacheKey(partName, materialKey, section);
     const cached = this.materialCache.get(cacheKey);
     if (cached) {
       return Array(Math.max(1, slotCount)).fill(cached);
     }
+    let pending = this.materialPromises.get(cacheKey);
+    if (!pending) {
+      pending = this.buildMaterial(materialKey, section).then(
+        (material) => {
+          this.materialCache.set(cacheKey, material);
+          return material;
+        },
+        (err) => {
+          this.materialPromises.delete(cacheKey);
+          throw err;
+        },
+      );
+      this.materialPromises.set(cacheKey, pending);
+    }
+    const material = await pending;
+    return Array(Math.max(1, slotCount)).fill(material);
+  }
 
+  private async buildMaterial(
+    materialKey: string,
+    section: MaterialSection | undefined,
+  ): Promise<THREE.Material> {
     const props = this.materialProps[materialKey] ?? {};
     const rule = lookupEfmiMaterialRule(props.name || materialKey);
 
     if (props.meshEffect) {
       const slots = ['_MainTex', '_MaskTex', '_BlendTex', '_DisturbTex1'];
       const layers = await Promise.all(slots.map(slot => this.resolveSlot(materialKey, section, [slot], slot !== '_DisturbTex1')));
-      const material = createMeshEffectMaterial(props.meshEffect, layers);
-      this.materialCache.set(cacheKey, material);
-      return Array(Math.max(1, slotCount)).fill(material);
+      return createMeshEffectMaterial(props.meshEffect, layers);
     }
 
     if (props.isShadowOverlay) {
       const maskInfo = await this.resolveSlot(materialKey, section, ['_BaseMap', '_BaseColorMap'], false);
-      const overlayMat = createEffShadowOverlayMaterial({
+      return createEffShadowOverlayMaterial({
         mask: maskInfo?.texture ?? null,
         baseColor: props.baseColor,
         shadowOverIris: props.shadowOverIris,
@@ -533,8 +602,6 @@ export class MaterialFactory {
         enablePreDepthPass: props.enablePreDepthPass,
         renderQueue: props.renderQueue,
       });
-      this.materialCache.set(cacheKey, overlayMat);
-      return Array(Math.max(1, slotCount)).fill(overlayMat);
     }
 
     const allowEmission = props.useEmission === true;
@@ -606,7 +673,7 @@ export class MaterialFactory {
     const { alphaCutoff, transparent } = resolveMaterialAlphaState(props, rule, role);
     const side = props.cull === 2 ? THREE.FrontSide : props.cull === 1 ? THREE.BackSide : THREE.DoubleSide;
 
-    const material = createEffToonMaterial({
+    return createEffToonMaterial({
       diffuse: albedoInfo?.texture ?? null,
       diffuseSrgb: albedoInfo?.srgb ?? true,
       ramp: rampInfo?.texture ?? null,
@@ -694,8 +761,5 @@ export class MaterialFactory {
       outlineBrightnessScale: props.outlineBrightness !== undefined ? Math.max(0.2, props.outlineBrightness / 0.4) : 1.0,
       outlineSaturation: props.outlineSaturation,
     });
-
-    this.materialCache.set(cacheKey, material);
-    return Array(Math.max(1, slotCount)).fill(material);
   }
 }

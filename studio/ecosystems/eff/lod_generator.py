@@ -28,6 +28,7 @@ import configparser
 import ctypes
 import hashlib
 import importlib.util
+import inspect
 import json
 import os
 import re
@@ -40,9 +41,14 @@ import types
 from pathlib import Path
 from typing import Any, Callable
 
+import numpy as np
+
 from studio import platform_compat as pc
 from studio.core.effmesh_io import (
+    EFFMESH_SKIN_DTYPE,
     MAGIC_EFFMESH,
+    decode_effmesh_fast,
+    encode_effmesh_fast,
     is_effmesh_v7,
     unwrap_effmesh_bytes,
     wrap_effmesh_v7,
@@ -436,9 +442,42 @@ def _chunk_typed_meshes(
     return chunks
 
 
-def _read_format3_mesh_snapshot(eiem_format: Any, path: Path) -> dict[str, Any]:
-    """Read a Format-3 ``.effres`` editable snapshot, supporting EFFMESH v7 even on older add-ons."""
+def _read_format3_mesh_snapshot(
+    eiem_format: Any,
+    path: Path,
+    *,
+    prefer_arrays: bool = False,
+) -> dict[str, Any]:
+    """Read a Format-3 ``.effres`` editable snapshot, supporting EFFMESH v7 even on older add-ons.
+
+    When ``prefer_arrays=True``, decodes v6/v7 snapshots directly into NumPy
+    arrays via ``decode_effmesh_fast`` (falling back to ``eiem_format.decode_mesh``
+    for any unknown version/schema).
+    """
     path = Path(path)
+    if prefer_arrays:
+        try:
+            meta = read_mesh_resource_meta(path)
+            with path.open('rb') as stream:
+                stream.seek(meta.author_offset)
+                author_data = stream.read(meta.author_bytes)
+            if len(author_data) != meta.author_bytes:
+                raise ValueError('truncated format-3 editable Mesh snapshot')
+            if meta.author_hash and hashlib.sha256(author_data).hexdigest().upper() != meta.author_hash:
+                raise ValueError('format-3 editable Mesh snapshot checksum differs')
+            fallback = getattr(eiem_format, 'decode_mesh', None)
+            payload = decode_effmesh_fast(author_data, fallback=fallback)
+            if meta.vertex_count and payload.get('vertex_count') != meta.vertex_count:
+                raise ValueError('format-3 editable Mesh geometry counts differ from native Mesh metadata')
+            if meta.index_count and len(payload.get('indices') if payload.get('indices') is not None else ()) != meta.index_count:
+                raise ValueError('format-3 editable Mesh geometry counts differ from native Mesh metadata')
+            if meta.part:
+                payload['part'] = meta.part
+            if meta.author_hash:
+                payload['author_hash'] = meta.author_hash
+            return payload
+        except (EffresError, OSError):
+            return eiem_format.read_format3_mesh_resource(path)
     if hasattr(eiem_format, '_unwrap_mesh_snapshot'):
         return eiem_format.read_format3_mesh_resource(path)
     if hasattr(eiem_format, 'decode_mesh'):
@@ -467,8 +506,351 @@ def _read_format3_mesh_snapshot(eiem_format: Any, path: Path) -> dict[str, Any]:
     return eiem_format.read_format3_mesh_resource(path)
 
 
+_VERIFIED_NATIVE_MESH_SHA256 = '335a319026eeec8c519862a94beb08e5156bac2cda2e0b07bfa16010391eb6e9'
+_NATIVE_MESH_VERIFIED_CACHE: dict[int, bool] = {}
+_REPLACED_TEMPLATE_ARRAYS = frozenset(
+    {'m_BindPose', 'm_BoneNameHashes', 'm_BonesAABB', 'm_IndexBuffer'}
+)
+
+
+def _has_array_or_seq(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, np.ndarray):
+        return bool(value.size)
+    return bool(len(value))
+
+
+def _author_to_stock_lists(author: dict[str, Any]) -> dict[str, Any]:
+    """Convert an array-backed author dict back to plain Python lists for stock fallback."""
+    if not author.get('_effmesh_arrays'):
+        return author
+    out = dict(author)
+    for key in ('vertices', 'normals', 'tangents', 'colors', 'indices', 'bone_hashes', 'blend_weights'):
+        val = out.get(key)
+        if isinstance(val, np.ndarray):
+            out[key] = val.tolist()
+    uvs = out.get('uvs')
+    if uvs is not None:
+        out['uvs'] = [u.tolist() if isinstance(u, np.ndarray) else list(u) for u in uvs]
+    skin = out.get('skin')
+    if isinstance(skin, np.ndarray) and skin.dtype == EFFMESH_SKIN_DTYPE:
+        out['skin'] = list(zip(skin['w'].tolist(), skin['b'].tolist()))
+    bp = out.get('bindposes')
+    if isinstance(bp, np.ndarray):
+        out['bindposes'] = bp.tolist()
+    add = out.get('additional')
+    if isinstance(add, np.ndarray):
+        out['additional'] = add.tolist()
+    bv = out.get('blend_vertices')
+    if isinstance(bv, np.ndarray) and bv.dtype.names:
+        out['blend_vertices'] = [
+            (int(r['i']), tuple(r['v'].tolist()), tuple(r['n'].tolist()), tuple(r['t'].tolist()))
+            for r in bv
+        ]
+    out.pop('_effmesh_arrays', None)
+    out.pop('_skin_w64', None)
+    out.pop('_skin_b32', None)
+    return out
+
+
+def _clone_type_tree_node(node: Any, *, discard: bool = False) -> Any:
+    import copy
+
+    value = copy.copy(node)
+    if discard and node.schema.type == 'Array':
+        value.data = []
+    elif isinstance(node.data, dict):
+        value.data = {
+            k: _clone_type_tree_node(v, discard=discard or k in _REPLACED_TEMPLATE_ARRAYS)
+            for k, v in node.data.items()
+        }
+    elif isinstance(node.data, list):
+        value.data = [_clone_type_tree_node(v) for v in node.data]
+    return value
+
+
+def _is_verified_native_mesh(fn: Any) -> bool:
+    fid = id(fn)
+    cached = _NATIVE_MESH_VERIFIED_CACHE.get(fid)
+    if cached is not None:
+        return cached
+    try:
+        ok = hashlib.sha256(inspect.getsource(fn).strip().encode()).hexdigest() == _VERIFIED_NATIVE_MESH_SHA256
+    except (OSError, TypeError):
+        ok = False
+    _NATIVE_MESH_VERIFIED_CACHE[fid] = ok
+    return ok
+
+
+def _build_native_mesh_fast(
+    mesh_mod: Any,
+    fallback_build: Any,
+    template: Any,
+    author: dict[str, Any],
+    name: str,
+) -> tuple[Any, dict[str, Any]]:
+    """Zero-roundtrip NumPy fast path for verified ``EFF_Blender/nativepack/mesh.py:native_mesh``.
+
+    Falls back to ``fallback_build`` for unverified addon revisions, morph-bearing
+    meshes (``blend_channels``), or ``additional`` shape normals.
+    """
+    if (
+        not _is_verified_native_mesh(mesh_mod.native_mesh)
+        or _has_array_or_seq(author.get('blend_channels'))
+        or _has_array_or_seq(author.get('additional'))
+    ):
+        return fallback_build(template, _author_to_stock_lists(author), name)
+
+    require = mesh_mod.require
+    vector = mesh_mod.vector
+    aabb_fn = mesh_mod.aabb
+    frame_stream = mesh_mod.frame_stream
+
+    mesh = _clone_type_tree_node(template)
+    count = int(author['vertex_count'])
+    positions = np.asarray(author['vertices'], dtype=np.float64).reshape(count, 3)
+    require(count > 0 and bool(np.all(np.isfinite(positions))), 'empty or nonfinite author geometry')
+    normals = np.asarray(author['normals'], dtype=np.float64).reshape(count, 3)
+
+    uv_channels = author['uvs']
+    require(count > 0 and len(uv_channels) == 8, 'UV channel count')
+    blender_coordinates = author.get('coordinate', 'unity-y-up-left-handed') == 'Blender'
+    uvs: list[np.ndarray | None] = []
+    for values in uv_channels:
+        if not _has_array_or_seq(values):
+            uvs.append(None)
+            continue
+        arr_uv = np.asarray(values, dtype='<f4')
+        dimension = arr_uv.size // count
+        require(2 <= dimension <= 4 and arr_uv.size == count * dimension, 'UV shape')
+        uv = arr_uv.reshape(count, dimension)
+        if blender_coordinates:
+            uv = uv.copy()
+            uv[:, 1] = 1.0 - uv[:, 1]
+        uvs.append(uv)
+
+    raw_tangents = author.get('tangents')
+    has_tangents = _has_array_or_seq(raw_tangents)
+    tangents = np.asarray(raw_tangents, dtype=np.float64).reshape(count, 4 if has_tangents else 0)
+    if blender_coordinates and uvs[0] is not None and tangents.size:
+        tangents = tangents.copy()
+        tangents[:, 3] *= -1.0
+
+    require(
+        not mesh['m_CollisionMeshBaked'].data and not mesh['m_CollisionMeshOnly'].data,
+        'collision-only source Mesh unsupported',
+    )
+    source_channels = mesh['m_VertexData']['m_Channels'].items()
+    stream0, frame_dimension, precision = frame_stream(source_channels, positions, normals, tangents)
+
+    channels = [dict(stream=0, offset=0, format=0, dimension=0) for _ in range(14)]
+    channels[0] = dict(stream=0, offset=0, format=0, dimension=3)
+    channels[1] = dict(stream=0, offset=12, format=0, dimension=frame_dimension)
+    if frame_dimension == 3 and tangents.size:
+        channels[2] = dict(stream=0, offset=24, format=0, dimension=4)
+    arrays: list[np.ndarray] = []
+    offset = 0
+    for i, values in enumerate(uvs):
+        if values is None:
+            continue
+        dim = values.shape[1]
+        flags = source_channels[i + 4]['dimension'].data & 0xF0
+        channels[i + 4] = dict(stream=1, offset=offset, format=0, dimension=flags | dim)
+        arrays.append(values)
+        offset += dim * 4
+    raw_colors = author.get('colors')
+    if _has_array_or_seq(raw_colors):
+        channels[3] = dict(stream=1, offset=offset, format=0, dimension=4)
+        arrays.append(np.asarray(raw_colors, dtype='<f4').reshape(count, 4))
+        offset += 16
+    require(offset <= 255, 'vertex stream stride exceeds byte offset')
+    stream1 = np.column_stack(arrays).astype('<f4').tobytes() if arrays else b''
+
+    bindposes = author['bindposes']
+    bone_paths = author['bone_paths']
+    bone_hashes = author['bone_hashes']
+    palette = len(bone_paths)
+    require(len(bindposes) == len(bone_hashes) == palette, 'author bone palette metadata differs')
+    raw_skin = author.get('skin')
+    if not palette:
+        require(not _has_array_or_seq(raw_skin), 'unskinned geometry contains skin influences')
+        skin_bytes = b''
+        weights = np.empty((0, 4), dtype=np.float64)
+        bone_indices = np.empty((0, 4), dtype=np.uint32)
+        weight_error = 0.0
+    elif '_skin_w64' in author and '_skin_b32' in author:
+        weights = np.asarray(author['_skin_w64'], dtype=np.float64)
+        bone_indices = np.asarray(author['_skin_b32'], dtype=np.uint32)
+        orig_w = weights
+    elif isinstance(raw_skin, np.ndarray) and raw_skin.dtype == EFFMESH_SKIN_DTYPE:
+        require(raw_skin.shape[0] == count, 'author skin vertex count')
+        orig_w = raw_skin['w']
+        weights = orig_w.astype(np.float64)
+        bone_indices = raw_skin['b'].astype(np.uint32)
+    else:
+        return fallback_build(template, _author_to_stock_lists(author), name)
+
+    if palette:
+        require(
+            weights.shape == bone_indices.shape == (count, 4)
+            and bool(np.all(np.isfinite(weights)))
+            and bool(np.all(weights >= 0))
+            and bool(np.all(weights.sum(axis=1) > 0)),
+            'invalid author skin influences',
+        )
+        require(
+            int(bone_indices.max()) < palette and int(bone_indices.max()) < 256,
+            'skin indices exceed palette or UInt8 storage',
+        )
+        w_norm = weights / weights.sum(axis=1)[:, None]
+        scaled = w_norm * 65535
+        quantized = np.floor(scaled).astype(np.uint32)
+        remainder = 65535 - quantized.sum(axis=1)
+        order = np.argsort(-(scaled - quantized), axis=1, kind='stable')
+        for extra in range(4):
+            rows = np.where(remainder > extra)[0]
+            quantized[rows, order[rows, extra]] += 1
+        require(bool(np.all(quantized.sum(axis=1) == 65535)), 'UNorm16 weight sum')
+        skin_struct = np.empty(count, dtype=[('weights', '<u2', (4,)), ('bones', 'u1', (4,))])
+        skin_struct['weights'], skin_struct['bones'] = quantized, bone_indices
+        weight_error = float(np.max(np.abs(quantized / 65535 - orig_w)))
+        require(weight_error <= 3e-5, 'skin quantization error')
+        skin_bytes = skin_struct.tobytes()
+        weights = w_norm
+        channels[12] = dict(stream=2, offset=0, format=4, dimension=4)
+        channels[13] = dict(stream=2, offset=8, format=6, dimension=4)
+
+    s0_bytes = stream0.tobytes()
+    vertex_data = bytearray()
+    for stream in (s0_bytes, stream1, skin_bytes):
+        vertex_data.extend(stream)
+        pad = (-len(vertex_data)) % 16
+        if pad:
+            vertex_data.extend(b'\x00' * pad)
+
+    mesh.set('m_Name', name)
+    mesh_mod.write_shapes(mesh, author)
+
+    local_bounds = aabb_fn(positions)
+    idx_arr = np.asarray(author['indices'], dtype=np.uint32)
+    idx_len = int(idx_arr.size)
+    width = 4 if (idx_len > 0 and int(idx_arr.max()) > 65535) else 2
+    submeshes_out = []
+    sub_template = mesh['m_SubMeshes'].items()[0]
+    cursor = 0
+    for topology, start, length, base, first, vertices in author['submeshes']:
+        require(
+            topology == 0
+            and start == cursor
+            and length >= 0
+            and length % 3 == 0
+            and start + length <= idx_len,
+            'invalid author SubMesh index range/topology',
+        )
+        cursor += length
+        sub = _clone_type_tree_node(sub_template)
+        for key, value in dict(
+            firstByte=start * width,
+            indexCount=length,
+            topology=topology,
+            baseVertex=base,
+            firstVertex=first,
+            vertexCount=vertices,
+            localAABB=local_bounds,
+        ).items():
+            sub.set(key, value)
+        submeshes_out.append(sub)
+    require(cursor == idx_len, 'author SubMeshes do not cover indices in order')
+    mesh['m_SubMeshes'].set_items(submeshes_out)
+    mesh.set('m_IndexFormat', 1 if width == 4 else 0)
+    mesh['m_IndexBuffer'].set_items(idx_arr.astype('<u4' if width == 4 else '<u2', copy=False).tobytes())
+
+    matrix_schema = mesh['m_BindPose'].array_node().schema.children[1]
+    matrix_fields = {c.name for c in matrix_schema.children}
+    require(
+        matrix_fields == {f'e{r}{c}' for r in range(4) for c in range(4)},
+        'native bindpose schema',
+    )
+    bp_arr = np.asarray(bindposes, dtype=np.float64).reshape(palette, 16) if palette else np.empty((0, 16))
+    bp_list = bp_arr.tolist()
+    mesh['m_BindPose'].set_items(
+        [{f'e{r}{c}': v[r + c * 4] for r in range(4) for c in range(4)} for v in bp_list]
+    )
+    mesh['m_BoneNameHashes'].set_items(
+        bone_hashes.tolist() if isinstance(bone_hashes, np.ndarray) else bone_hashes
+    )
+
+    # Vectorized per-bone AABB: O(V*4) bucketed pass instead of O(palette*V*4).
+    per_bone: list[dict[str, Any]] = []
+    if palette:
+        nz_v, nz_k = np.nonzero(weights > 0)
+        nz_b = bone_indices[nz_v, nz_k]
+        b_order = np.argsort(nz_b, kind='stable')
+        b_sorted = nz_b[b_order]
+        v_sorted = nz_v[b_order]
+        slot_bounds = np.searchsorted(b_sorted, np.arange(palette + 1))
+        for slot in range(palette):
+            s = int(slot_bounds[slot])
+            e = int(slot_bounds[slot + 1])
+            if s == e:
+                low = high = np.zeros(3)
+            else:
+                sel_v = v_sorted[s:e]
+                mat = bp_arr[slot].reshape(4, 4, order='F')
+                transformed = positions[sel_v] @ mat[:3, :3].T + mat[:3, 3]
+                low = transformed.min(axis=0)
+                high = transformed.max(axis=0)
+            per_bone.append(dict(m_Min=vector(low), m_Max=vector(high)))
+    mesh['m_BonesAABB'].set_items(per_bone)
+    mesh['m_VariableBoneCountWeights']['m_Data'].set_items([])
+    mesh.set('m_MeshCompression', 0)
+    mesh['m_VertexData'].set('m_VertexCount', count)
+    mesh['m_VertexData']['m_Channels'].set_items(channels)
+    mesh['m_VertexData'].set('m_DataSize', bytes(vertex_data))
+    mesh_mod.expand_shaped_frames(mesh)
+    for packed in mesh['m_CompressedMesh'].data.values():
+        if isinstance(packed.data, dict):
+            packed.set('m_NumItems', 0)
+            packed['m_Data'].set_items(b'')
+            packed.set('m_BitSize', 0)
+            for key in ('m_Range', 'm_Start'):
+                if key in packed.data:
+                    packed.set(key, 0.0)
+    mesh['m_CompressedMesh'].set('m_UVInfo', 0)
+    mesh.set('m_LocalAABB', local_bounds)
+    for key in ('m_BakedConvexCollisionMesh', 'm_BakedTriangleCollisionMesh'):
+        require(not mesh[key].items(), 'nonempty native collision payload requires its own rebuild')
+    mesh['m_StreamData'].set('offset', 0)
+    mesh['m_StreamData'].set('size', 0)
+    mesh['m_StreamData'].set('path', '')
+    mesh.set('m_BonesPerVertex', 4 if skin_bytes else 0)
+    if not skin_bytes:
+        mesh.set('m_RootBoneNameHash', 0)
+    precision.update(weightMaxError=weight_error, indexBytes=width)
+    return mesh, precision
+
+
 def _encode_effmesh_v7(eiem_format: Any, author_dict: dict[str, Any]) -> bytes:
     """Encode an editable mesh snapshot, wrapping v6 payloads into EFFMESH v7 when smaller."""
+    fallback = getattr(eiem_format, 'encode_mesh', None)
+    if (
+        int(author_dict.get('version', 6)) == 6
+        and 'vertex_count' in author_dict
+        and 'coordinate' in author_dict
+    ):
+        raw = encode_effmesh_fast(author_dict, compress=True, fallback=fallback)
+        if is_effmesh_v7(raw):
+            return raw
+        if (
+            len(raw) >= 512
+            and raw[:8] == MAGIC_EFFMESH
+            and struct.unpack_from('<i', raw, 8)[0] == 6
+        ):
+            wrapped = wrap_effmesh_v7(raw)
+            if len(wrapped) < len(raw):
+                return wrapped
+        return raw
     raw = eiem_format.encode_mesh(author_dict)
     if is_effmesh_v7(raw):
         return raw
@@ -1177,7 +1559,9 @@ def generate_package_lods(
             raise KeyError(f'Mesh section missing: {mesh_id}')
         rel = _kv(msec, 'path')
         if rel not in loaded_meshes:
-            loaded_meshes[rel] = _read_format3_mesh_snapshot(eiem_format, root / rel)
+            loaded_meshes[rel] = _read_format3_mesh_snapshot(
+                eiem_format, root / rel, prefer_arrays=True
+            )
         return rel, loaded_meshes[rel]
 
     # Collect eligible LOD0 Replace rules
@@ -1401,6 +1785,7 @@ def generate_package_lods(
                 strip_shapes=True,
                 copy_unchanged=False,
                 context=lod_contexts.get(rel0),
+                return_arrays=True,
             )
         if len(ordered_sim_keys) > 1 and max_workers > 1:
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(max_workers, len(ordered_sim_keys))) as ex:
@@ -1551,12 +1936,15 @@ def generate_package_lods(
     # Build native mesh + TypeTree fields once per unique (sim_key, lod_path, lod_asset).
     if not uses_wine and encode_tasks:
         ordered_enc_keys = list(encode_tasks.keys())
+        mesh_mod = np_mods['mesh']
         def _build_native_fields(
             key: tuple[tuple[str, int, int], str, str],
         ) -> tuple[bytes, dict[str, bytes]]:
             sim_key, lod_path, lod_asset = key
             sim_author = encode_tasks[key][0]
-            native_tree, _precision = build_mesh(template_tree_cache[(lod_path, lod_asset)], sim_author, lod_asset)
+            native_tree, _precision = _build_native_mesh_fast(
+                mesh_mod, build_mesh, template_tree_cache[(lod_path, lod_asset)], sim_author, lod_asset
+            )
             field_data = {
                 field: encode_value(native_tree[field]) for field in geometry_fields
             }

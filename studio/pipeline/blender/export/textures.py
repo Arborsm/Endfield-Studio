@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -23,7 +24,7 @@ if str(ROOT) not in sys.path:
 
 from studio import platform_compat as pc  # noqa: E402
 from studio.deps.resolver import DependencyResolver  # noqa: E402
-from studio.paths import data_root as _data_root  # noqa: E402
+from studio.paths import Work, data_root as _data_root  # noqa: E402
 from studio.pipeline.efmi.material_slots import texture_slots  # noqa: E402
 from studio.pipeline.efmi.dds_files import resolve_case_folded  # noqa: E402
 from studio.pipeline.efmi.linear_dds import rgba8_dds_parts, rgba8_unorm_dds  # noqa: E402,F401
@@ -647,12 +648,76 @@ def bake_lightmap_channel(base: Path, cache_dir: Path, *, channel: str, value: i
     return target
 
 
+_TTL_CACHE_MAX_BYTES = 512 * 1024 * 1024
+_TTL_CACHE_MAX_ENTRIES = 256
+
+
+def default_ttl_cache_dir() -> Path:
+    """Return the shared persistent content-addressed ``.ttl-v1`` cache directory."""
+    return _data_root() / Work.CACHE / 'textures' / 'ttl-v1'
+
+
+def _prune_ttl_cache(
+    cache_dir: Path,
+    *,
+    max_bytes: int = _TTL_CACHE_MAX_BYTES,
+    max_entries: int = _TTL_CACHE_MAX_ENTRIES,
+) -> None:
+    """Bound the shared TTL cache by entry count and total DDS bytes (LRU by mtime)."""
+    try:
+        dds_entries: list[tuple[int, int, Path]] = []
+        for entry in cache_dir.iterdir():
+            if not entry.is_file() or not entry.name.startswith('TTL_') or entry.suffix.lower() != '.dds':
+                continue
+            try:
+                st = entry.stat()
+            except OSError:
+                continue
+            dds_entries.append((st.st_mtime_ns, st.st_size, entry))
+    except OSError:
+        return
+    total_bytes = sum(size for _, size, _ in dds_entries)
+    if len(dds_entries) <= max_entries and total_bytes <= max_bytes:
+        return
+    dds_entries.sort(key=lambda item: item[0])
+    removed_digests: set[str] = set()
+    remaining = len(dds_entries)
+    for _mtime, size, dds_path in dds_entries:
+        if remaining <= max_entries and total_bytes <= max_bytes:
+            break
+        try:
+            dds_path.unlink(missing_ok=True)
+            total_bytes -= size
+            remaining -= 1
+            stem = dds_path.stem
+            if stem.startswith('TTL_'):
+                removed_digests.add(stem[4:].lower())
+        except OSError:
+            pass
+    if removed_digests:
+        idx_dir = cache_dir / '.ttl-v1'
+        if idx_dir.is_dir():
+            try:
+                for idx_file in idx_dir.iterdir():
+                    if not idx_file.is_file():
+                        continue
+                    try:
+                        with idx_file.open('rb') as stream:
+                            raw_digest = stream.read(33)
+                        if len(raw_digest) != 32 or raw_digest.hex()[:BAKED_TEXTURE_DIGEST_LENGTH] in removed_digests:
+                            idx_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            except OSError:
+                pass
+
+
 def bake_ttl_diffuse(
     base: str | Path,
     mask: str | Path | None,
     channel: int,
     opacity: float,
-    cache_dir: Path,
+    cache_dir: Path | None = None,
     *,
     invert: bool = False,
     compress_bc7: bool = True,
@@ -662,17 +727,24 @@ def bake_ttl_diffuse(
     mask_path = Path(mask) if mask is not None else None
     if not 0 <= channel <= 3 or not np.isfinite(opacity):
         raise ValueError('invalid TTL diffuse, mask channel or opacity')
+    use_default_cache = cache_dir is None
+    resolved_cache_dir = default_ttl_cache_dir() if use_default_cache else Path(cache_dir)
     tool = _find_texconv()
     texconv = tool if compress_bc7 else None
     index = None
     try:
-        index = _ttl_index(cache_dir, base_path, mask_path, channel, opacity, invert, compress_bc7, tool)
+        index = _ttl_index(resolved_cache_dir, base_path, mask_path, channel, opacity, invert, compress_bc7, tool)
         with index.open('rb') as stream:
             digest = stream.read(33)
         if len(digest) == 32:
-            target = cache_dir / f'TTL_{digest.hex()[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
+            target = resolved_cache_dir / f'TTL_{digest.hex()[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
             if _ttl_digest(target) == digest:
                 _seed_file_sha256_cache(target, digest.hex())
+                if use_default_cache:
+                    try:
+                        os.utime(target, None)
+                    except OSError:
+                        pass
                 return target
     except OSError:
         pass
@@ -696,9 +768,9 @@ def bake_ttl_diffuse(
     if texconv is not None and not compressed:
         # Do not pin a temporary uncompressed fallback in the TTL cache.
         index = None
-    cache_dir.mkdir(parents=True, exist_ok=True)
+    resolved_cache_dir.mkdir(parents=True, exist_ok=True)
     digest = _parts_digest(parts)
-    target = cache_dir / f'TTL_{digest.hex()[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
+    target = resolved_cache_dir / f'TTL_{digest.hex()[:BAKED_TEXTURE_DIGEST_LENGTH]}.dds'
     with _PUBLISH_LOCK:
         if not target.is_file() or _ttl_digest(target) != digest:
             _publish_parts(target, parts)
@@ -709,6 +781,8 @@ def bake_ttl_diffuse(
                 _publish_parts(index, (digest,))
             except OSError:
                 pass  # The DDS is usable even when the optional index cannot be written.
+        if use_default_cache:
+            _prune_ttl_cache(resolved_cache_dir)
     return target
 
 

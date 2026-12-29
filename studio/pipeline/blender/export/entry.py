@@ -97,6 +97,7 @@ from studio.pipeline.blender.export.textures import TTL_VARIANT_SOURCE  # noqa: 
 from studio.pipeline.blender.export.textures import bake_ttl_colour_variants  # noqa: E402
 from studio.pipeline.blender.export.textures import bake_lightmap_channel, bake_ttl_diffuse  # noqa: E402
 from studio.pipeline.blender.export.textures import clear_ttl_decode_cache  # noqa: E402
+from studio.pipeline.blender.export.textures import default_ttl_cache_dir  # noqa: E402
 from studio.pipeline.blender.export.textures import find_texconv_for_ttl  # noqa: E402
 from studio.pipeline.blender.export.textures import ttl_decode_session  # noqa: E402
 from studio.pipeline.blender.export.textures import ttl_variants_are_stepped  # noqa: E402
@@ -1854,13 +1855,13 @@ def _main_impl(argv: list[str] | None = None) -> int:
                 mask_path = mod_root / mask if mask else None
                 ttl_channel = ttl_plan.mask_channel
                 ttl_invert = ttl_plan.mask_invert
-                ttl_cache_dir = map_path.parent / 'ttl-textures'
+                ttl_cache_dir = default_ttl_cache_dir()
                 if ttl_plan.variants:
                     variant_rows: list[dict[str, Any]] = []
                     default_baked: Path | None = None
                     if len(ttl_plan.variants) >= 2:
                         find_texconv_for_ttl()
-                        with ThreadPoolExecutor(max_workers=2) as pool:
+                        with ThreadPoolExecutor(max_workers=3) as pool:
                             futures = [
                                 (
                                     st_idx,
@@ -1926,7 +1927,7 @@ def _main_impl(argv: list[str] | None = None) -> int:
                 mask_path = mod_root / mask if mask else None
                 ttl_channel = int(ef.get('efmi_ttl_mask_channel', 0))
                 ttl_invert = bool(ef.get('efmi_ttl_mask_invert', False))
-                ttl_cache_dir = map_path.parent / 'ttl-textures'
+                ttl_cache_dir = default_ttl_cache_dir()
 
                 # Check if `ttl_alpha_expr` is driven by a float cycle switch
                 # (`#4`, `#9` `$stocking_opacity / 0.3`).  Note: `$\EFMITTL\alpha`
@@ -1979,7 +1980,7 @@ def _main_impl(argv: list[str] | None = None) -> int:
                                 )
                             state_alphas.append((st_idx, max(0.0, float(st_alpha))))
                         find_texconv_for_ttl()
-                        with ThreadPoolExecutor(max_workers=2) as pool:
+                        with ThreadPoolExecutor(max_workers=3) as pool:
                             futures = [
                                 (
                                     st_idx,
@@ -4197,7 +4198,19 @@ def _main_impl(argv: list[str] | None = None) -> int:
         else contextlib.nullcontext()
     )
     from studio.pipeline.blender.export.colour_snapshots import reuse_colour_snapshots
-    from studio.pipeline.blender.export.writer_fastpaths import bind_skin, compact_templates
+    from studio.pipeline.blender.export.writer_fastpaths import (
+        bind_skin,
+        compact_templates,
+        export_tangents_fast,
+    )
+
+    original_mesh_export_tangents = getattr(addon, 'mesh_export_tangents', None)
+    if original_mesh_export_tangents is not None:
+        def scoped_mesh_export_tangents(mesh, source_normals, normal_corners, preserve_normals):
+            return export_tangents_fast(
+                original_mesh_export_tangents, mesh, source_normals, normal_corners, preserve_normals
+            )
+        addon.mesh_export_tangents = scoped_mesh_export_tangents
 
     try:
         with (material_slot_patch, least_texture_template_patch(addon.native_export),
@@ -4213,6 +4226,8 @@ def _main_impl(argv: list[str] | None = None) -> int:
                 effect_roots=[],
             )
     finally:
+        if original_mesh_export_tangents is not None:
+            addon.mesh_export_tangents = original_mesh_export_tangents
         addon.shared_bone_source_candidates = original_shared_candidates
         addon.export_skin_binding = original_export_skin_binding
     print(

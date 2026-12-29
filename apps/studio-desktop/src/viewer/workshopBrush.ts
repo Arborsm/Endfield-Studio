@@ -106,32 +106,12 @@ function unionRoots(parent: Int32Array, a: number, b: number): void {
   if (ra !== rb) parent[rb] = ra;
 }
 
-function buildPartitionFromVertexKeys(
-  triCount: number,
-  indexArr: ArrayLike<number> | null,
-  keyForVertex: (vIdx: number) => string,
-): IslandPartition {
-  const parent = new Int32Array(triCount);
-  for (let i = 0; i < triCount; i++) parent[i] = i;
+const POS_BIAS = 65536;
+const POS_STRIDE = 131072; // 2^17 -> 3 * 17 = 51 bits (< 53-bit exact IEEE-754 integer)
+const UV_BIAS = 0x2000000; // 2^25
+const UV_STRIDE = 0x4000000; // 2^26 -> 2 * 26 = 52 bits (< 53-bit exact IEEE-754 integer)
 
-  const firstTriByKey = new Map<string, number>();
-  for (let t = 0; t < triCount; t++) {
-    const base = t * 3;
-    const i0 = indexArr ? indexArr[base] : base;
-    const i1 = indexArr ? indexArr[base + 1] : base + 1;
-    const i2 = indexArr ? indexArr[base + 2] : base + 2;
-    const keys = [keyForVertex(i0), keyForVertex(i1), keyForVertex(i2)];
-    for (let k = 0; k < 3; k++) {
-      const key = keys[k];
-      const prev = firstTriByKey.get(key);
-      if (prev === undefined) {
-        firstTriByKey.set(key, t);
-      } else {
-        unionRoots(parent, prev, t);
-      }
-    }
-  }
-
+function finalizePartition(triCount: number, parent: Int32Array): IslandPartition {
   const rootToId = new Map<number, number>();
   const counts: number[] = [];
   const triToIsland = new Int32Array(triCount);
@@ -160,11 +140,111 @@ function buildPartitionFromVertexKeys(
   return { triToIsland, islandTris, islandCount: counts.length };
 }
 
+function buildMeshPartition(
+  triCount: number,
+  indexArr: ArrayLike<number> | null,
+  posAttr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined,
+): IslandPartition {
+  const parent = new Int32Array(triCount);
+  for (let i = 0; i < triCount; i++) parent[i] = i;
+
+  const firstByNum = new Map<number, number>();
+  let firstByStr: Map<string, number> | null = null;
+
+  const linkVertex = (vIdx: number, t: number) => {
+    const ix = Math.round((posAttr ? posAttr.getX(vIdx) : 0) * 2000);
+    const iy = Math.round((posAttr ? posAttr.getY(vIdx) : 0) * 2000);
+    const iz = Math.round((posAttr ? posAttr.getZ(vIdx) : 0) * 2000);
+    if (
+      ix >= -POS_BIAS && ix < POS_BIAS &&
+      iy >= -POS_BIAS && iy < POS_BIAS &&
+      iz >= -POS_BIAS && iz < POS_BIAS
+    ) {
+      const key = ((ix + POS_BIAS) * POS_STRIDE + (iy + POS_BIAS)) * POS_STRIDE + (iz + POS_BIAS);
+      const prev = firstByNum.get(key);
+      if (prev === undefined) {
+        firstByNum.set(key, t);
+      } else {
+        unionRoots(parent, prev, t);
+      }
+      return;
+    }
+    if (!firstByStr) firstByStr = new Map<string, number>();
+    const sKey = `${ix},${iy},${iz}`;
+    const prev = firstByStr.get(sKey);
+    if (prev === undefined) {
+      firstByStr.set(sKey, t);
+    } else {
+      unionRoots(parent, prev, t);
+    }
+  };
+
+  for (let t = 0; t < triCount; t++) {
+    const base = t * 3;
+    const i0 = indexArr ? indexArr[base] : base;
+    const i1 = indexArr ? indexArr[base + 1] : base + 1;
+    const i2 = indexArr ? indexArr[base + 2] : base + 2;
+    linkVertex(i0, t);
+    linkVertex(i1, t);
+    linkVertex(i2, t);
+  }
+
+  return finalizePartition(triCount, parent);
+}
+
+function buildUvPartition(
+  triCount: number,
+  indexArr: ArrayLike<number> | null,
+  uvAttr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined,
+): IslandPartition {
+  const parent = new Int32Array(triCount);
+  for (let i = 0; i < triCount; i++) parent[i] = i;
+
+  const firstByNum = new Map<number, number>();
+  let firstByStr: Map<string, number> | null = null;
+
+  const linkVertex = (vIdx: number, t: number) => {
+    const iu = Math.round((uvAttr ? uvAttr.getX(vIdx) : 0) * 4000);
+    const iv = Math.round((uvAttr ? uvAttr.getY(vIdx) : 0) * 4000);
+    if (iu >= -UV_BIAS && iu < UV_BIAS && iv >= -UV_BIAS && iv < UV_BIAS) {
+      const key = (iu + UV_BIAS) * UV_STRIDE + (iv + UV_BIAS);
+      const prev = firstByNum.get(key);
+      if (prev === undefined) {
+        firstByNum.set(key, t);
+      } else {
+        unionRoots(parent, prev, t);
+      }
+      return;
+    }
+    if (!firstByStr) firstByStr = new Map<string, number>();
+    const sKey = `${iu},${iv}`;
+    const prev = firstByStr.get(sKey);
+    if (prev === undefined) {
+      firstByStr.set(sKey, t);
+    } else {
+      unionRoots(parent, prev, t);
+    }
+  };
+
+  for (let t = 0; t < triCount; t++) {
+    const base = t * 3;
+    const i0 = indexArr ? indexArr[base] : base;
+    const i1 = indexArr ? indexArr[base + 1] : base + 1;
+    const i2 = indexArr ? indexArr[base + 2] : base + 2;
+    linkVertex(i0, t);
+    linkVertex(i1, t);
+    linkVertex(i2, t);
+  }
+
+  return finalizePartition(triCount, parent);
+}
+
 /**
  * Lazily partition a BufferGeometry into:
  * - `mesh`: 3D connected components (vertices sharing quantized 3D position -> isolated buckles/bows/rings!)
  * - `uv`:   UV connected components (vertices sharing quantized UV coord -> isolated UV shells along seams!)
- * Cached on `geometry.userData.__wsIslandCache` so subsequent lookups are O(1).
+ * Each partition is computed on demand and cached on `geometry.userData.__wsIslandCache` so
+ * subsequent lookups are O(1) and untouched modes incur zero upfront cost.
  */
 export function computeGeometryIslands(geo: THREE.BufferGeometry): GeometryIslandCache {
   const cached = geo.userData.__wsIslandCache as GeometryIslandCache | undefined;
@@ -176,20 +256,24 @@ export function computeGeometryIslands(geo: THREE.BufferGeometry): GeometryIslan
   const indexArr = idx ? idx.array : null;
   const triCount = indexArr ? Math.floor(indexArr.length / 3) : Math.floor((posAttr?.count ?? 0) / 3);
 
-  const meshPart = buildPartitionFromVertexKeys(triCount, indexArr, (vIdx) => {
-    const x = Math.round((posAttr?.getX(vIdx) ?? 0) * 2000);
-    const y = Math.round((posAttr?.getY(vIdx) ?? 0) * 2000);
-    const z = Math.round((posAttr?.getZ(vIdx) ?? 0) * 2000);
-    return `${x},${y},${z}`;
-  });
+  let meshPart: IslandPartition | undefined;
+  let uvPart: IslandPartition | undefined;
 
-  const uvPart = buildPartitionFromVertexKeys(triCount, indexArr, (vIdx) => {
-    const u = Math.round((uvAttr?.getX(vIdx) ?? 0) * 4000);
-    const v = Math.round((uvAttr?.getY(vIdx) ?? 0) * 4000);
-    return `${u},${v}`;
-  });
-
-  const result: GeometryIslandCache = { triCount, mesh: meshPart, uv: uvPart };
+  const result: GeometryIslandCache = {
+    triCount,
+    get mesh(): IslandPartition {
+      if (!meshPart) {
+        meshPart = buildMeshPartition(triCount, indexArr, posAttr);
+      }
+      return meshPart;
+    },
+    get uv(): IslandPartition {
+      if (!uvPart) {
+        uvPart = buildUvPartition(triCount, indexArr, uvAttr);
+      }
+      return uvPart;
+    },
+  };
   geo.userData.__wsIslandCache = result;
   return result;
 }
@@ -380,6 +464,57 @@ export class WorkshopBrushEngine {
   private readonly filledIslandsInStroke = new Set<string>();
   private lastUv: THREE.Vector2 | null = null;
   private syncSeq = 0;
+  private recompositeRafId: number | null = null;
+  private readonly pendingRecomposite = new Map<
+    string,
+    { st: SurfacePaintState; channel: BrushChannel; settings: Partial<WorkshopBrushSettings> }
+  >();
+
+  private scheduleRecomposite(
+    st: SurfacePaintState,
+    channel: BrushChannel,
+    settings: Partial<WorkshopBrushSettings>,
+  ): void {
+    if (typeof requestAnimationFrame !== 'function') {
+      this.recompositeSurface(st, channel, settings);
+      return;
+    }
+    const key = `${st.mesh.uuid}:${channel}`;
+    this.pendingRecomposite.set(key, {
+      st,
+      channel,
+      settings: { blendMode: settings.blendMode, opacityMode: settings.opacityMode },
+    });
+    if (this.recompositeRafId === null) {
+      this.recompositeRafId = requestAnimationFrame(() => {
+        this.flushPendingRecomposite();
+      });
+    }
+  }
+
+  private flushPendingRecomposite(): void {
+    if (this.recompositeRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.recompositeRafId);
+    }
+    this.recompositeRafId = null;
+    if (!this.pendingRecomposite.size) return;
+    const jobs = Array.from(this.pendingRecomposite.values());
+    this.pendingRecomposite.clear();
+    for (let i = 0; i < jobs.length; i++) {
+      const job = jobs[i];
+      if (this.surfaces.get(job.st.mesh) === job.st) {
+        this.recompositeSurface(job.st, job.channel, job.settings);
+      }
+    }
+  }
+
+  private clearPendingRecomposite(): void {
+    if (this.recompositeRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.recompositeRafId);
+    }
+    this.recompositeRafId = null;
+    this.pendingRecomposite.clear();
+  }
 
   constructor() {
     this.cursorGroup.name = 'WorkshopBrushCursor';
@@ -993,7 +1128,11 @@ export class WorkshopBrushEngine {
       }
       if (modified) {
         delete st.channelSigs[settings.channel];
-        this.recompositeSurface(st, settings.channel, settings);
+        if (isStart) {
+          this.recompositeSurface(st, settings.channel, settings);
+        } else {
+          this.scheduleRecomposite(st, settings.channel, settings);
+        }
       }
       return partKey;
     }
@@ -1044,12 +1183,17 @@ export class WorkshopBrushEngine {
     }
 
     delete st.channelSigs[settings.channel];
-    this.recompositeSurface(st, settings.channel, settings);
+    if (isStart) {
+      this.recompositeSurface(st, settings.channel, settings);
+    } else {
+      this.scheduleRecomposite(st, settings.channel, settings);
+    }
     return partKey;
   }
 
   /** Finish active stroke and return updated layer PNG DataURL for History / Spec commit. */
   endStroke(settings: WorkshopBrushSettings): PaintedLayerRecord | null {
+    this.flushPendingRecomposite();
     const partKey = this.activeStrokePart;
     const mesh = this.activeStrokeMesh;
     const channel = this.activeStrokeChannel;
@@ -1168,6 +1312,7 @@ export class WorkshopBrushEngine {
 
   /** Restore every painted mesh back to its original unmodified Three.js textures. */
   restoreAll(): void {
+    this.clearPendingRecomposite();
     ++this.syncSeq;
     for (const st of this.surfaces.values()) {
       this.restoreSurface(st);

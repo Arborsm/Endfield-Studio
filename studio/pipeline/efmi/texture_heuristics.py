@@ -70,36 +70,50 @@ def _file_digest(path: Path) -> bytes:
         return hashlib.file_digest(stream, 'sha256').digest()
 
 
+def _lookup_probe_cache(
+    cache: _ProbeSession, texconv: Path, path: Path, size: int = 32
+) -> tuple[bytes | None, tuple | None, Path | None, bytes | None, bytes | None]:
+    """Check in-memory and shared disk probe caches without invoking texconv."""
+    stat = path.stat()
+    try:
+        tool = texconv.stat()
+        version = (tool.st_ino, tool.st_size, tool.st_mtime_ns)
+    except OSError:
+        version = ()
+    key = (texconv.absolute(), *version, path.absolute(), stat.st_ino, stat.st_size, stat.st_mtime_ns, size)
+    pixels = cache.pixels.get(key)
+    shared = None
+    source_digest = None
+    identity = None
+    if pixels is None and cache.shared_dir is not None and size == 32:
+        # Only the fixed-size probe is persisted. A collision replaces one
+        # slot, never a hit unless the full input, tool and pixels match.
+        try:
+            tool_key = (texconv.absolute(), *version)
+            if tool_key not in cache.tools:
+                cache.tools[tool_key] = _file_digest(texconv)
+            source_digest = _file_digest(path)
+            identity = hashlib.sha256(b'rgba32-v2\0' + cache.tools[tool_key] + source_digest).digest()
+            shared = cache.shared_dir / (identity.hex()[:3] + '.rgba')
+            with shared.open('rb') as stream:
+                digest = stream.read(32)
+                data = stream.read(size * size * 4 + 1)
+            if len(data) == size * size * 4 and hashlib.sha256(identity + data).digest() == digest:
+                cache.pixels[key] = pixels = data
+        except OSError:
+            pass
+    return pixels, key, shared, source_digest, identity
+
+
 def _probe_pixels(texconv: Path, path: Path, size: int = 32) -> np.ndarray:
     """Read a small RGBA8 probe. Failed or incomplete decodes are never cached."""
     cache = _probe_cache.get()
     shared = None
+    key = None
+    source_digest = None
+    identity = None
     if cache is not None:
-        stat = path.stat()
-        try:
-            tool = texconv.stat()
-            version = (tool.st_ino, tool.st_size, tool.st_mtime_ns)
-        except OSError:
-            version = ()
-        key = (texconv.absolute(), *version, path.absolute(), stat.st_ino, stat.st_size, stat.st_mtime_ns, size)
-        pixels = cache.pixels.get(key)
-        if pixels is None and cache.shared_dir is not None and size == 32:
-            # Only the fixed-size probe is persisted. A collision replaces one
-            # slot, never a hit unless the full input, tool and pixels match.
-            try:
-                tool_key = (texconv.absolute(), *version)
-                if tool_key not in cache.tools:
-                    cache.tools[tool_key] = _file_digest(texconv)
-                source_digest = _file_digest(path)
-                identity = hashlib.sha256(b'rgba32-v2\0' + cache.tools[tool_key] + source_digest).digest()
-                shared = cache.shared_dir / (identity.hex()[:3] + '.rgba')
-                with shared.open('rb') as stream:
-                    digest = stream.read(32)
-                    data = stream.read(size * size * 4 + 1)
-                if len(data) == size * size * 4 and hashlib.sha256(identity + data).digest() == digest:
-                    cache.pixels[key] = pixels = data
-            except OSError:
-                pass
+        pixels, key, shared, source_digest, identity = _lookup_probe_cache(cache, texconv, path, size)
         if pixels is not None:
             return np.frombuffer(pixels, dtype=np.uint8).reshape(size, size, 4)
     with tempfile.TemporaryDirectory() as td:
@@ -797,15 +811,83 @@ class TextureProbePlan(TextureKindInference):
         self.injected_slots = source.injected_slots
         self._texconv_bin = source._texconv_bin
         self.paths: set[Path] = set()
+        self.uncached_paths: set[Path] = set()
+        self._cached_paths: set[Path] = set()
 
-    def sample_dds_pixels(self, path: Path) -> None:
-        self.paths.add(path)
+    def _cached_pixels_for(self, path: Path) -> np.ndarray | None:
+        cache = _probe_cache.get()
+        if cache is None:
+            return None
+        tool = self._get_texconv()
+        if tool is None or not path.is_file():
+            return None
+        try:
+            pixels, *_ = _lookup_probe_cache(cache, tool, path, 32)
+        except OSError:
+            return None
+        if pixels is None:
+            return None
+        return np.frombuffer(pixels, dtype=np.uint8).reshape(32, 32, 4)
 
-    def sample_dds_rgb_stats(self, path: Path) -> None:
+    def sample_dds_pixels(self, path: Path) -> tuple[int, int, np.ndarray] | None:
+        key = str(path)
+        if key in self._pixels_cache:
+            return self._pixels_cache[key]
+        cached = self._cached_pixels_for(path)
+        if cached is not None:
+            try:
+                with path.open('rb') as stream:
+                    hdr = stream.read(148)
+            except OSError:
+                hdr = b''
+            if len(hdr) >= 128 and hdr[:4] == b'DDS ':
+                orig_w = int.from_bytes(hdr[16:20], 'little')
+                orig_h = int.from_bytes(hdr[12:16], 'little')
+                result = (orig_w, orig_h, cached.copy())
+                self._pixels_cache[key] = result
+                self._cached_paths.add(path)
+                return result
         self.paths.add(path)
+        self.uncached_paths.add(path)
+        return None
+
+    def sample_dds_rgb_stats(
+        self, path: Path
+    ) -> tuple[float, float, float, float] | None:
+        key = str(path)
+        if key in self._srgb_stats_cache:
+            return self._srgb_stats_cache[key]
+        if key in self._pixels_cache and self._pixels_cache[key] is not None:
+            return super().sample_dds_rgb_stats(path)
+        cached = self._cached_pixels_for(path)
+        if cached is not None:
+            im = cached.astype(np.float32) / 255.0
+            rgb = im[..., :3]
+            alpha = im[..., 3]
+            opaque_mask = alpha > (16.0 / 255.0)
+            if np.any(opaque_mask):
+                opaque_rgb = rgb[opaque_mask]
+                rgb_mean_max = float(opaque_rgb.mean(axis=0).max())
+                nonzero_ratio = float((opaque_rgb.max(axis=-1) > 0.02).mean())
+            else:
+                rgb_mean_max = float(rgb.mean(axis=(0, 1)).max())
+                nonzero_ratio = float((rgb.max(axis=-1) > 0.02).mean())
+            stats = (
+                rgb_mean_max,
+                nonzero_ratio,
+                float(alpha.mean()),
+                float((alpha < 0.05).mean()),
+            )
+            self._srgb_stats_cache[key] = stats
+            self._cached_paths.add(path)
+            return stats
+        self.paths.add(path)
+        self.uncached_paths.add(path)
+        return None
 
     def prefetch(self) -> None:
-        if len(self.paths) < 2:
+        targets = self.uncached_paths or (self.paths - self._cached_paths)
+        if len(targets) < 2:
             return
         tool = self._get_texconv()
         if tool is None:
@@ -821,7 +903,7 @@ class TextureProbePlan(TextureKindInference):
         # Limit simultaneous full-resolution decompressions. Each worker gets
         # its own context but shares this conversion's immutable pixel entries.
         with ThreadPoolExecutor(max_workers=3) as pool:
-            jobs = [pool.submit(copy_context().run, decode, path) for path in sorted(self.paths)]
+            jobs = [pool.submit(copy_context().run, decode, path) for path in sorted(targets)]
             for job in jobs:
                 job.result()
 

@@ -8,12 +8,10 @@ through dynamic fs roots, never as raw paths the webview cannot read.
 from __future__ import annotations
 
 import json
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
 import tempfile
 import threading
-import time
 
 from studio.core.characters import list_characters
 from studio.core.mod_library.activation import (
@@ -54,19 +52,12 @@ from studio.core.mod_library.service import (
     thumbnail_for,
 )
 from studio.core.mod_library.switches import load_eff_mod_switches, save_eff_mod_switches
-from studio.core.texture_optimizer import (
-    _package_ini_path,
-    _texture_linear_settings_from_sections,
-    scan_dds_inventory,
-)
-from studio.ecosystems.eff.atlas_repacker import estimate_package_plan, inspect_package_optimization
-from studio.ecosystems.eff.texture_graph import analyze_graph
-from studio.pipeline.efmi.vanilla_base import _read_ini
 from studio.core.mod_profiles import (
     character_key,
     delete_mod_profile,
     get_mod_profile,
     list_mod_profiles,
+    normalized_character,
     save_mod_profile,
 )
 from studio.i18n import current_language, tr
@@ -75,14 +66,16 @@ from studio.server.rpc import JsonRpcError, invalid_params
 
 _MUTATION_LOCK = LIBRARY_MUTATION_LOCK
 _thumbnail_for = thumbnail_for
+inspect_package_optimization: Any = None
+estimate_package_plan: Any = None
 _TEXDIAG_CACHE_LOCK = threading.Lock()
-_TEXDIAG_CACHE: dict[tuple[str, str, str, bool], tuple[float, dict]] = {}
-_TEXDIAG_CACHE_TTL_SECONDS = 20.0
+_TEXDIAG_MOD_CACHE: dict[tuple[str, int, int, int, str, bool, str], dict] = {}
+_TEXDIAG_CACHE_MAX_ENTRIES = 2048
 
 
 def _invalidate_texture_diagnostics_cache() -> None:
     with _TEXDIAG_CACHE_LOCK:
-        _TEXDIAG_CACHE.clear()
+        _TEXDIAG_MOD_CACHE.clear()
 
 
 def _plugin_dir(ctx: ServerContext, params: dict | None) -> Path:
@@ -100,7 +93,6 @@ def _scan(ctx: ServerContext, params: dict | None) -> dict:
 
 
 def _changed(ctx: ServerContext) -> dict:
-    _invalidate_texture_diagnostics_cache()
     try:
         snap = _scan(ctx, None)
         ctx.notify('mods.changed', snap)
@@ -517,6 +509,21 @@ def register(registry: dict) -> None:
 
     def library_texture_diagnostics(ctx: ServerContext, params):
         """Fast whole-library texture/VRAM diagnostics using DDS and .effres headers only."""
+        from studio.core.texture_optimizer import (
+            _package_ini_path,
+            _texture_linear_settings_from_sections,
+            scan_dds_inventory,
+        )
+        from studio.ecosystems.eff.atlas_repacker import (
+            estimate_package_plan as _default_estimate_package_plan,
+            inspect_package_optimization as _default_inspect_package_optimization,
+        )
+        from studio.ecosystems.eff.texture_graph import analyze_graph
+        from studio.pipeline.efmi.vanilla_base import _read_ini
+
+        inspect_fn = inspect_package_optimization or _default_inspect_package_optimization
+        estimate_fn = estimate_package_plan or _default_estimate_package_plan
+
         options = params if isinstance(params, dict) else {}
         plugin = _plugin_dir(ctx, options)
         force = bool(options.get('force'))
@@ -524,13 +531,7 @@ def register(registry: dict) -> None:
         if mip_policy not in ('auto', 'keep', 'full'):
             mip_policy = 'auto'
         compress_rgba = options.get('compressRgba', True) is not False
-        cache_key = (str(plugin), current_language(), mip_policy, bool(compress_rgba))
-        now = time.monotonic()
-        if not force:
-            with _TEXDIAG_CACHE_LOCK:
-                hit = _TEXDIAG_CACHE.get(cache_key)
-                if hit is not None and (now - hit[0]) < _TEXDIAG_CACHE_TTL_SECONDS:
-                    return hit[1]
+        lang = current_language()
         scan = scan_raw_eff_library(
             ctx.resource_root, plugin, force=force, data_root=ctx.data_root
         )
@@ -552,7 +553,8 @@ def register(registry: dict) -> None:
         def _one(entry: dict) -> dict:
             folder = str(entry.get('folder_name') or '')
             root = Path(str(entry.get('path') or ''))
-            row = {
+            resolved_root = root.resolve()
+            meta_fields = {
                 'folder': folder,
                 'name': folder,
                 'path': str(root),
@@ -562,6 +564,40 @@ def register(registry: dict) -> None:
                 'charDisplay': str(entry.get('char_display') or ''),
                 'preview': entry.get('preview') or None,
                 'diskMb': float(entry.get('size_mb') or 0.0),
+            }
+
+            ini_path = _package_ini_path(resolved_root)
+            if ini_path is not None:
+                try:
+                    st_ini = ini_path.stat()
+                    ini_mtime_ns, ini_size = st_ini.st_mtime_ns, st_ini.st_size
+                except OSError:
+                    ini_mtime_ns, ini_size = 0, 0
+            else:
+                ini_mtime_ns, ini_size = 0, 0
+            try:
+                state_mtime_ns = (resolved_root / 'state.ini').stat().st_mtime_ns
+            except OSError:
+                state_mtime_ns = 0
+
+            mod_key = (
+                str(resolved_root),
+                ini_mtime_ns,
+                ini_size,
+                state_mtime_ns,
+                mip_policy,
+                bool(compress_rgba),
+                lang,
+            )
+            if not force:
+                with _TEXDIAG_CACHE_LOCK:
+                    cached_diag = _TEXDIAG_MOD_CACHE.get(mod_key)
+                if cached_diag is not None:
+                    row = dict(meta_fields)
+                    row.update(cached_diag)
+                    return row
+
+            diag = {
                 'textureCount': 0,
                 'textureMb': 0.0,
                 'meshMb': 0.0,
@@ -591,7 +627,6 @@ def register(registry: dict) -> None:
                 'skipReasons': [],
                 'error': None,
             }
-            resolved_root = root.resolve()
             dds_map: dict[str, dict | None] | None = None
             try:
                 inventory = scan_dds_inventory(resolved_root)
@@ -608,23 +643,22 @@ def register(registry: dict) -> None:
                         low_key = rel_posix.lower()
                         if low_key not in dds_map:
                             dds_map[low_key] = info_only
-                row['textureCount'] = len(inventory)
+                diag['textureCount'] = len(inventory)
                 tex_bytes = sum(int(x.get('size') or 0) for x in inventory)
-                row['textureMb'] = round(tex_bytes / 1048576, 1)
-                row['count8k'] = sum(1 for x in inventory if max(int(x.get('width') or 0), int(x.get('height') or 0)) >= 8192)
-                row['count4k'] = sum(1 for x in inventory if 4096 <= max(int(x.get('width') or 0), int(x.get('height') or 0)) < 8192)
-                row['mip1Count'] = sum(1 for x in inventory if int(x.get('mips') or 1) <= 1 and max(int(x.get('width') or 0), int(x.get('height') or 0)) >= 32)
-                row['largeSingleMipCount'] = sum(
+                diag['textureMb'] = round(tex_bytes / 1048576, 1)
+                diag['count8k'] = sum(1 for x in inventory if max(int(x.get('width') or 0), int(x.get('height') or 0)) >= 8192)
+                diag['count4k'] = sum(1 for x in inventory if 4096 <= max(int(x.get('width') or 0), int(x.get('height') or 0)) < 8192)
+                diag['mip1Count'] = sum(1 for x in inventory if int(x.get('mips') or 1) <= 1 and max(int(x.get('width') or 0), int(x.get('height') or 0)) >= 32)
+                diag['largeSingleMipCount'] = sum(
                     1 for x in inventory
                     if int(x.get('mips') or 1) == 1
                     and max(0, int(x.get('size') or 0) - (148 if int(x.get('dxgi') or 0) else 128)) >= 32 * 1024 * 1024
                 )
-                row['uncompressedCount'] = sum(1 for x in inventory if x.get('is_uncompressed'))
+                diag['uncompressedCount'] = sum(1 for x in inventory if x.get('is_uncompressed'))
             except Exception as exc:  # noqa: BLE001 - one bad package must not fail the library scan
-                row['error'] = str(exc)
+                diag['error'] = str(exc)
 
             try:
-                ini_path = _package_ini_path(resolved_root)
                 sections = None
                 linear_map = None
                 graph = None
@@ -632,7 +666,7 @@ def register(registry: dict) -> None:
                     _, sections, _ = _read_ini(ini_path)
                     linear_map = _texture_linear_settings_from_sections(sections)
                     graph = analyze_graph(resolved_root, sections)
-                quick = inspect_package_optimization(
+                quick = inspect_fn(
                     resolved_root,
                     include_uv_analysis=False,
                     data_root=ctx.data_root,
@@ -642,33 +676,33 @@ def register(registry: dict) -> None:
                     graph=graph,
                 )
                 health = quick.get('health') or {}
-                row['meshMb'] = float(health.get('totalMeshMb') or 0.0)
-                row['meshGpuMb'] = float(health.get('totalMeshGpuMb') or 0.0)
-                row['lod0Triangles'] = int(health.get('lod0Triangles') or 0)
-                row['hasRealLods'] = bool(health.get('hasRealLods'))
-                row['hasAutoLod'] = bool(health.get('hasAutoLod'))
-                row['hasLodBackup'] = bool(health.get('hasLodBackup'))
-                row['restoreLodFirst'] = bool(health.get('restoreLodFirst'))
-                row['lodLevels'] = list(health.get('lodLevels') or [0])
-                row['estimatedRenderers'] = int(health.get('estimatedRenderers') or 0)
-                row['hasTextureBackup'] = bool(quick.get('hasTextureBackup'))
-                row['textureBackupMb'] = float(quick.get('textureBackupMb') or 0.0)
+                diag['meshMb'] = float(health.get('totalMeshMb') or 0.0)
+                diag['meshGpuMb'] = float(health.get('totalMeshGpuMb') or 0.0)
+                diag['lod0Triangles'] = int(health.get('lod0Triangles') or 0)
+                diag['hasRealLods'] = bool(health.get('hasRealLods'))
+                diag['hasAutoLod'] = bool(health.get('hasAutoLod'))
+                diag['hasLodBackup'] = bool(health.get('hasLodBackup'))
+                diag['restoreLodFirst'] = bool(health.get('restoreLodFirst'))
+                diag['lodLevels'] = list(health.get('lodLevels') or [0])
+                diag['estimatedRenderers'] = int(health.get('estimatedRenderers') or 0)
+                diag['hasTextureBackup'] = bool(quick.get('hasTextureBackup'))
+                diag['textureBackupMb'] = float(quick.get('textureBackupMb') or 0.0)
                 meta = quick.get('atlasRepackMeta') or {}
                 if isinstance(meta, dict) and meta.get('mode'):
-                    row['optimizedMode'] = str(meta.get('mode'))
+                    diag['optimizedMode'] = str(meta.get('mode'))
                 groups = quick.get('textureGroups') or []
                 ready = [g for g in groups if g.get('analysisState') == 'ready' and g.get('uvOccupancyPct') is not None]
                 if ready:
                     total_mb = sum(float(g.get('totalMb') or 0.0) for g in ready) or 1.0
-                    row['uvOccupancyPct'] = round(
+                    diag['uvOccupancyPct'] = round(
                         sum(float(g.get('uvOccupancyPct') or 0.0) * float(g.get('totalMb') or 0.0) for g in ready) / total_mb,
                         1,
                     )
-                    row['uvAnalysisState'] = 'cached' if len(ready) < len(groups) else 'ready'
-                row['wrapUnsafeCount'] = sum(1 for g in groups if any(
+                    diag['uvAnalysisState'] = 'cached' if len(ready) < len(groups) else 'ready'
+                diag['wrapUnsafeCount'] = sum(1 for g in groups if any(
                     code in ('uv-wrap', 'uv-transform', 'texture_transform') for code in g.get('skipReasons', ())
                 ))
-                row['skipReasons'] = sorted({
+                diag['skipReasons'] = sorted({
                     str(reason)
                     for group in groups
                     for reason in (group.get('skipReasons') or ())
@@ -676,10 +710,10 @@ def register(registry: dict) -> None:
                 })
                 budget = health.get('textureBudget')
                 if isinstance(budget, dict):
-                    row['textureBudget'] = dict(budget)
+                    diag['textureBudget'] = dict(budget)
                 # One shared planner feeds all six presets, so the numbers a user
                 # sees match the optimizer decisions instead of a flat bpp guess.
-                plan_estimates = estimate_package_plan(
+                plan_estimates = estimate_fn(
                     resolved_root,
                     quick,
                     mip_policy=mip_policy,
@@ -691,7 +725,7 @@ def register(registry: dict) -> None:
                     graph=graph,
                 )
                 if isinstance(plan_estimates, dict) and plan_estimates:
-                    row['estimates'] = {
+                    diag['estimates'] = {
                         str(tier): dict(estimate)
                         for tier, estimate in plan_estimates.items()
                         if isinstance(estimate, dict)
@@ -702,35 +736,42 @@ def register(registry: dict) -> None:
 
             # Use texture VRAM + estimated GPU vertex/index buffers (not on-disk .effres
             # author snapshots, which are 5-10x larger than actual GPU geometry memory).
-            row['vramMb'] = round(float(row['textureMb']) + float(row['meshGpuMb']), 1)
+            diag['vramMb'] = round(float(diag['textureMb']) + float(diag['meshGpuMb']), 1)
             legacy_mb = _backup_size(root, '.orig_textures_backup')
-            row['legacyBackupMb'] = legacy_mb
-            row['textureBackupMb'] = round(float(row['textureBackupMb']) + legacy_mb, 1)
-            row['hasTextureBackup'] = bool(row['hasTextureBackup'] or legacy_mb > 0)
-            budget = row['textureBudget'] if isinstance(row['textureBudget'], dict) else {}
-            mesh_mb = float(row['meshGpuMb'] or 0.0)
+            diag['legacyBackupMb'] = legacy_mb
+            diag['textureBackupMb'] = round(float(diag['textureBackupMb']) + legacy_mb, 1)
+            diag['hasTextureBackup'] = bool(diag['hasTextureBackup'] or legacy_mb > 0)
+            budget = diag['textureBudget'] if isinstance(diag['textureBudget'], dict) else {}
+            mesh_mb = float(diag['meshGpuMb'] or 0.0)
             if budget:
                 current_mb = float(budget.get('currentBytes') or 0) / 1048576 + mesh_mb
                 worst_mb = float(budget.get('worstBytes') or 0) / 1048576 + mesh_mb
             else:
                 # No graph budget: fall back to the measured texture bytes plus
                 # the GPU mesh estimate (never to an 8K file-count shortcut).
-                current_mb = worst_mb = float(row['vramMb'] or 0.0)
-            if worst_mb >= 600 or current_mb >= 600 or row['estimatedRenderers'] >= 1000:
-                row['riskLevel'] = 'high'
+                current_mb = worst_mb = float(diag['vramMb'] or 0.0)
+            if worst_mb >= 600 or current_mb >= 600 or diag['estimatedRenderers'] >= 1000:
+                diag['riskLevel'] = 'high'
             elif (
                 worst_mb >= 300
                 or current_mb >= 300
-                or row['count4k'] >= 4
-                or row['mip1Count'] > 0
-                or row['largeSingleMipCount'] > 0
-                or row['uncompressedCount'] > 0
+                or diag['count4k'] >= 4
+                or diag['mip1Count'] > 0
+                or diag['largeSingleMipCount'] > 0
+                or diag['uncompressedCount'] > 0
             ):
-                row['riskLevel'] = 'warn'
+                diag['riskLevel'] = 'warn'
+
+            with _TEXDIAG_CACHE_LOCK:
+                if len(_TEXDIAG_MOD_CACHE) >= _TEXDIAG_CACHE_MAX_ENTRIES:
+                    _TEXDIAG_MOD_CACHE.clear()
+                _TEXDIAG_MOD_CACHE[mod_key] = dict(diag)
+
+            row = dict(meta_fields)
+            row.update(diag)
             return row
 
-        with ThreadPoolExecutor(max_workers=4, thread_name_prefix='lib-texdiag') as pool:
-            rows = list(pool.map(_one, entries))
+        rows = [_one(entry) for entry in entries]
 
         active_texture_mb = round(sum(float(r.get('textureMb') or 0.0) for r in rows if r.get('active')), 1)
         all_texture_mb = round(sum(float(r.get('textureMb') or 0.0) for r in rows), 1)
@@ -766,10 +807,7 @@ def register(registry: dict) -> None:
                 'worstBytes': sum(int(b.get('worstBytes') or 0) for b in budgets),
                 'conservative': any(bool(b.get('conservative')) for b in budgets),
             }
-        result = {'pluginDir': str(plugin), 'entries': rows, 'summary': summary}
-        with _TEXDIAG_CACHE_LOCK:
-            _TEXDIAG_CACHE[cache_key] = (time.monotonic(), result)
-        return result
+        return {'pluginDir': str(plugin), 'entries': rows, 'summary': summary}
 
     def library_optimize_textures(ctx: ServerContext, params):
         """Run texture optimization as a job over the given mod folders."""
@@ -1074,10 +1112,12 @@ def register(registry: dict) -> None:
         if eco == 'eff':
             with LIBRARY_MUTATION_LOCK:
                 plugin = _plugin_dir(ctx, params)
+                ignored_folders = list_ignored_folders(ctx.data_root, plugin)
                 scan = scan_raw_eff_library(
-                    ctx.resource_root, plugin, force=True, data_root=ctx.data_root
+                    ctx.resource_root, plugin, force=False, data_root=ctx.data_root
                 )
                 entries = scan.get('entries') or []
+                active_by_char: dict[str, str] = {}
                 for e in entries:
                     fname = str(e.get('folder_name') or '')
                     if not fname:
@@ -1085,33 +1125,56 @@ def register(registry: dict) -> None:
                     is_active = bool(e.get('active'))
                     if is_active and fname not in wanted:
                         try:
-                            deactivate_mod_to_library(plugin, fname, data_root=ctx.data_root)
+                            deactivate_mod_to_library(
+                                plugin,
+                                fname,
+                                data_root=ctx.data_root,
+                                ignored_folders=ignored_folders,
+                            )
                             deactivated.append(fname)
                         except (OSError, RuntimeError, ValueError) as exc:
                             ctx.log_warning(
                                 'library.profiles.apply',
                                 f'deactivate {fname}: {exc}',
                             )
-                roster: list[dict] | None = None
-                token_map: list[tuple[str, str, str]] | None = None
+                    elif is_active and fname in wanted:
+                        cid = str(e.get('char_id') or '')
+                        if normalized_character(cid):
+                            active_by_char[cid] = fname
                 for e in entries:
                     fname = str(e.get('folder_name') or '')
                     if not fname or fname not in wanted:
                         continue
                     if not e.get('active'):
-                        if roster is None:
-                            roster = list_characters(ctx.resource_root)
-                            token_map = build_char_token_map(ctx.resource_root, characters=roster)
+                        cid = str(e.get('char_id') or '')
+                        if normalized_character(cid):
+                            prev_active = active_by_char.get(cid)
+                            if prev_active and prev_active != fname:
+                                try:
+                                    deactivate_mod_to_library(
+                                        plugin,
+                                        prev_active,
+                                        data_root=ctx.data_root,
+                                        ignored_folders=ignored_folders,
+                                    )
+                                    deactivated.append(prev_active)
+                                except (OSError, RuntimeError, ValueError) as exc:
+                                    ctx.log_warning(
+                                        'library.profiles.apply',
+                                        f'mutex deactivate {prev_active}: {exc}',
+                                    )
                         try:
                             activate_mod_in_library(
                                 ctx.resource_root,
                                 plugin,
                                 fname,
                                 data_root=ctx.data_root,
-                                roster=roster,
-                                token_map=token_map,
+                                ignored_folders=ignored_folders,
+                                enforce_mutex=False,
                             )
                             activated.append(fname)
+                            if normalized_character(cid):
+                                active_by_char[cid] = fname
                         except (OSError, RuntimeError, ValueError) as exc:
                             ctx.log_warning(
                                 'library.profiles.apply',

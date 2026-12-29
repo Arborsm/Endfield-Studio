@@ -9,7 +9,11 @@ from typing import Any
 from studio.core.characters import list_characters
 from studio.core.mod_library.importer import unique_dest
 from studio.core.mod_library.junctions import is_mod_junction, remove_mod_junction
-from studio.core.mod_library.prefs import is_folder_ignored
+from studio.core.mod_library.prefs import (
+    is_folder_ignored,
+    list_ignored_folders,
+    matches_ignored_folder,
+)
 from studio.core.mod_profiles import normalized_character
 from studio.core.mod_library.scanner import (
     MANAGED_MARKER,
@@ -18,6 +22,7 @@ from studio.core.mod_library.scanner import (
     find_mod_inis,
     scan_eff_library,
     set_folder_inis_live,
+    transfer_folder_meta_cache,
 )
 from studio.i18n import tr
 
@@ -51,12 +56,13 @@ def archive_mods_to_library(
     lib_dir = plugin_dir / 'mod_library'
     lib_dir.mkdir(parents=True, exist_ok=True)
 
+    ignored = list_ignored_folders(data_root, plugin_dir)
     if folder_names is not None:
         target_names = [
             name
             for name in folder_names
             if (mods_dir / name).is_dir()
-            and not is_folder_ignored(data_root, plugin_dir, name)
+            and not matches_ignored_folder(ignored, name.strip())
         ]
     else:
         info = scan_eff_library(root, plugin_dir, data_root=data_root)
@@ -91,6 +97,7 @@ def archive_mods_to_library(
             set_folder_inis_live(src, make_live=False)
             dst = unique_dest(lib_dir, name)
             shutil.move(str(src), str(dst))
+            transfer_folder_meta_cache(src, dst, live=False)
             moved.append(dst.name)
         except (OSError, RuntimeError) as exc:
             failed.append((name, str(exc)))
@@ -105,6 +112,8 @@ def activate_mod_in_library(
     data_root: Path | None = None,
     roster: list[dict[str, Any]] | None = None,
     token_map: list[tuple[str, str, str]] | None = None,
+    ignored_folders: list[str] | None = None,
+    enforce_mutex: bool = True,
 ) -> dict[str, Any]:
     """Activate one mod (move from mod_library -> mods, rename mod.ini live, enforce per-char mutex)."""
     plugin_dir = Path(plugin_dir).resolve()
@@ -113,7 +122,8 @@ def activate_mod_in_library(
     mods_dir.mkdir(parents=True, exist_ok=True)
     lib_dir.mkdir(parents=True, exist_ok=True)
     _check_folder_name(folder_name)
-    if is_folder_ignored(data_root, plugin_dir, folder_name):
+    ignored = list_ignored_folders(data_root, plugin_dir) if ignored_folders is None else ignored_folders
+    if matches_ignored_folder(ignored, folder_name.strip()):
         raise ValueError(tr('library.errors.ignored_mod', folder=folder_name))
 
     in_mods = False
@@ -125,41 +135,43 @@ def activate_mod_in_library(
     if not target_dir.is_dir():
         raise RuntimeError(tr('library.errors.mod_not_found', folder=folder_name))
 
-    if roster is None:
-        roster = list_characters(root)
-    if token_map is None:
-        token_map = build_char_token_map(root, characters=roster)
-    target_char = detect_mod_folder_char(root, target_dir, token_map, roster=roster)
-
     # Disable & move other active mods of the same character into mod_library (scanning only mods_dir, never mod_library).
     disabled: list[str] = []
-    if normalized_character(target_char):
-        try:
-            candidates = sorted(os.scandir(mods_dir), key=lambda d: d.name.lower())
-        except OSError:
-            candidates = []
-        for dent in candidates:
-            if dent.name == folder_name or dent.name.startswith('.') or not dent.is_dir():
-                continue
-            if is_folder_ignored(data_root, plugin_dir, dent.name):
-                continue
-            other_src = Path(dent.path)
-            if detect_mod_folder_char(root, other_src, token_map, roster=roster) != target_char:
-                continue
-            if is_mod_junction(other_src):
+    if enforce_mutex:
+        if roster is None:
+            roster = list_characters(root)
+        if token_map is None:
+            token_map = build_char_token_map(root, characters=roster)
+        target_char = detect_mod_folder_char(root, target_dir, token_map, roster=roster)
+        if normalized_character(target_char):
+            try:
+                candidates = sorted(os.scandir(mods_dir), key=lambda d: d.name.lower())
+            except OSError:
+                candidates = []
+            for dent in candidates:
+                if dent.name == folder_name or dent.name.startswith('.') or not dent.is_dir():
+                    continue
+                if matches_ignored_folder(ignored, dent.name.strip()):
+                    continue
+                other_src = Path(dent.path)
+                if detect_mod_folder_char(root, other_src, token_map, roster=roster) != target_char:
+                    continue
+                if is_mod_junction(other_src):
+                    try:
+                        remove_mod_junction(other_src)
+                    except OSError:
+                        pass
+                    disabled.append(dent.name)
+                    continue
+                (other_src / MANAGED_MARKER).unlink(missing_ok=True)
+                set_folder_inis_live(other_src, make_live=False)
+                other_dst = unique_dest(lib_dir, dent.name)
                 try:
-                    remove_mod_junction(other_src)
-                except OSError:
+                    shutil.move(str(other_src), str(other_dst))
+                    transfer_folder_meta_cache(other_src, other_dst, live=False)
+                except (OSError, RuntimeError):
                     pass
                 disabled.append(dent.name)
-                continue
-            (other_src / MANAGED_MARKER).unlink(missing_ok=True)
-            set_folder_inis_live(other_src, make_live=False)
-            try:
-                shutil.move(str(other_src), str(unique_dest(lib_dir, dent.name)))
-            except (OSError, RuntimeError):
-                pass
-            disabled.append(dent.name)
 
     if not in_mods:
         src = lib_dir / folder_name
@@ -167,7 +179,8 @@ def activate_mod_in_library(
         shutil.move(str(src), str(dst))
         final_dir = dst
     else:
-        final_dir = mods_dir / folder_name
+        src = mods_dir / folder_name
+        final_dir = src
 
     set_folder_inis_live(final_dir, make_live=True)
     try:
@@ -181,6 +194,7 @@ def activate_mod_in_library(
         (final_dir / MANAGED_MARKER).write_text('managed=1\n', encoding='utf-8')
     except OSError:
         pass
+    transfer_folder_meta_cache(src, final_dir, live=True)
     return {'activated': final_dir.name, 'disabled': disabled}
 
 
@@ -189,10 +203,12 @@ def deactivate_mod_to_library(
     folder_name: str,
     *,
     data_root: Path | None = None,
+    ignored_folders: list[str] | None = None,
 ) -> str:
     plugin_dir = Path(plugin_dir).resolve()
     _check_folder_name(folder_name)
-    if is_folder_ignored(data_root, plugin_dir, folder_name):
+    ignored = list_ignored_folders(data_root, plugin_dir) if ignored_folders is None else ignored_folders
+    if matches_ignored_folder(ignored, folder_name.strip()):
         raise ValueError(tr('library.errors.ignored_mod', folder=folder_name))
     src = plugin_dir / 'mods' / folder_name
     lib_dir = plugin_dir / 'mod_library'
@@ -207,6 +223,7 @@ def deactivate_mod_to_library(
     set_folder_inis_live(src, make_live=False)
     dst = unique_dest(lib_dir, folder_name)
     shutil.move(str(src), str(dst))
+    transfer_folder_meta_cache(src, dst, live=False)
     return dst.name
 
 

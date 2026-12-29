@@ -216,6 +216,52 @@ def match_official_vertices(
     return matches, counts
 
 
+def _void_rows(arr: Any) -> Any:
+    """View a C-contiguous 2D int64 array as 1D fixed-width byte keys."""
+    import numpy as np
+
+    contig = np.ascontiguousarray(arr, dtype=np.int64)
+    width = contig.shape[1] * 8
+    return contig.view(np.dtype((np.void, width))).ravel()
+
+
+def _build_sorted_key_table(arr: Any, *, frames: Any = None):
+    """Build sorted unique void keys, first official vertex index, and counts."""
+    import numpy as np
+
+    n = len(arr)
+    keys_void = _void_rows(arr)
+    if n == 0:
+        empty_v = keys_void[:0]
+        empty_i = np.empty(0, dtype=np.int32)
+        return empty_v, empty_i, empty_i, np.empty(0, dtype=bool)
+    order = np.argsort(keys_void, kind='mergesort')
+    sorted_keys = keys_void[order]
+    diff = np.empty(n, dtype=bool)
+    diff[0] = True
+    if n > 1:
+        diff[1:] = sorted_keys[1:] != sorted_keys[:-1]
+    starts = np.flatnonzero(diff)
+    unique_keys = sorted_keys[starts]
+    first_idx = order[starts].astype(np.int32, copy=False)
+    ends = np.empty_like(starts)
+    ends[:-1] = starts[1:]
+    ends[-1] = n
+    counts = (ends - starts).astype(np.int32, copy=False)
+    uniform = np.ones(len(starts), dtype=bool)
+    if frames is None:
+        uniform = counts == 1
+    else:
+        multi = np.flatnonzero(counts > 1)
+        for gid in multi.tolist():
+            s = int(starts[gid])
+            e = int(ends[gid])
+            vals = frames[order[s:e]]
+            if not (np.abs(vals - vals[0]).max() <= 1e-5):
+                uniform[gid] = False
+    return unique_keys, first_idx, counts, uniform
+
+
 class _OfficialVertexIndex:
     """Immutable per-official-mesh vertex/corner index shared across draws."""
 
@@ -229,17 +275,28 @@ class _OfficialVertexIndex:
         '_off_mesh',
         '_official_corners',
         '_off_tris',
+        '_off_key_arr',
+        '_off_co_q',
+        '_key_unique',
+        '_key_first',
+        '_key_counts',
+        '_pos_unique',
+        '_pos_first',
+        '_pos_uniform',
     )
 
     def __init__(
         self,
         off_mesh: Any,
         n_off: int,
-        off_keys: list[tuple[int, ...]],
-        by_key: dict[tuple[int, ...], list[int]],
-        by_position: dict[tuple[int, ...], list[int]],
+        off_keys: list[tuple[int, ...]] | None,
+        by_key: dict[tuple[int, ...], list[int]] | None,
+        by_position: dict[tuple[int, ...], list[int]] | None,
         off_frames: Any,
         source_values: dict[str, Any],
+        *,
+        off_key_arr: Any = None,
+        off_co_q: Any = None,
     ) -> None:
         self.n_off = n_off
         self.off_keys = off_keys
@@ -250,6 +307,46 @@ class _OfficialVertexIndex:
         self._off_mesh = off_mesh
         self._official_corners: dict[tuple[Any, ...], set[int]] | None = None
         self._off_tris: Any = None
+        self._off_key_arr = off_key_arr
+        self._off_co_q = off_co_q
+        self._key_unique: Any = None
+        self._key_first: Any = None
+        self._key_counts: Any = None
+        self._pos_unique: Any = None
+        self._pos_first: Any = None
+        self._pos_uniform: Any = None
+
+    def _ensure_sorted_tables(self) -> None:
+        if self._key_unique is not None:
+            return
+        import numpy as np
+
+        if self._off_key_arr is None:
+            if self.off_keys:
+                self._off_key_arr = np.asarray(self.off_keys, dtype=np.int64).reshape(self.n_off, 5)
+            else:
+                self._off_key_arr = np.empty((0, 5), dtype=np.int64)
+        if self._off_co_q is None:
+            self._off_co_q = np.ascontiguousarray(self._off_key_arr[:, :3])
+        self._key_unique, self._key_first, self._key_counts, _ = _build_sorted_key_table(
+            self._off_key_arr
+        )
+        self._pos_unique, self._pos_first, _pcounts, self._pos_uniform = _build_sorted_key_table(
+            self._off_co_q, frames=self.off_frames
+        )
+
+    def _ensure_py_dicts(self) -> None:
+        if self.off_keys is not None and self.by_key is not None and self.by_position is not None:
+            return
+        off_keys = [tuple(row) for row in self._off_key_arr.tolist()]
+        by_key: dict[tuple[int, ...], list[int]] = {}
+        by_position: dict[tuple[int, ...], list[int]] = {}
+        for idx, key in enumerate(off_keys):
+            by_key.setdefault(key, []).append(idx)
+            by_position.setdefault(key[:3], []).append(idx)
+        self.off_keys = off_keys
+        self.by_key = by_key
+        self.by_position = by_position
 
     def get_corners(self) -> dict[tuple[Any, ...], set[int]]:
         """Lazily build the ambiguous-vertex triangle-corner lookup table."""
@@ -257,6 +354,7 @@ class _OfficialVertexIndex:
             return self._official_corners
         import numpy as np
 
+        self._ensure_py_dicts()
         mesh = self._off_mesh
         if not mesh.loop_triangles:
             mesh.calc_loop_triangles()
@@ -283,29 +381,60 @@ def _match_with_official_index(
     import numpy as np
 
     n_ef = len(ef_co_q)
-    by_key = index_obj.by_key
-    by_position = index_obj.by_position
+    matches = np.full(n_ef, -1, dtype=np.int32)
+    counts = {'exact': 0, 'corner': 0, 'position': 0, 'unmatched': 0}
+    if n_ef == 0:
+        return matches, counts
+
+    index_obj._ensure_sorted_tables()
+    key_unique = index_obj._key_unique
+    key_first = index_obj._key_first
+    key_counts = index_obj._key_counts
+    pos_unique = index_obj._pos_unique
+    pos_first = index_obj._pos_first
+    pos_uniform = index_obj._pos_uniform
     frames = index_obj.off_frames
 
-    ef_keys = [
-        tuple(row)
-        for row in np.concatenate([ef_co_q, ef_uv_q], axis=1).tolist()
-    ]
+    ef_co_arr = np.ascontiguousarray(ef_co_q, dtype=np.int64)
+    ef_key_arr = np.empty((n_ef, 5), dtype=np.int64)
+    ef_key_arr[:, :3] = ef_co_arr
+    ef_key_arr[:, 3:] = ef_uv_q
+    ef_key_void = _void_rows(ef_key_arr)
 
-    if frames is not None:
-        def interchangeable(candidates: list[int]) -> bool:
-            values = frames[candidates]
-            return bool(np.abs(values - values[0]).max() <= 1e-5)
-    else:
-        def interchangeable(candidates: list[int]) -> bool:
-            return len(candidates) == 1
+    n_ku = len(key_unique)
+    if n_ku == 0:
+        counts['unmatched'] = n_ef
+        return matches, counts
 
-    ambiguous = {
-        idx for idx, key in enumerate(ef_keys)
-        if len(by_key.get(key, ())) > 1
-    }
-    candidates: dict[int, set[int]] = {}
-    if ambiguous:
+    kpos = np.searchsorted(key_unique, ef_key_void)
+    kpos_clamped = np.minimum(kpos, n_ku - 1)
+    kfound = (kpos < n_ku) & (key_unique[kpos_clamped] == ef_key_void)
+
+    exact_mask = kfound & (key_counts[kpos_clamped] == 1)
+    if exact_mask.any():
+        matches[exact_mask] = key_first[kpos_clamped[exact_mask]]
+        counts['exact'] = int(exact_mask.sum())
+
+    ambig_idx = np.flatnonzero(kfound & (key_counts[kpos_clamped] > 1))
+    miss_idx = np.flatnonzero(~kfound)
+
+    if len(miss_idx):
+        n_pu = len(pos_unique)
+        if n_pu > 0:
+            ef_pos_void = _void_rows(ef_co_arr[miss_idx])
+            ppos = np.searchsorted(pos_unique, ef_pos_void)
+            ppos_clamped = np.minimum(ppos, n_pu - 1)
+            pfound = (ppos < n_pu) & (pos_unique[ppos_clamped] == ef_pos_void) & pos_uniform[ppos_clamped]
+            if pfound.any():
+                matched_miss = miss_idx[pfound]
+                matches[matched_miss] = pos_first[ppos_clamped[pfound]]
+                counts['position'] = int(pfound.sum())
+
+    if len(ambig_idx):
+        index_obj._ensure_py_dicts()
+        ef_keys = [tuple(row) for row in ef_key_arr.tolist()]
+        ambiguous = {int(i) for i in ambig_idx.tolist()}
+        candidates: dict[int, set[int]] = {}
         official_corners = index_obj.get_corners()
         # A corner absent from the official mesh (an edited neighbour) is no
         # evidence either way; corners that are present must all agree.
@@ -317,28 +446,20 @@ def _match_with_official_index(
                         candidates[v] = (
                             set(found) if v not in candidates else candidates[v] & found
                         )
-
-    matches = np.full(n_ef, -1, dtype=np.int32)
-    counts = {'exact': 0, 'corner': 0, 'position': 0, 'unmatched': 0}
-    for idx, key in enumerate(ef_keys):
-        same_key = by_key.get(key, ())
-        if len(same_key) == 1:
-            matches[idx] = same_key[0]
-            counts['exact'] += 1
-            continue
-        if same_key:
+        if frames is not None:
+            def interchangeable(cands: list[int]) -> bool:
+                values = frames[cands]
+                return bool(np.abs(values - values[0]).max() <= 1e-5)
+        else:
+            def interchangeable(cands: list[int]) -> bool:
+                return len(cands) == 1
+        for idx in ambig_idx.tolist():
             chosen = sorted(candidates.get(idx, ()))
             if chosen and interchangeable(chosen):
                 matches[idx] = chosen[0]
                 counts['corner'] += 1
-                continue
-        else:
-            same_position = by_position.get(key[:3], [])
-            if same_position and interchangeable(same_position):
-                matches[idx] = same_position[0]
-                counts['position'] += 1
-                continue
-        counts['unmatched'] += 1
+
+    counts['unmatched'] = n_ef - counts['exact'] - counts['corner'] - counts['position']
     return matches, counts
 
 
@@ -413,15 +534,9 @@ def transfer_author_channels(
         off_uv_q = np.rint(
             first_uvs_np(off.data, off_uv, n_off).astype(np.float64) * 100000.0
         ).astype(np.int64)
-        off_keys = [
-            tuple(row)
-            for row in np.concatenate([off_co_q, off_uv_q], axis=1).tolist()
-        ]
-        by_key: dict[tuple[int, ...], list[int]] = {}
-        by_position: dict[tuple[int, ...], list[int]] = {}
-        for idx, key in enumerate(off_keys):
-            by_key.setdefault(key, []).append(idx)
-            by_position.setdefault(key[:3], []).append(idx)
+        off_key_arr = np.empty((n_off, 5), dtype=np.int64)
+        off_key_arr[:, :3] = off_co_q
+        off_key_arr[:, 3:] = off_uv_q
 
         source_values_map: dict[str, Any] = {}
         off_frame_columns = []
@@ -440,7 +555,15 @@ def transfer_author_channels(
             else None
         )
         off_index = _OfficialVertexIndex(
-            off.data, n_off, off_keys, by_key, by_position, off_frames, source_values_map,
+            off.data,
+            n_off,
+            None,
+            None,
+            None,
+            off_frames,
+            source_values_map,
+            off_key_arr=off_key_arr,
+            off_co_q=off_co_q,
         )
         if official_cache is not None:
             official_cache[off_ptr] = off_index

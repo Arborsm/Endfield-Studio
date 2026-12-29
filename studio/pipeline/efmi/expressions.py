@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Mapping
+from functools import lru_cache
 import re
 
 from studio.pipeline.efmi.model import IniSection
 
 _VAR_TOKEN_RE = re.compile(r'\$[\\\w]+')
+_NOT_BANG_RE = re.compile(r'(?<![=!<>])!(?!=)')
 
 
 def _lookup_var_value(
@@ -31,10 +33,11 @@ def _lookup_var_value(
     return 0
 
 
-def eval_default_expression(
-    expr: str, values: Mapping[str, int | float]
-) -> int | float | bool | None:
-    """Evaluate an EFMI scalar or boolean expression using default variable values."""
+@lru_cache(maxsize=4096)
+def _compile_default_expression(
+    raw_expr: str,
+) -> tuple[ast.Expression, dict[str, str]] | None:
+    """Tokenize variables and parse an EFMI expression once per unique string."""
     var_table: dict[str, str] = {}
 
     def _replace_var(match: re.Match[str]) -> str:
@@ -42,17 +45,35 @@ def eval_default_expression(
         var_table[token] = match.group(0)
         return token
 
-    source = _VAR_TOKEN_RE.sub(_replace_var, str(expr or ''))
+    source = _VAR_TOKEN_RE.sub(_replace_var, raw_expr)
     source = source.replace('&&', ' and ').replace('||', ' or ')
-    source = re.sub(r'(?<![=!<>])!(?!=)', ' not ', source)
+    source = _NOT_BANG_RE.sub(' not ', source)
     try:
         # `!` at the start expands to a leading space, which is an
         # IndentationError in eval mode — strip before parsing.
         tree = ast.parse(source.strip(), mode='eval')
     except SyntaxError:
         return None
+    return tree, var_table
 
-    values_cf = {str(k).casefold(): v for k, v in values.items()}
+
+def eval_default_expression(
+    expr: str, values: Mapping[str, int | float]
+) -> int | float | bool | None:
+    """Evaluate an EFMI scalar or boolean expression using default variable values."""
+    compiled = _compile_default_expression(str(expr or ''))
+    if compiled is None:
+        return None
+    tree, var_table = compiled
+    values_cf: dict[str, int | float] | None = None
+
+    def lookup(name: str) -> int | float:
+        nonlocal values_cf
+        if name in values:
+            return values[name]
+        if values_cf is None:
+            values_cf = {str(k).casefold(): v for k, v in values.items()}
+        return _lookup_var_value(name, values, values_cf)
 
     def walk(node: ast.AST) -> int | float | bool | None:
         if isinstance(node, ast.Expression):
@@ -66,8 +87,8 @@ def eval_default_expression(
         if isinstance(node, ast.Name):
             raw_var = var_table.get(node.id)
             if raw_var is not None:
-                return _lookup_var_value(raw_var, values, values_cf)
-            return _lookup_var_value('$' + node.id, values, values_cf)
+                return lookup(raw_var)
+            return lookup('$' + node.id)
         if isinstance(node, ast.UnaryOp):
             value = walk(node.operand)
             if value is None:

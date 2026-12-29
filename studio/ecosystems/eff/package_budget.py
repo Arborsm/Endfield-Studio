@@ -109,13 +109,35 @@ def _duplicate_base_vertices(vertices: int, streams: list[memoryview]) -> tuple[
     # V{stride} sort only runs on rows that share a hash. Collisions fall
     # through to the exact comparison, keeping counts 100% identical.
     if vertices >= 64 and stride >= 16:
-        words = keys.view(np.uint32)
-        n_words = words.shape[1]
-        h = words[:, 0].astype(np.uint64) * np.uint64(0x9E3779B185EBCA87)
-        for col in range(1, n_words):
-            h ^= words[:, col].astype(np.uint64) + np.uint64(0x9E3779B97F4A7C15)
-            h *= np.uint64(0xBF58476D1CE4E5B9)
-            h ^= h >> np.uint64(31)
+        if stride % 8 == 0:
+            words = keys.view(np.uint64)
+            n_words = words.shape[1]
+            c1 = np.uint64(0x9E3779B185EBCA87)
+            c2 = np.uint64(0x9E3779B97F4A7C15)
+            c3 = np.uint64(0xBF58476D1CE4E5B9)
+            h = np.multiply(words[:, 0], c1)
+            tmp = np.empty(vertices, dtype=np.uint64)
+            for col in range(1, n_words):
+                np.add(words[:, col], c2, out=tmp)
+                np.bitwise_xor(h, tmp, out=h)
+                np.multiply(h, c3, out=h)
+                np.right_shift(h, 31, out=tmp)
+                np.bitwise_xor(h, tmp, out=h)
+        else:
+            words = keys.view(np.uint32)
+            n_words = words.shape[1]
+            c1 = np.uint64(0x9E3779B185EBCA87)
+            c2 = np.uint64(0x9E3779B97F4A7C15)
+            c3 = np.uint64(0xBF58476D1CE4E5B9)
+            h = words[:, 0].astype(np.uint64)
+            np.multiply(h, c1, out=h)
+            tmp = np.empty(vertices, dtype=np.uint64)
+            for col in range(1, n_words):
+                np.add(words[:, col], c2, out=tmp, casting='unsafe')
+                np.bitwise_xor(h, tmp, out=h)
+                np.multiply(h, c3, out=h)
+                np.right_shift(h, 31, out=tmp)
+                np.bitwise_xor(h, tmp, out=h)
         order = np.argsort(h, kind='quicksort')
         hs = h[order]
         eq = hs[1:] == hs[:-1]
@@ -292,7 +314,13 @@ def _texture_kind(stem: str) -> str | None:
     return _TEXTURE_PREFIXES.get(stem.casefold().partition('_')[0])
 
 
-def package_budget(root: Path, *, detailed: bool = False) -> dict:
+def package_budget(
+    root: Path,
+    *,
+    detailed: bool = False,
+    sections: list | dict[str, dict[str, str]] | None = None,
+    graph: dict | None = None,
+) -> dict:
     """Report current package bytes, excluding Studio optimization backups.
 
     Each regular file contributes once, even if referred to by multiple
@@ -300,34 +328,53 @@ def package_budget(root: Path, *, detailed: bool = False) -> dict:
     diagnostics describe editable snapshots; byte-exact base duplicates are an
     upper bound on removable vertices, not a weld plan or on-disk savings.
     Orphans are unreferenced by the draw indices, regardless of shape records.
+    Optional pre-parsed ``sections`` (and reserved ``graph``) avoid re-reading
+    ``mod.ini`` when a caller already parsed it.
     """
+    del graph
     root = Path(root)
     warnings: list[str] = []
     files = _inventory(root, warnings)
-    sections: dict[str, dict[str, str]] = {}
-    for name in ('mod.ini', 'mod.ini.off'):
-        if PurePosixPath(name) in files:
-            try:
-                _, ini_sections, _ = _read_ini(root / name)
-                for section in ini_sections:
-                    if section.name != 'Mod' and not section.name.startswith(
-                        ('Mesh', 'Part', 'Replace', 'Render', 'Texture')
-                    ):
-                        continue
-                    fields = sections.setdefault(section.name, {})
-                    for line in section.lines:
-                        if line.lstrip().startswith((';', '#')):
+    sections_map: dict[str, dict[str, str]] = {}
+    if isinstance(sections, dict):
+        sections_map = sections
+    elif sections is not None:
+        for section in sections:
+            if section.name != 'Mod' and not section.name.startswith(
+                ('Mesh', 'Part', 'Replace', 'Render', 'Texture')
+            ):
+                continue
+            fields = sections_map.setdefault(section.name, {})
+            for line in section.lines:
+                if line.lstrip().startswith((';', '#')):
+                    continue
+                key, sep, value = line.partition('=')
+                if sep:
+                    fields[key.strip()] = value.strip()
+    else:
+        for name in ('mod.ini', 'mod.ini.off'):
+            if PurePosixPath(name) in files:
+                try:
+                    _, ini_sections, _ = _read_ini(root / name)
+                    for section in ini_sections:
+                        if section.name != 'Mod' and not section.name.startswith(
+                            ('Mesh', 'Part', 'Replace', 'Render', 'Texture')
+                        ):
                             continue
-                        key, sep, value = line.partition('=')
-                        if sep:
-                            fields[key.strip()] = value.strip()
-            except OSError as exc:
-                warnings.append(f'{name}: {exc.strerror or exc}')
-            break
+                        fields = sections_map.setdefault(section.name, {})
+                        for line in section.lines:
+                            if line.lstrip().startswith((';', '#')):
+                                continue
+                            key, sep, value = line.partition('=')
+                            if sep:
+                                fields[key.strip()] = value.strip()
+                except OSError as exc:
+                    warnings.append(f'{name}: {exc.strerror or exc}')
+                break
 
     meshes_by_id: dict[str, PurePosixPath] = {}
     declared_textures: dict[PurePosixPath, set[str]] = defaultdict(set)
-    for name, fields in sections.items():
+    for name, fields in sections_map.items():
         if name.startswith('Mesh'):
             if (path := _declared_path(fields.get('path', ''), files)) is not None:
                 meshes_by_id[name] = path
@@ -338,7 +385,7 @@ def package_budget(root: Path, *, detailed: bool = False) -> dict:
                     if kind := _texture_kind(name[len('Texture'):]):
                         kinds.add(kind)
     mesh_paths = set(meshes_by_id.values())
-    lod_usage = _lod_usage(sections, meshes_by_id)
+    lod_usage = _lod_usage(sections_map, meshes_by_id)
     lod_bytes = dict.fromkeys(('lod0', 'lod1', 'lod2', 'lod3', 'shared', 'unassigned'), 0)
     texture_kinds = dict.fromkeys(('all', 'cutout', 'ttl', 'glow', 'layerMix', 'other'), 0)
     totals = dict.fromkeys((

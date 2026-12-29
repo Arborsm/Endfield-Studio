@@ -591,14 +591,17 @@ def _combined_import_and_geometry_audit(
 
         weight_bad = 0
         weight_sum_bad = 0
+        isfinite = math.isfinite
         for v in me.vertices:
-            if not v.groups:
+            groups = v.groups
+            if not groups:
                 continue
             total = 0.0
-            for g in v.groups:
-                w = float(g.weight)
-                if not math.isfinite(w) or w < -1e-5 or w > 1.0001:
-                    weight_bad += 1
+            for g in groups:
+                w = g.weight
+                if not (0.0 <= w <= 1.0):
+                    if not isfinite(w) or w < -1e-5 or w > 1.0001:
+                        weight_bad += 1
                 total += w
             if total < 0.999 or total > 1.001:
                 weight_sum_bad += 1

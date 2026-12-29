@@ -36,17 +36,99 @@ PASS_THROUGH_DRAW_RE = re.compile(
 )
 
 
+class _SectionMap(dict[str, IniSection]):
+    """Dict mapping INI section names with a lazy casefolded lookup index."""
+
+    __slots__ = ('_cf', '_tail')
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._cf: dict[str, IniSection] | None = None
+        self._tail: list[tuple[str, IniSection]] | None = None
+
+    def _ensure_cf(self) -> dict[str, IniSection]:
+        cf = self._cf
+        if cf is None:
+            cf = {}
+            for k, v in self.items():
+                cf.setdefault(k.casefold(), v)
+            self._cf = cf
+        return cf
+
+    def _ensure_tail(self) -> list[tuple[str, IniSection]]:
+        tail = self._tail
+        if tail is None:
+            tail = [(k.lower(), v) for k, v in self.items() if '\\' not in k]
+            self._tail = tail
+        return tail
+
+    def _invalidate(self) -> None:
+        self._cf = None
+        self._tail = None
+
+    def __setitem__(self, key: str, value: IniSection) -> None:
+        super().__setitem__(key, value)
+        self._invalidate()
+
+    def __delitem__(self, key: str) -> None:
+        super().__delitem__(key)
+        self._invalidate()
+
+    def pop(self, *args):
+        res = super().pop(*args)
+        self._invalidate()
+        return res
+
+    def popitem(self):
+        res = super().popitem()
+        self._invalidate()
+        return res
+
+    def clear(self) -> None:
+        super().clear()
+        self._invalidate()
+
+    def update(self, *args, **kwargs) -> None:
+        super().update(*args, **kwargs)
+        self._invalidate()
+
+    def setdefault(self, key: str, default=None):
+        existed = key in self
+        res = super().setdefault(key, default)
+        if not existed:
+            self._invalidate()
+        return res
+
+    def copy(self) -> _SectionMap:
+        copied = _SectionMap(self)
+        if self._cf is not None:
+            copied._cf = dict(self._cf)
+        if self._tail is not None:
+            copied._tail = list(self._tail)
+        return copied
+
+
+_QUALIFIED_SECTION_RE = re.compile(r'(CommandList|CustomShader)([^\\]+)', re.I)
+
+
 def build_section_map(sections: list[IniSection]) -> dict[str, IniSection]:
     """Index INI sections by name and namespace-qualified CommandList/CustomShader path."""
-    result: dict[str, IniSection] = {}
+    result = _SectionMap()
+    cf: dict[str, IniSection] = {}
+    tail: list[tuple[str, IniSection]] = []
     for section in sections:
-        result[section.name] = section
-        match = re.fullmatch(
-            r'(CommandList|CustomShader)([^\\]+)', section.name, re.I
-        )
+        name = section.name
+        dict.__setitem__(result, name, section)
+        cf.setdefault(name.casefold(), section)
+        if '\\' not in name:
+            tail.append((name.lower(), section))
+        match = _QUALIFIED_SECTION_RE.fullmatch(name)
         if section.namespace and match:
-            qualified = '\\'.join((match[1], section.namespace, match[2]))
-            result[qualified.casefold()] = section
+            qualified = '\\'.join((match[1], section.namespace, match[2])).casefold()
+            dict.__setitem__(result, qualified, section)
+            cf.setdefault(qualified, section)
+    result._cf = cf
+    result._tail = tail
     return result
 
 
@@ -57,15 +139,19 @@ def resolve_section_name(
     sec = section_map.get(name)
     if sec is not None:
         return sec
-    ci = next(
-        (v for k, v in section_map.items() if k.casefold() == name.casefold()),
-        None,
-    )
+    name_cf = name.casefold()
+    if isinstance(section_map, _SectionMap):
+        ci = section_map._ensure_cf().get(name_cf)
+    else:
+        ci = next(
+            (v for k, v in section_map.items() if k.casefold() == name_cf),
+            None,
+        )
     if ci is not None:
         return ci
     if '\\' not in name:
         return None
-    qualified = section_map.get(name.casefold())
+    qualified = section_map.get(name_cf)
     if qualified is not None:
         return qualified
     parts = [p for p in name.split('\\') if p]
@@ -75,11 +161,15 @@ def resolve_section_name(
             sec = section_map.get(candidate)
             if sec is not None:
                 return sec
-        matches = [
-            s
-            for key, s in section_map.items()
-            if '\\' not in key and key.lower().endswith(tail.lower())
-        ]
+        tail_low = tail.lower()
+        if isinstance(section_map, _SectionMap):
+            matches = [s for key_low, s in section_map._ensure_tail() if key_low.endswith(tail_low)]
+        else:
+            matches = [
+                s
+                for key, s in section_map.items()
+                if '\\' not in key and key.lower().endswith(tail_low)
+            ]
         if len(matches) == 1:
             return matches[0]
     return None

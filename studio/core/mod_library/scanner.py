@@ -10,10 +10,11 @@ from typing import Any
 
 from studio.core.characters import character_variant_info, list_characters, resolve_character
 from studio.core.export_manifest import (
+    EXPORT_FORMAT_VERSION,
     EXPORT_MANIFEST_NAME,
-    mod_export_status,
     read_export_manifest,
 )
+from studio.core.source_versions import MIN_SOURCE_VERSION, version_tuple
 from studio.core.mod_library.junctions import (
     is_mod_junction,
     read_allow_mod_junctions,
@@ -21,6 +22,7 @@ from studio.core.mod_library.junctions import (
 )
 from studio.core.mod_library.prefs import list_ignored_folders, matches_ignored_folder
 from studio.i18n import current_language, tr
+from studio.paths import Work
 
 SKIP_EFMI_DIR_TOKENS = (
     'disabled', 'rabbitfx', 'efmittl', 'orfix', 'texfx', 'shaderfixes',
@@ -100,10 +102,51 @@ def build_char_token_map(
     return tokens
 
 
+_UNSET: Any = object()
+_KEY_SWITCH_RE = re.compile(r'^\[KeySwitch\d+\]', re.M)
+_PREVIEW_NAMES = (
+    'preview.jpg', 'preview.jpeg', 'preview.png',
+    '1.jpg', '1.png', 'cover.jpg', 'cover.png',
+)
+_PREVIEW_RANK = {name: idx for idx, name in enumerate(_PREVIEW_NAMES)}
+
+
+def _export_status_from_manifest(manifest: dict[str, Any] | None) -> dict[str, Any]:
+    """Compute export status from an already-parsed manifest without re-reading disk."""
+    if manifest is None:
+        return {'state': 'unknown', 'reason': '', 'severity': '', 'manifest': None}
+    fmt = int(manifest.get('export_format_version') or 0)
+    if fmt < EXPORT_FORMAT_VERSION:
+        return {
+            'state': 'outdated',
+            'reason': f'export-format v{fmt} < v{EXPORT_FORMAT_VERSION}',
+            'severity': 'critical',
+            'manifest': manifest,
+        }
+    src_ver = str(manifest.get('source_animestudio_version') or '')
+    if src_ver:
+        have, want = version_tuple(src_ver), version_tuple(MIN_SOURCE_VERSION)
+        n = max(len(have), len(want))
+        if have + (0,) * (n - len(have)) < want + (0,) * (n - len(want)):
+            return {
+                'state': 'outdated',
+                'reason': (
+                    f'source exported by AnimeStudio v{src_ver} '
+                    f'(minimum v{MIN_SOURCE_VERSION}); rebuild recommended '
+                    'to stay in sync with the current toolchain'
+                ),
+                'severity': 'info',
+                'manifest': manifest,
+            }
+    return {'state': 'current', 'reason': '', 'severity': '', 'manifest': manifest}
+
+
 def _manifest_character(
     root: Path,
     folder: Path,
     roster: list[dict[str, Any]] | None = None,
+    *,
+    manifest: dict[str, Any] | None | object = _UNSET,
 ) -> tuple[str, str] | None:
     """Resolve the official character recorded in a Studio export manifest.
 
@@ -112,8 +155,9 @@ def _manifest_character(
     so an INI token scan collapses them onto the base character.  Studio writes
     the exact character id into ``.eff-studio-export.json``; trust it first.
     """
-    manifest = read_export_manifest(folder)
-    if not manifest:
+    if manifest is _UNSET:
+        manifest = read_export_manifest(folder)
+    if not manifest or not isinstance(manifest, dict):
         return None
     candidates: list[str] = []
     raw_character = str(manifest.get('character') or '').strip()
@@ -149,12 +193,16 @@ def match_package_character(
     ini_path: Path,
     token_map: list[tuple[str, str, str]],
     roster: list[dict[str, Any]] | None = None,
+    *,
+    manifest: dict[str, Any] | None | object = _UNSET,
+    include_switch_count: bool = True,
 ) -> tuple[str, str, int]:
     """Resolve a package's character, preferring its export manifest over INI tokens."""
-    manifest_char = _manifest_character(root, folder, roster=roster)
+    manifest_char = _manifest_character(root, folder, roster=roster, manifest=manifest)
     if manifest_char is not None:
-        return *manifest_char, _switch_count(_read_ini(ini_path))
-    return match_char_from_ini(ini_path, token_map)
+        sw = _switch_count(_read_ini(ini_path)) if include_switch_count else 0
+        return *manifest_char, sw
+    return match_char_from_ini(ini_path, token_map, include_switch_count=include_switch_count)
 
 
 def _read_ini(ini_path: Path) -> str:
@@ -165,15 +213,20 @@ def _read_ini(ini_path: Path) -> str:
 
 
 def _switch_count(text: str) -> int:
-    return len(re.findall(r'^\[KeySwitch\d+\]', text, re.M))
+    if '[KeySwitch' not in text:
+        return 0
+    return len(_KEY_SWITCH_RE.findall(text))
 
 
 def match_char_from_ini(
-    ini_path: Path, token_map: list[tuple[str, str, str]]
+    ini_path: Path,
+    token_map: list[tuple[str, str, str]],
+    *,
+    include_switch_count: bool = True,
 ) -> tuple[str, str, int]:
     """Return (char_id, display_name, switch_count) parsed from a mod.ini / mod.ini.off."""
     txt = _read_ini(ini_path)
-    switch_count = _switch_count(txt)
+    switch_count = _switch_count(txt) if include_switch_count else 0
     target_votes: dict[str, int] = {}
     source_votes: dict[str, int] = {}
     disp_map: dict[str, str] = {}
@@ -209,10 +262,7 @@ def match_char_from_ini(
 
 
 def find_preview_in_dir(folder: Path) -> Path | None:
-    for name in (
-        'preview.jpg', 'preview.jpeg', 'preview.png',
-        '1.jpg', '1.png', 'cover.jpg', 'cover.png',
-    ):
+    for name in _PREVIEW_NAMES:
         p = folder / name
         if p.is_file():
             return p
@@ -224,12 +274,17 @@ def dir_size_mb(folder: Path) -> float:
     return mb
 
 
-def _scan_folder_fast(folder: Path) -> tuple[list[Path], list[Path], float]:
-    """Single-pass os.scandir walk returning (live_inis, off_inis, size_mb)."""
+def _scan_folder_fast_with_preview(folder: Path) -> tuple[list[Path], list[Path], float, str]:
+    """Single-pass os.scandir walk returning (live_inis, off_inis, size_mb, preview_path)."""
     live: list[Path] = []
     off: list[Path] = []
     total_bytes = 0
-    stack: list[Path] = [folder]
+    best_preview_rank = len(_PREVIEW_NAMES)
+    best_preview_path = ''
+    folder_str = str(folder)
+    stack: list[str] = [folder_str]
+    is_root = True
+    case_insensitive_fs = os.name == 'nt'
     while stack:
         cur = stack.pop()
         try:
@@ -237,24 +292,40 @@ def _scan_folder_fast(folder: Path) -> tuple[list[Path], list[Path], float]:
                 for entry in it:
                     try:
                         if entry.is_dir(follow_symlinks=False):
-                            stack.append(Path(entry.path))
+                            stack.append(entry.path)
                         elif entry.is_file(follow_symlinks=False):
                             try:
                                 total_bytes += entry.stat(follow_symlinks=False).st_size
                             except OSError:
                                 pass
-                            low = entry.name.lower()
+                            name = entry.name
+                            low = name.lower()
                             if low == 'mod.ini':
                                 live.append(Path(entry.path))
                             elif low == 'mod.ini.off':
                                 off.append(Path(entry.path))
+                            elif is_root:
+                                rank_key = low if case_insensitive_fs else name
+                                rank = _PREVIEW_RANK.get(rank_key)
+                                if rank is not None and rank < best_preview_rank:
+                                    best_preview_rank = rank
+                                    best_preview_path = entry.path
                     except OSError:
                         pass
         except OSError:
             pass
-    live.sort(key=lambda x: (len(x.parts), str(x)))
-    off.sort(key=lambda x: (len(x.parts), str(x)))
-    return live, off, round(total_bytes / (1024 * 1024), 1)
+        is_root = False
+    if len(live) > 1:
+        live.sort(key=lambda x: (len(x.parts), str(x)))
+    if len(off) > 1:
+        off.sort(key=lambda x: (len(x.parts), str(x)))
+    return live, off, round(total_bytes / (1024 * 1024), 1), best_preview_path
+
+
+def _scan_folder_fast(folder: Path) -> tuple[list[Path], list[Path], float]:
+    """Single-pass os.scandir walk returning (live_inis, off_inis, size_mb)."""
+    live, off, mb, _ = _scan_folder_fast_with_preview(folder)
+    return live, off, mb
 
 
 def find_mod_inis(folder: Path) -> tuple[list[Path], list[Path]]:
@@ -269,13 +340,61 @@ def detect_mod_folder_char(
     *,
     roster: list[dict[str, Any]] | None = None,
 ) -> str:
-    """Fast character id detection for a single EFF mod folder."""
-    tmap = token_map if token_map is not None else build_char_token_map(root, characters=roster)
-    live, off, _ = _scan_folder_fast(folder)
-    inis = live or off
-    if not inis:
+    """Fast character id detection for a single EFF mod folder.
+
+    Uses ``_FOLDER_META_CACHE`` when fresh, then checks root
+    ``.eff-studio-export.json`` and root ``mod.ini``/``mod.ini.off`` without
+    walking asset subdirectories or running ``_switch_count``.
+    """
+    folder = Path(folder)
+    folder_key = str(folder)
+    try:
+        dir_mtime_ns = folder.stat().st_mtime_ns
+    except OSError:
         return 'other'
-    cid, _, _ = match_package_character(root, folder, inis[0], tmap, roster=roster)
+    manifest_mtime_ns = _safe_mtime_ns(folder / EXPORT_MANIFEST_NAME)
+
+    with _CACHE_LOCK:
+        hit = _FOLDER_META_CACHE.get(folder_key)
+    if hit is not None:
+        sig, meta = hit
+        (
+            _sig_lang, sig_dir_mtime, sig_manifest_mtime,
+            sig_ini_rel, sig_ini_mtime, sig_ini_size,
+        ) = sig
+        if (
+            sig_dir_mtime == dir_mtime_ns
+            and sig_manifest_mtime == manifest_mtime_ns
+            and sig_ini_rel
+        ):
+            try:
+                st_ini = (folder / sig_ini_rel).stat()
+                if st_ini.st_mtime_ns == sig_ini_mtime and st_ini.st_size == sig_ini_size:
+                    return str(meta.get('char_id') or 'other')
+            except OSError:
+                pass
+
+    if manifest_mtime_ns > 0:
+        manifest_char = _manifest_character(root, folder, roster=roster)
+        if manifest_char is not None:
+            return manifest_char[0]
+
+    root_ini: Path | None = None
+    for name in ('mod.ini', 'mod.ini.off'):
+        cand = folder / name
+        if cand.is_file():
+            root_ini = cand
+            break
+
+    if root_ini is None:
+        live, off = find_mod_inis(folder)
+        inis = live or off
+        if not inis:
+            return 'other'
+        root_ini = inis[0]
+
+    tmap = token_map if token_map is not None else build_char_token_map(root, characters=roster)
+    cid, _, _ = match_char_from_ini(root_ini, tmap, include_switch_count=False)
     return cid
 
 
@@ -317,12 +436,135 @@ def load_switcher_selected_folders(plugin_dir: Path) -> set[str]:
 
 _CACHE_LOCK = threading.Lock()
 _FOLDER_META_CACHE: dict[str, tuple[tuple[Any, ...], dict[str, Any]]] = {}
+_LOADED_META_CACHE_FILES: set[str] = set()
+_META_CACHE_VERSION = 1
+_META_CACHE_FILENAME = 'library-scan-meta-v1.json'
+_META_CACHE_MUTATED_EXTERNALLY = False
+
+
+def _meta_cache_path(data_root: Path) -> Path:
+    return Path(data_root) / Work.CACHE / _META_CACHE_FILENAME
+
+
+def _load_meta_cache_if_needed(data_root: Path) -> bool:
+    """Load persisted folder metadata cache once per data_root. Returns True if file existed."""
+    cache_path = _meta_cache_path(data_root)
+    norm = os.path.normcase(str(cache_path))
+    with _CACHE_LOCK:
+        if norm in _LOADED_META_CACHE_FILES:
+            return True
+        _LOADED_META_CACHE_FILES.add(norm)
+    if not cache_path.is_file():
+        return False
+    try:
+        doc = json.loads(cache_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError, TypeError):
+        return False
+    if not isinstance(doc, dict) or doc.get('version') != _META_CACHE_VERSION:
+        return False
+    raw_entries = doc.get('entries')
+    if not isinstance(raw_entries, dict):
+        return False
+    loaded: dict[str, tuple[tuple[Any, ...], dict[str, Any]]] = {}
+    for key, val in raw_entries.items():
+        if not isinstance(key, str) or not isinstance(val, list) or len(val) != 2:
+            continue
+        sig_list, meta = val
+        if not isinstance(sig_list, list) or len(sig_list) != 6 or not isinstance(meta, dict):
+            continue
+        loaded[key] = (tuple(sig_list), meta)
+    if loaded:
+        with _CACHE_LOCK:
+            for key, entry in loaded.items():
+                _FOLDER_META_CACHE.setdefault(key, entry)
+    return True
+
+
+def _save_meta_cache(data_root: Path) -> None:
+    """Atomically persist `_FOLDER_META_CACHE` to `Work.CACHE / library-scan-meta-v1.json`."""
+    global _META_CACHE_MUTATED_EXTERNALLY
+    cache_path = _meta_cache_path(data_root)
+    with _CACHE_LOCK:
+        payload = {
+            'version': _META_CACHE_VERSION,
+            'entries': {
+                k: [list(sig), meta] for k, (sig, meta) in _FOLDER_META_CACHE.items()
+            },
+        }
+        _META_CACHE_MUTATED_EXTERNALLY = False
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_path.with_name(f'.{cache_path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+        os.replace(tmp, cache_path)
+    except OSError:
+        pass
+
+
+def transfer_folder_meta_cache(
+    old_path: Path | str,
+    new_path: Path | str,
+    *,
+    live: bool | None = None,
+) -> bool:
+    """Transfer a cached folder metadata entry from ``old_path`` to ``new_path``.
+
+    When ``live`` is supplied (e.g. after ``mod.ini`` <-> ``mod.ini.off`` rename
+    during activation/deactivation), refresh ``dir_mtime_ns`` and the INI
+    filename/stat signature so the subsequent ``force=False`` scan hits cache.
+    """
+    global _META_CACHE_MUTATED_EXTERNALLY
+    old_key = str(Path(old_path).resolve()) if not isinstance(old_path, str) else old_path
+    new_key = str(Path(new_path).resolve()) if not isinstance(new_path, str) else new_path
+    if old_key == new_key and live is None:
+        return False
+    with _CACHE_LOCK:
+        item = _FOLDER_META_CACHE.pop(old_key, None)
+        if item is None:
+            return False
+        sig, meta = item
+        updated = dict(meta)
+        updated['path'] = new_key
+        updated['folder_name'] = os.path.basename(new_key)
+        prev = str(updated.get('preview_path') or '')
+        if prev and old_key != new_key and prev.startswith(old_key + os.sep):
+            updated['preview_path'] = new_key + prev[len(old_key):]
+
+        if live is not None:
+            sig_lang, _sig_dir_mtime, sig_manifest_mtime, sig_ini_rel, _sig_ini_mtime, _sig_ini_size = sig
+            new_ini_rel = sig_ini_rel
+            if isinstance(sig_ini_rel, str):
+                low_rel = sig_ini_rel.lower()
+                if live and low_rel.endswith('mod.ini.off'):
+                    new_ini_rel = sig_ini_rel[:-4]
+                elif not live and low_rel.endswith('mod.ini'):
+                    new_ini_rel = sig_ini_rel + '.off'
+            try:
+                new_dir_mtime = os.stat(new_key).st_mtime_ns
+                new_ini_path = os.path.join(new_key, new_ini_rel)
+                st_ini = os.stat(new_ini_path)
+            except OSError:
+                _META_CACHE_MUTATED_EXTERNALLY = True
+                return False
+            updated['live'] = bool(live)
+            sig = (
+                sig_lang,
+                new_dir_mtime,
+                sig_manifest_mtime,
+                new_ini_rel,
+                st_ini.st_mtime_ns,
+                st_ini.st_size,
+            )
+        _FOLDER_META_CACHE[new_key] = (sig, updated)
+        _META_CACHE_MUTATED_EXTERNALLY = True
+        return True
 
 
 def invalidate_library_cache(plugin_dir: Path | None = None) -> None:
     with _CACHE_LOCK:
         if plugin_dir is None:
             _FOLDER_META_CACHE.clear()
+            _LOADED_META_CACHE_FILES.clear()
             return
         prefix = os.path.normcase(str(Path(plugin_dir).resolve()))
         stale = [k for k in _FOLDER_META_CACHE if os.path.normcase(k).startswith(prefix)]
@@ -360,18 +602,25 @@ def scan_eff_library(
     switcher_selected = load_switcher_selected_folders(plugin_dir)
     lang = current_language()
 
+    cache_file_existed = False
+    if data_root is not None and not force:
+        cache_file_existed = _load_meta_cache_if_needed(data_root)
+    cache_dirty = False
+
     entries: list[dict[str, Any]] = []
-    seen_cache_keys: set[str] = set()
     for sub_dir, in_mods in ((mods_dir, True), (lib_dir, False)):
         if not sub_dir.is_dir():
             continue
+        sub_dir_resolved = sub_dir.resolve()
+        sub_dir_str = str(sub_dir_resolved)
         try:
-            sub_entries = sorted(os.scandir(sub_dir), key=lambda d: d.name.lower())
+            sub_entries = sorted(os.scandir(sub_dir_resolved), key=lambda d: d.name.lower())
         except OSError:
             continue
         for dent in sub_entries:
             try:
-                if dent.name.startswith('.'):
+                dname = dent.name
+                if dname.startswith('.'):
                     continue
                 ent = Path(dent.path)
                 entry_is_junction = in_mods and is_mod_junction(ent)
@@ -384,11 +633,17 @@ def scan_eff_library(
                         continue
                 elif dent.is_symlink() or not dent.is_dir(follow_symlinks=False):
                     continue
-                if matches_ignored_folder(ignored_folders, dent.name.strip()):
+                if matches_ignored_folder(ignored_folders, dname.strip()):
                     continue
-                resolved_path = str(junction_target if junction_target is not None else ent.resolve())
-                seen_cache_keys.add(resolved_path)
-                dir_mtime_ns = (junction_target or ent).stat().st_mtime_ns
+                if junction_target is not None:
+                    resolved_path = str(junction_target)
+                    dir_mtime_ns = os.stat(resolved_path).st_mtime_ns
+                else:
+                    resolved_path = os.path.join(sub_dir_str, dname)
+                    # Use os.stat rather than DirEntry.stat on NTFS: FindFirstFile's
+                    # parent-index timestamp can lag ~0.5-1 ms behind the directory's
+                    # actual $STANDARD_INFORMATION mtime right after a write.
+                    dir_mtime_ns = os.stat(resolved_path).st_mtime_ns
                 manifest_mtime_ns = _safe_mtime_ns(ent / EXPORT_MANIFEST_NAME)
                 marker_mtime_ns = _safe_mtime_ns(ent / MANAGED_MARKER) if in_mods else 0
             except OSError:
@@ -410,9 +665,9 @@ def scan_eff_library(
                         and sig_manifest_mtime == manifest_mtime_ns
                         and sig_ini_rel
                     ):
-                        ini_candidate = ent / sig_ini_rel
+                        ini_candidate = os.path.join(resolved_path, sig_ini_rel)
                         try:
-                            st_ini = ini_candidate.stat()
+                            st_ini = os.stat(ini_candidate)
                             if (
                                 st_ini.st_mtime_ns == sig_ini_mtime
                                 and st_ini.st_size == sig_ini_size
@@ -425,8 +680,10 @@ def scan_eff_library(
                 is_live = bool(cached_entry['live'])
                 is_managed = bool(
                     in_mods
-                    and (marker_mtime_ns > 0 or (is_live and dent.name in switcher_selected))
+                    and (marker_mtime_ns > 0 or (is_live and dname in switcher_selected))
                 )
+                cached_entry['folder_name'] = dname
+                cached_entry['path'] = resolved_path
                 cached_entry['in_mods'] = in_mods
                 cached_entry['managed'] = is_managed
                 cached_entry['active'] = bool(in_mods and is_live)
@@ -435,28 +692,29 @@ def scan_eff_library(
                 entries.append(cached_entry)
                 continue
 
-            live, off, size_mb = _scan_folder_fast(ent)
+            scan_root = junction_target if junction_target is not None else ent
+            live, off, size_mb, preview_path = _scan_folder_fast_with_preview(scan_root)
             if not live and not off:
                 continue
             ini_for_parse = live[0] if live else off[0]
+            manifest = read_export_manifest(scan_root) if manifest_mtime_ns > 0 else None
             if token_map is None:
                 roster = list_characters(root)
                 token_map = build_char_token_map(root, characters=roster)
             char_id, char_disp, sw_cnt = match_package_character(
-                root, ent, ini_for_parse, token_map, roster=roster
+                root, scan_root, ini_for_parse, token_map, roster=roster, manifest=manifest
             )
-            prev = find_preview_in_dir(ent)
             is_managed = bool(
                 in_mods
-                and (marker_mtime_ns > 0 or (bool(live) and dent.name in switcher_selected))
+                and (marker_mtime_ns > 0 or (bool(live) and dname in switcher_selected))
             )
             try:
-                xp = mod_export_status(ent)
+                xp = _export_status_from_manifest(manifest)
             except (OSError, ValueError, TypeError):
                 xp = {'state': 'unknown', 'reason': '', 'severity': '', 'manifest': None}
             mf = xp.get('manifest') or {}
             record = {
-                'folder_name': dent.name,
+                'folder_name': dname,
                 'path': resolved_path,
                 'in_mods': in_mods,
                 'managed': is_managed,
@@ -468,7 +726,7 @@ def scan_eff_library(
                 'char_display': char_disp,
                 'switch_count': sw_cnt,
                 'size_mb': size_mb,
-                'preview_path': str(prev.resolve()) if prev else '',
+                'preview_path': preview_path,
                 'export_state': xp.get('state') or 'unknown',
                 'export_stale_reason': xp.get('reason') or '',
                 'export_severity': xp.get('severity') or '',
@@ -477,16 +735,26 @@ def scan_eff_library(
             }
             entries.append(record)
             try:
-                ini_rel = ini_for_parse.relative_to(ent).as_posix()
+                ini_rel = ini_for_parse.relative_to(scan_root).as_posix()
                 st_ini = ini_for_parse.stat()
                 sig = (
                     lang, dir_mtime_ns, manifest_mtime_ns, ini_rel,
                     st_ini.st_mtime_ns, st_ini.st_size,
                 )
                 with _CACHE_LOCK:
+                    prev_cached = _FOLDER_META_CACHE.get(resolved_path)
                     _FOLDER_META_CACHE[resolved_path] = (sig, dict(record))
+                if prev_cached != (sig, record):
+                    cache_dirty = True
             except OSError:
                 pass
+
+    if data_root is not None and (
+        cache_dirty
+        or _META_CACHE_MUTATED_EXTERNALLY
+        or (not cache_file_existed and _FOLDER_META_CACHE)
+    ):
+        _save_meta_cache(data_root)
 
     # Detect unmanaged folders sitting in plugin/mods/ and same-character conflicts
     in_mods_list = [e for e in entries if e['in_mods']]

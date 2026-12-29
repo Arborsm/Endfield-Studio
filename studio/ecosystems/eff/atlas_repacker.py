@@ -20,10 +20,12 @@ import json
 import os
 import re
 import shutil
+import stat
 import struct
 import tempfile
 import time
 from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
 
@@ -57,7 +59,7 @@ from studio.ecosystems.eff.texture_graph import analyze_graph
 from studio.ecosystems.eff.texture_transaction import (
     TextureTransaction, clear_transaction_backup, revert_transaction, TEX_BACKUP_DIR, TEX_OPT_META_FILE,
 )
-from studio.ecosystems.eff.atlas_bindings import bind_bins, can_split_materials
+from studio.ecosystems.eff.atlas_bindings import bind_bins, build_split_check_index, can_split_materials
 from studio.ecosystems.eff.atlas_pixels import (
     AtlasSampleError, move_blocks, overlay_raw, verify_pixels, validate_block_layout,
 )
@@ -189,8 +191,47 @@ def _parse_replace_lod_count(rsec: _Section) -> int:
     return len(levels)
 
 
-def _inside(root: Path, rel: str) -> bool:
-    return bool(rel) and ':' not in rel and not any(p in ('', '.', '..') for p in rel.split('/')) and (root / rel).resolve() == root / rel
+def _inside(
+    root: Path,
+    rel: str,
+    *,
+    _root_resolved_ok: bool | None = None,
+    _cache: dict[str, bool] | None = None,
+) -> bool:
+    if not rel or ':' in rel or any(p in ('', '.', '..') for p in rel.split('/')):
+        return False
+    if _cache is not None and rel in _cache:
+        return _cache[rel]
+    if _root_resolved_ok is None:
+        _root_resolved_ok = root.resolve() == root
+    if not _root_resolved_ok:
+        target = root / rel
+        ok = target.resolve() == target
+        if _cache is not None:
+            _cache[rel] = ok
+        return ok
+    cur = root
+    has_link = False
+    reparse_flag = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
+    for part in rel.split('/'):
+        cur = cur / part
+        try:
+            st = cur.lstat()
+        except OSError:
+            break
+        if stat.S_ISLNK(st.st_mode) or (
+            reparse_flag and (getattr(st, 'st_file_attributes', 0) & reparse_flag)
+        ):
+            has_link = True
+            break
+    if not has_link:
+        ok = True
+    else:
+        target = root / rel
+        ok = target.resolve() == target
+    if _cache is not None:
+        _cache[rel] = ok
+    return ok
 
 
 def _discover_texture_groups(
@@ -208,6 +249,8 @@ def _discover_texture_groups(
 
     if graph is None:
         graph = analyze_graph(root, sections, detailed=detailed, exact_rows=exact_rows)
+    root_resolved_ok = root.resolve() == root
+    inside_cache: dict[str, bool] = {}
     tex_by_id: dict[str, dict[str, Any]] = {}
     for sec in sections:
         if not sec.name.startswith('Texture'):
@@ -216,7 +259,7 @@ def _discover_texture_groups(
         if not dds_rel:
             continue
         dds_path = root / dds_rel
-        if not _inside(root, dds_rel):
+        if not _inside(root, dds_rel, _root_resolved_ok=root_resolved_ok, _cache=inside_cache):
             continue
         if dds_inventory is not None:
             if dds_rel in dds_inventory:
@@ -292,7 +335,7 @@ def _discover_texture_groups(
         if not mid or mid not in sec_by_name:
             continue
         mesh_rel = _kv(sec_by_name[mid], 'path').replace('\\', '/')
-        if not _inside(root, mesh_rel) or not (root / mesh_rel).is_file():
+        if not _inside(root, mesh_rel, _root_resolved_ok=root_resolved_ok, _cache=inside_cache) or not (root / mesh_rel).is_file():
             continue
         rec = mesh_records.setdefault(
             mesh_rel,
@@ -365,6 +408,7 @@ def _discover_texture_groups(
         if any(not _kv(sec_by_name[p], 'material') for p in rec['partIds']):
             grp['reasons'].add('unresolved-slot')
 
+    split_index = build_split_check_index(root, sections) if allow_split else None
     groups: list[dict[str, Any]] = []
     for grp in sorted(raw_groups.values(), key=lambda g: -sum(tex_by_id[t]['info']['size'] for t in g['textureIds'])):
         tids = sorted(grp['textureIds'])
@@ -422,7 +466,7 @@ def _discover_texture_groups(
                 'skipReasons': sorted(reasons),
                 'alignment': 4 * max(ratios, default=1),
                 'protected': any(rel in graph['protected'] for rel in seen_rels),
-                'splittable': allow_split and can_split_materials(root, sections, [mesh_records[rel] for rel in grp['meshRels']]),
+                'splittable': allow_split and can_split_materials(root, sections, [mesh_records[rel] for rel in grp['meshRels']], index=split_index),
                 'repeat': any(t['wrap'] == '0' for t in tex_items),
             }
         )
@@ -715,6 +759,41 @@ def _extract_uv_clusters_from_meshes(
     }
 
 
+@lru_cache(maxsize=2048)
+def _axis_weights_f32(in_sz: int, out_sz: int) -> np.ndarray:
+    scale = in_sz / float(out_sz)
+    support = scale if scale > 1.0 else 1.0
+    fscale = 1.0 / support
+    centers = (np.arange(out_sz, dtype=np.float64) + 0.5) * scale
+    coords = np.arange(in_sz, dtype=np.float64)[None, :] + 0.5
+    w = np.maximum(0.0, 1.0 - np.abs(coords - centers[:, None]) * fscale)
+    w /= np.maximum(1e-12, w.sum(axis=1, keepdims=True))
+    return w.astype(np.float32)
+
+
+def _resize_mask_bilinear_nonzero(mask: np.ndarray, pw: int, ph: int) -> np.ndarray:
+    """Fast pure-NumPy mask resampling matching ``PIL(BILINEAR) > 0`` for boolean masks.
+
+    Uses PIL only if a dimension is upsampled past 512; for typical atlas grid
+    dimensions computes exact 2D separable bilinear nonzero coverage with cached
+    1D weight matrices and zero PIL round-trips.
+    """
+    sh, sw = mask.shape
+    if sh == ph and sw == pw:
+        return mask
+    if sh == 0 or sw == 0:
+        return np.zeros((ph, pw), dtype=bool)
+    if pw <= 512 and ph <= 512:
+        wy = _axis_weights_f32(sh, ph)
+        wx = _axis_weights_f32(sw, pw)
+        out = (wy @ mask.astype(np.float32)) @ wx.T
+        return out * 255.0 >= 0.5
+    im = Image.fromarray((mask * 255).astype(np.uint8)).resize(
+        (pw, ph), Image.Resampling.BILINEAR
+    )
+    return np.asarray(im) > 0
+
+
 def _mask_rows_to_bitboards(mask: np.ndarray) -> list[tuple[int, list[int]]]:
     """Encode boolean mask rows as bitsets plus their occupied column lists."""
     rows: list[tuple[int, list[int]]] = []
@@ -747,6 +826,7 @@ def pack_clusters_bitmap(
     cell_px: int = 32,
     margin_px: int = 8,
     alignment: int = 1,
+    _bitboard_cache: dict[tuple[int, int, int], tuple[int, list[tuple[int, list[int]]], list[tuple[int, list[int]]]]] | None = None,
 ) -> list[dict[str, Any]] | None:
     """Pack UV clusters onto a ``dst_w x dst_h`` canvas using boolean contour bitmaps.
 
@@ -762,7 +842,7 @@ def pack_clusters_bitmap(
     ch = max(1, dst_h // cell_px)
     canvas_bits = [0] * ch
 
-    items: list[tuple[int, int, int, int, int, np.ndarray, dict[str, Any]]] = []
+    items: list[tuple[int, int, int, int, int, list[tuple[int, list[int]]], list[tuple[int, list[int]]], dict[str, Any]]] = []
     for cl in clusters:
         src_x0 = int(round(cl['u0'] * src_w))
         src_y0 = int(round(cl['v0'] * src_h))
@@ -778,36 +858,45 @@ def pack_clusters_bitmap(
         if pw > cw or ph > ch:
             return None
         sub = cl['mask']
-        im = Image.fromarray((sub * 255).astype(np.uint8)).resize(
-            (pw, ph), Image.Resampling.BILINEAR
-        )
-        mask = np.asarray(im) > 0
-        if pw >= 2 and ph >= 2:
-            dil = mask.copy()
-            dil[1:, :] |= mask[:-1, :]
-            dil[:-1, :] |= mask[1:, :]
-            dil[:, 1:] |= mask[:, :-1]
-            dil[:, :-1] |= mask[:, 1:]
-            mask = dil
-        items.append((int(mask.sum()), pw, ph, bw_px, bh_px, mask, cl))
+        bkey = (id(sub), pw, ph)
+        cached = _bitboard_cache.get(bkey) if _bitboard_cache is not None else None
+        if cached is not None:
+            area_sum, shape_rows, check_rows = cached
+        else:
+            mask = _resize_mask_bilinear_nonzero(sub, pw, ph)
+            if pw >= 2 and ph >= 2:
+                dil = mask.copy()
+                dil[1:, :] |= mask[:-1, :]
+                dil[:-1, :] |= mask[1:, :]
+                dil[:, 1:] |= mask[:, :-1]
+                dil[:, :-1] |= mask[:, 1:]
+                mask = dil
+            area_sum = int(mask.sum())
+            shape_rows = _mask_rows_to_bitboards(mask)
+            check_rows = sorted(
+                ((yy, cols) for yy, (bits, cols) in enumerate(shape_rows) if bits),
+                key=lambda item: -len(item[1]),
+            )
+            if _bitboard_cache is not None:
+                _bitboard_cache[bkey] = (area_sum, shape_rows, check_rows)
+        items.append((area_sum, pw, ph, bw_px, bh_px, shape_rows, check_rows, cl))
 
     items.sort(key=lambda x: -x[0])
     placements: list[dict[str, Any]] = []
 
-    for _cnt, pw, ph, bw_px, bh_px, mask, cl in items:
-        shape_rows = _mask_rows_to_bitboards(mask)
+    for _cnt, pw, ph, bw_px, bh_px, shape_rows, check_rows, cl in items:
         placed = False
         x_positions_mask = (1 << (cw - pw + 1)) - 1
         for ty in range(0, ch - ph + 1):
             valid_x = x_positions_mask
-            for yy, (bits, columns) in enumerate(shape_rows):
-                if not bits:
-                    continue
+            for yy, columns in check_rows:
                 canvas_row = canvas_bits[ty + yy]
+                if not canvas_row:
+                    continue
                 blocked = 0
                 for x in columns:
                     blocked |= canvas_row >> x
-                valid_x &= ~blocked & x_positions_mask
+                valid_x &= ~blocked
                 if not valid_x:
                     break
             if not valid_x:
@@ -818,7 +907,8 @@ def pack_clusters_bitmap(
             if dst_x0 + bw_px - margin_px > dst_w or dst_y0 + bh_px - margin_px > dst_h:
                 continue
             for yy, (bits, _columns) in enumerate(shape_rows):
-                canvas_bits[ty + yy] |= bits << tx
+                if bits:
+                    canvas_bits[ty + yy] |= bits << tx
             placements.append(
                 {
                     'cluster': cl,
@@ -869,14 +959,17 @@ def _find_max_pack_scale(
     *,
     cell_px: int = 32,
     margin_px: int = 8,
+    _bitboard_cache: dict[tuple[int, int, int], tuple[int, list[tuple[int, list[int]]], list[tuple[int, list[int]]]]] | None = None,
 ) -> tuple[float, list[dict[str, Any]] | None]:
     content_area_px = _clusters_content_area_px(clusters, src_w, src_h)
     canvas_area_px = float(dst_w) * float(dst_h)
+    bb_cache = _bitboard_cache if _bitboard_cache is not None else {}
 
     exact = None
     if content_area_px <= canvas_area_px:
         exact = pack_clusters_bitmap(
-            clusters, src_w, src_h, dst_w, dst_h, 1.0, cell_px=cell_px, margin_px=margin_px
+            clusters, src_w, src_h, dst_w, dst_h, 1.0,
+            cell_px=cell_px, margin_px=margin_px, _bitboard_cache=bb_cache,
         )
     if exact is not None:
         return 1.0, exact
@@ -892,7 +985,8 @@ def _find_max_pack_scale(
         res = None
         if content_area_px * mid * mid <= canvas_area_px:
             res = pack_clusters_bitmap(
-                clusters, src_w, src_h, dst_w, dst_h, mid, cell_px=cell_px, margin_px=margin_px
+                clusters, src_w, src_h, dst_w, dst_h, mid,
+                cell_px=cell_px, margin_px=margin_px, _bitboard_cache=bb_cache,
             )
         if res is not None:
             best_scale = mid
@@ -965,6 +1059,7 @@ def _layout_options(grp, cinfo, records, graph, *, max_side=4096):
     sizes = sorted([d for d in dimensions + rectangles if d[0] <= w and d[1] <= h and d[0] * d[1] < w * h],
                    key=lambda d: (d[0] * d[1], d[0] != d[1], d))
     cache = {}
+    bb_cache: dict[tuple[int, int, int], tuple[int, list[tuple[int, list[int]]], list[tuple[int, list[int]]]]] = {}
 
     def fit(meshes, targets):
         selected = tuple(sorted(set().union(*(by_mesh[m] for m in meshes))))
@@ -976,7 +1071,8 @@ def _layout_options(grp, cinfo, records, graph, *, max_side=4096):
             key = selected, tw, th
             if key not in cache:
                 cache[key] = pack_clusters_bitmap(shapes, w, h, tw, th, 1.0,
-                    cell_px=_cell_px_for_dim(tw, th), margin_px=max(8, align), alignment=align)
+                    cell_px=_cell_px_for_dim(tw, th), margin_px=max(8, align),
+                    alignment=align, _bitboard_cache=bb_cache)
             if cache[key]:
                 return _bin(tw, th, meshes, cache[key], mesh_ids, graph)
         return None
@@ -1733,7 +1829,9 @@ def inspect_package_optimization(
     return {
         'packageDir': str(root),
         'modId': mod_id,
-        'packageBudget': package_budget(root, detailed=include_uv_analysis),
+        'packageBudget': package_budget(
+            root, detailed=include_uv_analysis, sections=sections, graph=graph
+        ),
         **({'exactTextures': exact_rows} if exact_rows is not None else {}),
         'health': {
             'totalTextureMb': total_tex_mb,

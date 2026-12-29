@@ -4,7 +4,6 @@ from __future__ import annotations
 import base64
 import binascii
 from collections import OrderedDict
-import copy
 import hashlib
 import io
 import json
@@ -77,6 +76,16 @@ _BASE_DESC_CACHE: OrderedDict[
 ] = OrderedDict()
 
 
+def _clone_base_desc(desc: dict) -> dict:
+    """Shallow-clone top-level mutable containers so callers cannot poison the cache."""
+    cloned = desc.copy()
+    for field in ('parts', 'toonTextures', 'materialPayloads', 'materialProps', 'materials', 'textures'):
+        value = desc.get(field)
+        if isinstance(value, dict):
+            cloned[field] = value.copy()
+    return cloned
+
+
 def _describe_official_base_cached(base_dir: Path) -> tuple[dict, dict[str, dict | None]]:
     """Cache official base package descriptions keyed by (resolved path, mod.ini mtime_ns, size)."""
     resolved = base_dir.resolve()
@@ -87,11 +96,11 @@ def _describe_official_base_cached(base_dir: Path) -> tuple[dict, dict[str, dict
         cached = _BASE_DESC_CACHE.get(key)
         if cached is not None:
             _BASE_DESC_CACHE.move_to_end(key)
-            return copy.deepcopy(cached[0]), cached[1]
+            return _clone_base_desc(cached[0]), cached[1]
     parsed_imports: dict[str, dict | None] = {}
     desc = describe_package(resolved, parsed_imports=parsed_imports)
     with _BASE_DESC_CACHE_LOCK:
-        _BASE_DESC_CACHE[key] = (copy.deepcopy(desc), parsed_imports)
+        _BASE_DESC_CACHE[key] = (_clone_base_desc(desc), parsed_imports)
         while len(_BASE_DESC_CACHE) > _BASE_DESC_CACHE_MAX:
             _BASE_DESC_CACHE.popitem(last=False)
     return desc, parsed_imports
@@ -737,7 +746,11 @@ def register(registry: dict) -> None:
             export_roots.append(Path(resource_root) / 'outputs' / 'exports')
 
         from studio.core.mod_library.scanner import build_char_token_map, match_char_from_ini
-        tokens = build_char_token_map(Path(resource_root or ctx.data_root))
+        character_roster = list_characters(getattr(ctx, 'resource_root', None))
+        tokens = build_char_token_map(
+            Path(resource_root or ctx.data_root),
+            characters=character_roster,
+        )
         for base in export_roots:
             if not base.is_dir():
                 continue
@@ -865,7 +878,7 @@ def register(registry: dict) -> None:
 
         roster = {
             entry['internal'].casefold(): entry
-            for entry in list_characters(getattr(ctx, 'resource_root', None))
+            for entry in character_roster
         }
         seen_official_stems: set[str] = set()
         for d in iter_official_source_dirs(ctx.data_root, resource_root=resource_root):

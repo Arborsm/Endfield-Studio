@@ -12,9 +12,9 @@ import {
 import type { EffMesh } from '../../viewer/effmesh';
 import { disposeSceneParts, type EffSceneHandle, type ScenePart } from '../../viewer/EffScene';
 import { type EffShadingConfig, measureEfmiFaceAxes } from '../../viewer/effToonMaterial';
-import { evaluateVisibility } from '../../viewer/expression';
+import { evaluateExpression, evaluateVisibility } from '../../viewer/expression';
 import { bindViewerMaterials } from '../../viewer/materialBindings';
-import { MaterialFactory } from '../../viewer/materials';
+import { createSharedTextureCache, MaterialFactory } from '../../viewer/materials';
 import { buildPackageRig, parseEffSkeleton, rebuildSkeleton, skeletonForMesh } from '../../viewer/skeleton';
 import { mergeLodPartsWithBase } from './diskLod';
 import { bindViewerShapes, viewerVariableDefaults, viewerVariableState, type UpdateViewerShapes } from './viewerVariables';
@@ -34,6 +34,15 @@ interface DecodedPart {
   pkg: PackageModel;
   packageIndex: number;
   factory: MaterialFactory;
+  deferMaterials?: boolean;
+}
+
+export interface DeferredPartSpec {
+  partName: string;
+  slotCount: number;
+  part: PartEntry;
+  pkg: PackageModel;
+  factory: MaterialFactory;
 }
 
 interface PackageRuntime {
@@ -41,117 +50,200 @@ interface PackageRuntime {
   updateBindings: ReturnType<typeof bindViewerMaterials>;
   updateShapes: UpdateViewerShapes;
   factory: MaterialFactory;
+  factories: MaterialFactory[];
   baseFactory?: MaterialFactory;
   packageSkeletons: Map<number, RebuiltSkeleton>;
   conflictingPackages: Set<number>;
   perMeshSkeletons: Map<string, RebuiltSkeleton>;
   lod0Parts: PackageModel['parts'];
+  deferredParts: Map<string, DeferredPartSpec>;
+  inflightDeferred: Map<string, Promise<void>>;
 }
 
+export function collectPartSpecificMaterials(model: PackageModel): Set<string> {
+  const result = new Set<string>();
+  const matRules = model.viewerBindings?.materials;
+  if (!matRules) return result;
+  for (const [matKey, rules] of Object.entries(matRules)) {
+    if (rules.some((rule) => rule.part && rule.part.trim() !== '')) {
+      result.add(matKey);
+    }
+  }
+  return result;
+}
 
-async function buildSceneParts(
+export function resolveInitialVars(
+  model: PackageModel,
+  initialVars: Record<string, number>,
+): Record<string, number> {
+  const vars: Record<string, number> = Object.assign(Object.create(null), initialVars);
+  const bindings = model.viewerBindings;
+  if (!bindings) return vars;
+  for (const [name, expression] of bindings.parameters) {
+    try {
+      vars[name] = evaluateExpression(expression, vars);
+    } catch {
+      delete vars[name];
+    }
+  }
+  if (bindings.springs) {
+    for (const sp of bindings.springs) {
+      try {
+        const raw = evaluateExpression(sp.input, vars);
+        vars[sp.name] = Math.min(sp.max, Math.max(sp.min, raw));
+      } catch {
+        vars[sp.name] = sp.initial;
+      }
+    }
+  }
+  return vars;
+}
+
+export function isPartInitiallyVisible(
+  part: PartEntry,
+  resolvedVars: Record<string, number>,
+  isBaseOrCompanion = false,
+): boolean {
+  if (part.defaultVisible === false) {
+    return false;
+  }
+  if (isBaseOrCompanion || !part.visible) {
+    return true;
+  }
+  try {
+    return evaluateVisibility(part.visible, resolvedVars);
+  } catch {
+    return true;
+  }
+}
+
+export async function resolvePartMaterials(
+  partName: string,
+  slotCount: number,
+  part: PartEntry,
+  pkg: PackageModel,
+  factory: MaterialFactory,
+): Promise<{ materials: THREE.Material[]; extraPassMaterials?: THREE.Material[] }> {
+  const slots = Math.max(1, slotCount);
+  if (part.materials && part.materials.length > 1) {
+    const resolvedCount = Math.max(slots, part.materials.length);
+    const resolved: THREE.Material[] = [];
+    for (let sIdx = 0; sIdx < resolvedCount; sIdx++) {
+      const matKey = part.materials[sIdx] ?? part.material;
+      const arr = await factory.materialsForPart(
+        `${partName}_slot${sIdx}`,
+        matKey,
+        pkg.materials?.[matKey],
+        1,
+      );
+      resolved.push(arr[0]);
+    }
+    const materials = resolved.slice(0, slots);
+    // Unity multi-material single-submesh renderers (e.g. hair_01 + hairt_01)
+    // draw extra material passes over the same submesh 0 geometry.
+    const extraPassMaterials = resolved.length > slots ? resolved.slice(slots) : undefined;
+    return { materials, extraPassMaterials };
+  }
+  const materials = await factory.materialsForPart(
+    partName,
+    part.material,
+    pkg.materials?.[part.material],
+    slots,
+  );
+  return { materials };
+}
+
+function applyFaceAxesToMaterials(geometry: THREE.BufferGeometry, partMaterials: THREE.Material[]): void {
+  for (const mat of partMaterials) {
+    const shaderMat = mat as THREE.ShaderMaterial;
+    if (shaderMat.uniforms?.roleFace?.value === 1) {
+      const axes = measureEfmiFaceAxes(geometry);
+      if (axes) {
+        shaderMat.uniforms.faceForward.value.copy(axes.forward);
+        shaderMat.uniforms.faceRight.value.copy(axes.right);
+      }
+    }
+  }
+}
+
+export async function buildSceneParts(
   decoded: Map<string, DecodedPart>,
   packageSkeletons: Map<number, RebuiltSkeleton>,
   conflictingPackages: Set<number>,
   perMeshSkeletons: Map<string, RebuiltSkeleton>,
+  deferredOut?: Map<string, DeferredPartSpec>,
 ): Promise<ScenePart[]> {
   const loaded: ScenePart[] = [];
   await Promise.all(
-  [...decoded.entries()].map(
-    async ([partName, { mesh, part, pkg, packageIndex, factory }]) => {
-      const slots = Math.max(1, mesh.submeshes.length);
-      let partMaterials: THREE.Material[];
-      let extraPassMaterials: THREE.Material[] | undefined;
-      if (part.materials && part.materials.length > 1) {
-        const resolvedCount = Math.max(slots, part.materials.length);
-        const resolved: THREE.Material[] = [];
-        for (let sIdx = 0; sIdx < resolvedCount; sIdx++) {
-          const matKey = part.materials[sIdx] ?? part.material;
-          const arr = await factory.materialsForPart(
-            `${partName}_slot${sIdx}`,
-            matKey,
-            pkg.materials?.[matKey],
-            1,
-          );
-          resolved.push(arr[0]);
+    [...decoded.entries()].map(
+      async ([partName, { mesh, part, pkg, packageIndex, factory, deferMaterials }]) => {
+        const slots = Math.max(1, mesh.submeshes.length);
+        let partMaterials: THREE.Material[] | undefined;
+        let extraPassMaterials: THREE.Material[] | undefined;
+        if (deferMaterials) {
+          deferredOut?.set(partName, { partName, slotCount: slots, part, pkg, factory });
+        } else {
+          const resolved = await resolvePartMaterials(partName, slots, part, pkg, factory);
+          partMaterials = resolved.materials;
+          extraPassMaterials = resolved.extraPassMaterials;
         }
-        partMaterials = resolved.slice(0, slots);
-        // Unity multi-material single-submesh renderers (e.g. hair_01 + hairt_01)
-        // draw extra material passes over the same submesh 0 geometry.
-        if (resolved.length > slots) {
-          extraPassMaterials = resolved.slice(slots);
+        const mode = packageIndex > 0 ? 'mirror-x' : 'legacy-z-up';
+        const geometry = buildGeometry(mesh, mode, true);
+        let shared = packageSkeletons.get(packageIndex) ?? null;
+        if (
+          conflictingPackages.has(packageIndex) &&
+          mesh.bonePaths.length &&
+          mesh.bindposes.length
+        ) {
+          const key = `${packageIndex}|${partName}`;
+          let perMesh = perMeshSkeletons.get(key);
+          if (!perMesh) {
+            const built = rebuildSkeleton(
+              [{ bonePaths: mesh.bonePaths, bindposes: mesh.bindposes }],
+              [],
+              packageIndex > 0 ? 'mirror-x' : 'legacy-z-up',
+            );
+            if (built) {
+              perMeshSkeletons.set(key, built);
+              perMesh = built;
+            }
+          }
+          shared = perMesh ?? null;
         }
-      } else {
-        partMaterials = await factory.materialsForPart(
-          partName,
-          part.material,
-          pkg.materials?.[part.material],
-          slots,
-        );
-      }
-      const mode = packageIndex > 0 ? 'mirror-x' : 'legacy-z-up';
-      const geometry = buildGeometry(mesh, mode, true);
-      let shared = packageSkeletons.get(packageIndex) ?? null;
-      if (
-        conflictingPackages.has(packageIndex) &&
-        mesh.bonePaths.length &&
-        mesh.bindposes.length
-      ) {
-        const key = `${packageIndex}|${partName}`;
-        let perMesh = perMeshSkeletons.get(key);
-        if (!perMesh) {
-          const built = rebuildSkeleton(
-            [{ bonePaths: mesh.bonePaths, bindposes: mesh.bindposes }],
-            [],
+        let skeleton: THREE.Skeleton | undefined;
+        const skinningEnabled = typeof window === 'undefined' || window.localStorage.getItem('viewer.skin') !== '0';
+        const skinAttrs = skinningEnabled && shared ? buildSkinAttributes(mesh, true) : null;
+        if (shared && skinAttrs && mesh.bonePaths.length) {
+          geometry.setAttribute('skinIndex', skinAttrs.skinIndex);
+          geometry.setAttribute('skinWeight', skinAttrs.skinWeight);
+          skeleton = skeletonForMesh(
+            shared,
+            mesh.bonePaths,
+            mesh.bindposes,
             packageIndex > 0 ? 'mirror-x' : 'legacy-z-up',
           );
-          if (built) {
-            perMeshSkeletons.set(key, built);
-            perMesh = built;
-          }
         }
-        shared = perMesh ?? null;
-      }
-      let skeleton: THREE.Skeleton | undefined;
-      const skinningEnabled = window.localStorage.getItem('viewer.skin') !== '0';
-      const skinAttrs = skinningEnabled && shared ? buildSkinAttributes(mesh, true) : null;
-      if (shared && skinAttrs && mesh.bonePaths.length) {
-        geometry.setAttribute('skinIndex', skinAttrs.skinIndex);
-        geometry.setAttribute('skinWeight', skinAttrs.skinWeight);
-        skeleton = skeletonForMesh(
-          shared,
-          mesh.bonePaths,
-          mesh.bindposes,
-          packageIndex > 0 ? 'mirror-x' : 'legacy-z-up',
-        );
-      }
-      for (const mat of partMaterials) {
-        const shaderMat = mat as THREE.ShaderMaterial;
-        if (shaderMat.uniforms?.roleFace?.value === 1) {
-          const axes = measureEfmiFaceAxes(geometry);
-          if (axes) {
-            shaderMat.uniforms.faceForward.value.copy(axes.forward);
-            shaderMat.uniforms.faceRight.value.copy(axes.right);
-          }
+        if (partMaterials) {
+          applyFaceAxesToMaterials(geometry, partMaterials);
         }
-      }
-      loaded.push({
-        name: partName,
-        targetAsset: part.targetAsset,
-        geometry,
-        materialSlotCount: mesh.submeshes.length,
-        materials: partMaterials,
-        extraPassMaterials,
-        skeleton,
-        skeletonRoot: shared?.root,
-        packageIndex,
-        morphs: buildMorphTargets(mesh, geometry, mode),
-        shapeBindings: part.shapeBindings,
-        defaultVisible: part.defaultVisible,
-      });
-    },
-  ),
-);
+        loaded.push({
+          name: partName,
+          targetAsset: part.targetAsset,
+          geometry,
+          materialSlotCount: mesh.submeshes.length,
+          materials: partMaterials,
+          extraPassMaterials,
+          skeleton,
+          skeletonRoot: shared?.root,
+          packageIndex,
+          morphs: buildMorphTargets(mesh, geometry, mode),
+          shapeBindings: part.shapeBindings,
+          defaultVisible: part.defaultVisible,
+          materialsDeferred: Boolean(deferMaterials),
+        });
+      },
+    ),
+  );
   return loaded;
 }
 
@@ -226,6 +318,13 @@ export function useViewerPackage({
   useEffect(() => {
     return () => {
       ++packageRequestRef.current;
+      const runtime = runtimeRef.current;
+      if (runtime) {
+        runtimeRef.current = null;
+        for (const f of runtime.factories) {
+          f.dispose();
+        }
+      }
     };
   }, []);
 
@@ -317,7 +416,13 @@ export function useViewerPackage({
       displayLabel?: string,
     ) => {
       const request = ++packageRequestRef.current;
+      const prevRuntime = runtimeRef.current;
       runtimeRef.current = null;
+      if (prevRuntime) {
+        for (const f of prevRuntime.factories) {
+          f.dispose();
+        }
+      }
       ++diskLodSeqRef.current;
       setDiskLodPending(null);
       resetPlaybackForNewPackage();
@@ -368,6 +473,7 @@ export function useViewerPackage({
         loadPresetsForPackage(result.id);
 
         const initialVars = viewerVariableState(result);
+        const initialResolvedVars = resolveInitialVars(result, initialVars);
         setVariables(initialVars);
 
         const nextShading = applyActorLighting(result.actor, texSizeOverride);
@@ -375,6 +481,8 @@ export function useViewerPackage({
 
         const packageModels = [result, ...(result.companions ?? [])];
         const sources = result.baseParts ? [...packageModels, result.baseParts] : packageModels;
+        const sharedTextureCache = createSharedTextureCache();
+        const modPartSpecificMaterials = collectPartSpecificMaterials(result);
         const texCounts = new Map<number, { done: number; started: number }>();
         const factories = sources.map(
           (pkg, packageIndex) =>
@@ -392,7 +500,7 @@ export function useViewerPackage({
               (doneCount, startedCount) => {
                 if (request !== packageRequestRef.current) {
                   return;
-              }
+                }
                 texCounts.set(packageIndex, { done: doneCount, started: startedCount });
                 let totalDone = 0;
                 let totalStarted = 0;
@@ -403,6 +511,8 @@ export function useViewerPackage({
                 setLoadProgress({ phase: 'materials', done: totalDone, total: totalStarted });
               },
               sceneHandle.current?.renderer,
+              sharedTextureCache,
+              pkg === result ? modPartSpecificMaterials : undefined,
             ),
         );
 
@@ -415,10 +525,12 @@ export function useViewerPackage({
             packageIndex: pkg === result.baseParts ? 0 : sourceIndex,
             partName: pkg === result.baseParts ? `base_${name}` : name,
             part,
+            initiallyVisible: isPartInitiallyVisible(part, initialResolvedVars, pkg !== result),
           })),
         );
         // Kick off skeleton fetches AND material/texture preparation concurrently
         // with mesh range-reads & decoding so network/disk I/O overlaps fully.
+        // Initially-hidden switch variants are deferred until toggled visible.
         const skeletonPromise = Promise.all(
           packageModels.map(async (pkg) => {
             const rootId = pkg.rootId;
@@ -445,7 +557,10 @@ export function useViewerPackage({
 
         const baseFactoryIndex = result.baseParts ? sources.indexOf(result.baseParts) : -1;
         const materialWarmupJobs: Promise<unknown>[] = [];
-        for (const { pkg, sourceIndex, packageIndex, partName, part } of meshJobs) {
+        for (const { pkg, sourceIndex, packageIndex, partName, part, initiallyVisible } of meshJobs) {
+          if (!initiallyVisible) {
+            continue;
+          }
           const meta = pkg.meshMeta[part.mesh];
           if (!meta || meta.error || meta.authorOffset === undefined || !meta.authorLength) {
             continue;
@@ -484,7 +599,7 @@ export function useViewerPackage({
         const materialWarmupPromise = Promise.allSettled(materialWarmupJobs);
 
         await Promise.all(
-          meshJobs.map(async ({ pkg, sourceIndex, packageIndex, partName, part }) => {
+          meshJobs.map(async ({ pkg, sourceIndex, packageIndex, partName, part, initiallyVisible }) => {
             const meta = pkg.meshMeta[part.mesh];
             if (!meta || meta.error || meta.authorOffset === undefined || !meta.authorLength) {
               done++;
@@ -502,6 +617,7 @@ export function useViewerPackage({
               const loadedName =
                 packageIndex === 0 ? partName : `companion${packageIndex - 1}_${partName}`;
               const inherited = pkg === result ? result.inheritedMaterials?.[partName] : undefined;
+              const deferMaterials = !initiallyVisible;
               if (inherited && result.baseParts) {
                 decoded.set(loadedName, {
                   mesh,
@@ -509,6 +625,7 @@ export function useViewerPackage({
                   pkg: result.baseParts,
                   packageIndex,
                   factory: factories[sources.indexOf(result.baseParts)],
+                  deferMaterials,
                 });
               } else {
                 decoded.set(loadedName, {
@@ -517,6 +634,7 @@ export function useViewerPackage({
                   pkg,
                   packageIndex,
                   factory: factories[sourceIndex],
+                  deferMaterials,
                 });
               }
             } catch (err) {
@@ -572,19 +690,25 @@ export function useViewerPackage({
           }
         }
 
+        const deferredParts = new Map<string, DeferredPartSpec>();
         const loaded = await buildSceneParts(
           decoded,
           packageSkeletons,
           conflictingPackages,
           perMeshSkeletons,
+          deferredParts,
         );
         if (request !== packageRequestRef.current) {
           disposeSceneParts(loaded);
+          for (const f of factories) {
+            f.dispose();
+          }
           return;
         }
         runtimeRef.current = {
           result,
           factory: factories[0],
+          factories,
           updateBindings: bindViewerMaterials(result, loaded),
           updateShapes: bindViewerShapes(loaded),
           baseFactory: result.baseParts ? factories[sources.indexOf(result.baseParts)] : undefined,
@@ -592,6 +716,8 @@ export function useViewerPackage({
           conflictingPackages,
           perMeshSkeletons,
           lod0Parts: result.lodInfo?.baseParts ?? result.parts,
+          deferredParts,
+          inflightDeferred: new Map(),
         };
         result.activeLodLevel = 0;
         setModel(result);
@@ -675,6 +801,7 @@ export function useViewerPackage({
       try {
         const pkg = runtime.result;
         const decoded = new Map<string, DecodedPart>();
+        const resolvedVars = resolveInitialVars(pkg, variablesRef.current);
         await Promise.all(
           Object.entries(sourceParts).map(async ([partName, part]) => {
             const meta = pkg.meshMeta[part.mesh];
@@ -691,6 +818,7 @@ export function useViewerPackage({
             const inherited =
               pkg.inheritedMaterials?.[partName] ??
               pkg.inheritedMaterials?.[partName.replace(/_lod\d+$/i, '')];
+            const deferMaterials = !isPartInitiallyVisible(part, resolvedVars, false);
             if (inherited && pkg.baseParts && runtime.baseFactory) {
               decoded.set(partName, {
                 mesh,
@@ -698,6 +826,7 @@ export function useViewerPackage({
                 pkg: pkg.baseParts,
                 packageIndex: 0,
                 factory: runtime.baseFactory,
+                deferMaterials,
               });
             } else {
               decoded.set(partName, {
@@ -706,6 +835,7 @@ export function useViewerPackage({
                 pkg,
                 packageIndex: 0,
                 factory: runtime.factory,
+                deferMaterials,
               });
             }
           }),
@@ -713,11 +843,13 @@ export function useViewerPackage({
         if (request !== diskLodSeqRef.current) {
           return false;
         }
+        const nextDeferredPrimary = new Map<string, DeferredPartSpec>();
         const loadedPrimary = await buildSceneParts(
           decoded,
           runtime.packageSkeletons,
           runtime.conflictingPackages,
           runtime.perMeshSkeletons,
+          nextDeferredPrimary,
         );
         if (request !== diskLodSeqRef.current) {
           disposeSceneParts(loadedPrimary, partsRef.current);
@@ -725,6 +857,13 @@ export function useViewerPackage({
         }
 
         const previousPrimaryNames = new Set(Object.keys(currentModel.parts));
+        for (const prevName of previousPrimaryNames) {
+          runtime.deferredParts.delete(prevName);
+          runtime.inflightDeferred.delete(prevName);
+        }
+        for (const [partName, spec] of nextDeferredPrimary) {
+          runtime.deferredParts.set(partName, spec);
+        }
         const preserved = partsRef.current.filter((part) => !previousPrimaryNames.has(part.name));
         const nextModel: PackageModel = {
           ...currentModel,
@@ -753,6 +892,13 @@ export function useViewerPackage({
 
   const cancelLoading = useCallback(() => {
     ++packageRequestRef.current;
+    const prevRuntime = runtimeRef.current;
+    runtimeRef.current = null;
+    if (prevRuntime) {
+      for (const f of prevRuntime.factories) {
+        f.dispose();
+      }
+    }
     cancelClipRequests();
     setLoading(false);
     setLoadProgress({ phase: '', done: 0, total: 0 });
@@ -907,15 +1053,86 @@ export function useViewerPackage({
   }, [parts]);
 
   useEffect(() => {
+    const runtime = runtimeRef.current;
+    const req = packageRequestRef.current;
+    const lodSeq = diskLodSeqRef.current;
+    const toLoad: DeferredPartSpec[] = [];
     for (const part of parts) {
       const visible = partVisibility[part.name] ?? part.defaultVisible !== false;
       const isEffect = /vfxpart|toppotential/i.test(part.name);
-      sceneHandle.current?.setPartVisible(
-        part.name,
+      const effectiveVisible =
         (isEffect ? effects && (potential || visible) : visible) &&
-        ((part.packageIndex ?? 0) === 0 || showProps),
-      );
+        ((part.packageIndex ?? 0) === 0 || showProps);
+      if (effectiveVisible && part.materialsDeferred && runtime) {
+        const spec = runtime.deferredParts.get(part.name);
+        if (spec && !runtime.inflightDeferred.has(part.name)) {
+          toLoad.push(spec);
+        }
+      }
+      sceneHandle.current?.setPartVisible(part.name, effectiveVisible);
     }
+    if (!runtime || toLoad.length === 0) {
+      return;
+    }
+    const batch = toLoad.map((spec) => {
+      const promise = resolvePartMaterials(
+        spec.partName,
+        spec.slotCount,
+        spec.part,
+        spec.pkg,
+        spec.factory,
+      ).then((resolved) => ({ spec, resolved }));
+      runtime.inflightDeferred.set(
+        spec.partName,
+        promise.then(() => undefined, () => undefined),
+      );
+      return promise;
+    });
+    void Promise.allSettled(batch).then((results) => {
+      for (const spec of toLoad) {
+        runtime.inflightDeferred.delete(spec.partName);
+      }
+      if (
+        req !== packageRequestRef.current ||
+        lodSeq !== diskLodSeqRef.current ||
+        runtimeRef.current !== runtime
+      ) {
+        return;
+      }
+      const updates = new Map<string, { materials: THREE.Material[]; extraPassMaterials?: THREE.Material[] }>();
+      for (const entry of results) {
+        if (entry.status === 'fulfilled') {
+          const { spec, resolved } = entry.value;
+          runtime.deferredParts.delete(spec.partName);
+          updates.set(spec.partName, resolved);
+        } else {
+          setError((prev) => prev || `deferred material load failed: ${String(entry.reason).slice(0, 100)}`);
+        }
+      }
+      if (updates.size === 0) {
+        return;
+      }
+      const nextParts = partsRef.current.map((part) => {
+        const patch = updates.get(part.name);
+        if (!patch) {
+          return part;
+        }
+        applyFaceAxesToMaterials(part.geometry, patch.materials);
+        return {
+          ...part,
+          materials: patch.materials,
+          extraPassMaterials: patch.extraPassMaterials,
+          materialsDeferred: false,
+        };
+      });
+      const currentModel = modelRef.current;
+      if (currentModel) {
+        runtime.updateBindings = bindViewerMaterials(currentModel, nextParts);
+        runtime.updateBindings?.(variablesRef.current);
+      }
+      partsRef.current = nextParts;
+      setParts(nextParts);
+    });
   }, [sceneHandle, parts, partVisibility, potential, effects, showProps]);
 
   const reloadActorMotion = useCallback(

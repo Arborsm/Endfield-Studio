@@ -26,7 +26,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from studio.workshop.glow_flow import _encode_rgba_to_dds
+from studio.workshop.glow_flow import _encode_rgba_batch_to_dds
 from studio.workshop.mask_extractor import load_texture_rgba
 
 
@@ -85,6 +85,7 @@ def bake_painted_textures(
     material_patches: dict[str, dict[str, str | None]] = {}
     written_files: list[str] = []
     warnings: list[str] = []
+    encode_jobs: list[tuple[Image.Image, Path, str]] = []
 
     # Group layers by partId so color + opacity merge into a single _BaseMap DDS cleanly
     by_part: dict[str, dict[str, dict[str, Any]]] = {}
@@ -120,12 +121,11 @@ def bake_painted_textures(
                 luma = np.maximum(arr[:, :, 0], np.maximum(arr[:, :, 1], arr[:, :, 2]))
                 val = ((luma.astype(np.float32) * (arr[:, :, 3].astype(np.float32) / 255.0))).clip(0, 255).astype(np.uint8)
                 out_arr = np.stack([val, val, val, np.full_like(val, 255)], axis=-1)
-                _encode_rgba_to_dds(
+                encode_jobs.append((
                     Image.fromarray(out_arr, mode='RGBA'),
                     pkg_dir / dds_rel,
-                    fmt='BC7_UNORM_SRGB',
-                    data_root=data_root,
-                )
+                    'BC7_UNORM_SRGB',
+                ))
                 written_files.append(dds_rel)
             ini_blocks.append(f'[{tex_sec}]\ndds={dds_rel}\nlinear=false\n')
             mat_bucket['texture._EmissionMap'] = tex_sec
@@ -168,12 +168,11 @@ def bake_painted_textures(
                     base_f[:, :, 3] = np.clip(base_f[:, :, 3] * (1.0 - erase_strength), 0.0, 1.0)
 
                 out_u8 = np.clip(np.round(base_f * 255.0), 0, 255).astype(np.uint8)
-                _encode_rgba_to_dds(
+                encode_jobs.append((
                     Image.fromarray(out_u8, mode='RGBA'),
                     pkg_dir / dds_rel,
-                    fmt='BC7_UNORM_SRGB',
-                    data_root=data_root,
-                )
+                    'BC7_UNORM_SRGB',
+                ))
                 written_files.append(dds_rel)
 
             ini_blocks.append(f'[{tex_sec}]\ndds={dds_rel}\nlinear=false\n')
@@ -213,16 +212,18 @@ def bake_painted_textures(
                 # R = metallic, G = smoothness/specular
                 pbr_f[:, :, :2] = pbr_f[:, :, :2] * (1.0 - a) + paint_f[:, :, :2] * a
                 out_u8 = np.clip(np.round(pbr_f * 255.0), 0, 255).astype(np.uint8)
-                _encode_rgba_to_dds(
+                encode_jobs.append((
                     Image.fromarray(out_u8, mode='RGBA'),
                     pkg_dir / dds_rel,
-                    fmt='BC7_UNORM',
-                    data_root=data_root,
-                )
+                    'BC7_UNORM',
+                ))
                 written_files.append(dds_rel)
             ini_blocks.append(f'[{tex_sec}]\ndds={dds_rel}\nlinear=true\n')
             mat_bucket['texture._MetallicGlossMap'] = tex_sec
             mat_bucket['keyword._METALLICSPECGLOSSMAP'] = 'true'
+
+    if encode_jobs:
+        _encode_rgba_batch_to_dds(encode_jobs, data_root=data_root)
 
     return {
         'iniBlocks': ini_blocks,

@@ -873,10 +873,11 @@ def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> P
         planning_tracer.infer_texture_kind = plan.infer_texture_kind
         planned_components = copy.deepcopy(components)
         planned_invocations = collect(planned_components, planning_tracer)
-        if plan.paths:
+        if plan.uncached_paths:
             plan.prefetch()
         else:
-            # No classification depended on pixels, so this pass is complete.
+            # Every classification either used cached pixels or needed none,
+            # so this pass is complete and exact.
             components, external_invocations = planned_components, planned_invocations
         del planned_components, planned_invocations
     if external_invocations is None:

@@ -278,10 +278,18 @@ def _sanitize_normals_and_tangents(
     return n.astype(np.float32), out_t
 
 
+def _has_data(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, np.ndarray):
+        return bool(value.size)
+    return bool(len(value))
+
+
 def _build_vertex_attributes(
     vertex_count: int,
     normals: np.ndarray | None,
-    uvs: list[list[float]],
+    uvs: Any,
     normal_weight: float,
     uv_weight: float,
 ) -> tuple[np.ndarray | None, np.ndarray | None]:
@@ -293,7 +301,7 @@ def _build_vertex_attributes(
         n[bad] = 0.0
         cols.append(n)
         weights.extend([float(normal_weight)] * 3)
-    if uvs and uvs[0] and uv_weight > 0:
+    if uvs and _has_data(uvs[0]) and uv_weight > 0:
         uv0_raw = np.asarray(uvs[0], dtype=np.float32)
         if vertex_count > 0 and uv0_raw.size % vertex_count == 0:
             stride = uv0_raw.size // vertex_count
@@ -334,8 +342,25 @@ def _extract_skin_arrays(
     raw_skin: Any,
     vertex_count: int,
 ) -> tuple[np.ndarray | None, np.ndarray | None, bool]:
-    if not raw_skin or len(raw_skin) != vertex_count:
+    if not _has_data(raw_skin) or len(raw_skin) != vertex_count:
         return None, None, False
+    if (
+        isinstance(raw_skin, np.ndarray)
+        and raw_skin.dtype.names
+        and 'w' in raw_skin.dtype.names
+        and 'b' in raw_skin.dtype.names
+    ):
+        weights = raw_skin['w'].astype(np.float64, copy=False)
+        bones = raw_skin['b'].astype(np.int64, copy=False)
+        if (
+            weights.ndim != 2
+            or bones.ndim != 2
+            or weights.shape[0] != vertex_count
+            or bones.shape[0] != vertex_count
+            or weights.shape[1] == 0
+        ):
+            return None, None, True
+        return weights, bones, False
     try:
         weights = np.array([row[0] for row in raw_skin], dtype=np.float64)
         bones = np.array([row[1] for row in raw_skin], dtype=np.int64)
@@ -382,23 +407,29 @@ def prepare_effmesh_lod_context(
 ) -> EffmeshLodContext:
     """Hoist immutable LOD0 arrays, submesh seam locks, and attributes once per mesh."""
     vertex_count = int(author.get('vertex_count') or 0)
-    raw_indices = np.asarray(author.get('indices') or [], dtype=np.uint32)
+    raw_idx_src = author.get('indices')
+    raw_indices = (
+        np.asarray(raw_idx_src, dtype=np.uint32)
+        if _has_data(raw_idx_src)
+        else np.empty(0, dtype=np.uint32)
+    )
     orig_tris = int(raw_indices.size // 3)
     if vertex_count > 0:
         positions = np.asarray(author['vertices'], dtype=np.float32).reshape(vertex_count, 3)
+        raw_normals = author.get('normals')
         normals = (
-            np.asarray(author['normals'], dtype=np.float32).reshape(vertex_count, 3)
-            if author.get('normals')
+            np.asarray(raw_normals, dtype=np.float32).reshape(vertex_count, 3)
+            if _has_data(raw_normals)
             else None
         )
-        raw_tangents = author.get('tangents') or []
+        raw_tangents = author.get('tangents')
         tangents = (
             np.asarray(raw_tangents, dtype=np.float32).reshape(vertex_count, 4)
-            if raw_tangents
+            if _has_data(raw_tangents)
             else None
         )
-        raw_colors = author.get('colors') or []
-        if raw_colors and len(raw_colors) % vertex_count == 0:
+        raw_colors = author.get('colors')
+        if _has_data(raw_colors) and len(raw_colors) % vertex_count == 0:
             color_stride = len(raw_colors) // vertex_count
             colors = np.asarray(raw_colors, dtype=np.float32).reshape(vertex_count, color_stride)
         else:
@@ -407,7 +438,7 @@ def prepare_effmesh_lod_context(
         uvs = author.get('uvs') or []
         uvs_arrays: list[np.ndarray | None] = []
         for channel in uvs:
-            if channel and len(channel) % vertex_count == 0:
+            if _has_data(channel) and len(channel) % vertex_count == 0:
                 uv_stride = len(channel) // vertex_count
                 uvs_arrays.append(np.asarray(channel, dtype=np.float32).reshape(vertex_count, uv_stride))
             else:
@@ -426,10 +457,12 @@ def prepare_effmesh_lod_context(
         submeshes = [(0, 0, int(raw_indices.size), 0, 0, vertex_count)]
 
     vertex_lock = _build_vertex_lock(vertex_count, raw_indices, submeshes)
+    raw_skin = author.get('skin')
     skin_weights, skin_bones, raw_skin_fallback = _extract_skin_arrays(
-        author.get('skin') or [], vertex_count
+        raw_skin if raw_skin is not None else (), vertex_count
     )
-    palette = len(author.get('bone_paths') or [])
+    bp = author.get('bone_paths')
+    palette = len(bp) if bp is not None else 0
 
     attr_cache: dict[tuple[float, float], tuple[np.ndarray | None, np.ndarray | None]] = {}
     if vertex_count > 0 and orig_tris > 0:
@@ -470,12 +503,15 @@ def simplify_effmesh_dict(
     strip_shapes: bool = True,
     copy_unchanged: bool = True,
     context: EffmeshLodContext | None = None,
+    return_arrays: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Simplify an ``EFFMESH v6`` author dict while preserving normals, UVs and skinning.
 
     Returns ``(result_author, stats)``. If the mesh is below ``min_triangles`` or
     ``target_ratio >= 0.995``, returns a deep copy unchanged (or ``author``
     directly when ``copy_unchanged=False``) with ``stats['simplified'] = False``.
+    When ``return_arrays=True``, geometry and skin outputs stay as contiguous
+    NumPy arrays (avoiding expensive ``.tolist()`` round-trips).
     """
     if context is not None:
         vertex_count = context.vertex_count
@@ -483,7 +519,12 @@ def simplify_effmesh_dict(
         orig_tris = context.orig_tris
     else:
         vertex_count = int(author.get('vertex_count') or 0)
-        raw_indices = np.asarray(author.get('indices') or [], dtype=np.uint32)
+        raw_idx_src = author.get('indices')
+        raw_indices = (
+            np.asarray(raw_idx_src, dtype=np.uint32)
+            if _has_data(raw_idx_src)
+            else np.empty(0, dtype=np.uint32)
+        )
         orig_tris = int(raw_indices.size // 3)
     base_stats: dict[str, Any] = {
         'orig_verts': vertex_count,
@@ -594,17 +635,32 @@ def simplify_effmesh_dict(
     if new_normals.size:
         new_normals, new_tangents = _sanitize_normals_and_tangents(new_normals, new_tangents)
 
-    if ctx.colors is not None:
-        new_colors = ctx.colors[used_verts].reshape(-1).tolist()
+    if return_arrays:
+        new_colors_out: Any = (
+            np.ascontiguousarray(ctx.colors[used_verts].reshape(-1), dtype='<f4')
+            if ctx.colors is not None
+            else np.empty(0, dtype='<f4')
+        )
+        new_uvs_out: Any = [
+            np.ascontiguousarray(arr[used_verts].reshape(-1), dtype='<f4')
+            if arr is not None
+            else np.empty(0, dtype='<f4')
+            for arr in ctx.uvs_arrays
+        ]
     else:
-        new_colors = []
+        if ctx.colors is not None:
+            new_colors_out = ctx.colors[used_verts].reshape(-1).tolist()
+        else:
+            new_colors_out = []
+        new_uvs_out = [
+            arr[used_verts].reshape(-1).tolist() if arr is not None else []
+            for arr in ctx.uvs_arrays
+        ]
 
-    new_uvs: list[list[float]] = [
-        arr[used_verts].reshape(-1).tolist() if arr is not None else []
-        for arr in ctx.uvs_arrays
-    ]
-
-    new_skin: list[tuple[list[float], list[int]]] = []
+    skin_dtype = np.dtype([('w', '<4f4'), ('b', '<4u4')])
+    new_skin: Any = np.empty(0, dtype=skin_dtype) if return_arrays else []
+    skin_w64_out: np.ndarray | None = None
+    skin_b32_out: np.ndarray | None = None
     if ctx.skin_weights is not None and ctx.skin_bones is not None:
         sw = ctx.skin_weights[used_verts].copy()
         sw[~(np.isfinite(sw) & (sw > 0.0))] = 0.0
@@ -622,10 +678,19 @@ def simplify_effmesh_dict(
         sb = ctx.skin_bones[used_verts]
         if ctx.palette > 0:
             sb = np.where((sb >= 0) & (sb < ctx.palette), sb, 0)
-        new_skin = list(zip(sw.tolist(), sb.tolist()))
+        if return_arrays and sw.shape[1] == 4:
+            skin_arr = np.empty(new_vcount, dtype=skin_dtype)
+            skin_arr['w'] = sw
+            skin_arr['b'] = sb
+            new_skin = skin_arr
+            skin_w64_out = sw
+            skin_b32_out = np.ascontiguousarray(sb, dtype='<u4')
+        else:
+            new_skin = list(zip(sw.tolist(), sb.tolist()))
     elif ctx.raw_skin_fallback:
         raw_skin = author.get('skin') or []
         palette = ctx.palette
+        tmp_skin: list[tuple[list[float], list[int]]] = []
         for old_vi in used_verts.tolist():
             w, b = raw_skin[old_vi]
             wf = [float(v) if np.isfinite(v) and v > 0.0 else 0.0 for v in w]
@@ -638,7 +703,8 @@ def simplify_effmesh_dict(
                 int(idx_v) if (palette <= 0 or 0 <= int(idx_v) < palette) else 0
                 for idx_v in b
             ]
-            new_skin.append((wf, bi))
+            tmp_skin.append((wf, bi))
+        new_skin = tmp_skin
 
     new_submeshes = []
     for topology, start, count in new_submesh_specs:
@@ -653,12 +719,33 @@ def simplify_effmesh_dict(
 
     out = dict(author)
     out['vertex_count'] = new_vcount
-    out['vertices'] = new_positions.reshape(-1).tolist()
-    out['normals'] = new_normals.reshape(-1).tolist() if new_normals.size else []
-    out['tangents'] = new_tangents.reshape(-1).tolist() if new_tangents.size else []
-    out['colors'] = new_colors
-    out['uvs'] = new_uvs
-    out['indices'] = remapped_indices.tolist()
+    if return_arrays:
+        out['vertices'] = np.ascontiguousarray(new_positions.reshape(-1), dtype='<f4')
+        out['normals'] = (
+            np.ascontiguousarray(new_normals.reshape(-1), dtype='<f4')
+            if new_normals.size
+            else np.empty(0, dtype='<f4')
+        )
+        out['tangents'] = (
+            np.ascontiguousarray(new_tangents.reshape(-1), dtype='<f4')
+            if new_tangents.size
+            else np.empty(0, dtype='<f4')
+        )
+        out['indices'] = np.ascontiguousarray(remapped_indices, dtype='<u4')
+        out['_effmesh_arrays'] = True
+        if skin_w64_out is not None and skin_b32_out is not None:
+            out['_skin_w64'] = skin_w64_out
+            out['_skin_b32'] = skin_b32_out
+    else:
+        out['vertices'] = new_positions.reshape(-1).tolist()
+        out['normals'] = new_normals.reshape(-1).tolist() if new_normals.size else []
+        out['tangents'] = new_tangents.reshape(-1).tolist() if new_tangents.size else []
+        out['indices'] = remapped_indices.tolist()
+        out.pop('_effmesh_arrays', None)
+        out.pop('_skin_w64', None)
+        out.pop('_skin_b32', None)
+    out['colors'] = new_colors_out
+    out['uvs'] = new_uvs_out
     out['submeshes'] = new_submeshes
     out['skin'] = new_skin
     if strip_shapes:

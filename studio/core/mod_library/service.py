@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import os
 from pathlib import Path
+import stat as stat_mod
 import threading
 from typing import Any
 
@@ -83,35 +85,70 @@ def scan_eff_library(ctx: Any, params: dict[str, Any] | None = None) -> dict[str
     result = scan_raw_eff_library(ctx.resource_root, plugin, force=force, data_root=data_root)
     plugin_root = ctx.register_dynamic_root('game-plugin', plugin)
     cache_dir = ctx.data_root / Work.THUMBNAILS
-    cache_root = ctx.register_dynamic_root('thumbnails', cache_dir)
-    sources = [
-        Path(e.get('preview_path') or '')
-        for e in result['entries']
-        if e.get('preview_path')
-    ]
+    existing_thumbs: set[str] = set()
+    try:
+        with os.scandir(cache_dir) as it:
+            for dent in it:
+                if dent.is_file(follow_symlinks=False):
+                    existing_thumbs.add(dent.name)
+    except OSError:
+        pass
+
     thumbs: dict[str, Path | None] = {}
-    if sources:
+    valid_previews: set[str] = set()
+    missing_sources: list[Path] = []
+    missing_seen: set[str] = set()
+    for entry in result['entries']:
+        preview = entry.get('preview_path') or ''
+        if not preview:
+            continue
+        try:
+            st = os.stat(preview)
+        except OSError:
+            continue
+        if not stat_mod.S_ISREG(st.st_mode):
+            continue
+        valid_previews.add(preview)
+        digest = hashlib.md5(preview.encode('utf-8'), usedforsecurity=False).hexdigest()[:16]
+        key = f'{digest}_{int(st.st_mtime)}_{st.st_size}_720.jpg'
+        if key in existing_thumbs:
+            thumbs[preview] = cache_dir / key
+        elif preview not in missing_seen:
+            missing_seen.add(preview)
+            missing_sources.append(Path(preview))
+
+    if missing_sources:
         with ThreadPoolExecutor(max_workers=6) as pool:
             for src_path, thumb in zip(
-                sources,
-                pool.map(lambda s: thumbnail_for(ctx, s), sources),
+                missing_sources,
+                pool.map(lambda s: thumbnail_for(ctx, s), missing_sources),
             ):
                 thumbs[str(src_path)] = thumb
+
+    # Register after missing_sources runs so a freshly created cache_dir exists.
+    cache_root = ctx.register_dynamic_root('thumbnails', cache_dir)
+
+    plugin_str = str(plugin)
+    plugin_prefix = os.path.normcase(plugin_str) + os.sep
+    prefix_len = len(plugin_prefix)
     for entry in result['entries']:
         preview = entry.pop('preview_path', '') or ''
         entry['preview'] = None
         entry['previewFull'] = None
-        if preview:
-            src_path = Path(preview)
+        if preview and preview in valid_previews:
             full_ref = None
-            if plugin_root and src_path.is_file():
-                try:
-                    rel = src_path.resolve().relative_to(plugin).as_posix()
+            if plugin_root:
+                if not entry.get('is_junction') and os.path.normcase(preview).startswith(plugin_prefix):
+                    rel = preview[prefix_len:].replace('\\', '/')
                     full_ref = {'rootId': plugin_root, 'relativePath': rel}
-                except ValueError:
-                    pass
+                else:
+                    try:
+                        rel = Path(preview).resolve().relative_to(plugin).as_posix()
+                        full_ref = {'rootId': plugin_root, 'relativePath': rel}
+                    except ValueError:
+                        pass
             entry['previewFull'] = full_ref
-            thumb = thumbs.get(preview) if src_path.is_file() else None
+            thumb = thumbs.get(preview)
             if thumb and cache_root:
                 entry['preview'] = {'rootId': cache_root, 'relativePath': thumb.name}
             elif full_ref:

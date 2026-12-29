@@ -138,7 +138,63 @@ def _strip_inline_comment(value: str) -> str:
     return value.split(';', 1)[0].strip()
 
 
-def _iter_kv(section: _Section) -> Iterable[tuple[str, str]]:
+class _SectionKvCache:
+    """Per-call parsed KV cache for read-only ``_Section`` objects (never mutates callers)."""
+
+    __slots__ = ('_pairs', '_exact', '_folded')
+
+    def __init__(self) -> None:
+        self._pairs: dict[int, tuple[tuple[str, str], ...]] = {}
+        self._exact: dict[int, dict[str, str]] = {}
+        self._folded: dict[int, dict[str, str]] = {}
+
+    def _populate(self, section: _Section) -> tuple[tuple[str, str], ...]:
+        sid = id(section)
+        cached = self._pairs.get(sid)
+        if cached is not None:
+            return cached
+        pairs_list: list[tuple[str, str]] = []
+        exact: dict[str, str] = {}
+        folded: dict[str, str] = {}
+        for raw in getattr(section, 'lines', ()) or ():
+            stripped = str(raw).strip()
+            if not stripped or stripped[0] in ';#':
+                continue
+            if '=' not in stripped:
+                continue
+            key, value = stripped.split('=', 1)
+            key = key.strip()
+            if key:
+                val = _strip_inline_comment(value)
+                pairs_list.append((key, val))
+                if key not in exact:
+                    exact[key] = val
+                fk = key.casefold()
+                if fk not in folded:
+                    folded[fk] = val
+        pairs = tuple(pairs_list)
+        self._pairs[sid] = pairs
+        self._exact[sid] = exact
+        self._folded[sid] = folded
+        return pairs
+
+    def iter_kv(self, section: _Section) -> tuple[tuple[str, str], ...]:
+        return self._populate(section)
+
+    def kv(self, section: _Section, key: str) -> str:
+        sid = id(section)
+        if sid not in self._exact:
+            self._populate(section)
+        exact = self._exact[sid]
+        if key in exact:
+            return exact[key]
+        return self._folded[sid].get(key.casefold(), '')
+
+
+def _iter_kv(section: _Section, kv_cache: _SectionKvCache | None = None) -> Iterable[tuple[str, str]]:
+    if kv_cache is not None:
+        return kv_cache.iter_kv(section)
+    out: list[tuple[str, str]] = []
     for raw in _lines(section):
         stripped = raw.strip()
         if not stripped or stripped[0] in ';#':
@@ -148,11 +204,14 @@ def _iter_kv(section: _Section) -> Iterable[tuple[str, str]]:
         key, value = stripped.split('=', 1)
         key = key.strip()
         if key:
-            yield key, _strip_inline_comment(value)
+            out.append((key, _strip_inline_comment(value)))
+    return out
 
 
-def _kv(section: _Section, key: str) -> str:
+def _kv(section: _Section, key: str, kv_cache: _SectionKvCache | None = None) -> str:
     """First matching key, exact case first, then a case-insensitive fallback."""
+    if kv_cache is not None:
+        return kv_cache.kv(section, key)
     folded = key.casefold()
     case_match = ''
     for raw_key, value in _iter_kv(section):
@@ -444,9 +503,9 @@ class _Variables:
 # Format-3 graph
 
 
-def _sampler_signature(section: _Section) -> tuple[tuple[str, str], ...]:
+def _sampler_signature(section: _Section, kv_cache: _SectionKvCache | None = None) -> tuple[tuple[str, str], ...]:
     fields: list[tuple[str, str]] = []
-    for key, value in _iter_kv(section):
+    for key, value in _iter_kv(section, kv_cache):
         low = key.casefold()
         # ``linear`` is tracked separately: two aliases of one file with
         # different colour spaces need a distinct reason from sampler contexts.
@@ -455,8 +514,8 @@ def _sampler_signature(section: _Section) -> tuple[tuple[str, str], ...]:
     return tuple(sorted(fields))
 
 
-def _sampler_reason(section: _Section) -> str | None:
-    for key, value in _iter_kv(section):
+def _sampler_reason(section: _Section, kv_cache: _SectionKvCache | None = None) -> str | None:
+    for key, value in _iter_kv(section, kv_cache):
         low = key.casefold()
         text = value.strip().casefold()
         if low == 'linear':
@@ -477,8 +536,8 @@ def _sampler_reason(section: _Section) -> str | None:
     return None
 
 
-def _linear_value(section: _Section) -> str:
-    return _kv(section, 'linear').strip().casefold()
+def _linear_value(section: _Section, kv_cache: _SectionKvCache | None = None) -> str:
+    return _kv(section, 'linear', kv_cache).strip().casefold()
 
 
 def _read_state(root: Path) -> tuple[dict[str, Any], bool]:
@@ -515,7 +574,7 @@ def _read_state(root: Path) -> tuple[dict[str, Any], bool]:
     return values, bad
 
 
-def _read_variables(root: Path, sections: list[_Section]) -> _Variables:
+def _read_variables(root: Path, sections: list[_Section], kv_cache: _SectionKvCache | None = None) -> _Variables:
     defaults: dict[str, Any] = {}
     domains: dict[str, tuple[Any, ...]] = {}
     continuous: set[str] = set()
@@ -525,7 +584,7 @@ def _read_variables(root: Path, sections: list[_Section]) -> _Variables:
     for section in sections:
         if _section_name(section).casefold() != 'constants':
             continue
-        for key, value in _iter_kv(section):
+        for key, value in _iter_kv(section, kv_cache):
             words = key.split()
             var = next((word for word in words if word.startswith('$')), '')
             if not var:
@@ -538,12 +597,12 @@ def _read_variables(root: Path, sections: list[_Section]) -> _Variables:
         name = _section_name(section)
         low = name.casefold()
         if low.startswith('parameter') or low.startswith('spring'):
-            var = _kv(section, 'variable').strip()
+            var = _kv(section, 'variable', kv_cache).strip()
             if not var.startswith('$'):
                 continue
             key = var.casefold()
-            kind = _kv(section, 'type').strip().casefold()
-            raw_default = _kv(section, 'default')
+            kind = _kv(section, 'type', kv_cache).strip().casefold()
+            raw_default = _kv(section, 'default', kv_cache)
             number = _number(raw_default)
             if number is not None and key not in defaults:
                 defaults[key] = number
@@ -554,8 +613,8 @@ def _read_variables(root: Path, sections: list[_Section]) -> _Variables:
                 domains[key] = (0, 1)
                 defaults.setdefault(key, 0)
             elif kind in ('int', 'integer'):
-                low_raw = _kv(section, 'min')
-                high_raw = _kv(section, 'max')
+                low_raw = _kv(section, 'min', kv_cache)
+                high_raw = _kv(section, 'max', kv_cache)
                 low_v, high_v = _number(low_raw), _number(high_raw)
                 if (isinstance(low_v, (int, float)) and isinstance(high_v, (int, float))
                         and 0 <= high_v - low_v <= 256):
@@ -565,7 +624,7 @@ def _read_variables(root: Path, sections: list[_Section]) -> _Variables:
                 else:
                     continuous.add(key)
         elif low.startswith('key'):
-            for key, value in _iter_kv(section):
+            for key, value in _iter_kv(section, kv_cache):
                 if not _VAR_RE.fullmatch(key):
                     continue
                 pieces = [piece.strip() for piece in value.split(',') if piece.strip()]
@@ -592,25 +651,33 @@ def _material_alpha_family(
     material: _Section,
     material_name: str,
     target_context: tuple[str, ...],
+    kv_cache: _SectionKvCache | None = None,
+    props_cache: dict[tuple[str, str], tuple[str, dict[str, Any]]] | None = None,
 ) -> str:
-    path_rel = _norm_rel(_kv(material, 'path'))
-    text = ''
-    path = _safe_package_file(root, path_rel) if path_rel else None
-    if path is not None:
-        try:
-            text = read_material_resource(path).effmat_text
-        except (EffresError, OSError, ValueError):
-            text = ''
-    props: dict[str, Any] = {}
-    if text:
-        try:
-            props = extract_material_props({material_name: text}).get(material_name, {})
-        except (ValueError, TypeError, KeyError):
-            props = {}
+    path_rel = _norm_rel(_kv(material, 'path', kv_cache))
+    pkey = (material_name, path_rel)
+    if props_cache is not None and pkey in props_cache:
+        text, props = props_cache[pkey]
+    else:
+        text = ''
+        path = _safe_package_file(root, path_rel) if path_rel else None
+        if path is not None:
+            try:
+                text = read_material_resource(path).effmat_text
+            except (EffresError, OSError, ValueError):
+                text = ''
+        props = {}
+        if text:
+            try:
+                props = extract_material_props({material_name: text}).get(material_name, {})
+            except (ValueError, TypeError, KeyError):
+                props = {}
+        if props_cache is not None:
+            props_cache[pkey] = (text, props)
 
     floats: dict[str, float] = {}
     keywords: list[str] = []
-    for key, value in _iter_kv(material):
+    for key, value in _iter_kv(material, kv_cache):
         low = key.casefold()
         if low.startswith('float.'):
             number = _number(value)
@@ -691,7 +758,9 @@ _STATIC_VISIBILITY_TARGETS = ('part.visible',)
 
 
 def _static_visibility_bindings(
-    sections: list[_Section], part_names: set[str]
+    sections: list[_Section],
+    part_names: set[str],
+    kv_cache: _SectionKvCache | None = None,
 ) -> tuple[dict[str, list[str]], set[int]]:
     """Read ``[Binding*] target=part.visible part=PartX value=<expr>``.
 
@@ -703,17 +772,17 @@ def _static_visibility_bindings(
     folded_parts = {name.casefold(): name for name in part_names}
     for section in sections:
         kind = section.name.casefold()
-        target = _kv(section, 'target').strip()
+        target = _kv(section, 'target', kv_cache).strip()
         if kind.startswith('binding') and target.casefold() in _STATIC_VISIBILITY_TARGETS:
-            part = folded_parts.get(_kv(section, 'part').casefold())
-            value = _kv(section, 'value')
+            part = folded_parts.get(_kv(section, 'part', kv_cache).casefold())
+            value = _kv(section, 'value', kv_cache)
         elif kind.startswith('rule'):
             # A single unconditional target.visible assignment is an additional
             # author visibility gate. Events, guards and multi-write rules stay unknown.
-            fields = list(_iter_kv(section))
+            fields = list(_iter_kv(section, kv_cache))
             if len(fields) != 2 or {k for k, _ in fields} != {'target', 'do'}:
                 continue
-            match = re.fullmatch(r'target\.visible\s*=\s*(.+)', _kv(section, 'do'))
+            match = re.fullmatch(r'target\.visible\s*=\s*(.+)', _kv(section, 'do', kv_cache))
             if not match:
                 continue
             part = folded_parts.get(target.casefold())
@@ -740,6 +809,7 @@ def _dynamic_visibility_parts(
     part_names: set[str],
     *,
     exclude: set[int] | None = None,
+    kv_cache: _SectionKvCache | None = None,
 ) -> set[str]:
     dynamic: set[str] = set()
     folded_parts = {name.casefold(): name for name in part_names}
@@ -758,7 +828,7 @@ def _dynamic_visibility_parts(
         if 'visible' not in text.casefold():
             continue
         refs: set[str] = set()
-        for key, value in _iter_kv(section):
+        for key, value in _iter_kv(section, kv_cache):
             key_low = key.casefold()
             if key_low in ('target', 'part', 'material'):
                 refs.add(value.strip())
@@ -804,6 +874,9 @@ def analyze_graph(
         allocated for this call.
     """
     root = Path(root)
+    kv_cache = _SectionKvCache()
+    _skv = kv_cache.kv
+    _siter = kv_cache.iter_kv
     sec_by_folded = {_section_name(section).casefold(): section for section in sections}
     exact_by_path: dict[str, dict[str, Any]] = {}
     for row in exact_rows or ():
@@ -813,7 +886,7 @@ def analyze_graph(
         if folded:
             exact_by_path[folded] = row
     mod = sec_by_folded.get('mod')
-    format_ok = mod is not None and _kv(mod, 'format').strip() == '3'
+    format_ok = mod is not None and _skv(mod, 'format').strip() == '3'
 
     # ---- Texture declarations ------------------------------------------------
     id_to_texture: dict[str, _Texture] = {}
@@ -826,7 +899,7 @@ def analyze_graph(
         if not name.casefold().startswith('texture'):
             continue
         texture_sections.add(id(section))
-        rel = _norm_rel(_kv(section, 'dds'))
+        rel = _norm_rel(_skv(section, 'dds'))
         if not rel:
             continue
         folded = rel.casefold()
@@ -854,16 +927,16 @@ def analyze_graph(
                 invalid=path is not None and info is None,
                 sampler_signatures=[],
                 linear_values=[],
-                native_scaffold=bool(_kv(section, 'path')),
+                native_scaffold=bool(_skv(section, 'path')),
             )
             original = texture
             folded_to_texture[folded] = texture
         original.sections.append(name)
-        original.sampler_signatures.append(_sampler_signature(section))
-        linear = _linear_value(section)
+        original.sampler_signatures.append(_sampler_signature(section, kv_cache))
+        linear = _linear_value(section, kv_cache)
         if linear:
             original.linear_values.append(linear)
-        original.native_scaffold = original.native_scaffold or bool(_kv(section, 'path'))
+        original.native_scaffold = original.native_scaffold or bool(_skv(section, 'path'))
         id_to_texture[name] = original
         id_to_texture_cf.setdefault(name.casefold(), original)
 
@@ -877,7 +950,7 @@ def analyze_graph(
         slots: dict[str, _Texture] = {}
         unknown_refs: list[str] = []
         transforms = False
-        for key, value in _iter_kv(section):
+        for key, value in _siter(section):
             low = key.casefold()
             if low.startswith(('texture_scale.', 'texture_offset.')):
                 transforms = True
@@ -896,7 +969,7 @@ def analyze_graph(
             if texture not in textures:
                 textures.append(texture)
             slots[slot] = texture
-        path_rel = _norm_rel(_kv(section, 'path'))
+        path_rel = _norm_rel(_skv(section, 'path'))
         materials[name] = _Material(
             name=name,
             section=section,
@@ -915,7 +988,7 @@ def analyze_graph(
         name = _section_name(section)
         if not name.casefold().startswith('mesh'):
             continue
-        rel = _norm_rel(_kv(section, 'path'))
+        rel = _norm_rel(_skv(section, 'path'))
         if not rel:
             continue
         mesh = mesh_by_rel.get(rel)
@@ -929,34 +1002,34 @@ def analyze_graph(
     for section in sections:
         if not _section_name(section).casefold().startswith('replace'):
             continue
-        if _kv(section, 'handling').strip().casefold() == 'skip':
+        if _skv(section, 'handling').strip().casefold() == 'skip':
             continue
-        target = ' '.join((_kv(section, 'target.asset'), _kv(section, 'target.path'))).strip()
+        target = ' '.join((_skv(section, 'target.asset'), _skv(section, 'target.path'))).strip()
         if not target:
             continue
-        for part_name in _kv(section, 'parts').split(','):
+        for part_name in _skv(section, 'parts').split(','):
             part_name = part_name.strip()
             if part_name:
                 replace_targets[part_name].append(target)
 
     part_sections = [s for s in sections if _section_name(s).casefold().startswith('part')]
     part_names = {_section_name(section) for section in part_sections}
-    static_bindings, static_binding_ids = _static_visibility_bindings(sections, part_names)
+    static_bindings, static_binding_ids = _static_visibility_bindings(sections, part_names, kv_cache)
     dynamic_parts = _dynamic_visibility_parts(
-        sections, part_names, exclude=static_binding_ids
+        sections, part_names, exclude=static_binding_ids, kv_cache=kv_cache
     )
 
     parts: list[_Part] = []
     for section in part_sections:
         name = _section_name(section)
-        mesh_id = _kv(section, 'mesh').strip()
+        mesh_id = _skv(section, 'mesh').strip()
         mesh = mesh_by_id.get(mesh_id) or mesh_by_id_cf.get(mesh_id.casefold())
         mesh_rel = mesh.rel if mesh is not None else _norm_rel(mesh_id)
         mesh_exists = mesh.exists if mesh is not None else (
             bool(mesh_rel) and _safe_package_file(root, mesh_rel) is not None
         )
-        material = _kv(section, 'material').strip()
-        visible_raw = _kv(section, 'visible').strip()
+        material = _skv(section, 'material').strip()
+        visible_raw = _skv(section, 'visible').strip()
         if name in dynamic_parts:
             expr = None
             key = 'unknown:' + _sha('rule:' + name + ':' + _squash(visible_raw))
@@ -1004,7 +1077,7 @@ def analyze_graph(
             material_by_part[part.name] = material
 
     # ---- Variable model and default/current visibility -----------------------
-    variables = _read_variables(root, sections)
+    variables = _read_variables(root, sections, kv_cache)
     default_env: dict[str, Any] = dict(variables.defaults)
     current_env: dict[str, Any] = dict(default_env)
     current_env.update(variables.state)
@@ -1027,6 +1100,7 @@ def analyze_graph(
     family: dict[str, str] = {}
     active_meshes: set[str] = set()
     family_cache: dict[tuple[str, tuple[str, ...]], str] = {}
+    props_cache: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
     for mesh_rel, mesh_parts_list in mesh_parts.items():
         keys = [part.key for part in mesh_parts_list]
         if 'always' in keys:
@@ -1047,7 +1121,7 @@ def analyze_graph(
             cache_key = (material.name, part.target_context)
             if cache_key not in family_cache:
                 family_cache[cache_key] = _material_alpha_family(
-                    root, material.section, material.name, part.target_context
+                    root, material.section, material.name, part.target_context, kv_cache, props_cache
                 )
             material_families.append(family_cache[cache_key])
         family[mesh_rel] = _combine_families(material_families)
@@ -1088,9 +1162,9 @@ def analyze_graph(
     runtime_custom = False
     if mod is not None:
         runtime_custom = bool(
-            _kv(mod, 'gui_script') or _kv(mod, 'lua_script')
-            or _kv(mod, 'requires') or _kv(mod, 'type')
-            or _kv(mod, 'controls').strip().casefold() == 'resource'
+            _skv(mod, 'gui_script') or _skv(mod, 'lua_script')
+            or _skv(mod, 'requires') or _skv(mod, 'type')
+            or _skv(mod, 'controls').strip().casefold() == 'resource'
         )
     if not runtime_custom:
         for section in sections:
@@ -1099,7 +1173,7 @@ def analyze_graph(
             if low.startswith(('resourcecontrols', 'resourceeffect', 'attacheffect', 'replaceeffect')):
                 runtime_custom = True
                 break
-            if _kv(section, 'type').strip().casefold() in ('effect-attachment', 'effect-author'):
+            if _skv(section, 'type').strip().casefold() in ('effect-attachment', 'effect-author'):
                 runtime_custom = True
                 break
 
@@ -1111,7 +1185,7 @@ def analyze_graph(
         if id(section) in texture_sections:
             continue
         is_material = low.startswith('material')
-        for key, value in _iter_kv(section):
+        for key, value in _siter(section):
             key_low = key.casefold()
             if is_material and key_low.startswith('texture.'):
                 continue
@@ -1124,7 +1198,7 @@ def analyze_graph(
                     unknown_consumers.add(texture.folded)
 
     sampler_reason_by_name = {
-        _section_name(section): _sampler_reason(section)
+        _section_name(section): _sampler_reason(section, kv_cache)
         for section in sections
         if _section_name(section) in id_to_texture
     }

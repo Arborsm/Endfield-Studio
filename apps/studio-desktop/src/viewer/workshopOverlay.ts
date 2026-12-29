@@ -136,30 +136,99 @@ export function sampleCyclicGradient(
   ];
 }
 
+interface BoneCacheEntry {
+  bone: THREE.Bone;
+  exact: boolean;
+}
+
+interface BoneLookupCache {
+  entries: Array<{ lowerName: string; path: string; bone: THREE.Bone }>;
+  nodeCount: number;
+  exactCache: Map<string, BoneCacheEntry | null>;
+}
+
+const boneLookupCacheMap = new WeakMap<THREE.Object3D, BoneLookupCache>();
+
+function countObjectTreeNodes(root: THREE.Object3D): number {
+  let count = 1;
+  const children = root.children;
+  for (let i = 0; i < children.length; i++) {
+    count += countObjectTreeNodes(children[i]);
+  }
+  return count;
+}
+
+function getOrBuildBoneCache(root: THREE.Object3D): BoneLookupCache {
+  const cached = boneLookupCacheMap.get(root);
+  if (cached && cached.nodeCount === countObjectTreeNodes(root)) {
+    return cached;
+  }
+  const entries: Array<{ lowerName: string; path: string; bone: THREE.Bone }> = [];
+  let nodeCount = 0;
+  const walk = (node: THREE.Object3D, prefix: string) => {
+    nodeCount++;
+    const seg = node.name || '';
+    const nextPath = prefix && seg ? `${prefix}/${seg}` : (seg || prefix);
+    if ((node as THREE.Bone).isBone) {
+      const b = node as THREE.Bone;
+      entries.push({
+        lowerName: b.name.toLowerCase(),
+        path: nextPath,
+        bone: b,
+      });
+    }
+    const children = node.children;
+    for (let i = 0; i < children.length; i++) {
+      walk(children[i], nextPath);
+    }
+  };
+  walk(root, '');
+  const next: BoneLookupCache = {
+    entries,
+    nodeCount,
+    exactCache: new Map(),
+  };
+  boneLookupCacheMap.set(root, next);
+  return next;
+}
+
 function findBone(roots: Iterable<THREE.Object3D>, name: string): THREE.Bone | null {
-  let exact: THREE.Bone | null = null;
-  let fuzzy: THREE.Bone | null = null;
+  if (!name) return null;
   const leaf = name.replace(/\\/g, '/').split('/').pop()?.toLowerCase() ?? '';
   if (!leaf) return null;
+  let fuzzy: THREE.Bone | null = null;
   for (const root of roots) {
-    const walk = (node: THREE.Object3D, prefix: string) => {
-      const seg = node.name || '';
-      const nextPath = prefix && seg ? `${prefix}/${seg}` : (seg || prefix);
-      if ((node as THREE.Bone).isBone) {
-        const b = node as THREE.Bone;
-        if (matchBonePattern(nextPath, name)) {
-          exact = exact ?? b;
-        } else if (!fuzzy && b.name.toLowerCase().includes(leaf)) {
-          fuzzy = b;
+    const cache = getOrBuildBoneCache(root);
+    let hit = cache.exactCache.get(name);
+    if (hit === undefined) {
+      let exactBone: THREE.Bone | null = null;
+      let fuzzyBone: THREE.Bone | null = null;
+      const entries = cache.entries;
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (matchBonePattern(entry.path, name)) {
+          exactBone = entry.bone;
+          break;
+        }
+        if (!fuzzyBone && entry.lowerName.includes(leaf)) {
+          fuzzyBone = entry.bone;
         }
       }
-      for (const child of node.children) {
-        walk(child, nextPath);
+      hit = exactBone
+        ? { bone: exactBone, exact: true }
+        : fuzzyBone
+          ? { bone: fuzzyBone, exact: false }
+          : null;
+      if (cache.exactCache.size < 256) {
+        cache.exactCache.set(name, hit);
       }
-    };
-    walk(root, '');
+    }
+    if (hit) {
+      if (hit.exact) return hit.bone;
+      if (!fuzzy) fuzzy = hit.bone;
+    }
   }
-  return exact ?? fuzzy;
+  return fuzzy;
 }
 
 interface UniformSnapshot {

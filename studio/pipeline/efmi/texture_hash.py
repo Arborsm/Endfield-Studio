@@ -1,8 +1,10 @@
 """3DMigoto resource hashes for streamed, block-compressed Texture2D assets."""
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -75,9 +77,58 @@ def _crc32c_scalar(previous: int, data: bytes) -> int:
     return crc ^ 0xFFFFFFFF
 
 
+_NATIVE_CRC32C_SEARCHED = False
+_NATIVE_CRC32C_FN = None
+
+
+def _get_native_crc32c():
+    """Lazy-load hardware-accelerated ``eff_crc32c_append`` from ``eff_meshopt``."""
+    global _NATIVE_CRC32C_SEARCHED, _NATIVE_CRC32C_FN
+    if _NATIVE_CRC32C_SEARCHED:
+        return _NATIVE_CRC32C_FN
+    _NATIVE_CRC32C_SEARCHED = True
+    filename = 'eff_meshopt.dll' if os.name == 'nt' else 'libeff_meshopt.so'
+    candidates: list[Path] = []
+    env_override = os.environ.get('EFF_MESHOPT_LIB', '').strip()
+    if env_override:
+        candidates.append(Path(env_override))
+    repo_root = Path(__file__).resolve().parents[3]
+    candidates.append(repo_root / 'studio' / 'native' / filename)
+    for cand in candidates:
+        if not cand.is_file():
+            continue
+        try:
+            lib = ctypes.CDLL(str(cand))
+            fn = getattr(lib, 'eff_crc32c_append', None)
+            if fn is None:
+                continue
+            fn.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_size_t]
+            fn.restype = ctypes.c_uint32
+            _NATIVE_CRC32C_FN = fn
+            return fn
+        except OSError:
+            continue
+    return None
+
+
 def crc32c_append(previous: int, data: bytes) -> int:
-    """Compute Castagnoli CRC32C; uses NumPy parallel-stripe vectorization for large buffers."""
+    """Compute Castagnoli CRC32C; prefers native SSE4.2 with NumPy/scalar fallback."""
     n = len(data)
+    if n == 0:
+        return previous & 0xFFFFFFFF
+    native_fn = _get_native_crc32c()
+    if native_fn is not None:
+        if isinstance(data, bytes):
+            return int(native_fn(previous & 0xFFFFFFFF, ctypes.c_char_p(data), n))
+        mv = memoryview(data)
+        if mv.c_contiguous:
+            if mv.readonly:
+                buf = bytes(mv)
+                return int(native_fn(previous & 0xFFFFFFFF, ctypes.c_char_p(buf), n))
+            raw_bytes = (ctypes.c_ubyte * n).from_buffer(mv)
+            return int(native_fn(previous & 0xFFFFFFFF, ctypes.byref(raw_bytes), n))
+        buf = mv.tobytes()
+        return int(native_fn(previous & 0xFFFFFFFF, ctypes.c_char_p(buf), n))
     if n < 16384:
         return _crc32c_scalar(previous, data)
     try:

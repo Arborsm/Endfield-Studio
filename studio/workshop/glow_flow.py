@@ -10,7 +10,9 @@
 """
 from __future__ import annotations
 
+import concurrent.futures
 import math
+import os
 import re
 import shutil
 import tempfile
@@ -71,6 +73,90 @@ def estimate_glow_vram(
     }
 
 
+def _encode_tga_files_to_dds_batch(
+    jobs: list[tuple[Path, Path, str]],
+    *,
+    texconv: Path,
+    max_workers: int | None = None,
+) -> None:
+    """Encode pre-written uncompressed 32-bit TGA files to DDS in parallel chunks."""
+    if not jobs:
+        return
+    by_fmt: dict[str, list[tuple[Path, Path]]] = {}
+    for src_tga, out_dds, fmt in jobs:
+        out_dds.parent.mkdir(parents=True, exist_ok=True)
+        by_fmt.setdefault(fmt, []).append((src_tga, out_dds))
+
+    total_jobs = len(jobs)
+    worker_cap = max_workers if max_workers is not None else min(6, os.cpu_count() or 1)
+    workers = max(1, min(worker_cap, total_jobs))
+
+    with tempfile.TemporaryDirectory(prefix='ws_enc_out_') as out_td:
+        out_root = Path(out_td)
+        chunks: list[tuple[str, Path, list[tuple[Path, Path]]]] = []
+        chunk_idx = 0
+        for fmt, items in by_fmt.items():
+            # Split each format bucket across available workers for parallel texconv execution
+            n_chunks = min(workers, len(items))
+            chunk_size = math.ceil(len(items) / n_chunks)
+            for i in range(0, len(items), chunk_size):
+                c_dir = out_root / f'c{chunk_idx}'
+                c_dir.mkdir(parents=True, exist_ok=True)
+                chunks.append((fmt, c_dir, items[i:i + chunk_size]))
+                chunk_idx += 1
+
+        def _run_chunk(task: tuple[str, Path, list[tuple[Path, Path]]]) -> None:
+            fmt, c_dir, chunk_items = task
+            args = ['-f', fmt]
+            if fmt.endswith('_SRGB'):
+                args.append('-srgbi')
+            args.extend(['-dx10', '-m', '1', '-y', '-nologo', '-o', str(c_dir)])
+            args.extend(str(src_tga) for src_tga, _ in chunk_items)
+            cp = pc.run_tool(texconv, args, capture=True, timeout=max(90, 30 * len(chunk_items)))
+            if cp.returncode != 0:
+                names = ', '.join(dst.name for _, dst in chunk_items[:3])
+                raise RuntimeError(f'texconv encode failed for {names}: {(cp.stdout or "")[-180:]}')
+            for src_tga, out_dds in chunk_items:
+                produced = c_dir / (src_tga.stem + '.dds')
+                if not produced.is_file():
+                    raise RuntimeError(f'texconv did not produce expected DDS for {out_dds.name}')
+                shutil.copy2(produced, out_dds)
+
+        if len(chunks) == 1:
+            _run_chunk(chunks[0])
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(chunks))) as ex:
+                futures = [ex.submit(_run_chunk, ch) for ch in chunks]
+                for fut in futures:
+                    fut.result()
+
+
+def _encode_rgba_batch_to_dds(
+    items: list[tuple[Image.Image, Path, str]],
+    *,
+    data_root: Path | None = None,
+    max_workers: int | None = None,
+) -> None:
+    """Batch-encode RGBA PIL Images to DDS using uncompressed temp TGAs + parallel texconv."""
+    if not items:
+        return
+    texconv = find_texconv(data_root or default_data_root())
+    if texconv is None:
+        # Clean fallback in headless test environments without texconv.exe.
+        for rgba_img, out_dds, _ in items:
+            out_dds.parent.mkdir(parents=True, exist_ok=True)
+            rgba_img.save(out_dds, format='PNG')
+        return
+    with tempfile.TemporaryDirectory(prefix='ws_enc_') as td:
+        td_p = Path(td)
+        tga_jobs: list[tuple[Path, Path, str]] = []
+        for idx, (rgba_img, out_dds, fmt) in enumerate(items):
+            src_tga = td_p / f'{idx:04d}_{out_dds.stem}.tga'
+            rgba_img.save(src_tga, format='TGA')
+            tga_jobs.append((src_tga, out_dds, fmt))
+        _encode_tga_files_to_dds_batch(tga_jobs, texconv=texconv, max_workers=max_workers)
+
+
 def _encode_rgba_to_dds(
     rgba_img: Image.Image,
     out_dds: Path,
@@ -79,25 +165,7 @@ def _encode_rgba_to_dds(
     data_root: Path | None = None,
 ) -> None:
     """Encode an RGBA PIL Image to DDS via ``texconv.exe`` (fallback PNG if unavailable)."""
-    out_dds.parent.mkdir(parents=True, exist_ok=True)
-    texconv = find_texconv(data_root or default_data_root())
-    if texconv is None:
-        # Clean fallback in headless test environments without texconv.exe.
-        rgba_img.save(out_dds, format='PNG')
-        return
-    with tempfile.TemporaryDirectory(prefix='ws_enc_') as td:
-        td_p = Path(td)
-        src_png = td_p / (out_dds.stem + '.png')
-        rgba_img.save(src_png, format='PNG')
-        args = ['-f', fmt]
-        if fmt.endswith('_SRGB'):
-            args.append('-srgbi')
-        args.extend(['-dx10', '-m', '1', '-y', '-nologo', '-o', td, str(src_png)])
-        cp = pc.run_tool(texconv, args, capture=True, timeout=90)
-        produced = td_p / (out_dds.stem + '.dds')
-        if cp.returncode != 0 or not produced.is_file():
-            raise RuntimeError(f'texconv encode failed for {out_dds.name}: {(cp.stdout or "")[-180:]}')
-        shutil.copy2(produced, out_dds)
+    _encode_rgba_batch_to_dds([(rgba_img, out_dds, fmt)], data_root=data_root)
 
 
 def _direction_field(h: int, w: int, direction: str) -> np.ndarray:
@@ -388,77 +456,116 @@ def build_glow_flow_ini_and_assets(
     mesh_id = str(part_info.get('meshId') or '').strip()
     replace_id = str(part_info.get('replaceId') or '').strip()
     added_parts: list[str] = []
+    lut = (
+        np.array([sample_gradient_stops(stops, i / 64.0) for i in range(64)], dtype=np.float32)
+        if write_files
+        else None
+    )
+    texconv = find_texconv(data_root or default_data_root()) if write_files else None
+    tga_tmp: tempfile.TemporaryDirectory[str] | None = (
+        tempfile.TemporaryDirectory(prefix='ws_glow_tga_')
+        if (write_files and texconv is not None)
+        else None
+    )
+    tga_jobs: list[tuple[Path, Path, str]] = []
 
-    for k in range(steps):
-        t0 = k / steps
-        t1 = (k + 1) / steps
-        tex_sec = f'TextureWsGlow{fid}_{k:02d}'
-        mat_sec = f'MaterialWsGlow{fid}_{k:02d}'
-        part_sec = f'PartWsGlow{fid}_{k:02d}'
-        tex_rel = f'textures/ws_glow_{fid.lower()}_{k:02d}.dds'
-        mat_rel = f'materials/ws_glow_{fid.lower()}_{k:02d}.effres'
+    try:
+        tga_dir = Path(tga_tmp.name) if tga_tmp is not None else None
+        alpha_u8: np.ndarray | None = None
+        rgba_u8: np.ndarray | None = None
+        mask_3d: np.ndarray | None = None
+        lut_255: np.ndarray | None = None
+        if write_files and mask_arr is not None and field is not None and lut is not None:
+            alpha_u8 = np.clip(mask_arr * 255.0, 0, 255).astype(np.uint8)
+            rgba_u8 = np.empty((resolution, resolution, 4), dtype=np.uint8)
+            rgba_u8[..., 3] = alpha_u8
+            mask_3d = mask_arr[..., None]
+            lut_255 = (lut * 255.0).astype(np.float32)
 
-        if write_files and mask_arr is not None and field is not None:
-            phase = (field - t0) % 1.0
-            # Build smooth cyclic wave along direction
-            frame_rgb = np.zeros((resolution, resolution, 3), dtype=np.float32)
-            # Quantize phase into 64 LUT bins for fast vectorized gradient lookup
-            lut = np.array([sample_gradient_stops(stops, i / 64.0) for i in range(64)], dtype=np.float32)
-            idx = np.clip((phase * 64.0).astype(np.int32), 0, 63)
-            if mode == 'geometry_b':
-                # Unidirectional bright head with smooth trailing tail
-                tail = np.exp(-((phase * 3.2) ** 2))
-                gain = (0.12 + 0.88 * tail)[..., None]
-                frame_rgb = lut[idx] * gain * mask_arr[..., None]
-            else:
-                frame_rgb = lut[idx] * mask_arr[..., None]
-            alpha = np.clip(mask_arr * 255.0, 0, 255).astype(np.uint8)
-            rgb_u8 = np.clip(np.round(frame_rgb * 255.0), 0, 255).astype(np.uint8)
-            rgba_u8 = np.concatenate([rgb_u8, alpha[..., None]], axis=-1)
-            _encode_rgba_to_dds(
-                Image.fromarray(rgba_u8, mode='RGBA'),
-                pkg_dir / tex_rel,
-                fmt='BC7_UNORM_SRGB',
-                data_root=data_root,
+        for k in range(steps):
+            t0 = k / steps
+            t1 = (k + 1) / steps
+            tex_sec = f'TextureWsGlow{fid}_{k:02d}'
+            mat_sec = f'MaterialWsGlow{fid}_{k:02d}'
+            part_sec = f'PartWsGlow{fid}_{k:02d}'
+            tex_rel = f'textures/ws_glow_{fid.lower()}_{k:02d}.dds'
+            mat_rel = f'materials/ws_glow_{fid.lower()}_{k:02d}.effres'
+
+            if (
+                write_files
+                and mask_3d is not None
+                and field is not None
+                and lut_255 is not None
+                and rgba_u8 is not None
+            ):
+                phase = (field - t0) % 1.0
+                # Quantize phase into 64 precomputed LUT bins for fast vectorized gradient lookup
+                idx = np.clip((phase * 64.0).astype(np.int32), 0, 63)
+                if mode == 'geometry_b':
+                    # Unidirectional bright head with smooth trailing tail
+                    tail = np.exp(-((phase * 3.2) ** 2))
+                    gain = (0.12 + 0.88 * tail)[..., None] * mask_3d
+                    frame_rgb = lut_255[idx]
+                    frame_rgb *= gain
+                else:
+                    frame_rgb = lut_255[idx]
+                    frame_rgb *= mask_3d
+                np.rint(frame_rgb, out=frame_rgb)
+                np.clip(frame_rgb, 0, 255, out=frame_rgb)
+                rgba_u8[..., :3] = frame_rgb
+                frame_img = Image.fromarray(rgba_u8, mode='RGBA')
+                out_dds = pkg_dir / tex_rel
+                if tga_dir is not None:
+                    src_tga = tga_dir / f'{k:04d}_{out_dds.stem}.tga'
+                    frame_img.save(src_tga, format='TGA')
+                    tga_jobs.append((src_tga, out_dds, 'BC7_UNORM_SRGB'))
+                else:
+                    out_dds.parent.mkdir(parents=True, exist_ok=True)
+                    frame_img.save(out_dds, format='PNG')
+                written_files.append(tex_rel)
+
+                mat_edits = {
+                    'float._UseEmission': '1',
+                    'float._EmissionBrightness': f'{br_max:.3f}',
+                    'color._EmissionColor': '1, 1, 1, 1',
+                    'keyword._EMISSION': 'true',
+                    'texture._EmissionMap': tex_sec,
+                }
+                if mat_path.is_file():
+                    clone_effmat_resource(mat_path, pkg_dir / mat_rel, mat_edits)
+                else:
+                    txt = 'format=EFFMAT\n' + '\n'.join(f'{ek}={ev}' for ek, ev in mat_edits.items()) + '\n'
+                    (pkg_dir / mat_rel).parent.mkdir(parents=True, exist_ok=True)
+                    (pkg_dir / mat_rel).write_text(txt, encoding='utf-8')
+                written_files.append(mat_rel)
+
+            ini_blocks.append(
+                f'[{tex_sec}]\n'
+                f'dds={tex_rel}\n'
+                f'linear=false\n'
             )
-            written_files.append(tex_rel)
-
-            mat_edits = {
-                'float._UseEmission': '1',
-                'float._EmissionBrightness': f'{br_max:.3f}',
-                'color._EmissionColor': '1, 1, 1, 1',
-                'keyword._EMISSION': 'true',
-                'texture._EmissionMap': tex_sec,
-            }
-            if mat_path.is_file():
-                clone_effmat_resource(mat_path, pkg_dir / mat_rel, mat_edits)
+            ini_blocks.append(
+                f'[{mat_sec}]\n'
+                f'path={mat_rel}\n'
+            )
+            if k == steps - 1:
+                slice_cond = f'(({var_on} == 1) && ({var_t} >= {t0:.6f}))'
             else:
-                txt = 'format=EFFMAT\n' + '\n'.join(f'{ek}={ev}' for ek, ev in mat_edits.items()) + '\n'
-                (pkg_dir / mat_rel).parent.mkdir(parents=True, exist_ok=True)
-                (pkg_dir / mat_rel).write_text(txt, encoding='utf-8')
-            written_files.append(mat_rel)
+                slice_cond = f'(({var_on} == 1) && ({var_t} >= {t0:.6f}) && ({var_t} < {t1:.6f}))'
+            vis_expr = f'(({base_vis}) && {slice_cond})' if base_vis else slice_cond
+            ini_blocks.append(
+                f'[{part_sec}]\n'
+                f'mesh={mesh_id}\n'
+                f'material={mat_sec}\n'
+                f'visible={vis_expr}\n'
+            )
+            added_parts.append(part_sec)
 
-        ini_blocks.append(
-            f'[{tex_sec}]\n'
-            f'dds={tex_rel}\n'
-            f'linear=false\n'
-        )
-        ini_blocks.append(
-            f'[{mat_sec}]\n'
-            f'path={mat_rel}\n'
-        )
-        if k == steps - 1:
-            slice_cond = f'(({var_on} == 1) && ({var_t} >= {t0:.6f}))'
-        else:
-            slice_cond = f'(({var_on} == 1) && ({var_t} >= {t0:.6f}) && ({var_t} < {t1:.6f}))'
-        vis_expr = f'(({base_vis}) && {slice_cond})' if base_vis else slice_cond
-        ini_blocks.append(
-            f'[{part_sec}]\n'
-            f'mesh={mesh_id}\n'
-            f'material={mat_sec}\n'
-            f'visible={vis_expr}\n'
-        )
-        added_parts.append(part_sec)
+        if tga_jobs and texconv is not None:
+            _encode_tga_files_to_dds_batch(tga_jobs, texconv=texconv)
+    finally:
+        if tga_tmp is not None:
+            tga_tmp.cleanup()
 
     if replace_id and added_parts:
         replace_appends[replace_id] = added_parts

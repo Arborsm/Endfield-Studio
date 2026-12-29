@@ -6,6 +6,20 @@ import { loadDdsTexture } from './ddsTexture';
 import { collapseConstantTrack } from './animation';
 import { FaceExpressionRig, type WarfarinFaceRigData } from './faceRig';
 import { WorkshopOverlay } from './workshopOverlay';
+import {
+  canonicalTextureRootId,
+  createSharedTextureCache,
+  MaterialFactory,
+} from './materials';
+import {
+  buildSceneParts,
+  collectPartSpecificMaterials,
+  isPartInitiallyVisible,
+  resolveInitialVars,
+  resolvePartMaterials,
+  type DeferredPartSpec,
+} from '../pages/viewer/useViewerPackage';
+import type { PackageModel } from '../pages/viewer/types';
 
 function referenceSmoothedOutlineNormals(
   positions: Float32Array,
@@ -368,5 +382,250 @@ describe('viewer perf optimizations', () => {
     overlay.step(0.016, new Map(), [root]);
     expect(traverseSpy).not.toHaveBeenCalled();
     overlay.dispose();
+  });
+
+  it('shares textureCache across MaterialFactory instances and canonicalizes viewer root aliases with single decode & single disposal', async () => {
+    const closeSpy = vi.fn();
+    const createBitmapMock = vi.fn().mockImplementation(async () => ({
+      width: 4,
+      height: 4,
+      close: closeSpy,
+    }) as unknown as ImageBitmap);
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+    vi.stubGlobal('createImageBitmap', createBitmapMock);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const disposeSpy = vi.spyOn(THREE.Texture.prototype, 'dispose');
+    expect(canonicalTextureRootId('viewer-pkg-ff56272e7f')).toBe('viewer-dir-ff56272e7f');
+    expect(canonicalTextureRootId('viewer-base-ff56272e7f')).toBe('viewer-dir-ff56272e7f');
+    expect(canonicalTextureRootId('viewer-charsrc-ff56272e7f')).toBe('viewer-dir-ff56272e7f');
+    expect(canonicalTextureRootId('resource')).toBe('resource');
+
+    const sharedCache = createSharedTextureCache();
+    const modFactory = new MaterialFactory(
+      'E:/mod',
+      { TexRamp: { path: 'textures/T_ramp.png', linear: false } },
+      {},
+      {
+        M0: {
+          _DiffRampMap: { rootId: 'viewer-charsrc-ff56272e7f', relativePath: 'textures/T_ramp.png' },
+          _SpecRampMap: { rootId: 'viewer-charsrc-ff56272e7f', relativePath: 'textures/T_ramp.png' },
+        },
+      },
+      'jsspsi',
+      { M0: { name: 'M_actor_jsspsi_cloth_01' } },
+      '',
+      '',
+      0,
+      'viewer-pkg-ff56272e7f',
+      undefined,
+      undefined,
+      sharedCache,
+    );
+    const baseFactory = new MaterialFactory(
+      'E:/base',
+      {},
+      {},
+      {
+        BaseM0: {
+          _DiffRampMap: { rootId: 'viewer-base-ff56272e7f', relativePath: 'textures/T_ramp.png' },
+        },
+      },
+      'jsspsi',
+      { BaseM0: { name: 'M_actor_jsspsi_cloth_01' } },
+      '',
+      '',
+      0,
+      'viewer-base-ff56272e7f',
+      undefined,
+      undefined,
+      sharedCache,
+    );
+
+    const [t1, t2, t3] = await Promise.all([
+      modFactory.sourceSlotFor('M0', '_DiffRampMap', true, false),
+      modFactory.sourceSlotFor('M0', '_SpecRampMap', true, false),
+      baseFactory.sourceSlotFor('BaseM0', '_DiffRampMap', true, false),
+    ]);
+    expect(t1).not.toBeNull();
+    expect(t2).toBe(t1);
+    expect(t3).toBe(t1);
+    expect(createBitmapMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Distinct sampling flags still get a distinct texture entry.
+    const tDiffFlags = await modFactory.sourceSlotFor('M0', '_DiffRampMap', false, true);
+    expect(tDiffFlags).not.toBe(t1);
+    expect(createBitmapMock).toHaveBeenCalledTimes(2);
+
+    // Disposing both factories sharing the cache disposes each unique texture exactly once.
+    modFactory.dispose();
+    baseFactory.dispose();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(disposeSpy).toHaveBeenCalledTimes(2);
+    expect(closeSpy).toHaveBeenCalledTimes(2);
+    disposeSpy.mockRestore();
+  });
+
+  it('deduplicates MaterialFactory materials by materialKey unless face, overlay, or part-specific override', async () => {
+    const model = {
+      viewerBindings: {
+        parameters: [],
+        materials: {
+          M_override: [{ property: '_BaseColor.r', value: '1', part: 'PartA' }],
+          M_shared: [{ property: '_BaseColor.r', value: '1', part: '' }],
+        },
+      },
+    } as unknown as PackageModel;
+    const partSpecific = collectPartSpecificMaterials(model);
+    expect(partSpecific.has('M_override')).toBe(true);
+    expect(partSpecific.has('M_shared')).toBe(false);
+
+    const factory = new MaterialFactory(
+      'E:/mod',
+      {},
+      {},
+      {},
+      'jsspsi',
+      {
+        M_shared: { name: 'M_actor_jsspsi_cloth_01' },
+        M_override: { name: 'M_actor_jsspsi_cloth_02' },
+        M_face: { name: 'M_actor_jsspsi_face_01', shaderFamily: 'skin', useSdf: true },
+        M_overlay: { name: 'M_actor_jsspsi_shadow', isShadowOverlay: true },
+      },
+      '',
+      '',
+      0,
+      'viewer-pkg-0123456789',
+      undefined,
+      undefined,
+      createSharedTextureCache(),
+      partSpecific,
+    );
+
+    const [s1, s2, o1, o2, f1, f2, ov1, ov2] = await Promise.all([
+      factory.materialsForPart('Part1', 'M_shared', { path: 'm/shared.effmat', textureBindings: {} }, 1),
+      factory.materialsForPart('Part2', 'M_shared', { path: 'm/shared.effmat', textureBindings: {} }, 1),
+      factory.materialsForPart('PartA', 'M_override', { path: 'm/ov.effmat', textureBindings: {} }, 1),
+      factory.materialsForPart('PartB', 'M_override', { path: 'm/ov.effmat', textureBindings: {} }, 1),
+      factory.materialsForPart('FaceA', 'M_face', { path: 'm/face.effmat', textureBindings: {} }, 1),
+      factory.materialsForPart('FaceB', 'M_face', { path: 'm/face.effmat', textureBindings: {} }, 1),
+      factory.materialsForPart('ShadA', 'M_overlay', { path: 'm/shad.effmat', textureBindings: {} }, 1),
+      factory.materialsForPart('ShadB', 'M_overlay', { path: 'm/shad.effmat', textureBindings: {} }, 1),
+    ]);
+    expect(s1[0]).toBe(s2[0]);
+    expect(o1[0]).not.toBe(o2[0]);
+    expect(f1[0]).not.toBe(f2[0]);
+    expect(ov1[0]).not.toBe(ov2[0]);
+    factory.dispose();
+  });
+
+  it('defers materials for initially-hidden switch parts and loads them on demand', async () => {
+    const mockModel = {
+      id: 'demo',
+      packageDir: 'E:/mod',
+      constants: { $showAlt: { value: 0, persist: true } },
+      parts: {
+        BasePart: { mesh: 'M0', material: 'MatVis', visible: '' },
+        AltPart: { mesh: 'M1', material: 'MatHid', visible: '($showAlt == 1)' },
+      },
+      materials: {
+        MatVis: { path: 'm/vis.effmat', textureBindings: {} },
+        MatHid: { path: 'm/hid.effmat', textureBindings: {} },
+      },
+      viewerBindings: {
+        parameters: [['derivedAlt', '$showAlt']],
+        materials: {},
+      },
+    } as unknown as PackageModel;
+
+    const resolvedVars = resolveInitialVars(mockModel, { showAlt: 0 });
+    expect(resolvedVars.derivedAlt).toBe(0);
+    expect(isPartInitiallyVisible(mockModel.parts.BasePart, resolvedVars)).toBe(true);
+    expect(isPartInitiallyVisible(mockModel.parts.AltPart, resolvedVars)).toBe(false);
+    expect(isPartInitiallyVisible(mockModel.parts.AltPart, resolvedVars, true)).toBe(true);
+    expect(isPartInitiallyVisible(mockModel.parts.AltPart, { showAlt: 1 })).toBe(true);
+
+    const makeEffMesh = (name: string) => ({
+      version: 6,
+      coordinate: 'unity',
+      source: 'test',
+      name,
+      vertexCount: 3,
+      vertices: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      tangents: new Float32Array(0),
+      colors: new Float32Array(0),
+      uvs: [new Float32Array([0, 0, 1, 0, 0, 1])],
+      indexCount: 3,
+      indices: new Uint32Array([0, 1, 2]),
+      submeshes: [{ topology: 0, start: 0, count: 3, base: 0, firstVertex: 0, vertexCount: 3 }],
+      skinWeights: new Float32Array(0),
+      skinBones: new Uint32Array(0),
+      bindposes: [],
+      bonePaths: [],
+      boneIndexPaths: [],
+      blendVertexCount: 0,
+      blendVertices: { index: new Uint32Array(0), deltas: new Float32Array(0) },
+      blendFrames: [],
+      blendChannels: [],
+      blendWeights: new Float32Array(0),
+    });
+
+    const factory = new MaterialFactory('E:/mod', {}, {}, {}, 'jsspsi', {
+      MatVis: { name: 'M_actor_jsspsi_cloth_01' },
+      MatHid: { name: 'M_actor_jsspsi_cloth_02' },
+    });
+    const matSpy = vi.spyOn(factory, 'materialsForPart');
+    const deferredOut = new Map<string, DeferredPartSpec>();
+    const decoded = new Map([
+      [
+        'BasePart',
+        {
+          mesh: makeEffMesh('BasePart'),
+          part: mockModel.parts.BasePart,
+          pkg: mockModel,
+          packageIndex: 0,
+          factory,
+          deferMaterials: false,
+        },
+      ],
+      [
+        'AltPart',
+        {
+          mesh: makeEffMesh('AltPart'),
+          part: mockModel.parts.AltPart,
+          pkg: mockModel,
+          packageIndex: 0,
+          factory,
+          deferMaterials: true,
+        },
+      ],
+    ]);
+
+    const parts = await buildSceneParts(decoded, new Map(), new Set(), new Map(), deferredOut);
+    const baseScene = parts.find((p) => p.name === 'BasePart')!;
+    const altScene = parts.find((p) => p.name === 'AltPart')!;
+    expect(baseScene.materialsDeferred).toBe(false);
+    expect(baseScene.materials?.length).toBe(1);
+    expect(altScene.materialsDeferred).toBe(true);
+    expect(altScene.materials).toBeUndefined();
+    expect(deferredOut.has('AltPart')).toBe(true);
+    expect(matSpy).toHaveBeenCalledTimes(1);
+    expect(matSpy.mock.calls[0][0]).toBe('BasePart');
+
+    // On-demand materialization loads AltPart's material cleanly.
+    const spec = deferredOut.get('AltPart')!;
+    const loaded = await resolvePartMaterials(spec.partName, spec.slotCount, spec.part, spec.pkg, spec.factory);
+    expect(loaded.materials.length).toBe(1);
+    expect(matSpy).toHaveBeenCalledTimes(2);
+    expect(matSpy.mock.calls[1][0]).toBe('AltPart');
+
+    // Clean disposal releases all loaded materials and geometries.
+    const matDisposeSpy = vi.spyOn(loaded.materials[0], 'dispose');
+    factory.dispose();
+    expect(matDisposeSpy).toHaveBeenCalledTimes(1);
+    baseScene.geometry.dispose();
+    altScene.geometry.dispose();
   });
 });

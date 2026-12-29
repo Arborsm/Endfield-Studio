@@ -7,11 +7,13 @@ import difflib
 import json
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
 
 from studio.cli.analyze import check_ini_rules, check_material_edits
+from studio.core.mod_library.junctions import create_mod_junction, remove_mod_junction
 from studio.workshop.glow_flow import build_glow_flow_ini_and_assets, estimate_glow_vram
 from studio.workshop.package_io import (
     EFFMAT_ALLOWED_KINDS,
@@ -918,16 +920,30 @@ def preview_workshop_diff(
         )
 
     # Validate proposed INI + material edits in an isolated temp dir
-    with tempfile.TemporaryDirectory(prefix='ws_validate_') as td:
-        val_root = Path(td)
+    val_root = Path(tempfile.mkdtemp(prefix='ws_validate_'))
+    created_junctions: list[Path] = []
+    try:
         for sub in ('meshes', 'textures', 'skeletons', 'animations', 'assets'):
             src_sub = root / sub
-            if src_sub.is_dir():
-                dst_sub = val_root / sub
+            if not src_sub.is_dir():
+                continue
+            dst_sub = val_root / sub
+            linked = False
+            if sys.platform == 'win32':
+                try:
+                    create_mod_junction(dst_sub, src_sub)
+                    created_junctions.append(dst_sub)
+                    linked = True
+                except (OSError, ValueError, NotImplementedError):
+                    linked = False
+            if not linked:
                 try:
                     dst_sub.symlink_to(src_sub, target_is_directory=True)
+                    linked = True
                 except OSError:
-                    shutil.copytree(src_sub, dst_sub)
+                    pass
+            if not linked:
+                shutil.copytree(src_sub, dst_sub)
         (val_root / 'mod.ini').write_text(next_ini, encoding='utf-8')
         for rel, edits in compiled['materialFilePatches'].items():
             src_mat = root / rel
@@ -937,6 +953,13 @@ def preview_workshop_diff(
                 dst_mat.write_bytes(patch_effmat_bytes(src_mat.read_bytes(), edits))
         ini_check = check_ini_rules(val_root)
         mat_check = check_material_edits(val_root)
+    finally:
+        for jp in created_junctions:
+            try:
+                remove_mod_junction(jp)
+            except OSError:
+                pass
+        shutil.rmtree(val_root, ignore_errors=True)
 
     errors: list[str] = []
     if ini_check.get('status') == 'fail':
@@ -1009,7 +1032,7 @@ def apply_workshop_spec(
     else:
         work_root = src_root
 
-    work_info = inspect_workshop_package(work_root)
+    work_info = pkg_info if mode == 'inplace' else inspect_workshop_package(work_root)
     ini_path = Path(work_info['iniPath'])
     orig_ini = ini_path.read_text(encoding='utf-8', errors='replace')
 

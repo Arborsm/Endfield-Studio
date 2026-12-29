@@ -193,6 +193,40 @@ class ViewerDescribePerfTests(unittest.TestCase):
             d3, _ = viewer_methods._describe_official_base_cached(base)
             self.assertEqual(d3['id'], 'base_v2_longer')
 
+    def test_base_description_shallow_clone_isolates_top_level_containers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / 'base_iso'
+            base.mkdir()
+            (base / 'mod.ini').write_text('[Mod]\nid=base_iso\nformat=3\n', encoding='utf-8')
+            viewer_methods._BASE_DESC_CACHE.clear()
+
+            d1, _ = viewer_methods._describe_official_base_cached(base)
+            for field in ('parts', 'toonTextures', 'materialPayloads', 'materialProps', 'materials', 'textures'):
+                if isinstance(d1.get(field), dict):
+                    d1[field]['__poison__'] = {'bad': True}
+            d1['rootId'] = 'mutated'
+
+            d2, _ = viewer_methods._describe_official_base_cached(base)
+            self.assertNotIn('rootId', d2)
+            for field in ('parts', 'toonTextures', 'materialPayloads', 'materialProps', 'materials', 'textures'):
+                if isinstance(d2.get(field), dict):
+                    self.assertNotIn('__poison__', d2[field])
+
+    def test_clip_file_id_regex_parity(self) -> None:
+        samples = [
+            ('idle_stand-01', 12345),
+            ('chr/0036:attack (loop)!!', -99),
+            ('动作_测试-éà²', 7),
+            ('a' * 100, 0),
+            ('', 42),
+            ('a.b c/d\\e:f*g?h"i<j>k|l', 1024),
+        ]
+        for name, pid in samples:
+            expected_safe = ''.join(ch if (ch.isalnum() or ch in '_-') else '_' for ch in name)[:64]
+            digest = hashlib.sha1(f'{name}|{pid}'.encode('utf-8'), usedforsecurity=False).hexdigest()[:12]
+            expected = f'{expected_safe}_{digest}.glb'
+            self.assertEqual(local_anim_glb.clip_file_id(name, pid), expected)
+
     def test_floats_from_csharp_helper(self) -> None:
         self.assertEqual(local_anim_glb._floats_from_csharp(None).size, 0)
         self.assertEqual(local_anim_glb._floats_from_csharp([]).size, 0)

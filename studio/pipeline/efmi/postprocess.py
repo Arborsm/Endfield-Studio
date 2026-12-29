@@ -4,12 +4,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import tempfile
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 from typing import Callable
 
-from studio.paths import data_root
+from studio.paths import Work, data_root
 from studio.pipeline.efmi.expressions import eval_condition_default
 from studio.pipeline.efmi.ini_parser import parse_ini
 from studio.pipeline.efmi.material_setters import _split_conjunction
@@ -31,6 +32,71 @@ _HASH_IN_FILENAME_RE = re.compile(r'\bt=([0-9a-f]{8})\b', re.IGNORECASE)
 _OFFICIAL_HASH_ROLES_CACHE: tuple[
     tuple[tuple[str, int, int], ...], dict[str, set[str]]
 ] | None = None
+_OFFICIAL_HASH_ROLES_DISK_VERSION = 1
+
+
+def _official_hash_roles_cache_path() -> Path:
+    return data_root() / Work.CACHE / 'textures' / 'official-hash-roles-v1.json'
+
+
+def _load_disk_hash_roles(
+    cache_path: Path, snapshot: tuple[tuple[str, int, int], ...]
+) -> dict[str, set[str]] | None:
+    try:
+        doc = json.loads(cache_path.read_text(encoding='utf-8'))
+    except (OSError, UnicodeError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    if doc.get('version') != _OFFICIAL_HASH_ROLES_DISK_VERSION:
+        return None
+    raw_snap = doc.get('snapshot')
+    if not isinstance(raw_snap, list):
+        return None
+    try:
+        snap_tuple = tuple((str(item[0]), int(item[1]), int(item[2])) for item in raw_snap)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if snap_tuple != snapshot:
+        return None
+    raw_roles = doc.get('roles')
+    if not isinstance(raw_roles, dict):
+        return None
+    roles: dict[str, set[str]] = {}
+    for digest, props in raw_roles.items():
+        if isinstance(props, list):
+            roles[str(digest)] = {str(p) for p in props}
+    return roles
+
+
+def _save_disk_hash_roles(
+    cache_path: Path,
+    snapshot: tuple[tuple[str, int, int], ...],
+    roles: dict[str, set[str]],
+) -> None:
+    tmp: Path | None = None
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(
+            {
+                'version': _OFFICIAL_HASH_ROLES_DISK_VERSION,
+                'snapshot': [list(entry) for entry in snapshot],
+                'roles': {k: sorted(v) for k, v in sorted(roles.items())},
+            },
+            separators=(',', ':'),
+        )
+        with tempfile.NamedTemporaryFile(
+            mode='w', encoding='utf-8', dir=cache_path.parent, delete=False, suffix='.tmp'
+        ) as stream:
+            tmp = Path(stream.name)
+            stream.write(payload)
+        tmp.replace(cache_path)
+    except OSError:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _sources_snapshot(sources_dir: Path) -> tuple[tuple[str, int, int], ...]:
@@ -72,6 +138,13 @@ def _official_hash_shader_roles(
         and _OFFICIAL_HASH_ROLES_CACHE[0] == snapshot
     ):
         return _OFFICIAL_HASH_ROLES_CACHE[1]
+
+    cache_path = _official_hash_roles_cache_path() if use_default else None
+    if cache_path is not None:
+        disk_roles = _load_disk_hash_roles(cache_path, snapshot)
+        if disk_roles is not None:
+            _OFFICIAL_HASH_ROLES_CACHE = (snapshot, disk_roles)
+            return disk_roles
 
     roles: dict[str, set[str]] = {}
     if base_dir.is_dir():
@@ -120,6 +193,8 @@ def _official_hash_shader_roles(
 
     if use_default:
         _OFFICIAL_HASH_ROLES_CACHE = (snapshot, roles)
+        if cache_path is not None:
+            _save_disk_hash_roles(cache_path, snapshot, roles)
     return roles
 
 

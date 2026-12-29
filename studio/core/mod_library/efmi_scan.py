@@ -248,13 +248,33 @@ def _score_efmi_ini_text(txt: str) -> int:
 def _classify_efmi_folder(folder: Path) -> tuple[Path | None, bool]:
     """Return ``(main INI path, matched-via-primary-pass)`` for an EFMI mod folder."""
     try:
-        inis = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == '.ini']
-        if not inis:
+        primary: list[Path] = []
+        secondary: list[Path] = []
+        with os.scandir(folder) as it:
+            for dent in it:
+                name = dent.name
+                if os.path.splitext(name)[1].lower() != '.ini':
+                    continue
+                if not dent.is_file():
+                    continue
+                p = Path(dent.path)
+                low = name.lower()
+                if any(tok in low for tok in SKIP_INI_TOKENS):
+                    secondary.append(p)
+                else:
+                    primary.append(p)
+        if not primary and not secondary:
             from studio.core.modular_ini import modular_inis
-            _, inis = modular_inis(folder)
+            _, mod_inis = modular_inis(folder)
+            for p in mod_inis:
+                low = p.name.lower()
+                if any(tok in low for tok in SKIP_INI_TOKENS):
+                    secondary.append(p)
+                else:
+                    primary.append(p)
     except OSError:
         return None, False
-    if not inis:
+    if not primary and not secondary:
         return None, False
 
     def score_ini(ini: Path) -> int:
@@ -274,11 +294,10 @@ def _classify_efmi_folder(folder: Path) -> tuple[Path | None, bool]:
                 best_ini = ini
         return best_ini
 
-    primary = [p for p in inis if not any(tok in p.name.lower() for tok in SKIP_INI_TOKENS)]
     found = best_of(primary)
     if found is not None:
         return found, True
-    return best_of([p for p in inis if p not in primary]), False
+    return best_of(secondary), False
 
 
 _MAX_MOD_DEPTH = 5
@@ -327,12 +346,11 @@ def scan_efmi_mods_dir(
 
     results: list[dict[str, Any]] = []
 
-    def walk(cur: Path, depth: int) -> None:
+    def walk(cur: Path, depth: int, rel_parts: tuple[str, ...]) -> None:
         if depth > _MAX_MOD_DEPTH:
             return
         if depth:
-            rel = cur.relative_to(base)
-            is_disabled = is_disabled_rel_path(rel)
+            is_disabled = any(bool(_DISABLED_PART_RE.match(part)) for part in rel_parts)
             if is_disabled and not include_disabled:
                 return
             main_ini, descend = _scan_candidate(cur)
@@ -346,7 +364,7 @@ def scan_efmi_mods_dir(
                 )
                 results.append({
                     'name': display_name,
-                    'folder_name': cur.name,
+                    'folder_name': rel_parts[-1],
                     'path': str(cur),
                     'ini': main_ini.relative_to(cur).as_posix(),
                     'already_in_library': already,
@@ -356,16 +374,17 @@ def scan_efmi_mods_dir(
             if not descend:
                 return
         try:
-            children = sorted(
-                (p for p in cur.iterdir() if p.is_dir()),
-                key=lambda p: p.name.lower(),
-            )
+            with os.scandir(cur) as it:
+                children = sorted(
+                    ((d.name, d.path) for d in it if d.is_dir(follow_symlinks=False)),
+                    key=lambda item: item[0].lower(),
+                )
         except OSError:
             return
-        for child in children:
-            walk(child, depth + 1)
+        for cname, cpath in children:
+            walk(Path(cpath), depth + 1, (*rel_parts, cname))
 
-    walk(base, 0)
+    walk(base, 0, ())
     return results
 
 
@@ -572,13 +591,17 @@ def preserve_shared_namespace_assets(
             cur = cur.parent
         for anc in reversed(ancestors):
             try:
-                anc_inis = sorted(
-                    p
-                    for p in anc.iterdir()
-                    if p.is_file()
-                    and p.suffix.lower() == '.ini'
-                    and not p.stem.lower().startswith(('disabled', 'backup'))
-                )
+                with os.scandir(anc) as it:
+                    anc_inis = sorted(
+                        (
+                            Path(d.path)
+                            for d in it
+                            if d.is_file()
+                            and os.path.splitext(d.name)[1].lower() == '.ini'
+                            and not os.path.splitext(d.name)[0].lower().startswith(('disabled', 'backup'))
+                        ),
+                        key=lambda p: p.name.lower(),
+                    )
             except OSError:
                 continue
             for ini in anc_inis:
