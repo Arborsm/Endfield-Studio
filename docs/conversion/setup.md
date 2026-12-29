@@ -85,7 +85,7 @@ CLI 依赖解析规则：
 
 解析器按绘制命令实际走到的分支收集需要探测的 DDS，最多同时运行 3 个 texconv。预探测只提供缩略像素，正式解析独立判断材质用途；缺失或失败的探测仍按原流程重试和回退。
 
-Windows 转换在 `work/cache/textures/efmi-probes-v1/` 保存 32×32 RGBA 采样，供骨骼映射、颜色烘焙、Blender 和后续转换复用。键包含文件路径、文件标识、大小、修改时间、工具版本信息和采样尺寸。读取时核对长度和内容摘要；损坏时重新采样并原子替换。目录由启动参数传递，不写入 `fast-job.json`。
+Windows 的 EFF、BEM 转换在 `work/cache/textures/efmi-probes-v1/` 共享 32×32 RGBA 采样，不共享材质分类。单次解析内按路径和文件状态复用；跨任务按 DDS、texconv 的完整内容和采样规则版本校验。4096 个固定槽位按摘要前缀覆盖，读取时校验长度及绑定完整键的像素摘要，碰撞或损坏均重新采样。首次写入前复核输入内容，原子替换；目录不可写时退回进程内复用。旧长文件名条目不再命中，由常规缓存清理回收。Blender 通过启动参数接收目录，不写入 `fast-job.json`。
 
 `--work` 保留中间 `.blend`、贴图预览和阶段日志；`--reports` 控制 JSON 报告目录。结束输出 `DONE/WORK/LOGS/REPORTS`。自动化可用 `--yes --non-interactive`；禁止下载用 `--no-download`。
 

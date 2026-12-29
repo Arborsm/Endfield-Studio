@@ -20,6 +20,7 @@ EFMI 输入使用[缓冲布局推断](efmi/buffers.md#缓冲布局推断)确认�
 ## 数据流
 
 1. **EFMI 解析与开关/形态分析**：
+   - Windows 与 EFF 共用[贴图探测缓存](conversion/setup.md)，只复用已校验的采样像素，每次仍重新解析 INI、匹配部件并验证打包。
    - 默认模式（BEM 1.1 / 1.3）：复用 `studio/pipeline/efmi/parser.py`、`switch_states.py`、`blender/export/conditions.py` 与 `packed_shapes.py`，将 EFMI 开关条件编译为 BEM 1.1 `option_groups` + `component_rules` + per-draw `when` & `indices`（对材质 Clear/Set 展开的同几何绘制按展开前 `geometry_conditions` 精确折叠去重），并将打包形态键提取为 BEM 1.3 `parameters` + `mesh_deformations`（`sparse-position-f32`）。按需自动选择最小格式次版本（1.0 静态 / 1.1 可组合选项 / 1.3 连续形变）。
    - `--static-only` 标志可强制输出纯 BEM 1.0 单外观包（仅保留默认态可见 draw）。
 2. **角色与部件身份匹配（`catalog.py`）**：加载 `dependencies/bem-tools/catalog/*.json`（合并 `profiles/*/catalog/*.json`），按组件 `hash` + `match_index_count` 匹配原生部件；对由同一原生 IB 拆分出的附加组件按无缝覆盖区间与调色板宽度推断骨骼供体（`inferred_bone_donors`），仅含退化占位绘制的拆分目标自动标记隐藏；其余未命中原生索引数的自建装饰件记录为 `SKIPPED_UNMAPPED_COMPONENTS` 而非中断转换。

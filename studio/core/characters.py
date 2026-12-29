@@ -493,11 +493,11 @@ def resolve_character(
     """Resolve a character or weapon identifier, alias, internal code, or JSON path."""
     if not name_or_path:
         return {}
-    res_root, data_root = _split_roots(root)
     raw = str(name_or_path).strip()
 
     p = Path(raw)
     if p.suffix.lower() == '.json':
+        res_root, data_root = _split_roots(root)
         candidate = p if p.is_absolute() else (Path.cwd() / p).resolve()
         if not candidate.is_file():
             candidate = (res_root / p).resolve()
@@ -921,10 +921,24 @@ def _pick_best_alias(
     return None
 
 
+class CharacterDetectionBatch:
+    """Share the current roster within one request, loading it only for EFMI inputs."""
+
+    def __init__(self) -> None:
+        self._roster: list[dict[str, Any]] | None = None
+
+    def detect(self, mod_dir: Path) -> tuple[str | None, str]:
+        if self._roster is None:
+            self._roster = list_characters()
+        return auto_detect_character(None, mod_dir, roster=self._roster)
+
+
 def auto_detect_character(
     root: Path | None,
     mod_dir: Path,
     parsed: Any = None,
+    *,
+    roster: list[dict[str, Any]] | None = None,
 ) -> tuple[str | None, str]:
     """Detect the target character or weapon for a mod by mesh fingerprints or alias match.
 
@@ -932,7 +946,9 @@ def auto_detect_character(
     """
     res_root, _data_root = _split_roots(root)
     mod_dir = Path(mod_dir).resolve()
-    roster = list_characters(root)
+    # Batch callers can share one roster for the same root and language.
+    if roster is None:
+        roster = list_characters(root)
     by_id = {entry['id']: entry for entry in roster}
     static_fps, _ = _load_static_fingerprints(res_root)
 

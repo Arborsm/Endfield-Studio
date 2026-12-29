@@ -862,6 +862,9 @@ export class MotionDecor {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh) {
         mesh.geometry.dispose();
+        if (mesh instanceof THREE.SkinnedMesh) {
+          mesh.skeleton?.dispose();
+        }
       }
       for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
         if (!mat) {

@@ -7,7 +7,7 @@
  * EFF keybinds + texture optimization + stale-export badges, EFMI one-click
  * conversion handoff, and BEM 1.1/1.5 option/driver editors.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -51,6 +51,50 @@ const LIST_ROW_HEIGHT = 58;
 // and path so React never sees duplicated keys after a filter switch.
 function modRowKey(item: LibraryItem): string {
   return [item.ecosystem, item.id, item.inActiveDir ? 'mods' : 'library', item.path].join('|');
+}
+
+type RowRenderer = (row: { index: number; start: number }) => ReactNode;
+
+// The renderer changes with page state, but stays stable during viewport-only updates.
+const VisibleRow = memo(function VisibleRow({ index, start, render }: {
+  index: number;
+  start: number;
+  render: RowRenderer;
+}) {
+  return render({ index, start });
+});
+
+function VirtualRows<T>({ rows, rowHeight, scrollElement, itemKey, overscan, children }: {
+  rows: T[];
+  rowHeight: number;
+  scrollElement: HTMLDivElement | null;
+  itemKey?: (item: T) => string;
+  overscan: number;
+  children: RowRenderer;
+}) {
+  const getItemKey = useCallback((index: number) => {
+    const item = rows[index];
+    return item && itemKey ? itemKey(item) : index;
+  }, [rows, itemKey]);
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollElement,
+    estimateSize: () => rowHeight,
+    overscan,
+    getItemKey,
+  });
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [rows, rowHeight, virtualizer]);
+
+  return (
+    <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+      {virtualizer.getVirtualItems().map(({ key, index, start }) => (
+        <VisibleRow key={key} index={index} start={start} render={children} />
+      ))}
+    </div>
+  );
 }
 
 export function LibraryPage({
@@ -135,7 +179,7 @@ export function LibraryPage({
   };
 
   const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
-  const listScrollRef = useRef<HTMLDivElement>(null);
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
   const [gridLayout, setGridLayout] = useState({ columns: 4, coverHeight: 168 });
 
   useEffect(() => {
@@ -173,38 +217,10 @@ export function LibraryPage({
     return result;
   }, [ctl.filtered, columns]);
 
-  const gridVirtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => gridEl,
-    estimateSize: () => rowHeight,
-    overscan: 4,
-  });
-
+  // Reset the list anchor when a filter replaces the measured rows.
   useEffect(() => {
-    gridVirtualizer.measure();
-  }, [rowHeight, columns, gridVirtualizer, ctl.filtered]);
-
-  const listVirtualizer = useVirtualizer({
-    count: ctl.filtered.length,
-    getScrollElement: () => listScrollRef.current,
-    estimateSize: () => LIST_ROW_HEIGHT,
-    overscan: 10,
-    getItemKey: (index) => {
-      const item = ctl.filtered[index];
-      return item ? modRowKey(item) : index;
-    },
-  });
-
-  // A filter switch can leave the virtualizer's cached measurement prefix
-  // pointing at rows from the previous (much shorter) result set, which makes
-  // several rows render at the same offset in list view. Re-measure and reset
-  // the scroll anchor whenever the filtered result changes.
-  useEffect(() => {
-    listVirtualizer.measure();
-    if (listScrollRef.current) {
-      listScrollRef.current.scrollTop = 0;
-    }
-  }, [ctl.filtered, listVirtualizer]);
+    if (listEl) listEl.scrollTop = 0;
+  }, [ctl.filtered, listEl]);
 
   const pageTitle =
     ecosystem === 'efmi'
@@ -542,12 +558,11 @@ export function LibraryPage({
             </StudioCard>
           ) : ctl.viewMode === 'grid' ? (
             <div className="lib-scroll-area" ref={setGridEl}>
-              <div style={{ height: gridVirtualizer.getTotalSize(), position: 'relative' }}>
-                {gridVirtualizer.getVirtualItems().map((vRow) => {
+              <VirtualRows rows={rows} rowHeight={rowHeight} scrollElement={gridEl} overscan={4}>
+                {(vRow) => {
                   const rowEntries = rows[vRow.index];
                   return (
                     <div
-                      key={vRow.key}
                       className="lib-grid-row"
                       style={{
                         transform: `translateY(${vRow.start}px)`,
@@ -620,8 +635,8 @@ export function LibraryPage({
                         : null}
                     </div>
                   );
-                })}
-              </div>
+                }}
+              </VirtualRows>
             </div>
           ) : (
             <StudioCard padding="0" className="lib-list-card">
@@ -638,13 +653,18 @@ export function LibraryPage({
                 <span>{t('library.colSize', '大小')}</span>
                 <span>{t('home.colAction', '操作')}</span>
               </div>
-              <div className="lib-list-scroll" ref={listScrollRef}>
-                <div style={{ height: listVirtualizer.getTotalSize(), position: 'relative' }}>
-                  {listVirtualizer.getVirtualItems().map((vRow) => {
+              <div className="lib-list-scroll" ref={setListEl}>
+                <VirtualRows
+                  rows={ctl.filtered}
+                  rowHeight={LIST_ROW_HEIGHT}
+                  scrollElement={listEl}
+                  itemKey={modRowKey}
+                  overscan={10}
+                >
+                  {(vRow) => {
                     const item = ctl.filtered[vRow.index];
                     return (
                       <LibraryListRow
-                        key={modRowKey(item)}
                         item={item}
                         charLabel={ctl.displayCharOf(item)}
                         rowIndex={vRow.index}
@@ -691,8 +711,8 @@ export function LibraryPage({
                         onLightbox={(url) => ctl.setLightbox({ title: item.name, url })}
                       />
                     );
-                  })}
-                </div>
+                  }}
+                </VirtualRows>
               </div>
             </StudioCard>
           )}

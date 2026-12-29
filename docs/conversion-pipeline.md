@@ -2,7 +2,7 @@
 
 [文档导航](README.md) · [EFMI 输入格式](efmi-input-format.md) · [BEM 转换管线](bem-pipeline.md)
 
-本文只记录当前已验证、仍在使用的流程。旧 prototype、错误 physics 包和中间实验不再作为事实来源。
+本文只记录当前已验证、仍在使用的流程。旧 prototype、错误 physics 包和中间实验不再作为事实来源。Windows 上 EFF 与 BEM 的贴图采样复用和失效规则见[转换准备与缓存](conversion/setup.md)。
 
 ## 从哪里开始
 

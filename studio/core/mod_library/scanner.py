@@ -19,7 +19,7 @@ from studio.core.mod_library.junctions import (
     read_allow_mod_junctions,
     resolve_mod_junction_target,
 )
-from studio.core.mod_library.prefs import is_folder_ignored, list_ignored_folders
+from studio.core.mod_library.prefs import list_ignored_folders, matches_ignored_folder
 from studio.i18n import current_language, tr
 
 SKIP_EFMI_DIR_TOKENS = (
@@ -152,22 +152,28 @@ def match_package_character(
 ) -> tuple[str, str, int]:
     """Resolve a package's character, preferring its export manifest over INI tokens."""
     manifest_char = _manifest_character(root, folder, roster=roster)
-    _cid, _disp, switch_count = match_char_from_ini(ini_path, token_map)
     if manifest_char is not None:
-        return manifest_char[0], manifest_char[1], switch_count
-    return _cid, _disp, switch_count
+        return *manifest_char, _switch_count(_read_ini(ini_path))
+    return match_char_from_ini(ini_path, token_map)
+
+
+def _read_ini(ini_path: Path) -> str:
+    try:
+        return ini_path.read_text(encoding='utf-8', errors='ignore')
+    except OSError:
+        return ''
+
+
+def _switch_count(text: str) -> int:
+    return len(re.findall(r'^\[KeySwitch\d+\]', text, re.M))
 
 
 def match_char_from_ini(
     ini_path: Path, token_map: list[tuple[str, str, str]]
 ) -> tuple[str, str, int]:
     """Return (char_id, display_name, switch_count) parsed from a mod.ini / mod.ini.off."""
-    try:
-        txt = ini_path.read_text(encoding='utf-8', errors='ignore')
-    except OSError:
-        return 'other', tr('library.other_group'), 0
-
-    switch_count = len(re.findall(r'^\[KeySwitch\d+\]', txt, re.M))
+    txt = _read_ini(ini_path)
+    switch_count = _switch_count(txt)
     target_votes: dict[str, int] = {}
     source_votes: dict[str, int] = {}
     disp_map: dict[str, str] = {}
@@ -260,14 +266,16 @@ def detect_mod_folder_char(
     root: Path,
     folder: Path,
     token_map: list[tuple[str, str, str]] | None = None,
+    *,
+    roster: list[dict[str, Any]] | None = None,
 ) -> str:
     """Fast character id detection for a single EFF mod folder."""
-    tmap = token_map if token_map is not None else build_char_token_map(root)
+    tmap = token_map if token_map is not None else build_char_token_map(root, characters=roster)
     live, off, _ = _scan_folder_fast(folder)
     inis = live or off
     if not inis:
         return 'other'
-    cid, _, _ = match_package_character(root, folder, inis[0], tmap)
+    cid, _, _ = match_package_character(root, folder, inis[0], tmap, roster=roster)
     return cid
 
 
@@ -376,7 +384,7 @@ def scan_eff_library(
                         continue
                 elif dent.is_symlink() or not dent.is_dir(follow_symlinks=False):
                     continue
-                if is_folder_ignored(data_root, plugin_dir, dent.name):
+                if matches_ignored_folder(ignored_folders, dent.name.strip()):
                     continue
                 resolved_path = str(junction_target if junction_target is not None else ent.resolve())
                 seen_cache_keys.add(resolved_path)

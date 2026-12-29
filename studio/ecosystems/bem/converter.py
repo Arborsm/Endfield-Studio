@@ -36,6 +36,7 @@ from studio.pipeline.efmi.dense_morphs import dense_draw_shapes
 from studio.pipeline.efmi.expressions import eval_default_expression
 from studio.pipeline.efmi.packed_shapes import packed_draw_shapes
 from studio.pipeline.efmi.parser import parse_mod
+from studio.pipeline.efmi.texture_heuristics import shared_probe_dir, texture_probe_session
 from studio.pipeline.efmi.resources import buffer_payload, resource_path
 from studio.pipeline.efmi.draw_plan import expand_condition, expand_toggle_aliases
 from studio.pipeline.efmi.switch_states import switch_states
@@ -769,7 +770,8 @@ def convert_efmi_to_bem(
     mod_path = Path(mod_dir).resolve()
     out_file = Path(output_path).resolve()
     _emit_stage('parse', f'Parsing EFMI mod {mod_path.name}', 10)
-    parsed = parse_mod(mod_path)
+    with texture_probe_session(shared_probe_dir(data_root)):
+        parsed = parse_mod(mod_path)
 
     _emit_stage('match', 'Matching BEM character catalog', 25)
     catalogs = load_catalogs(data_root, resource_root, explicit=bem_tools_dir)

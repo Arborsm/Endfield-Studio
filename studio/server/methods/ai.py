@@ -6,7 +6,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-from studio.ai.assistant import diagnose_mod
 from studio.ai.external_cli import detect_external_clis, diagnose_mod_external_cli
 from studio.ai.catalog import (
     fetch_remote_models,
@@ -437,6 +436,8 @@ def register(registry: dict) -> None:
                 )
             else:
                 assert cfg is not None
+                from studio.ai.assistant import diagnose_mod
+
                 result = diagnose_mod(
                     mod_path,
                     cfg,

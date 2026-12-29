@@ -44,7 +44,7 @@ from studio.paths import export_data_root_env, Work
 from studio.pipeline.blender.export.entry import ttl_export_args
 from studio.pipeline.blender.export.outguard import installed_roots_for
 from studio.pipeline.blender.export.outguard import installed_roots_from_game
-from studio.pipeline.efmi.texture_heuristics import texture_probe_session
+from studio.pipeline.efmi.texture_heuristics import shared_probe_dir, texture_probe_session
 
 
 def resolve_adapter_settings(
@@ -88,13 +88,7 @@ def run_conversion(
 ) -> int:
     """Execute the full EFMI -> EFF conversion pipeline for parsed CLI ``args``."""
     data_dir = export_data_root_env(args.data_root)
-    probe_dir = None
-    if pc.NATIVE_WINDOWS and not args.dry_run:
-        try:
-            probe_dir = data_dir / Work.EFMI_PROBES
-            probe_dir.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            probe_dir = None
+    probe_dir = None if args.dry_run else shared_probe_dir(data_dir)
     with texture_probe_session(probe_dir):
         return _run_conversion(args, root, run_python_fn, run_blender_fn, probe_dir, data_dir)
 

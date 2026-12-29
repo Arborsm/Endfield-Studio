@@ -98,7 +98,8 @@ def scan_efmi_library(
     cache_dir = ctx.data_root / Work.THUMBNAILS
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_root = ctx.register_dynamic_root('thumbnails', cache_dir)
-    roster = {c['id']: c['display_name'] for c in list_characters()}
+    roster = list_characters()
+    display_names = {c['id']: c['display_name'] for c in roster}
 
     entries: list[dict[str, Any]] = []
     active_by_char: dict[str, int] = {}
@@ -121,11 +122,11 @@ def scan_efmi_library(
             disabled_count += 1
 
         try:
-            char_id, det_reason = auto_detect_character(None, mod_path)
+            char_id, det_reason = auto_detect_character(None, mod_path, roster=roster)
         except (OSError, ValueError, RuntimeError):
             char_id, det_reason = None, ''
         char_id = char_id or ''
-        char_display = roster.get(char_id, char_id) if char_id else ''
+        char_display = display_names.get(char_id, char_id) if char_id else ''
         if enabled and normalized_character(char_id):
             active_by_char[char_id] = active_by_char.get(char_id, 0) + 1
 
