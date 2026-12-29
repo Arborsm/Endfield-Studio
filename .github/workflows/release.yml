@@ -81,6 +81,16 @@ jobs:
         shell: cmd
         run: plugins\eff-mod-switcher\build.bat
 
+      - name: Build EFF UI Textures plugin & host bridge (EFF v2.0.43)
+        shell: pwsh
+        run: |
+          $effDir = Join-Path $env:RUNNER_TEMP "eff-v2.0.43"
+          if (Test-Path $effDir) { Remove-Item -Recurse -Force $effDir }
+          git clone --depth 1 --branch v2.0.43 https://github.com/ssice-a/EFF.git $effDir
+          if ($LASTEXITCODE -ne 0) { throw "Failed to clone EFF v2.0.43" }
+          powershell -ExecutionPolicy Bypass -File plugins/eff-ui-textures/build-bundle.ps1 -EffSource $effDir
+          if ($LASTEXITCODE -ne 0) { throw "Failed to build eff-ui-textures bundle" }
+
       - name: Package Studio & Switcher release zips
         shell: pwsh
         run: |
