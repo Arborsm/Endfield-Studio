@@ -79,3 +79,28 @@ class CatalogJobs(unittest.TestCase):
             self.assertEqual(reports[1]['pending'], 0)
             self.assertNotEqual(reports[0]['report'], reports[1]['report'])
             self.assertEqual((self.root/'3.png').read_bytes(), b'export')
+
+    def test_dedupe_groups_resolution_variants_and_prefers_highest(self):
+        with patch('studio.textures.catalog.records', return_value=[
+            ('ui_banner_low', 'assets/ui/signin/ui_banner_low.png', 'Sprite', '101', 'b1', 'ui'),
+            ('ui_banner_hd', 'assets/ui/signin/ui_banner_hd.png', 'Sprite', '102', 'b2', 'ui'),
+            ('ui_banner_512', 'assets/ui/signin/ui_banner_512.png', 'Texture2D', '103', 'b3', 'ui'),
+            ('icon', 'assets/ui/panel_a/icon.png', 'Sprite', '201', 'b4', 'ui'),
+            ('icon', 'assets/ui/panel_b/icon.png', 'Sprite', '202', 'b5', 'ui'),
+        ]):
+            self.index.write_bytes(b'dedupe-index-v2')
+            c = Catalog(self.root)
+            c.remember_size(1, 256, 128)
+            c.remember_size(2, 1024, 512)
+            c.remember_size(3, 512, 256)
+            raw = c.search(category='ui', dedupe=False)
+            self.assertEqual(len(raw), 5)
+            deduped = c.search(category='ui', dedupe=True)
+            self.assertEqual(len(deduped), 3)
+            banner = deduped[0]
+            self.assertEqual(banner['name'], 'ui_banner_hd')
+            self.assertEqual(banner['width'], 1024)
+            self.assertEqual(len(banner['variants']), 3)
+            self.assertEqual([v['name'] for v in banner['variants']], ['ui_banner_hd', 'ui_banner_low', 'ui_banner_512'])
+            # Generic names in different panels stay distinct.
+            self.assertEqual([r['target'] for r in deduped[1:]], ['assets/ui/panel_a/icon.png', 'assets/ui/panel_b/icon.png'])

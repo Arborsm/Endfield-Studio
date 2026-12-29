@@ -1674,6 +1674,7 @@ export interface TextureAsset {
   width?: number | null; height?: number | null;
   assetId: number; version: string; name: string; kind: 'Texture2D' | 'Sprite';
   target: string; category: string; pathId: string;
+  variants?: TextureAsset[];
 }
 export interface TextureDetail extends TextureAsset {
   showingAtlas?: boolean; regionError?: string;
@@ -2215,10 +2216,10 @@ export interface RpcMethodMap {
   'textures.status': RpcEndpoint<void, TextureStatus>;
   'textures.plugin': RpcEndpoint<{preview: string; recover?: boolean; remove?: boolean; confirmHost?: boolean}, TextureStatus>;
   'textures.refresh': RpcEndpoint<{id: string; revision: string; disabled?: boolean}, {result: string; hits?: number; conflicts?: number; failures?: number; waiting?: number; skipped?: number}>;
-  'textures.list': RpcEndpoint<void, {drafts: string[]; packages: TexturePackage[]; legacy: string[]; picks: TextureRule[];pickErrors?:string[];linkErrors?:string[]}>;
+  'textures.list': RpcEndpoint<void, {drafts: string[]; draftMeta?: Record<string, { name?: string; version?: string; rulesCount?: number; rowsCount?: number }>; packages: TexturePackage[]; legacy: string[]; picks: TextureRule[];pickErrors?:string[];linkErrors?:string[]}>;
   'textures.pick': RpcEndpoint<{id:string;offset?:number}|{id:string;assetId:number;version:string;output?:string},TextureAsset[]|TextureDetail|{path:string}>;
   'textures.versions': RpcEndpoint<void, {version: string; current: boolean; label: string}[]>;
-  'textures.search': RpcEndpoint<{query?: string; category?: string; kind?: string; offset?: number; limit?: number; ids?: number[]; width?: number; height?: number; version?: string}, TextureAsset[]>;
+  'textures.search': RpcEndpoint<{query?: string; category?: string; kind?: string; offset?: number; limit?: number; ids?: number[]; width?: number; height?: number; version?: string; dedupe?: boolean}, TextureAsset[]>;
   'textures.thumbnail': RpcEndpoint<{assetId: number; version: string; limit?: number}, string>;
   'textures.detail': RpcEndpoint<{assetId: number; version: string; limit?: number; atlas?: boolean;allowManual?:boolean;manual?:TextureFrame['region']}, TextureDetail>;
   'textures.material': RpcEndpoint<{assetId:number;version:string;id?:string;frame?:TextureFrame;selection?:TextureSlot;output?:string}, TextureSlot[] | {path:string}>;

@@ -1,4 +1,4 @@
-param([string]$EffSource,[switch]$Bundle)
+﻿param([string]$EffSource,[switch]$Bundle)
 $ErrorActionPreference='Stop'
 $root=Resolve-Path "$PSScriptRoot/../.."
 $src=if($EffSource){(Resolve-Path $EffSource).Path}else{Join-Path $root 'upstream/EFF'}
@@ -29,7 +29,7 @@ function Replace-Panel($anchor,$replacement) {
 }
 Replace-Panel 'const float coreRightW=btnW(perfLbl)' @'
 const char* texturesLbl=showUiTextures?Localized(u8"返回###ui-textures","Back###ui-textures")
-                                        :Localized(u8"UI 贴图###ui-textures","UI Textures###ui-textures");
+                                        :Localized(u8"UI 贴图 (测试中)###ui-textures","UI Textures (Beta)###ui-textures");
     const bool hasTextures=TextureCommand()!=nullptr;
     const float coreRightW=(hasTextures?btnW(texturesLbl)+sp:0.f)+btnW(perfLbl)
 '@

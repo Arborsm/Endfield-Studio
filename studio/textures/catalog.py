@@ -23,6 +23,52 @@ from studio.textures.packages import write_json
 
 _RECORD = re.compile(rb'(assets/[^\x00-\x1f]{1,1024})(?:\x09Texture2D|\x06Sprite)(.{8}).(Bundles/Windows/[^\x00-\x1f]{1,300}?\.ab)', re.S)
 _LOCK = threading.RLock()
+_EXT_RE = re.compile(r'\.(?:png|tga|dds|jpg|jpeg|webp|psd|bmp)$', re.I)
+_RES_TOKEN_RE = re.compile(
+    r'(?:@[234]x|(?:^|[_-])(?:uhd|hd|sd|ld|hq|lq|high|mid|med|medium|low|large|big|small|mini|thumb|mobile|pc|lod\d+|\d+x\d+|32|64|128|256|512|1024|2048|4096))(?=$|[_-])',
+    re.I,
+)
+_DIR_RES_SEGMENT_RE = re.compile(
+    r'^(?:uhd|hd|sd|ld|hq|lq|high|mid|med|medium|low|large|big|small|mini|mobile|pc|lod\d+|\d+x\d+|256|512|1024|2048|4096)$',
+    re.I,
+)
+_GENERIC_STEMS = frozenset({
+    'bg', 'background', 'icon', 'image', 'img', 'mask', 'frame', 'title',
+    'line', 'btn', 'button', 'text', 'panel', 'root', 'bar', 'box', 'dot',
+    'arrow', 'close', 'back', 'white', 'black', 'glow', 'shadow', 'border',
+})
+_HIGH_HINT_RE = re.compile(r'(?:^|[_/-])(?:uhd|4096|2048|1024|hd|high|hq|large|big|pc|@[34]x)(?:$|[._/-])', re.I)
+_LOW_HINT_RE = re.compile(r'(?:^|[_/-])(?:low|sd|ld|lq|small|mini|thumb|mobile|128|64|32|lod[1-9])(?:$|[._/-])', re.I)
+
+
+def _normalize_stem(raw):
+    stem = _EXT_RE.sub('', (raw or '').strip().lower())
+    prev = None
+    while prev != stem:
+        prev = stem
+        stem = _RES_TOKEN_RE.sub('', stem).strip('_-')
+    return stem or (raw or '').strip().lower()
+
+
+def _dedupe_key(row):
+    target = (row['target'] or '').replace('\\', '/').lower()
+    raw_name = (row['name'] or '').strip() or target.rsplit('/', 1)[-1]
+    stem = _normalize_stem(raw_name)
+    if stem in _GENERIC_STEMS or len(stem) < 4:
+        parts = [p for p in target.rsplit('/', 1)[0].split('/') if p and not _DIR_RES_SEGMENT_RE.match(p)]
+        parent = '/'.join(_normalize_stem(p) for p in parts[-2:])
+        return (row['category'], parent, stem)
+    return (row['category'], stem)
+
+
+def _variant_rank(row):
+    kind_score = 1 if (row['category'] == 'ui' and row['kind'] == 'Sprite') else 0
+    w = row.get('width') or 0
+    h = row.get('height') or 0
+    area = int(w) * int(h)
+    hint_src = f"{row.get('name') or ''}/{row.get('target') or ''}"
+    tier = 1 if _HIGH_HINT_RE.search(hint_src) else (-1 if _LOW_HINT_RE.search(hint_src) else 0)
+    return (-kind_score, -area, -tier, int(row['assetId']))
 
 
 def records(index):
@@ -128,7 +174,7 @@ class Catalog:
         return row['width'], row['height']
 
     def search(self, query='', category='', kind='', offset=0, limit=60, ids=None, width=None, height=None,
-               exact_name=None):
+               exact_name=None, dedupe=False):
         where = ['1']
         args = []
         if exact_name is not None:
@@ -144,12 +190,32 @@ class Catalog:
         if ids is not None:
             where.append('a.rowid IN (' + ','.join('?' for _ in ids) + ')')
             args.extend(ids)
+        page_limit = max(1, min(200, limit))
+        page_offset = max(0, offset)
         with closing(sqlite3.connect(self.db)) as db:
             db.row_factory = sqlite3.Row
             sql = ('SELECT a.rowid AS assetId,a.*,width,height FROM assets a '
                    'LEFT JOIN dimensions d ON d.asset=a.rowid WHERE ') + ' AND '.join(where)
-            rows = db.execute(sql+' ORDER BY a.rowid LIMIT ? OFFSET ?', [*args, max(1, min(200, limit)), max(0, offset)])
-            return [dict(row, version=self.version) for row in rows]
+            if not dedupe:
+                rows = db.execute(sql+' ORDER BY a.rowid LIMIT ? OFFSET ?', [*args, page_limit, page_offset])
+                return [dict(row, version=self.version) for row in rows]
+            all_rows = [dict(row, version=self.version) for row in db.execute(sql + ' ORDER BY a.rowid', args)]
+        grouped = {}
+        order = []
+        for row in all_rows:
+            key = _dedupe_key(row)
+            if key not in grouped:
+                grouped[key] = []
+                order.append(key)
+            grouped[key].append(row)
+        merged = []
+        for key in order:
+            members = sorted(grouped[key], key=_variant_rank)
+            best = dict(members[0])
+            if len(members) > 1:
+                best['variants'] = members
+            merged.append(best)
+        return merged[page_offset:page_offset + page_limit]
 
     def _extract(self, game, row, folder, *, retain, allow_manual=False, manual=None):
         self.check_game(game)

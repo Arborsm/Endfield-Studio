@@ -18,6 +18,7 @@ import {
   CloseIcon,
   DepsIcon,
   GlobeIcon,
+  ImageIcon,
   LibraryIcon,
   MaximizeWinIcon,
   MinimizeWinIcon,
@@ -27,10 +28,6 @@ import {
   ViewerIcon,
   WorkshopIcon,
 } from './Icons';
-
-function TexturesIcon() {
-  return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"><rect x="1.5" y="2" width="13" height="12" rx="2"/><circle cx="5" cy="5.5" r="1"/><path d="m2 12 4-4 2 2 3-4 3 4"/></svg>;
-}
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -210,7 +207,17 @@ export function TitleBar() {
       badge: runningJobs || undefined,
     },
     { id: 'viewer', to: '/viewer', label: t('nav.viewer', '3D 预览'), Icon: ViewerIcon },
-    { id: 'textures', to: '/textures', label: t('nav.textures', '贴图'), Icon: TexturesIcon },
+    {
+      id: 'textures',
+      to: '/textures',
+      label: t('nav.textures', '贴图'),
+      Icon: ImageIcon,
+      tag: t('nav.betaBadge', '测试中'),
+      tooltip: t(
+        'nav.texturesBetaTip',
+        '贴图工坊（测试中）：浏览与替换游戏 UI 贴图、配置同步轮播与 EFMI 转换，功能与游戏内实机适配仍在完善',
+      ),
+    },
     {
       id: 'workshop',
       to: '/workshop',

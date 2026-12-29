@@ -47,7 +47,11 @@ inline std::map<std::string, Observation> observations;
 inline std::set<std::string> errors;
 inline std::string selected;
 inline std::mutex panelLock;
-inline std::string panelText;
+inline std::string panelText, panelState;
+inline std::string requestedTarget;
+inline int requestedCandidate = -1;
+inline int hoverOffset = 0;
+inline Point hoverAnchor{-1.f, -1.f};
 inline int revision = 0, conflicts = 0;
 inline std::set<std::string> failedGroups;
 inline ULONGLONG lastUpdate = 0;
@@ -78,9 +82,20 @@ inline bool picking = false, locked = false;
 inline std::atomic<bool> pickingRequested{false};
 inline Point mouse{};
 inline float bounds[4]{};
-inline std::string hover, selectedName, pickMessage;
+inline std::string hover, selectedName, pickMessage, pickMessageCode;
 inline std::vector<Target> candidates;
 inline size_t candidate = 0;
+inline std::string SanitizeField(const std::string& text) {
+  std::string out;
+  out.reserve(text.size());
+  for (unsigned char c : text) {
+    if (c == '\t' || c == '\r' || c == '\n')
+      out += ' ';
+    else if (c >= 32)
+      out += char(c);
+  }
+  return out;
+}
 inline std::string Json(const std::string& text) {
   std::string result = "\"";
   for (unsigned char c : text) {
@@ -131,9 +146,11 @@ inline void Pick(const fs::path& state, bool exportRequested = false) {
             Json(t.texture) + ",\"rect\":" + Json(t.rect) + ",\"uv\":" + Json(t.uv) + GeometryJson(t) + "}");
   pickMessage = exportRequested ? "Open Studio > Recent picks to confirm the source and export."
                                 : "Saved to Recent picks.";
+  pickMessageCode = exportRequested ? "export" : "saved";
   picking = false;
   locked = false;
   candidates.clear();
+  hoverOffset = 0;
 }
 inline void Reload(const fs::path& folder) {
   std::vector<Rule> next;
@@ -292,11 +309,31 @@ inline std::vector<Target> Scan(const Api& api, bool discover = true) {
     std::stable_sort(hovered.begin(), hovered.end(), [](auto& a, auto& b) {
       return a.depth != b.depth ? a.depth > b.depth : a.path.size() > b.path.size();
     });
+    const float dx = cursor.x - hoverAnchor.x, dy = cursor.y - hoverAnchor.y;
+    if (hoverAnchor.x < 0.f || dx * dx + dy * dy > 144.f) {
+      hoverAnchor = cursor;
+      hoverOffset = 0;
+    }
     candidates = std::move(hovered);
-    candidate = 0;
+    if (candidates.empty()) {
+      candidate = 0;
+      hoverOffset = 0;
+    } else {
+      const int n = int(candidates.size());
+      hoverOffset = ((hoverOffset % n) + n) % n;
+      candidate = size_t(hoverOffset);
+    }
     std::lock_guard<std::mutex> lock(panelLock);
-    hover = candidates.empty() ? "" : Describe(candidates.front());
-    if (!candidates.empty()) memcpy(bounds, candidates.front().box, sizeof(bounds));
+    if (candidates.empty()) {
+      hover.clear();
+    } else {
+      const auto& t = candidates[candidate];
+      // Structured hover payload: line 1 = name, line 2 = meta, line 3 = path
+      hover = "[" + std::to_string(candidate + 1) + "/" + std::to_string(candidates.size()) + "] " + t.name +
+              "\n" + std::to_string(t.w) + " x " + std::to_string(t.h) + (t.raw ? " · RawImage" : " · Sprite") +
+              (t.dynamic ? " · DYNAMIC" : "") + (t.texture.empty() ? "" : " · " + t.texture) + "\n" + t.path;
+      memcpy(bounds, t.box, sizeof(bounds));
+    }
   }
   return out;
 }
@@ -335,14 +372,35 @@ inline void Update(const Api& api, const fs::path& state, int action, bool reapp
   }
   if (action == 8) {
     pickMessage.clear();
+    pickMessageCode.clear();
     picking = Visibility::CanProject(api);
-    if (!picking) pickMessage = "Screen projection unavailable";
+    if (!picking) {
+      pickMessage = "Screen projection unavailable";
+      pickMessageCode = "no_proj";
+    }
     pickingRequested = picking;
     locked = false;
     candidates.clear();
     candidate = 0;
+    hoverOffset = 0;
+    hoverAnchor = {-1.f, -1.f};
   }
   if (action == 9 && !candidates.empty()) candidate = (candidate + 1) % candidates.size();
+  if (action == 14 && !candidates.empty()) candidate = (candidate + candidates.size() - 1) % candidates.size();
+  if (action == 15) ++hoverOffset;
+  if (action == 16) --hoverOffset;
+  {
+    int reqCand = -1;
+    std::string reqTgt;
+    {
+      std::lock_guard<std::mutex> lock(panelLock);
+      reqCand = requestedCandidate;
+      requestedCandidate = -1;
+      reqTgt.swap(requestedTarget);
+    }
+    if (reqCand >= 0 && size_t(reqCand) < candidates.size()) candidate = size_t(reqCand);
+    if (!reqTgt.empty()) selected = reqTgt;
+  }
   if (action == 12) {
     locked = true;
     pickingRequested = false;
@@ -353,6 +411,9 @@ inline void Update(const Api& api, const fs::path& state, int action, bool reapp
     pickingRequested = false;
     picking = false;
     candidates.clear();
+    candidate = 0;
+    hoverOffset = 0;
+    hoverAnchor = {-1.f, -1.f};
   }
   if (locked && picking) {
     auto selectedImage = candidate < candidates.size() ? candidates[candidate].image.Get() : nullptr;
@@ -385,6 +446,7 @@ inline void Update(const Api& api, const fs::path& state, int action, bool reapp
       candidates.clear();
       picking = locked = false;
       pickMessage = "Selected control changed or disappeared. Pick again.";
+      pickMessageCode = "lost";
     } else {
       candidate = size_t(match - candidates.begin());
     }
@@ -458,6 +520,7 @@ inline void Update(const Api& api, const fs::path& state, int action, bool reapp
   bool save = action || now - lastSave > 2000;
   if (save) lastSave = now;
   std::ostringstream panel;
+  std::ostringstream stateRows;
   for (auto& [key, master] : masters) {
     auto& r = *master;
     auto file = state / L"progress" / fs::u8path(key + ".txt");
@@ -476,7 +539,7 @@ inline void Update(const Api& api, const fs::path& state, int action, bool reapp
         player.paused = !player.paused;
         player.last = 0;
       }
-      if (action == 6) player.restored = true;
+      if (action == 6) player.restored = !player.restored;
     }
     auto& columns = hits[key];
     auto shown = std::any_of(columns.begin(), columns.end(), [](auto& h) { return h.first->master; });
@@ -581,6 +644,15 @@ inline void Update(const Api& api, const fs::path& state, int action, bool reapp
             << (player.paused ? "  paused" : "") << (player.restored ? "  original" : "") << "\n"
             << (r.files[player.Index(r)].empty() ? "@original"
                                                  : r.files[player.Index(r)].filename().u8string());
+    const size_t curIdx = player.Index(r);
+    const std::string curFile =
+        curIdx < r.files.size() ? (r.files[curIdx].empty() ? "@original" : r.files[curIdx].filename().u8string())
+                                : "";
+    stateRows << "M\t" << SanitizeField(key) << '\t' << SanitizeField(r.pack) << '\t' << SanitizeField(r.name)
+              << '\t' << SanitizeField(r.mode) << '\t' << (curIdx < r.items.size() ? curIdx + 1 : 0) << '\t'
+              << r.items.size() << '\t' << (r.items.size() - player.invalid.size()) << '\t'
+              << (player.loading ? 1 : 0) << '\t' << (player.paused ? 1 : 0) << '\t' << (player.restored ? 1 : 0)
+              << '\t' << SanitizeField(curFile) << '\t' << columns.size() << '\n';
   }
   for (auto it = bindings.begin(); it != bindings.end();) {
     if (keep.count(it->first)) {
@@ -601,10 +673,26 @@ inline void Update(const Api& api, const fs::path& state, int action, bool reapp
     panel << "\nPick " << candidates.size() << "  ";
     if (candidate < candidates.size()) panel << Describe(candidates[candidate]);
   }
+  std::ostringstream v2;
+  v2 << "S\t" << bindings.size() << '\t' << rules.size() << '\t' << masters.size() << '\t' << conflicts << '\t'
+     << errors.size() << '\t' << (visibilityLimited ? 1 : 0) << '\t' << (picking ? 1 : 0) << '\t'
+     << (locked ? 1 : 0) << '\t' << (candidate < candidates.size() ? int(candidate) : -1) << '\t'
+     << candidates.size() << '\t' << (errors.empty() ? "" : SanitizeField(*errors.begin())) << '\t'
+     << SanitizeField(pickMessageCode) << '\t' << SanitizeField(selected) << '\n';
+  v2 << stateRows.str();
+  if (picking && locked) {
+    for (size_t ci = 0; ci < candidates.size() && ci < 24; ++ci) {
+      const auto& c = candidates[ci];
+      v2 << "C\t" << ci << '\t' << SanitizeField(c.name) << '\t' << c.w << '\t' << c.h << '\t'
+         << (c.raw ? 1 : 0) << '\t' << (c.dynamic ? 1 : 0) << '\t' << SanitizeField(c.page) << '\t'
+         << SanitizeField(c.path) << '\t' << SanitizeField(c.texture) << '\n';
+    }
+  }
   std::lock_guard<std::mutex> lock(panelLock);
   selectedName = locked && picking && candidate < candidates.size() ? candidates[candidate].name : "";
   if (!pickMessage.empty()) panel << "\n" << pickMessage;
   panelText = panel.str();
+  panelState = v2.str();
 }
 struct RefreshReport {
   int hits = 0, blocked = 0, skipped = 0, waiting = 0;

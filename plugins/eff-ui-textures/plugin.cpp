@@ -33,7 +33,7 @@ void Log(const char* fmt, ...) {
 // The panel thread only exchanges commands and counters; Unity owns all objects.
 APPLEPIE_PLUGIN_EXPORT int EFF_UI_CommandV1(int action) {
   if (!enabled) return -1;
-  if (action >= 1 && action <= 13) {
+  if (action >= 1 && action <= 16) {
     if (action == 8) {
       T::pickingRequested = true;
       std::lock_guard<std::mutex> lock(T::panelLock);
@@ -66,6 +66,28 @@ APPLEPIE_PLUGIN_EXPORT void EFF_UI_StatusV1(char* buffer, int capacity) {
 APPLEPIE_PLUGIN_EXPORT void EFF_UI_SelectedV1(char* buffer, int capacity) {
   std::lock_guard<std::mutex> lock(T::panelLock);
   if (buffer && capacity > 0) strncpy_s(buffer, capacity, T::selectedName.c_str(), _TRUNCATE);
+}
+APPLEPIE_PLUGIN_EXPORT void EFF_UI_PanelStateV2(char* buffer, int capacity) {
+  std::lock_guard<std::mutex> lock(T::panelLock);
+  if (buffer && capacity > 0) strncpy_s(buffer, capacity, T::panelState.c_str(), _TRUNCATE);
+}
+APPLEPIE_PLUGIN_EXPORT void EFF_UI_SelectTargetV2(const char* key) {
+  if (!enabled || !key || !*key) return;
+  {
+    std::lock_guard<std::mutex> lock(T::panelLock);
+    T::requestedTarget = key;
+  }
+  int expected = 0;
+  pending.compare_exchange_strong(expected, 17);
+}
+APPLEPIE_PLUGIN_EXPORT void EFF_UI_SelectCandidateV2(int index) {
+  if (!enabled || index < 0) return;
+  {
+    std::lock_guard<std::mutex> lock(T::panelLock);
+    T::requestedCandidate = index;
+  }
+  int expected = 0;
+  pending.compare_exchange_strong(expected, 17);
 }
 static std::string RequestField(const std::string& text, const std::string& key) {
   auto pos = text.find("\"" + key + "\"");
@@ -151,7 +173,7 @@ APPLEPIE_PLUGIN_EXPORT void EFF_UI_FrameV1() noexcept {
       active = true;
     }
     if (active && (!T::rules.empty() || T::picking || action || !T::bindings.empty())) {
-      const bool discover = action || T::picking || now >= discovery;
+      const bool discover = (action && action != 17) || T::picking || now >= discovery;
       T::Update(api, state, action, action == 1 && request.empty(), discover);
       if (discover) discovery = now + 500;
     }

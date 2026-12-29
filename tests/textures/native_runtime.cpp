@@ -507,6 +507,46 @@ int main() {
       "PASS: 12-column atomic switch, peak %zu decodes/update, cancel and release, unchanged progress not "
       "rewritten\n",
       peakDecodes);
+
+  // V2 panel state, wheel candidate cycling, direct selection, and per-target restore toggle.
+  {
+    Node topOrig{"top_overlay"}, midOrig{"mid_banner"};
+    Node topCtrl{"top_overlay", &topOrig};
+    Node midCtrl{"mid_banner", &midOrig};
+    topCtrl.order = 20;
+    midCtrl.order = 10;
+    images = {&topCtrl, &midCtrl};
+    raws.clear();
+    mouse = {10.f / 100.f, 10.f / 100.f};
+    tick(8);
+    assert(picking && !locked && candidates.size() == 2 && candidate == 0);
+    assert(hover.find("[1/2] top_overlay") == 0);
+    // Wheel down cycles live hover to occluded mid_banner before locking.
+    tick(15);
+    assert(candidate == 1 && hover.find("[2/2] mid_banner") == 0);
+    // Lock keeps the wheel-selected candidate and exposes V2 candidate rows.
+    tick(12);
+    assert(locked && candidate == 1 && selectedName == "mid_banner");
+    assert(panelState.find("S\t") == 0);
+    assert(panelState.find("\nC\t0\ttop_overlay\t") != std::string::npos);
+    assert(panelState.find("\nC\t1\tmid_banner\t") != std::string::npos);
+    // Previous candidate (14) and direct candidate selection work.
+    tick(14);
+    assert(candidate == 0 && selectedName == "top_overlay");
+    requestedCandidate = 1;
+    tick(17);
+    assert(candidate == 1 && selectedName == "mid_banner");
+    tick(11);
+    assert(!picking && !locked && candidates.empty());
+    // Per-target restore toggle (action 6 twice restores then re-enables).
+    assert(!players.at("wide/g/wide").restored);
+    tick(6);
+    assert(players.at("wide/g/wide").restored);
+    tick(6);
+    assert(!players.at("wide/g/wide").restored);
+    puts("PASS: V2 panel state, wheel hover layer cycling, direct candidate select, per-target restore toggle");
+  }
+
   assert(root.parent_path() == fs::current_path() && root.filename().wstring().find(L"lifecycle-") == 0);
   fs::remove_all(root);
   puts(

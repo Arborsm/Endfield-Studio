@@ -103,7 +103,24 @@ def dispatch(ctx, action, p, *, cancelled=lambda: False, on_frame=None, commit=l
                 info['linkedModel'] = links[info['id']]
             if info.get('cover'):
                 info['coverPreview'] = preview(render(child(Path(info['path']), info['cover'])), 128)
-        return dict(drafts=[f.parent.name for f in projects.glob('*/draft.json')],
+        draft_ids = []
+        draft_meta = {}
+        for draft_file in sorted(projects.glob('*/draft.json')):
+            key = draft_file.parent.name
+            draft_ids.append(key)
+            try:
+                raw_draft = json.loads(draft_file.read_text(encoding='utf-8'))
+                if isinstance(raw_draft, dict):
+                    draft_meta[key] = {
+                        'name': str(raw_draft.get('name') or ''),
+                        'version': str(raw_draft.get('version') or ''),
+                        'rulesCount': len(raw_draft.get('rules') or []),
+                        'rowsCount': len(raw_draft.get('rows') or []),
+                    }
+            except (OSError, ValueError, TypeError):
+                pass
+        return dict(drafts=draft_ids,
+                    draftMeta=draft_meta,
                     packages=packages,
                     legacy=[f.name for f in (plugin/'ui_textures').glob('*.png')] if plugin else [],
                     picks=picks, pickErrors=pick_errors, linkErrors=link_errors)

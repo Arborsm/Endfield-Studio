@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Button, Spinner, Text } from '@fluentui/react-components';
-import { CameraIcon, ConvertIcon, FolderIcon, LibraryIcon, PlusIcon, RefreshIcon } from '../../components/Icons';
+import { CameraIcon, ConvertIcon, FolderIcon, ImageIcon, LibraryIcon, PlusIcon, RefreshIcon } from '../../components/Icons';
 import { LibraryProfileBar } from '../../components/LibraryProfileBar';
 import {
   PageContainer,
@@ -279,12 +279,20 @@ export function LibraryPage({
                 />
               ) : null}
               {ecosystem === 'efmi' ? (
-                <button type="button" className="lib-head-btn" disabled={!selectedCount || ctl.busy}
+                <button
+                  type="button"
+                  className="lib-head-btn"
+                  disabled={!selectedCount || ctl.busy}
                   onClick={() => {
-                    sessionStorage.setItem('textures-efmi', JSON.stringify(selectedItems.map(i => i.path).filter(Boolean)));
+                    sessionStorage.setItem(
+                      'textures-efmi',
+                      JSON.stringify(selectedItems.map((i) => i.path).filter(Boolean)),
+                    );
                     void navigate({ to: '/textures' });
-                  }}>
-                  导入为贴图包
+                  }}
+                >
+                  <ImageIcon size={13} />
+                  <span>{t('library.importAsTexturePack', '导入为贴图包')}</span>
                 </button>
               ) : null}
               {ecosystem === 'efmi' ? (
