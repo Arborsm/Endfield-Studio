@@ -12,7 +12,14 @@ from studio.core.characters import character_variant_info, list_characters, reso
 from studio.core.export_manifest import (
     EXPORT_FORMAT_VERSION,
     EXPORT_MANIFEST_NAME,
+    export_status_from_manifest,
     read_export_manifest,
+)
+from studio.core.mod_library.meta_store import (
+    ensure_imported_at_batch,
+    format_timestamp,
+    logical_mod_key,
+    resolve_efmi_source,
 )
 from studio.core.source_versions import MIN_SOURCE_VERSION, version_tuple
 from studio.core.mod_library.junctions import (
@@ -111,34 +118,14 @@ _PREVIEW_NAMES = (
 _PREVIEW_RANK = {name: idx for idx, name in enumerate(_PREVIEW_NAMES)}
 
 
-def _export_status_from_manifest(manifest: dict[str, Any] | None) -> dict[str, Any]:
+def _export_status_from_manifest(
+    manifest: dict[str, Any] | None,
+    *,
+    dismissed_rev: int = 0,
+    lang: str = 'zh-CN',
+) -> dict[str, Any]:
     """Compute export status from an already-parsed manifest without re-reading disk."""
-    if manifest is None:
-        return {'state': 'unknown', 'reason': '', 'severity': '', 'manifest': None}
-    fmt = int(manifest.get('export_format_version') or 0)
-    if fmt < EXPORT_FORMAT_VERSION:
-        return {
-            'state': 'outdated',
-            'reason': f'export-format v{fmt} < v{EXPORT_FORMAT_VERSION}',
-            'severity': 'critical',
-            'manifest': manifest,
-        }
-    src_ver = str(manifest.get('source_animestudio_version') or '')
-    if src_ver:
-        have, want = version_tuple(src_ver), version_tuple(MIN_SOURCE_VERSION)
-        n = max(len(have), len(want))
-        if have + (0,) * (n - len(have)) < want + (0,) * (n - len(want)):
-            return {
-                'state': 'outdated',
-                'reason': (
-                    f'source exported by AnimeStudio v{src_ver} '
-                    f'(minimum v{MIN_SOURCE_VERSION}); rebuild recommended '
-                    'to stay in sync with the current toolchain'
-                ),
-                'severity': 'info',
-                'manifest': manifest,
-            }
-    return {'state': 'current', 'reason': '', 'severity': '', 'manifest': manifest}
+    return export_status_from_manifest(manifest, dismissed_rev=dismissed_rev, lang=lang)
 
 
 def _manifest_character(
@@ -675,6 +662,7 @@ def scan_eff_library(
                         and sig_dir_mtime == dir_mtime_ns
                         and sig_manifest_mtime == manifest_mtime_ns
                         and sig_ini_rel
+                        and (manifest_mtime_ns == 0 or '_manifest_slim' in meta)
                     ):
                         ini_candidate = os.path.join(resolved_path, sig_ini_rel)
                         try:
@@ -720,10 +708,29 @@ def scan_eff_library(
                 and (marker_mtime_ns > 0 or (bool(live) and dname in switcher_selected))
             )
             try:
-                xp = _export_status_from_manifest(manifest)
+                xp = _export_status_from_manifest(manifest, lang=lang)
             except (OSError, ValueError, TypeError):
-                xp = {'state': 'unknown', 'reason': '', 'severity': '', 'manifest': None}
+                xp = {
+                    'state': 'unknown',
+                    'reason': '',
+                    'severity': '',
+                    'manifest': None,
+                    'converter_rev': 0,
+                    'missed_milestones': [],
+                }
             mf = xp.get('manifest') or {}
+            manifest_slim: dict[str, Any] | None = None
+            if isinstance(manifest, dict):
+                manifest_slim = {
+                    'export_format_version': manifest.get('export_format_version'),
+                    'converter_rev': manifest.get('converter_rev'),
+                    'studio_version': manifest.get('studio_version'),
+                    'exported_at': manifest.get('exported_at'),
+                    'imported_at': manifest.get('imported_at'),
+                    'source_animestudio_version': manifest.get('source_animestudio_version'),
+                    'features': manifest.get('features'),
+                    'source': manifest.get('source'),
+                }
             record = {
                 'folder_name': dname,
                 'path': resolved_path,
@@ -743,6 +750,9 @@ def scan_eff_library(
                 'export_severity': xp.get('severity') or '',
                 'export_studio_version': str(mf.get('studio_version') or ''),
                 'exported_at': str(mf.get('exported_at') or ''),
+                'manifest_imported_at': str(mf.get('imported_at') or ''),
+                'converter_rev': int(xp.get('converter_rev') or 0),
+                '_manifest_slim': manifest_slim,
             }
             entries.append(record)
             try:
@@ -766,6 +776,56 @@ def scan_eff_library(
         or (not cache_file_existed and _FOLDER_META_CACHE)
     ):
         _save_meta_cache(data_root)
+
+    # Hydrate unified metadata ledger (imported_at, notes, tags, dismissed upgrade rev)
+    # and live converter milestone + fast EFMI source availability.
+    meta_by_key: dict[str, dict[str, Any]] = {}
+    if data_root is not None and entries:
+        meta_by_key = ensure_imported_at_batch(
+            data_root,
+            [
+                {
+                    'ecosystem': 'eff',
+                    'path': e['path'],
+                    'id': e['folder_name'],
+                    'manifest_imported_at': e.get('manifest_imported_at') or '',
+                    'manifest_exported_at': e.get('exported_at') or '',
+                    'origin': 'converted' if e.get('exported_at') else 'local',
+                }
+                for e in entries
+            ],
+        )
+
+    for e in entries:
+        slim = e.pop('_manifest_slim', None)
+        m_key = logical_mod_key('eff', e['path'], e['folder_name'])
+        mrec = meta_by_key.get(m_key) or {}
+        imp_ts = float(mrec.get('imported_at') or 0.0)
+        e['imported_at'] = imp_ts
+        e['imported_at_iso'] = format_timestamp(imp_ts)
+        e['origin'] = str(mrec.get('origin') or ('converted' if e.get('exported_at') else 'local'))
+        e['note'] = str(mrec.get('note') or '')
+        e['tags'] = list(mrec.get('tags') or [])
+        dismissed_rev = int(mrec.get('dismissed_converter_rev') or 0)
+        xp_live = _export_status_from_manifest(slim, dismissed_rev=dismissed_rev, lang=lang)
+        e['export_state'] = xp_live.get('state') or 'unknown'
+        e['export_stale_reason'] = xp_live.get('reason') or ''
+        e['export_severity'] = xp_live.get('severity') or ''
+        e['converter_rev'] = int(xp_live.get('converter_rev') or 0)
+        missed = xp_live.get('missed_milestones') or []
+        e['missed_milestones_count'] = len(missed)
+        if slim is not None:
+            src_res = resolve_efmi_source(
+                data_root,
+                manifest=slim,
+                meta=mrec,
+                scan_efmi_library_fallback=False,
+            )
+            e['source_status'] = src_res['status']
+            e['can_reconvert'] = bool(src_res['canOneClickReconvert'])
+        else:
+            e['source_status'] = ''
+            e['can_reconvert'] = False
 
     # Detect unmanaged folders sitting in plugin/mods/ and same-character conflicts
     in_mods_list = [e for e in entries if e['in_mods']]

@@ -19,7 +19,11 @@ import {
 } from '../../components/Icons';
 import { StatusPill } from '../../components/StudioPrimitives';
 import { studioFileUrl } from '../../files/studioFileUrl';
-import { hasBemPresetOptions, type LibraryItem } from './libraryTypes';
+import {
+  formatShortImportDate,
+  hasBemPresetOptions,
+  type LibraryItem,
+} from './libraryTypes';
 
 function ListThumb({ url, onClick }: { url: string | null; onClick: () => void }) {
   const [err, setErr] = useState(false);
@@ -126,6 +130,7 @@ export const LibraryListRow = memo(function LibraryListRow({
     ? studioFileUrl(item.previewFull.rootId, item.previewFull.relativePath)
     : previewUrl);
   const hasBemOpts = item.ecosystem === 'bem' && hasBemPresetOptions(item);
+  const shortDate = formatShortImportDate(item.importedAt ?? 0, item.importedAtIso);
 
   const statusPill =
     item.ecosystem === 'eff' ? (
@@ -182,7 +187,19 @@ export const LibraryListRow = memo(function LibraryListRow({
         <span style={{ fontSize: 12.5 }}>{charLabel}</span>
       </div>
       <div className="lib-ellipsis" title={item.name}>
-        <span style={{ fontSize: 12.5, fontWeight: 600 }}>{item.name}</span>
+        <button
+          type="button"
+          className="lib-list-name-btn"
+          onClick={() => {
+            if (selectMode && onToggleChecked) {
+              onToggleChecked();
+              return;
+            }
+            onEdit();
+          }}
+        >
+          {item.name}
+        </button>
       </div>
       <div style={{ display: 'flex', gap: 4, alignItems: 'center', minWidth: 0 }}>
         {statusPill}
@@ -192,6 +209,13 @@ export const LibraryListRow = memo(function LibraryListRow({
       </div>
       <div className="lib-tabular" style={{ fontSize: 12 }}>
         {item.sizeMb.toFixed(1)} MB
+      </div>
+      <div
+        className="lib-tabular lib-ellipsis"
+        style={{ fontSize: 12, color: 'var(--studio-text-muted)' }}
+        title={item.importedAtIso || shortDate}
+      >
+        {shortDate || '—'}
       </div>
       <div style={{ display: 'flex', gap: 5, alignItems: 'center', whiteSpace: 'nowrap' }}>
         <button
@@ -289,7 +313,9 @@ export const LibraryListRow = memo(function LibraryListRow({
           <MenuPopover>
             {moreMenuOpen ? (
               <MenuList>
-                <MenuItem onClick={onEdit}>{t('library.editInfo')}</MenuItem>
+                <MenuItem onClick={onEdit}>
+                  {t('library.detail.menuEntry', '详情与编辑')}
+                </MenuItem>
                 {onGenerateCover ? (
                   <MenuItem onClick={onGenerateCover}>
                     {t('library.generateCover', '生成封面')}

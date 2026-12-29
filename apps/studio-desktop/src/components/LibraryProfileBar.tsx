@@ -1,5 +1,5 @@
 /** Shared toolbar strip for EFF / EFMI / BEM mod libraries: conflict indicator, exclusive-per-char toggle, and Mod Profiles. */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Button,
@@ -51,6 +51,8 @@ export function LibraryProfileBar({
   onChangeExclusive,
   onApplied,
   onSelectConflict,
+  hideExclusive = false,
+  activeModIds,
 }: {
   ecosystem: 'eff' | 'efmi' | 'bem';
   conflicts?: LibraryConflicts | null;
@@ -58,11 +60,25 @@ export function LibraryProfileBar({
   onChangeExclusive: (next: boolean) => void;
   onApplied: (scan?: unknown) => void;
   onSelectConflict?: (conflict: ModConflictInfo) => void;
+  hideExclusive?: boolean;
+  activeModIds?: string[];
 }) {
   const { t } = useTranslation();
   const [profiles, setProfiles] = useState<ModProfileRecord[]>([]);
   const [newName, setNewName] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const matchedProfile = useMemo(() => {
+    if (!activeModIds || profiles.length === 0) return null;
+    const activeSet = new Set(activeModIds.map((s) => s.toLowerCase()));
+    for (const p of profiles) {
+      if (p.activeMods.length !== activeSet.size) continue;
+      if (p.activeMods.every((m) => activeSet.has(m.toLowerCase()))) {
+        return p;
+      }
+    }
+    return null;
+  }, [activeModIds, profiles]);
 
   const refreshProfiles = useCallback(() => {
     call('library.profiles.list', { ecosystem })
@@ -167,20 +183,38 @@ export function LibraryProfileBar({
         </Menu>
       ) : null}
 
-      <div className="lib-head-chip">
-        <span>{t('library.exclusivePerChar', '同角色互斥')}</span>
-        <PillToggle
-          checked={exclusive}
-          onChange={onChangeExclusive}
-          label={t('library.exclusivePerChar', '同角色互斥')}
-        />
-      </div>
+      {!hideExclusive ? (
+        <div className="lib-head-chip">
+          <span>{t('library.exclusivePerChar', '同角色互斥')}</span>
+          <PillToggle
+            checked={exclusive}
+            onChange={onChangeExclusive}
+            label={t('library.exclusivePerChar', '同角色互斥')}
+          />
+        </div>
+      ) : null}
 
       <Menu>
         <MenuTrigger disableButtonEnhancement>
-          <button type="button" className="lib-head-btn" disabled={busy}>
-            <span>{t('library.profiles', '方案预设')}</span>
-            {profiles.length > 0 ? (
+          <button
+            type="button"
+            className={`lib-head-btn lib-profile-btn ${matchedProfile ? 'is-matched' : ''}`}
+            disabled={busy}
+            title={
+              matchedProfile
+                ? `${t('library.profiles', '方案预设')}：${matchedProfile.name}`
+                : t('library.profiles', '方案预设')
+            }
+          >
+            {matchedProfile ? (
+              <span className="lib-head-dot is-ok" aria-hidden="true" />
+            ) : null}
+            <span className="lib-profile-label">
+              {matchedProfile
+                ? matchedProfile.name
+                : t('library.profiles', '方案预设')}
+            </span>
+            {!matchedProfile && profiles.length > 0 ? (
               <span className="lib-head-badge">{profiles.length}</span>
             ) : null}
             <svg
@@ -192,7 +226,7 @@ export function LibraryProfileBar({
               strokeWidth="1.6"
               strokeLinecap="round"
               aria-hidden="true"
-              style={{ opacity: 0.65 }}
+              style={{ opacity: 0.65, flexShrink: 0 }}
             >
               <path d="M3 4.5l3 3 3-3" />
             </svg>

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import sys
 from typing import Any
 
@@ -190,6 +191,23 @@ def build_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
         cmd.append('--no-download')
     if opts.get('profile'):
         cmd += ['--profile', str(opts['profile'])]
+    source_meta: dict[str, Any] = {}
+    if opts.get('sourceArchiveId'):
+        source_meta['archive_id'] = str(opts['sourceArchiveId'])
+    if opts.get('sourceOriginPath'):
+        source_meta['origin_path'] = str(opts['sourceOriginPath'])
+    if opts.get('sourceGbModId'):
+        try:
+            source_meta['gb_mod_id'] = int(opts['sourceGbModId'])
+        except (TypeError, ValueError):
+            pass
+    if opts.get('sourceGbFileId'):
+        try:
+            source_meta['gb_file_id'] = int(opts['sourceGbFileId'])
+        except (TypeError, ValueError):
+            pass
+    if source_meta:
+        cmd += ['--source-meta', json.dumps(source_meta, ensure_ascii=False, separators=(',', ':'))]
     if opts.get('dryRun'):
         cmd.append('--dry-run')
     return cmd

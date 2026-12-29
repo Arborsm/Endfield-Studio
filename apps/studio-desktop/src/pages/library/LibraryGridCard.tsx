@@ -18,7 +18,11 @@ import {
 } from '../../components/Icons';
 import { studioFileUrl } from '../../files/studioFileUrl';
 import { ExportStaleBadge } from './EffModActions';
-import { hasBemPresetOptions, type LibraryItem } from './libraryTypes';
+import {
+  formatShortImportDate,
+  hasBemPresetOptions,
+  type LibraryItem,
+} from './libraryTypes';
 
 export const LibraryGridCard = memo(function LibraryGridCard({
   item,
@@ -27,6 +31,7 @@ export const LibraryGridCard = memo(function LibraryGridCard({
   selected,
   checked = false,
   selectMode = false,
+  showImportDate = false,
   pending,
   onSelect,
   onToggleChecked,
@@ -52,6 +57,7 @@ export const LibraryGridCard = memo(function LibraryGridCard({
   selected: boolean;
   checked?: boolean;
   selectMode?: boolean;
+  showImportDate?: boolean;
   pending: boolean;
   onSelect: () => void;
   onToggleChecked?: () => void;
@@ -85,6 +91,9 @@ export const LibraryGridCard = memo(function LibraryGridCard({
   const bemVer =
     typeof item.meta.format_version === 'string' ? item.meta.format_version : '';
   const hasBemOpts = item.ecosystem === 'bem' && hasBemPresetOptions(item);
+  const shortDate = showImportDate
+    ? formatShortImportDate(item.importedAt ?? 0, item.importedAtIso)
+    : '';
 
   return (
     <div
@@ -93,7 +102,14 @@ export const LibraryGridCard = memo(function LibraryGridCard({
       data-selected={selected}
       data-checked={checked}
       data-select-mode={selectMode || undefined}
-      onClick={selectMode && onToggleChecked ? onToggleChecked : onSelect}
+      onClick={() => {
+        if (selectMode && onToggleChecked) {
+          onToggleChecked();
+          return;
+        }
+        onSelect();
+        onEdit();
+      }}
     >
       <div
         className="lib-cover"
@@ -150,7 +166,11 @@ export const LibraryGridCard = memo(function LibraryGridCard({
         </div>
         <div className="lib-card-meta">
           <span>{item.sizeMb.toFixed(1)} MB</span>
-          {item.switchCount > 0 ? (
+          {shortDate ? (
+            <span className="lib-tabular" title={item.importedAtIso || shortDate}>
+              · {shortDate}
+            </span>
+          ) : item.switchCount > 0 ? (
             <span>
               · {item.switchCount}{' '}
               {item.ecosystem === 'bem'
@@ -158,7 +178,7 @@ export const LibraryGridCard = memo(function LibraryGridCard({
                 : t('library.keybinds', '键位')}
             </span>
           ) : null}
-          {item.ecosystem === 'eff' && !item.enabled && item.inActiveDir ? (
+          {!shortDate && item.ecosystem === 'eff' && !item.enabled && item.inActiveDir ? (
             <span>· {t('library.inMods', '已安装')}</span>
           ) : null}
         </div>
@@ -252,7 +272,9 @@ export const LibraryGridCard = memo(function LibraryGridCard({
             <MenuPopover>
               {moreMenuOpen ? (
                 <MenuList>
-                  <MenuItem onClick={onEdit}>{t('library.editInfo')}</MenuItem>
+                  <MenuItem onClick={onEdit}>
+                    {t('library.detail.menuEntry', '详情与编辑')}
+                  </MenuItem>
                   {onGenerateCover ? (
                     <MenuItem onClick={onGenerateCover}>
                       {t('library.generateCover', '生成封面')}

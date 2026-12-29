@@ -493,6 +493,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         '--official-blend-cache',
         help='directory for per-character cached official .blend files',
     )
+    ap.add_argument(
+        '--source-meta',
+        default='',
+        help=argparse.SUPPRESS,
+    )
     ap.add_argument('--dry-run', action='store_true')
     return ap
 

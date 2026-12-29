@@ -1,14 +1,16 @@
-/** Shared filter toolbar, collapsible 3-column Operator Avatar Rail, and 6-column avatar popover for Mod Library. */
-import { useEffect, useMemo, useState } from 'react';
+/** Shared top command bar, browse/sort strip, collapsible Operator Avatar Rail, and avatar popover. */
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  CheckIcon,
+  CheckSquareIcon,
   CloseIcon,
   GridIcon,
   ListIcon,
   SearchIcon,
   SidebarToggleIcon,
+  SortArrowsIcon,
 } from '../../components/Icons';
-import { StudioSelect } from '../../components/StudioPrimitives';
 import type { EcosystemId } from '../../ecosystems/types';
 import { studioFileUrl } from '../../files/studioFileUrl';
 import type { CharacterEntry } from '../../rpc/schema';
@@ -269,6 +271,8 @@ export function LibraryToolbar({
   statusFilter,
   onChangeStatusFilter,
   statusCounts,
+  activeBadge,
+  leftExtra,
   query,
   onChangeQuery,
   sortMode,
@@ -278,9 +282,8 @@ export function LibraryToolbar({
   selectMode,
   onToggleSelectMode,
   selectedCount,
-  onGenerateSelectedCovers,
-  onAssignSelectedGroups,
-  onClearSelected,
+  toolsCapsule,
+  primaryAction,
 }: {
   showCharRail: boolean;
   onToggleCharRail: () => void;
@@ -295,6 +298,8 @@ export function LibraryToolbar({
   statusFilter: StatusFilter;
   onChangeStatusFilter: (next: StatusFilter) => void;
   statusCounts: Record<StatusFilter, number>;
+  activeBadge?: ReactNode;
+  leftExtra?: ReactNode;
   query: string;
   onChangeQuery: (next: string) => void;
   sortMode: SortMode;
@@ -304,15 +309,50 @@ export function LibraryToolbar({
   selectMode?: boolean;
   onToggleSelectMode?: () => void;
   selectedCount?: number;
-  onGenerateSelectedCovers?: () => void;
-  onAssignSelectedGroups?: () => void;
-  onClearSelected?: () => void;
+  toolsCapsule?: ReactNode;
+  primaryAction?: ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const isEn = i18n.language.toLowerCase().startsWith('en');
   const [popOpen, setPopOpen] = useState(false);
   const [popSearch, setPopSearch] = useState('');
   const [popScope, setPopScope] = useState<RailScope>('installed');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [sortOpen, setSortOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const isSearchExpanded = searchOpen || query.length > 0;
+
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'f') {
+        const tag = (ev.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        ev.preventDefault();
+        setSortOpen(false);
+        setSearchOpen(true);
+        requestAnimationFrame(() => searchInputRef.current?.focus());
+      } else if (ev.key === 'Escape' && sortOpen) {
+        setSortOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sortOpen]);
+
+  const sortOptions: { value: SortMode; label: string }[] = useMemo(
+    () => [
+      { value: 'active', label: t('library.sortActive', '启用优先') },
+      { value: 'imported_desc', label: t('library.sortImportedDesc', '最新导入') },
+      { value: 'imported_asc', label: t('library.sortImportedAsc', '最早导入') },
+      { value: 'name', label: t('library.sortName', '按名称') },
+      { value: 'size', label: t('library.sortSize', '体积优先') },
+      { value: 'switches', label: t('library.sortSwitches', '按键优先') },
+    ],
+    [t],
+  );
+  const currentSortLabel =
+    sortOptions.find((o) => o.value === sortMode)?.label ?? t('library.sortActive', '启用优先');
 
   const allTiles = useMemo(
     () => buildOperatorTiles(charStats, catalogChars, isEn),
@@ -333,186 +373,235 @@ export function LibraryToolbar({
     });
   }, [allTiles, popScope, popSearch]);
 
-  const showEcoSwitch = enabledEcosystems.length > 1;
+  const showEcoSwitch = !showCharRail && enabledEcosystems.length > 1;
 
   return (
-    <div className="lib-toolbar" style={{ position: 'relative' }}>
-      <button
-        type="button"
-        className="lib-rail-toggle"
-        aria-pressed={showCharRail}
-        title={
-          showCharRail
-            ? t('library.hideChars', '收起角色栏')
-            : t('library.showChars', '展开角色栏')
-        }
-        aria-label={
-          showCharRail
-            ? t('library.hideChars', '收起角色栏')
-            : t('library.showChars', '展开角色栏')
-        }
-        onClick={() => {
-          setPopOpen(false);
-          onToggleCharRail();
-        }}
-      >
-        <SidebarToggleIcon size={15} />
-      </button>
-
-      {!showCharRail ? (
+    <div className="lib-single-bar" style={{ position: 'relative' }}>
+      <div className="lib-single-left">
         <button
           type="button"
-          className="studio-gallery-chip"
-          style={{ cursor: 'pointer', color: 'var(--studio-text)', fontWeight: 600 }}
-          onClick={() => setPopOpen((v) => !v)}
-        >
-          <span>{charFilter || t('library.allChars', '全部干员')}</span>
-          <span style={{ opacity: 0.65 }}>▾</span>
-        </button>
-      ) : null}
-
-      {showEcoSwitch ? (
-        <div className="studio-seg-group" role="group">
-          {enabledEcosystems.map((eco) => (
-            <button
-              key={eco}
-              type="button"
-              className={`studio-seg-btn ${ecosystem === eco ? 'studio-seg-btn-active' : ''}`}
-              onClick={() => onSwitchEcosystem(eco)}
-            >
-              <span>{eco.toUpperCase()}</span>
-              {eco !== 'eff' ? (
-                <span className="studio-exp-badge" style={{ fontSize: 9.5, padding: '0 4px' }}>
-                  {t('eco.experimentalShort', '实验')}
-                </span>
-              ) : null}
-            </button>
-          ))}
-        </div>
-      ) : null}
-
-      <div className="studio-seg-group" role="group">
-        {(['all', 'active', 'archived'] as const).map((st) => {
-          const label =
-            st === 'all'
-              ? t('library.filterAll', '全部')
-              : st === 'active'
-                ? t('library.filterActive', '已启用')
-                : t('library.filterArchived', '未启用');
-          return (
-            <button
-              key={st}
-              type="button"
-              className={`studio-seg-btn ${statusFilter === st ? 'studio-seg-btn-active' : ''}`}
-              onClick={() => onChangeStatusFilter(st)}
-            >
-              <span>{label}</span>
-              <span className="lib-seg-count">{statusCounts[st]}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      <label className="lib-search-box">
-        <SearchIcon size={13} className="lib-search-icon" />
-        <input
-          type="text"
-          aria-label={t('library.search', '搜索模组…')}
-          placeholder={t('library.search', '搜索模组…')}
-          value={query}
-          onChange={(e) => onChangeQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape' && query) {
-              e.preventDefault();
-              onChangeQuery('');
-            }
+          className="lib-rail-toggle"
+          aria-pressed={showCharRail}
+          title={
+            showCharRail
+              ? t('library.hideChars', '收起角色栏')
+              : t('library.showChars', '展开角色栏')
+          }
+          aria-label={
+            showCharRail
+              ? t('library.hideChars', '收起角色栏')
+              : t('library.showChars', '展开角色栏')
+          }
+          onClick={() => {
+            setPopOpen(false);
+            onToggleCharRail();
           }}
-        />
-        {query ? (
+        >
+          <SidebarToggleIcon size={14} />
+        </button>
+
+        {!showCharRail ? (
           <button
             type="button"
-            className="lib-search-clear"
-            aria-label={t('common.clear', '清除')}
-            onClick={() => onChangeQuery('')}
+            className="studio-gallery-chip"
+            style={{ cursor: 'pointer', color: 'var(--studio-text)', fontWeight: 600 }}
+            onClick={() => setPopOpen((v) => !v)}
           >
-            <CloseIcon size={12} />
+            <span>{charFilter || t('library.allChars', '全部干员')}</span>
+            <span style={{ opacity: 0.65 }}>▾</span>
           </button>
         ) : null}
-      </label>
 
-      <div className="lib-toolbar-spacer" />
+        {showEcoSwitch ? (
+          <div className="studio-seg-group" role="group">
+            {enabledEcosystems.map((eco) => (
+              <button
+                key={eco}
+                type="button"
+                className={`studio-seg-btn ${ecosystem === eco ? 'studio-seg-btn-active' : ''}`}
+                onClick={() => onSwitchEcosystem(eco)}
+              >
+                <span>{eco.toUpperCase()}</span>
+                {eco !== 'eff' ? (
+                  <span className="studio-exp-badge" style={{ fontSize: 9.5, padding: '0 4px' }}>
+                    {t('eco.experimentalShort', '实验')}
+                  </span>
+                ) : null}
+              </button>
+            ))}
+          </div>
+        ) : null}
 
-      <StudioSelect
-        size="small"
-        value={sortMode}
-        onChange={(val) => onChangeSortMode(val as SortMode)}
-        style={{ width: 136 }}
-        options={[
-          { value: 'active', label: t('library.sortActive', '启用优先') },
-          { value: 'name', label: t('library.sortName', '按名称') },
-          { value: 'size', label: t('library.sortSize', '体积优先') },
-          { value: 'switches', label: t('library.sortSwitches', '按键优先') },
-        ]}
-      />
+        <div className="studio-seg-group" role="group">
+          {(['all', 'active', 'archived'] as const).map((st) => {
+            const label =
+              st === 'all'
+                ? t('library.filterAll', '全部')
+                : st === 'active'
+                  ? t('library.filterActive', '已启用')
+                  : t('library.filterArchived', '未启用');
+            return (
+              <button
+                key={st}
+                type="button"
+                className={`studio-seg-btn ${statusFilter === st ? 'studio-seg-btn-active' : ''}`}
+                onClick={() => onChangeStatusFilter(st)}
+              >
+                <span>{label}</span>
+                <span className="lib-seg-count">{statusCounts[st]}</span>
+              </button>
+            );
+          })}
+        </div>
 
-      <div className="studio-seg-group" role="group">
-        <button
-          type="button"
-          className={`studio-seg-btn ${viewMode === 'grid' ? 'studio-seg-btn-active' : ''}`}
-          onClick={() => onChangeViewMode('grid')}
-          title={t('library.gridView', '网格视图')}
-        >
-          <GridIcon size={13} />
-        </button>
-        <button
-          type="button"
-          className={`studio-seg-btn ${viewMode === 'list' ? 'studio-seg-btn-active' : ''}`}
-          onClick={() => onChangeViewMode('list')}
-          title={t('library.listView', '列表视图')}
-        >
-          <ListIcon size={13} />
-        </button>
+        {leftExtra}
+        {activeBadge}
       </div>
 
-      {onToggleSelectMode ? (
-        <>
+      <div className="lib-single-right">
+        {/* Click-to-expand Search Icon Button */}
+        {isSearchExpanded ? (
+          <label className="lib-search-pill" data-open="true">
+            <SearchIcon size={13} className="lib-search-icon" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              aria-label={t('library.search', '搜索模组、角色或备注…')}
+              placeholder={t('library.search', '搜索模组、角色或备注…')}
+              value={query}
+              onChange={(e) => onChangeQuery(e.target.value)}
+              onBlur={() => {
+                if (!query.trim()) {
+                  setSearchOpen(false);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  onChangeQuery('');
+                  setSearchOpen(false);
+                  searchInputRef.current?.blur();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="lib-search-clear"
+              aria-label={t('common.clear', '清除')}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onChangeQuery('');
+                setSearchOpen(false);
+              }}
+            >
+              <CloseIcon size={12} />
+            </button>
+          </label>
+        ) : (
           <button
             type="button"
-            className={`lib-head-btn ${selectMode ? 'is-primary' : ''}`}
-            onClick={onToggleSelectMode}
-            title={t('library.multiSelectHint', '进入多选模式，点击卡片勾选')}
+            className="lib-search-pill"
+            data-open="false"
+            title={`${t('library.search', '搜索模组、角色或备注…')} (Ctrl+F)`}
+            aria-label={t('library.search', '搜索模组、角色或备注…')}
+            onClick={() => {
+              setSortOpen(false);
+              setSearchOpen(true);
+              requestAnimationFrame(() => searchInputRef.current?.focus());
+            }}
           >
-            {t('library.multiSelect', '多选')}
+            <SearchIcon size={14} />
           </button>
-          {selectMode && (selectedCount ?? 0) > 0 ? (
-            <>
-              {onAssignSelectedGroups ? (
-                <button
-                  type="button"
-                  className="lib-head-btn is-primary"
-                  onClick={onAssignSelectedGroups}
-                >
-                  {t('library.assignGroupBatch', '批量分组')} ({selectedCount})
-                </button>
+        )}
+
+        {/* Capsule 1: Browse Controls (Sort / View / Multi-select) */}
+        <div className="lib-icon-capsule">
+          <div className="lib-cap-slot">
+            <button
+              type="button"
+              className={`lib-cap-btn ${sortOpen ? 'is-active' : ''}`}
+              aria-expanded={sortOpen}
+              title={`${t('library.sortLabel', '排序')}：${currentSortLabel}`}
+              aria-label={`${t('library.sortLabel', '排序')}：${currentSortLabel}`}
+              onClick={() => setSortOpen((v) => !v)}
+            >
+              <SortArrowsIcon size={14} />
+              {sortMode !== 'active' ? (
+                <span className="lib-cap-dot is-accent" aria-hidden="true" />
               ) : null}
-              {onGenerateSelectedCovers ? (
-                <button
-                  type="button"
-                  className="lib-head-btn is-primary"
-                  onClick={onGenerateSelectedCovers}
-                >
-                  {t('library.coverSelected', '生成所选封面')} ({selectedCount})
-                </button>
+            </button>
+            {sortOpen ? (
+              <>
+                <div
+                  className="lib-manage-backdrop"
+                  onClick={() => setSortOpen(false)}
+                />
+                <div className="lib-sort-popover" role="menu">
+                  {sortOptions.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={sortMode === opt.value}
+                      className={`lib-manage-item ${sortMode === opt.value ? 'is-selected' : ''}`}
+                      onClick={() => {
+                        onChangeSortMode(opt.value);
+                        setSortOpen(false);
+                      }}
+                    >
+                      <span className="lib-manage-lbl">{opt.label}</span>
+                      {sortMode === opt.value ? (
+                        <span className="lib-sort-check">
+                          <CheckIcon size={13} />
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : null}
+          </div>
+
+          <button
+            type="button"
+            className="lib-cap-btn"
+            title={
+              viewMode === 'grid'
+                ? t('library.listView', '切换为列表视图')
+                : t('library.gridView', '切换为网格视图')
+            }
+            aria-label={
+              viewMode === 'grid'
+                ? t('library.listView', '切换为列表视图')
+                : t('library.gridView', '切换为网格视图')
+            }
+            onClick={() => onChangeViewMode(viewMode === 'grid' ? 'list' : 'grid')}
+          >
+            {viewMode === 'grid' ? <GridIcon size={14} /> : <ListIcon size={14} />}
+          </button>
+
+          {onToggleSelectMode ? (
+            <button
+              type="button"
+              className={`lib-cap-btn ${selectMode ? 'is-primary' : ''}`}
+              aria-pressed={selectMode}
+              title={t('library.multiSelectHint', '进入多选模式，点击卡片勾选')}
+              aria-label={t('library.multiSelect', '多选')}
+              onClick={onToggleSelectMode}
+            >
+              <CheckSquareIcon size={14} />
+              {selectMode && (selectedCount ?? 0) > 0 ? (
+                <span className="lib-cap-count">{selectedCount}</span>
               ) : null}
-              {onClearSelected ? (
-                <button type="button" className="lib-head-btn" onClick={onClearSelected}>
-                  {t('library.clearSelection', '清除选择')}
-                </button>
-              ) : null}
-            </>
+            </button>
           ) : null}
-        </>
-      ) : null}
+        </div>
+
+        {/* Capsule 2: Library Tools (VRAM / Manage / Refresh) */}
+        {toolsCapsule ? <div className="lib-icon-capsule">{toolsCapsule}</div> : null}
+
+        {primaryAction}
+      </div>
 
       {/* 6-Column Full-Roster Avatar Popover when rail is collapsed */}
       {!showCharRail && popOpen ? (
@@ -611,6 +700,9 @@ export function LibraryToolbar({
 }
 
 export function LibraryCharRail({
+  ecosystem,
+  enabledEcosystems,
+  onSwitchEcosystem,
   totalCount,
   charStats,
   catalogChars,
@@ -625,6 +717,9 @@ export function LibraryCharRail({
   onNewGroup,
   showGroups = false,
 }: {
+  ecosystem?: EcosystemId;
+  enabledEcosystems?: EcosystemId[];
+  onSwitchEcosystem?: (eco: EcosystemId) => void;
   totalCount: number;
   charStats: CharStatTuple[];
   catalogChars: CharacterEntry[];
@@ -643,6 +738,8 @@ export function LibraryCharRail({
   const isEn = i18n.language.toLowerCase().startsWith('en');
   const [scope, setScope] = useState<RailScope>('installed');
   const [mode, setMode] = useState<RailMode>('avatar');
+  const showEcoSwitch =
+    Boolean(onSwitchEcosystem) && (enabledEcosystems?.length ?? 0) > 1;
 
   const allTiles = useMemo(
     () => buildOperatorTiles(charStats, catalogChars, isEn),
@@ -672,6 +769,21 @@ export function LibraryCharRail({
 
   return (
     <aside className="lib-char-rail studio-op-rail">
+      {showEcoSwitch ? (
+        <div className="studio-seg-group" role="group" style={{ width: '100%' }}>
+          {(enabledEcosystems ?? []).map((eco) => (
+            <button
+              key={eco}
+              type="button"
+              className={`studio-seg-btn ${ecosystem === eco ? 'studio-seg-btn-active' : ''}`}
+              style={{ flex: 1, justifyContent: 'center', padding: '0 6px' }}
+              onClick={() => onSwitchEcosystem?.(eco)}
+            >
+              <span>{eco.toUpperCase()}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       <div className="lib-char-top-row">
         <label className="lib-char-search">
           <SearchIcon size={12} className="lib-search-icon" />

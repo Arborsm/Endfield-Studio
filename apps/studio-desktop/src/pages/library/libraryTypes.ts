@@ -10,7 +10,7 @@ import type {
 } from '../../rpc/schema';
 
 export type StatusFilter = 'all' | 'active' | 'archived';
-export type SortMode = 'active' | 'name' | 'size' | 'switches';
+export type SortMode = 'active' | 'imported_desc' | 'imported_asc' | 'name' | 'size' | 'switches';
 
 export interface LibraryItem {
   ambiguousPath?: boolean;
@@ -26,6 +26,14 @@ export interface LibraryItem {
   charDisplay: string;
   sizeMb: number;
   switchCount: number;
+  importedAt?: number;
+  importedAtIso?: string;
+  origin?: string;
+  note?: string;
+  tags?: string[];
+  canReconvert?: boolean;
+  missedMilestonesCount?: number;
+  sourceStatus?: string;
   preview: { rootId: string; relativePath: string } | null;
   previewFull: { rootId: string; relativePath: string } | null;
   meta: Record<string, unknown>;
@@ -78,7 +86,26 @@ export async function openLocalPath(path: string): Promise<void> {
   await call('app.openPath', { path }).catch(() => undefined);
 }
 
+export function formatShortImportDate(ts: number, iso?: string): string {
+  if (iso && iso.length >= 10) {
+    return iso.slice(0, 10);
+  }
+  if (!ts || ts <= 0) {
+    return '';
+  }
+  const d = new Date(ts * 1000);
+  if (Number.isNaN(d.getTime())) {
+    return '';
+  }
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export function normalizeEffEntry(entry: EffModEntry): LibraryItem {
+  const importedAt = typeof entry.imported_at === 'number' ? entry.imported_at : 0;
+  const importedAtIso = typeof entry.imported_at_iso === 'string' ? entry.imported_at_iso : '';
   return {
     id: entry.folder_name,
     ecosystem: 'eff',
@@ -91,6 +118,14 @@ export function normalizeEffEntry(entry: EffModEntry): LibraryItem {
     charDisplay: entry.char_display,
     sizeMb: entry.size_mb,
     switchCount: entry.switch_count,
+    importedAt,
+    importedAtIso,
+    origin: typeof entry.origin === 'string' ? entry.origin : '',
+    note: typeof entry.note === 'string' ? entry.note : '',
+    tags: Array.isArray(entry.tags) ? entry.tags : [],
+    canReconvert: Boolean(entry.can_reconvert),
+    missedMilestonesCount: typeof entry.missed_milestones_count === 'number' ? entry.missed_milestones_count : 0,
+    sourceStatus: typeof entry.source_status === 'string' ? entry.source_status : '',
     preview: entry.preview,
     previewFull: entry.previewFull ?? null,
     meta: {
@@ -101,6 +136,10 @@ export function normalizeEffEntry(entry: EffModEntry): LibraryItem {
       export_severity: entry.export_severity,
       export_studio_version: entry.export_studio_version,
       exported_at: entry.exported_at,
+      converter_rev: entry.converter_rev,
+      missed_milestones_count: entry.missed_milestones_count,
+      source_status: entry.source_status,
+      can_reconvert: entry.can_reconvert,
     },
   };
 }
@@ -118,6 +157,14 @@ export function normalizeEffScan(raw: EffLibraryScanResult): NormalizedLibrarySc
 }
 
 export function normalizeUnifiedEntry(entry: UnifiedModEntry): LibraryItem {
+  const meta = entry.meta ?? {};
+  const importedAt =
+    typeof entry.imported_at === 'number'
+      ? entry.imported_at
+      : typeof meta.imported_at === 'number'
+        ? meta.imported_at
+        : 0;
+  const importedAtIso = typeof meta.imported_at_iso === 'string' ? meta.imported_at_iso : '';
   return {
     id: entry.id,
     ecosystem: entry.ecosystem,
@@ -130,9 +177,18 @@ export function normalizeUnifiedEntry(entry: UnifiedModEntry): LibraryItem {
     charDisplay: entry.char_display,
     sizeMb: entry.size_mb,
     switchCount: entry.switch_count,
+    importedAt,
+    importedAtIso,
+    origin: typeof meta.origin === 'string' ? meta.origin : '',
+    note: typeof meta.note === 'string' ? meta.note : '',
+    tags: Array.isArray(meta.tags) ? (meta.tags as string[]) : [],
+    canReconvert: Boolean(meta.can_reconvert),
+    missedMilestonesCount:
+      typeof meta.missed_milestones_count === 'number' ? meta.missed_milestones_count : 0,
+    sourceStatus: typeof meta.source_status === 'string' ? meta.source_status : '',
     preview: entry.preview,
     previewFull: entry.preview_full,
-    meta: entry.meta ?? {},
+    meta,
   };
 }
 

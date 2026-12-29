@@ -16,7 +16,8 @@ _WALLPAPER_EXTS = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.avif', '.gif'}
 _KNOWN_KEYS = {
     'theme', 'language', 'mod_dir', 'character', 'install_dir', 'out_dir',
     'lods', 'switches', 'colors', 'ttl', 'physics', 'audit', 'allow_download',
-    'efmi_mods_dir', 'max_texture_size', 'library_view_mode',
+    'efmi_mods_dir', 'max_texture_size', 'library_view_mode', 'library_sort_mode',
+    'efmi_source_archive_max_gb',
     'changelog_seen_version', 'ignored_updates', 'game_dir', 'blender_path',
     'animestudio_path', 'eff_addon_path', 'xxmi_launcher_path',
     'bem_dir', 'be_launcher_path',
@@ -125,6 +126,12 @@ def register(registry: dict) -> None:
             # refresh the process environment so in-process calls and the jobs it
             # spawns switch prefixes immediately, without a restart.
             core_settings.apply_wine_environment(merged)
+        if 'efmi_source_archive_max_gb' in patch:
+            from studio.core.mod_library.source_archive import enforce_source_archive_quota
+            try:
+                enforce_source_archive_quota(ctx.data_root, merged)
+            except OSError:
+                pass
         result = {'settings': merged}
         if unknown:
             # Unknown keys are still stored (forward compatibility) but the

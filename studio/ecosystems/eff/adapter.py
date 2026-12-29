@@ -63,6 +63,7 @@ class EffAdapter:
                 switch_count=int(entry.get('switch_count') or 0),
                 managed=bool(entry.get('managed', True)),
                 in_active_dir=bool(entry.get('in_mods', True)),
+                imported_at=float(entry.get('imported_at') or 0.0),
                 meta={
                     'folder_name': folder,
                     'in_mods': bool(entry.get('in_mods', True)),
@@ -71,6 +72,15 @@ class EffAdapter:
                     'export_severity': entry.get('export_severity'),
                     'export_studio_version': entry.get('export_studio_version'),
                     'exported_at': entry.get('exported_at'),
+                    'imported_at': float(entry.get('imported_at') or 0.0),
+                    'imported_at_iso': entry.get('imported_at_iso') or '',
+                    'origin': entry.get('origin') or '',
+                    'note': entry.get('note') or '',
+                    'tags': entry.get('tags') or [],
+                    'converter_rev': int(entry.get('converter_rev') or 0),
+                    'missed_milestones_count': int(entry.get('missed_milestones_count') or 0),
+                    'source_status': entry.get('source_status') or '',
+                    'can_reconvert': bool(entry.get('can_reconvert')),
                 },
             )
             records.append(rec.to_dict())
@@ -133,7 +143,11 @@ class EffAdapter:
         with LIBRARY_MUTATION_LOCK:
             plugin = resolve_plugin_dir(ctx, None)
             imported = import_eff_source(
-                source_path, plugin, overwrite=overwrite, move_source=move_source
+                source_path,
+                plugin,
+                overwrite=overwrite,
+                move_source=move_source,
+                data_root=ctx.data_root,
             )
         scan = self.scan_mods(ctx, force=False)
         ctx.notify('mods.changed', scan.get('raw') or {})

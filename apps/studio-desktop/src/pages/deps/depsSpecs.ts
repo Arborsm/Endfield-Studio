@@ -291,6 +291,10 @@ export const CACHE_BUCKET_LABELS: Record<string, { key: string; fallback: string
     key: 'deps.cache.officialSources',
     fallback: '官方角色解包底座 (eff-character-sources)',
   },
+  efmi_source_archive: {
+    key: 'deps.cache.efmiSourceArchive',
+    fallback: '原 EFMI 压缩包归档（用于一键重转）',
+  },
 };
 
 export function formatCacheSize(bytes: number): string {

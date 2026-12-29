@@ -11,12 +11,34 @@ import { memo, type ReactNode, useCallback, useEffect, useMemo, useState } from 
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Button, Spinner, Text } from '@fluentui/react-components';
-import { CameraIcon, ConvertIcon, FolderIcon, ImageIcon, LibraryIcon, PlusIcon, RefreshIcon } from '../../components/Icons';
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  DialogBody,
+  DialogContent,
+  DialogSurface,
+  DialogTitle,
+  Spinner,
+  Text,
+} from '@fluentui/react-components';
+import {
+  CameraIcon,
+  CloseIcon,
+  ConvertIcon,
+  FolderIcon,
+  ImageIcon,
+  LibraryIcon,
+  PlusIcon,
+  RefreshIcon,
+  SlidersIcon,
+  TrashIcon,
+} from '../../components/Icons';
 import { LibraryProfileBar } from '../../components/LibraryProfileBar';
 import {
   PageContainer,
   PageHeader,
+  PillToggle,
   StatusPill,
   StudioCard,
 } from '../../components/StudioPrimitives';
@@ -122,11 +144,39 @@ export function LibraryPage({
     items: [],
   });
   const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [batchTrashConfirmOpen, setBatchTrashConfirmOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
+  useEffect(() => {
+    if (!manageOpen) return undefined;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setManageOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [manageOpen]);
   const selectedItems = useMemo(
     () => ctl.entries.filter((e) => ctl.checkedIds[e.id]),
     [ctl.entries, ctl.checkedIds],
   );
   const selectedCount = selectedItems.length;
+  const selectedUpgradable = useMemo(
+    () =>
+      ecosystem === 'eff'
+        ? selectedItems.filter(
+            (e) =>
+              Boolean(e.canReconvert) &&
+              ((e.missedMilestonesCount ?? 0) > 0 ||
+                e.meta.export_severity === 'critical' ||
+                e.meta.export_severity === 'info'),
+          )
+        : [],
+    [ecosystem, selectedItems],
+  );
+  const showImportDateOnCard =
+    ctl.sortMode === 'imported_desc' || ctl.sortMode === 'imported_asc';
+  const manageBadgeCount =
+    (ecosystem !== 'bem' ? ctl.coverlessItems.length : 0) +
+    (ecosystem === 'eff' || ecosystem === 'efmi' ? ctl.trashItems.length : 0);
   const activeGroupName = ctl.groupFilter
     ? ctl.groups.find((g) => g.id === ctl.groupFilter)?.name ?? ''
     : '';
@@ -254,276 +304,285 @@ export function LibraryPage({
 
   const scanDir = ctl.scan?.dir;
 
-  return (
-    <PageContainer fullHeight>
-      <PageHeader
-        title={pageTitle}
-        badge={
-          activeGroupName ? (
-            <StatusPill tone="accent" onClick={() => ctl.selectGroup(ctl.groupFilter)}>
-              {activeGroupName} ×
-            </StatusPill>
-          ) : ctl.charFilter ? (
-            <StatusPill tone="accent" onClick={() => ctl.selectChar('')}>
-              {ctl.charFilter} ×
-            </StatusPill>
-          ) : ctl.conflictIds.length > 0 ? (
-            <StatusPill tone="warning" onClick={ctl.clearConflictFilter}>
-              {t('library.conflictFilter', '冲突模组')} ×
-            </StatusPill>
-          ) : undefined
+  const activeFilterBadge = activeGroupName ? (
+    <StatusPill tone="accent" onClick={() => ctl.selectGroup(ctl.groupFilter)}>
+      {activeGroupName} ×
+    </StatusPill>
+  ) : ctl.charFilter ? (
+    <StatusPill tone="accent" onClick={() => ctl.selectChar('')}>
+      {ctl.charFilter} ×
+    </StatusPill>
+  ) : ctl.conflictIds.length > 0 ? (
+    <StatusPill tone="warning" onClick={ctl.clearConflictFilter}>
+      {t('library.conflictFilter', '冲突模组')} ×
+    </StatusPill>
+  ) : ctl.upgradeFilter !== 'none' ? (
+    <StatusPill tone="info" onClick={() => ctl.setUpgradeFilter('none')}>
+      {ctl.upgradeFilter === 'ready'
+        ? t('library.upgradeFilterReady', '可升级模组')
+        : t('library.upgradeFilterMissing', '缺少原 EFMI')}{' '}
+      ×
+    </StatusPill>
+  ) : null;
+
+  const activeModIds = useMemo(
+    () => ctl.entries.filter((e) => e.enabled).map((e) => e.id),
+    [ctl.entries],
+  );
+
+  const profileControl = (
+    <LibraryProfileBar
+      ecosystem={ecosystem}
+      conflicts={ctl.conflicts}
+      exclusive={ctl.exclusivePerChar}
+      onChangeExclusive={ctl.setExclusivePerChar}
+      hideExclusive
+      activeModIds={activeModIds}
+      onApplied={(nextScan) => {
+        if (
+          nextScan &&
+          typeof nextScan === 'object' &&
+          Array.isArray((nextScan as { entries?: unknown }).entries)
+        ) {
+          ctl.setScan(
+            ecosystem === 'eff'
+              ? normalizeEffScan(nextScan as EffLibraryScanResult)
+              : normalizeEcoScan(nextScan as EcosystemLibraryScanResult),
+          );
+        } else {
+          ctl.refresh(true);
         }
-        actions={
-          <div className="lib-head-bar">
-            <LibraryProfileBar
-              ecosystem={ecosystem}
-              conflicts={ctl.conflicts}
-              exclusive={ctl.exclusivePerChar}
-              onChangeExclusive={ctl.setExclusivePerChar}
-              onApplied={(nextScan) => {
-                if (nextScan && typeof nextScan === 'object' && Array.isArray((nextScan as { entries?: unknown }).entries)) {
-                  ctl.setScan(
-                    ecosystem === 'eff'
-                      ? normalizeEffScan(nextScan as EffLibraryScanResult)
-                      : normalizeEcoScan(nextScan as EcosystemLibraryScanResult),
-                  );
-                } else {
-                  ctl.refresh(true);
-                }
-              }}
-              onSelectConflict={ctl.selectConflict}
+      }}
+      onSelectConflict={ctl.selectConflict}
+    />
+  );
+
+  const toolsCapsule = (
+    <>
+      {ecosystem === 'eff' ? (
+        <EffHeaderActions
+          busy={ctl.busy}
+          scanLoaded={ctl.scan != null}
+          onLibraryChanged={() => ctl.refresh(true)}
+          inCapsule
+        />
+      ) : ecosystem === 'efmi' ? (
+        <button
+          type="button"
+          className="lib-cap-btn"
+          disabled={ctl.busy}
+          title={t('library.efmiBatch', '批量转换 EFMI')}
+          aria-label={t('library.efmiBatch', '批量转换 EFMI')}
+          onClick={() => void runEfmiBatch()}
+        >
+          <ConvertIcon size={14} />
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="lib-cap-btn"
+          title={t('nav.bemConvert', 'BEM 转换')}
+          aria-label={t('nav.bemConvert', 'BEM 转换')}
+          onClick={() => void navigate({ to: '/eco/bem/convert' })}
+        >
+          <ConvertIcon size={14} />
+        </button>
+      )}
+
+      {/* Bespoke Studio Manage Popover inside Capsule 2 */}
+      <div className="lib-cap-slot">
+        <button
+          type="button"
+          className={`lib-cap-btn ${manageOpen ? 'is-active' : ''}`}
+          aria-expanded={manageOpen}
+          title={t('library.manageTools', '管理与维护工具')}
+          aria-label={t('library.manageTools', '管理与维护工具')}
+          onClick={() => {
+            if (!manageOpen && (ecosystem === 'eff' || ecosystem === 'efmi')) {
+              void ctl.refreshTrash();
+            }
+            setManageOpen((v) => !v);
+          }}
+        >
+          <SlidersIcon size={14} />
+          {manageBadgeCount > 0 ? (
+            <span className="lib-cap-dot is-gold" aria-hidden="true" />
+          ) : null}
+        </button>
+
+        {manageOpen ? (
+          <>
+            <div
+              className="lib-manage-backdrop"
+              onClick={() => setManageOpen(false)}
             />
-            <span className="lib-head-sep" aria-hidden="true" />
-            <div className="lib-head-group">
-              {ecosystem === 'eff' && selectedCount === 1 && (
-                <TextureLinkButton key={selectedItems[0].path} model={selectedItems[0].id} />
-              )}
-              {ecosystem === 'eff' ? (
-                <EffHeaderActions
-                  busy={ctl.busy}
-                  scanLoaded={ctl.scan != null}
-                  onLibraryChanged={() => ctl.refresh(true)}
+            <div className="lib-manage-popover" role="menu">
+              <div className="lib-manage-toggle-row">
+                <span className="lib-manage-toggle-label">
+                  {t('library.exclusivePerChar', '同角色互斥')}
+                </span>
+                <PillToggle
+                  checked={ctl.exclusivePerChar}
+                  onChange={ctl.setExclusivePerChar}
+                  label={t('library.exclusivePerChar', '同角色互斥')}
                 />
-              ) : null}
-              {ecosystem === 'efmi' ? (
+              </div>
+              <div className="lib-manage-sep" />
+
+              {ecosystem === 'eff' ? (
                 <button
                   type="button"
-                  className="lib-head-btn"
-                  disabled={!selectedCount || ctl.busy}
+                  role="menuitem"
+                  className="lib-manage-item"
+                  disabled={!ctl.groupsReady}
                   onClick={() => {
-                    sessionStorage.setItem(
-                      'textures-efmi',
-                      JSON.stringify(selectedItems.map((i) => i.path).filter(Boolean)),
-                    );
-                    void navigate({ to: '/textures' });
+                    setManageOpen(false);
+                    setGroupsDialog({ open: true, target: null });
                   }}
                 >
-                  <ImageIcon size={13} />
-                  <span>{t('library.importAsTexturePack', '导入为贴图包')}</span>
+                  <span className="lib-manage-ico">
+                    <LibraryIcon size={14} />
+                  </span>
+                  <span className="lib-manage-lbl">
+                    {t('library.manageGroups', '管理分组')}
+                  </span>
+                  {ctl.groups.length > 0 ? (
+                    <span className="lib-manage-cnt">{ctl.groups.length}</span>
+                  ) : null}
                 </button>
               ) : null}
-              {ecosystem === 'efmi' ? (
-                <button
-                  type="button"
-                  className="lib-head-btn"
-                  disabled={ctl.busy}
-                  onClick={() => void runEfmiBatch()}
-                >
-                  <ConvertIcon size={13} />
-                  <span>{t('library.efmiBatch', '批量转换 EFMI')}</span>
-                </button>
-              ) : null}
-              {ecosystem === 'bem' ? (
-                <button
-                  type="button"
-                  className="lib-head-btn"
-                  onClick={() => void navigate({ to: '/eco/bem/convert' })}
-                >
-                  <ConvertIcon size={13} />
-                  <span>{t('nav.bemConvert', 'BEM 转换')}</span>
-                </button>
-              ) : null}
-              {scanDir ? (
-                <button
-                  type="button"
-                  className="lib-head-btn"
-                  onClick={() => void openLocalPath(scanDir)}
-                >
-                  <FolderIcon size={13} />
-                  <span>{t('common.openDir', '打开目录')}</span>
-                </button>
-              ) : null}
+
               {ecosystem !== 'bem' && ctl.allCoverCount > 0 ? (
                 <button
                   type="button"
-                  className="lib-head-btn"
-                  onClick={() => ctl.setCoverPromptOpen(true)}
-                  title={t('library.coverBatchHint', '为模组批量截取 3D 封面')}
+                  role="menuitem"
+                  className="lib-manage-item"
+                  onClick={() => {
+                    setManageOpen(false);
+                    ctl.setCoverPromptOpen(true);
+                  }}
                 >
-                  <CameraIcon size={13} />
-                  <span>{t('library.coverBatch', '生成封面')}</span>
+                  <span className="lib-manage-ico">
+                    <CameraIcon size={14} />
+                  </span>
+                  <span className="lib-manage-lbl">
+                    {t('library.coverBatch', '生成封面')}
+                  </span>
                   {ctl.coverlessItems.length > 0 ? (
-                    <span className="lib-head-badge is-accent">{ctl.coverlessItems.length}</span>
+                    <span className="lib-manage-cnt is-accent">
+                      {ctl.coverlessItems.length}
+                    </span>
                   ) : null}
                 </button>
               ) : null}
-              {ecosystem === 'eff' ? (
+
+              {scanDir ? (
                 <button
                   type="button"
-                  className="lib-head-btn"
-                  disabled={!ctl.groupsReady}
-                  onClick={() => setGroupsDialog({ open: true, target: null })}
-                  title={
-                    ctl.groupsReady
-                      ? t('library.manageGroups', '管理分组')
-                      : t('library.groupsNotReady', '分组数据尚未载入，请稍后重试')
-                  }
+                  role="menuitem"
+                  className="lib-manage-item"
+                  onClick={() => {
+                    setManageOpen(false);
+                    void openLocalPath(scanDir);
+                  }}
                 >
-                  <span>{t('library.manageGroups', '管理分组')}</span>
-                  {ctl.groups.length > 0 ? (
-                    <span className="lib-head-badge">{ctl.groups.length}</span>
-                  ) : null}
+                  <span className="lib-manage-ico">
+                    <FolderIcon size={14} />
+                  </span>
+                  <span className="lib-manage-lbl">
+                    {t('common.openDir', '打开目录')}
+                  </span>
                 </button>
               ) : null}
+
               {ecosystem === 'eff' || ecosystem === 'efmi' ? (
                 <>
+                  <div className="lib-manage-sep" />
                   <button
                     type="button"
-                    className="lib-head-btn"
-                    onClick={() => setIgnoreOpen(true)}
-                    title={t('library.ignoreDialogTitle', '忽略名单（不再管理）')}
+                    role="menuitem"
+                    className="lib-manage-item"
+                    onClick={() => {
+                      setManageOpen(false);
+                      setIgnoreOpen(true);
+                    }}
                   >
-                    <span>{t('library.ignoreList', '忽略名单')}</span>
+                    <span className="lib-manage-ico">
+                      <CloseIcon size={13} />
+                    </span>
+                    <span className="lib-manage-lbl">
+                      {t('library.ignoreList', '忽略名单')}
+                    </span>
                     {ctl.ignoredFolders.length > 0 ? (
-                      <span className="lib-head-badge">{ctl.ignoredFolders.length}</span>
+                      <span className="lib-manage-cnt">{ctl.ignoredFolders.length}</span>
                     ) : null}
                   </button>
                   <button
                     type="button"
-                    className="lib-head-btn"
-                    onClick={() => setTrashOpen(true)}
-                    title={t('library.trashDialogTitle', '回收站')}
+                    role="menuitem"
+                    className="lib-manage-item"
+                    onClick={() => {
+                      setManageOpen(false);
+                      void ctl.refreshTrash();
+                      setTrashOpen(true);
+                    }}
                   >
-                    <span>{t('library.trash', '回收站')}</span>
+                    <span className="lib-manage-ico">
+                      <TrashIcon size={14} />
+                    </span>
+                    <span className="lib-manage-lbl">
+                      {t('library.trash', '回收站')}
+                    </span>
+                    {ctl.trashItems.length > 0 ? (
+                      <span className="lib-manage-cnt">{ctl.trashItems.length}</span>
+                    ) : null}
                   </button>
                 </>
               ) : null}
             </div>
-            <span className="lib-head-sep" aria-hidden="true" />
-            <div className="lib-head-group">
-              <button
-                type="button"
-                className="lib-head-icon-btn"
-                onClick={() => ctl.refresh(true)}
-                disabled={ctl.scanning}
-                title={t('deps.probe', '刷新')}
-                aria-label={t('deps.probe', '刷新')}
-              >
-                <RefreshIcon size={13} className={ctl.scanning ? 'lib-spin' : undefined} />
-              </button>
-              <button
-                type="button"
-                className="lib-head-btn is-primary"
-                disabled={ctl.busy}
-                onClick={() => {
-                  if (ecosystem === 'eff' || ecosystem === 'efmi') {
-                    ctl.setImportOpen((v) => !v);
-                  } else {
-                    void ctl.handleImportEco();
-                  }
-                }}
-              >
-                <PlusIcon size={13} />
-                <span>{t('library.import', '导入')}</span>
-              </button>
-            </div>
-          </div>
+          </>
+        ) : null}
+      </div>
+
+      <button
+        type="button"
+        className="lib-cap-btn"
+        onClick={() => ctl.refresh(true)}
+        disabled={ctl.scanning}
+        title={t('deps.probe', '刷新')}
+        aria-label={t('deps.probe', '刷新')}
+      >
+        <RefreshIcon size={13} className={ctl.scanning ? 'lib-spin' : undefined} />
+      </button>
+    </>
+  );
+
+  const importAction = (
+    <button
+      type="button"
+      className="lib-head-btn is-primary"
+      disabled={ctl.busy}
+      onClick={() => {
+        if (ecosystem === 'eff' || ecosystem === 'efmi') {
+          ctl.setImportOpen((v) => !v);
+        } else {
+          void ctl.handleImportEco();
         }
-      />
+      }}
+    >
+      <PlusIcon size={13} />
+      <span>{t('library.import', '导入')}</span>
+    </button>
+  );
 
-      {ctl.scan && conflictLabels.length > 0 ? (
-        <StudioCard tone="warn" padding="9px 14px" style={{ marginBottom: 10, flexShrink: 0 }}>
-          <Text size={200}>
-            {t('library.conflictNotice', '检测到同角色多模组同时激活：{{chars}}', {
-              chars: conflictLabels.join('、'),
-            })}
-          </Text>
-        </StudioCard>
-      ) : null}
-
-      <LibraryToolbar
-        showCharRail={ctl.showCharRail}
-        onToggleCharRail={() => ctl.setShowCharRail((v) => !v)}
-        charFilter={ctl.charFilter}
-        onSelectChar={ctl.selectChar}
-        totalCount={ctl.entries.length}
-        charStats={ctl.charStats}
-        catalogChars={ctl.catalogChars}
-        ecosystem={ecosystem}
-        enabledEcosystems={enabledEcosystems}
-        onSwitchEcosystem={switchEcosystem}
-        statusFilter={ctl.statusFilter}
-        onChangeStatusFilter={ctl.setStatusFilter}
-        statusCounts={ctl.statusCounts}
-        query={ctl.query}
-        onChangeQuery={ctl.setQuery}
-        sortMode={ctl.sortMode}
-        onChangeSortMode={ctl.setSortMode}
-        viewMode={ctl.viewMode}
-        onChangeViewMode={ctl.switchViewMode}
-        selectMode={ctl.selectMode}
-        onToggleSelectMode={() => {
-          if (ctl.selectMode) {
-            ctl.clearChecked();
-          }
-          ctl.setSelectMode(!ctl.selectMode);
-        }}
-        selectedCount={selectedCount}
-        onGenerateSelectedCovers={ctl.startCoverForSelected}
-        onAssignSelectedGroups={
-          ecosystem === 'eff' && ctl.groupsReady
-            ? () => setAssignDialog({ open: true, items: selectedItems })
-            : undefined
-        }
-        onClearSelected={ctl.clearChecked}
-      />
-
-      {(ecosystem === 'eff' || ecosystem === 'efmi') && ctl.importOpen ? (
-        <EffImportCard
-          ecosystem={ecosystem}
-          busy={ctl.busy}
-          setBusy={ctl.setBusy}
-          onImported={() => ctl.setImportOpen(false)}
-          onError={ctl.setError}
-        />
-      ) : null}
-
-      {ecosystem === 'bem' && ctl.scan?.isLiveBeDir === false && scanDir ? (
-        <StudioCard tone="info" padding="7px 12px" style={{ marginBottom: 10, flexShrink: 0 }}>
-          <Text size={200}>
-            {t('bem.localLibraryHint', '未检测到本机 Better Endfield，当前使用本地 BEM 库目录')}：
-            {scanDir}
-          </Text>
-        </StudioCard>
-      ) : null}
-
-      {ctl.notice ? (
-        <StudioCard tone="ok" padding="8px 12px" style={{ marginBottom: 10, flexShrink: 0 }}>
-          <Text size={200}>{ctl.notice}</Text>
-        </StudioCard>
-      ) : null}
-
-      {ctl.error && ctl.error !== 'game-dir-missing' ? (
-        <StudioCard tone="warn" padding="8px 12px" style={{ marginBottom: 10, flexShrink: 0 }}>
-          <Text size={200} style={{ color: '#F87171' }}>
-            {ctl.error.slice(0, 180)}
-          </Text>
-        </StudioCard>
-      ) : null}
-
+  return (
+    <PageContainer fullHeight>
       <div className="lib-split">
         {ctl.showCharRail ? (
           <LibraryCharRail
+            ecosystem={ecosystem}
+            enabledEcosystems={enabledEcosystems}
+            onSwitchEcosystem={switchEcosystem}
             totalCount={ctl.entries.length}
             charStats={ctl.charStats}
             catalogChars={ctl.catalogChars}
@@ -547,6 +606,248 @@ export function LibraryPage({
         ) : null}
 
         <div className="lib-right-col">
+          <LibraryToolbar
+            showCharRail={ctl.showCharRail}
+            onToggleCharRail={() => ctl.setShowCharRail((v) => !v)}
+            charFilter={ctl.charFilter}
+            onSelectChar={ctl.selectChar}
+            totalCount={ctl.entries.length}
+            charStats={ctl.charStats}
+            catalogChars={ctl.catalogChars}
+            ecosystem={ecosystem}
+            enabledEcosystems={enabledEcosystems}
+            onSwitchEcosystem={switchEcosystem}
+            statusFilter={ctl.statusFilter}
+            onChangeStatusFilter={ctl.setStatusFilter}
+            statusCounts={ctl.statusCounts}
+            leftExtra={profileControl}
+            activeBadge={activeFilterBadge}
+            query={ctl.query}
+            onChangeQuery={ctl.setQuery}
+            sortMode={ctl.sortMode}
+            onChangeSortMode={ctl.setSortMode}
+            viewMode={ctl.viewMode}
+            onChangeViewMode={ctl.switchViewMode}
+            selectMode={ctl.selectMode}
+            onToggleSelectMode={() => {
+              if (ctl.selectMode) {
+                ctl.clearChecked();
+              }
+              ctl.setSelectMode(!ctl.selectMode);
+            }}
+            selectedCount={selectedCount}
+            toolsCapsule={toolsCapsule}
+            primaryAction={importAction}
+          />
+
+          {ctl.scan && conflictLabels.length > 0 ? (
+            <StudioCard tone="warn" padding="8px 12px" style={{ marginBottom: 8, flexShrink: 0 }}>
+              <Text size={200}>
+                {t('library.conflictNotice', '检测到同角色多模组同时激活：{{chars}}', {
+                  chars: conflictLabels.join('、'),
+                })}
+              </Text>
+            </StudioCard>
+          ) : null}
+
+          {(ecosystem === 'eff' || ecosystem === 'efmi') && ctl.importOpen ? (
+            <EffImportCard
+              ecosystem={ecosystem}
+              busy={ctl.busy}
+              setBusy={ctl.setBusy}
+              onImported={() => ctl.setImportOpen(false)}
+              onError={ctl.setError}
+            />
+          ) : null}
+
+          {ecosystem === 'bem' && ctl.scan?.isLiveBeDir === false && scanDir ? (
+            <StudioCard tone="info" padding="7px 12px" style={{ marginBottom: 8, flexShrink: 0 }}>
+              <Text size={200}>
+                {t('bem.localLibraryHint', '未检测到本机 Better Endfield，当前使用本地 BEM 库目录')}：
+                {scanDir}
+              </Text>
+            </StudioCard>
+          ) : null}
+
+          {ctl.notice ? (
+            <StudioCard tone="ok" padding="8px 12px" style={{ marginBottom: 8, flexShrink: 0 }}>
+              <Text size={200}>{ctl.notice}</Text>
+            </StudioCard>
+          ) : null}
+
+          {ctl.error && ctl.error !== 'game-dir-missing' ? (
+            <StudioCard tone="warn" padding="8px 12px" style={{ marginBottom: 8, flexShrink: 0 }}>
+              <Text size={200} style={{ color: '#F87171' }}>
+                {ctl.error.slice(0, 180)}
+              </Text>
+            </StudioCard>
+          ) : null}
+
+          {ctl.selectMode ? (
+            <div className="lib-bulk-bar" role="region" aria-label={t('library.multiSelect', '多选')}>
+              <div className="lib-bulk-left">
+                <span className="lib-bulk-count lib-tabular">
+                  {t('library.selectedCountLabel', '已选 {{count}} 项', { count: selectedCount })}
+                </span>
+                <button
+                  type="button"
+                  className="lib-head-btn"
+                  onClick={ctl.selectAllFiltered}
+                  disabled={ctl.filtered.length === 0}
+                >
+                  {t('library.selectAllFiltered', '全选当前')}
+                </button>
+                {selectedCount > 0 ? (
+                  <button type="button" className="lib-head-btn" onClick={ctl.clearChecked}>
+                    {t('library.clearSelection', '清除选择')}
+                  </button>
+                ) : null}
+              </div>
+              <div className="lib-bulk-actions">
+                <button
+                  type="button"
+                  className="lib-head-btn"
+                  disabled={!selectedCount || ctl.busy}
+                  onClick={() => void ctl.handleBatchAction('activate', selectedItems)}
+                >
+                  {t('library.batchActivate', '批量启用')}
+                </button>
+                <button
+                  type="button"
+                  className="lib-head-btn"
+                  disabled={!selectedCount || ctl.busy}
+                  onClick={() => void ctl.handleBatchAction('deactivate', selectedItems)}
+                >
+                  {ecosystem === 'eff'
+                    ? t('library.batchArchive', '批量停用/归档')
+                    : t('library.batchDeactivate', '批量停用')}
+                </button>
+                {ecosystem === 'eff' && ctl.groupsReady ? (
+                  <button
+                    type="button"
+                    className="lib-head-btn"
+                    disabled={!selectedCount || ctl.busy}
+                    onClick={() => setAssignDialog({ open: true, items: selectedItems })}
+                  >
+                    {t('library.assignGroupBatch', '批量分组')}
+                  </button>
+                ) : null}
+                {ecosystem !== 'bem' ? (
+                  <button
+                    type="button"
+                    className="lib-head-btn"
+                    disabled={!selectedCount || ctl.busy}
+                    onClick={ctl.startCoverForSelected}
+                  >
+                    <CameraIcon size={13} />
+                    <span>{t('library.coverSelected', '生成所选封面')}</span>
+                  </button>
+                ) : null}
+                {ecosystem === 'eff' && selectedCount === 1 ? (
+                  <TextureLinkButton key={selectedItems[0].path} model={selectedItems[0].id} />
+                ) : null}
+                {ecosystem === 'efmi' ? (
+                  <button
+                    type="button"
+                    className="lib-head-btn"
+                    disabled={!selectedCount || ctl.busy}
+                    onClick={() => {
+                      sessionStorage.setItem(
+                        'textures-efmi',
+                        JSON.stringify(selectedItems.map((i) => i.path).filter(Boolean)),
+                      );
+                      void navigate({ to: '/textures' });
+                    }}
+                  >
+                    <ImageIcon size={13} />
+                    <span>{t('library.importAsTexturePack', '导入为贴图包')}</span>
+                  </button>
+                ) : null}
+                {selectedUpgradable.length > 0 ? (
+                  <button
+                    type="button"
+                    className="lib-head-btn is-primary"
+                    disabled={ctl.busy}
+                    onClick={() => void ctl.handleReconvertItems(selectedUpgradable)}
+                  >
+                    <ConvertIcon size={13} />
+                    <span>
+                      {t('library.batchReconvert', '批量重转')} ({selectedUpgradable.length})
+                    </span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="lib-head-btn lib-head-btn-danger"
+                  disabled={!selectedCount || ctl.busy}
+                  onClick={() => setBatchTrashConfirmOpen(true)}
+                >
+                  <TrashIcon size={13} />
+                  <span>
+                    {ecosystem === 'bem'
+                      ? t('library.batchDelete', '批量删除')
+                      : t('library.batchTrash', '移入回收站')}
+                  </span>
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {ecosystem === 'eff' &&
+          !ctl.upgradeBannerDismissed &&
+          ctl.upgradableReadyItems.length > 0 ? (
+            <div className="lib-upgrade-strip">
+              <div className="lib-upgrade-strip-text">
+                <span>
+                  {t('library.upgradeBannerReady', '转换器有重要更新：{{count}} 个已转换模组可一键升级', {
+                    count: ctl.upgradableReadyItems.length,
+                  })}
+                </span>
+                {ctl.upgradableMissingItems.length > 0 ? (
+                  <button
+                    type="button"
+                    className="lib-upgrade-link"
+                    onClick={() =>
+                      ctl.setUpgradeFilter(ctl.upgradeFilter === 'missing' ? 'none' : 'missing')
+                    }
+                  >
+                    {t('library.upgradeBannerMissing', '（另有 {{count}} 个缺少原 EFMI）', {
+                      count: ctl.upgradableMissingItems.length,
+                    })}
+                  </button>
+                ) : null}
+              </div>
+              <div className="lib-upgrade-strip-actions">
+                <button
+                  type="button"
+                  className="lib-head-btn"
+                  onClick={() =>
+                    ctl.setUpgradeFilter(ctl.upgradeFilter === 'ready' ? 'none' : 'ready')
+                  }
+                >
+                  {ctl.upgradeFilter === 'ready'
+                    ? t('library.showAll', '显示全部')
+                    : t('library.filterUpgradable', '仅看可升级')}
+                </button>
+                <button
+                  type="button"
+                  className="lib-head-btn is-primary"
+                  disabled={ctl.busy}
+                  onClick={() => void ctl.handleReconvertItems(ctl.upgradableReadyItems)}
+                >
+                  {t('library.reconvertAllReady', '全部加入重转')}
+                </button>
+                <button
+                  type="button"
+                  className="lib-head-icon-btn"
+                  aria-label={t('common.close', '关闭')}
+                  onClick={() => ctl.setUpgradeBannerDismissed(true)}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          ) : null}
           {ctl.scan == null ? (
             <div style={{ padding: 56, textAlign: 'center' }}>
               <Spinner />
@@ -610,6 +911,7 @@ export function LibraryPage({
                           selected={ctl.selectedId === item.id}
                           checked={Boolean(ctl.checkedIds[item.id])}
                           selectMode={ctl.selectMode}
+                          showImportDate={showImportDateOnCard}
                           pending={Boolean(ctl.pendingIds[item.id])}
                           onSelect={() => ctl.setSelectedId(item.id)}
                           onToggleChecked={() => ctl.toggleChecked(item.id)}
@@ -683,6 +985,7 @@ export function LibraryPage({
                     : t('library.keybinds', '键位')}
                 </span>
                 <span>{t('library.colSize', '大小')}</span>
+                <span>{t('library.colImported', '导入日期')}</span>
                 <span>{t('home.colAction', '操作')}</span>
               </div>
               <div className="lib-list-scroll" ref={setListEl}>
@@ -751,7 +1054,77 @@ export function LibraryPage({
         </div>
       </div>
 
-      {editing && <ModInfoDialog item={editing} onClose={() => setEditing(null)} onSave={ctl.saveInfo} />}
+      {editing ? (
+        <ModInfoDialog
+          item={editing}
+          charLabel={ctl.displayCharOf(editing)}
+          onClose={() => setEditing(null)}
+          onSave={ctl.saveInfo}
+          onPreview3d={() => ctl.openInViewer(editing)}
+          onGenerateCover={
+            ecosystem !== 'bem' ? () => ctl.startCoverForItem(editing) : undefined
+          }
+          onRename={ecosystem === 'eff' ? () => setRenameTarget(editing) : undefined}
+          onReconvert={
+            ecosystem === 'eff'
+              ? async (target, overrideSourcePath) => {
+                  await ctl.handleReconvertItems([target], overrideSourcePath);
+                }
+              : undefined
+          }
+          onMetaChanged={() => ctl.refresh(false)}
+        />
+      ) : null}
+
+      <Dialog
+        open={batchTrashConfirmOpen}
+        onOpenChange={(_ev, data) => {
+          if (!data.open && !ctl.busy) setBatchTrashConfirmOpen(false);
+        }}
+      >
+        <DialogSurface style={{ maxWidth: 440 }}>
+          <DialogBody>
+            <DialogTitle>
+              {ecosystem === 'bem'
+                ? t('library.batchDeleteTitle', '确认批量删除')
+                : t('library.batchTrashTitle', '确认批量移入回收站')}
+            </DialogTitle>
+            <DialogContent>
+              <Text size={300}>
+                {ecosystem === 'bem'
+                  ? t(
+                      'library.batchDeleteConfirm',
+                      '即将删除已选的 {{count}} 个 BEM 模组包，此操作不可撤销。',
+                      { count: selectedCount },
+                    )
+                  : t(
+                      'library.batchTrashConfirm',
+                      '即将把已选的 {{count}} 个模组移入回收站，可在「管理 → 回收站」中随时恢复。',
+                      { count: selectedCount },
+                    )}
+              </Text>
+            </DialogContent>
+            <DialogActions>
+              <Button disabled={ctl.busy} onClick={() => setBatchTrashConfirmOpen(false)}>
+                {t('common.cancel', '取消')}
+              </Button>
+              <Button
+                appearance="primary"
+                disabled={ctl.busy}
+                onClick={() => {
+                  const targets = [...selectedItems];
+                  setBatchTrashConfirmOpen(false);
+                  void ctl.handleBatchAction(ecosystem === 'bem' ? 'delete' : 'trash', targets);
+                }}
+              >
+                {ecosystem === 'bem'
+                  ? t('library.batchDelete', '批量删除')
+                  : t('library.batchTrash', '移入回收站')}
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
       <LibraryDeleteDialog
         ecosystem={ecosystem}
         target={ctl.deleteTarget}

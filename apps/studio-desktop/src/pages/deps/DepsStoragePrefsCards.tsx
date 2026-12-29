@@ -14,10 +14,11 @@ import { DownloadIcon, FolderIcon, RefreshIcon, TrashIcon } from '../../componen
 import {
   StatusPill,
   StudioCard,
+  StudioSelect,
 } from '../../components/StudioPrimitives';
 import { pickDirectory } from '../../native/pickers';
 import { call } from '../../rpc/client';
-import type { CacheSummary, WineStatusInfo } from '../../rpc/schema';
+import type { CacheSummary, SourceArchiveSummary, WineStatusInfo } from '../../rpc/schema';
 import type { JobEntry } from '../../stores/jobStore';
 import { CACHE_BUCKET_LABELS, formatCacheSize } from './depsSpecs';
 
@@ -478,6 +479,23 @@ export function StudioPreferencesCard({
   const [migrateOldData, setMigrateOldData] = useState(true);
   const [savingDataRoot, setSavingDataRoot] = useState(false);
   const [dataRootMsg, setDataRootMsg] = useState('');
+  const [archiveInfo, setArchiveInfo] = useState<SourceArchiveSummary | null>(null);
+  const [clearingArchive, setClearingArchive] = useState(false);
+
+  const archiveMaxGbValue =
+    typeof settings.efmi_source_archive_max_gb === 'number'
+      ? String(settings.efmi_source_archive_max_gb)
+      : '8';
+
+  const loadArchiveSummary = () => {
+    void call('library.sourceArchive.summary')
+      .then((res) => setArchiveInfo(res))
+      .catch(() => undefined);
+  };
+
+  useEffect(() => {
+    loadArchiveSummary();
+  }, [archiveMaxGbValue]);
 
   useEffect(() => {
     let active = true;
@@ -556,6 +574,67 @@ export function StudioPreferencesCard({
           checked={settings.allow_download !== false}
           onChange={(_ev, d) => onPatchSetting({ allow_download: d.checked })}
         />
+      </div>
+      <div style={{ height: 1, backgroundColor: 'var(--studio-border)' }} />
+      <div className={styles.prefRow} style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+          <Text size={300} style={{ display: 'block' }}>
+            {t('deps.efmiArchiveTitle', '原 EFMI 压缩包归档上限（用于后续一键重转）')}
+          </Text>
+          <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
+            {archiveInfo
+              ? t(
+                  'deps.efmiArchiveUsage',
+                  '当前已归档 {{count}} 个压缩包（{{used}}）；仅保存拖拽或下载的原始压缩包，本地目录不复制。',
+                  {
+                    count: archiveInfo.count,
+                    used: formatCacheSize(archiveInfo.totalBytes),
+                  },
+                )
+              : t(
+                  'deps.efmiArchiveDesc',
+                  '仅保留拖拽或 GameBanana 下载的原始压缩包，超上限自动淘汰最旧条目。',
+                )}
+          </Text>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          <StudioSelect
+            size="small"
+            value={archiveMaxGbValue}
+            style={{ width: 132 }}
+            onChange={(val) => {
+              const num = Number(val);
+              if (!Number.isNaN(num)) {
+                onPatchSetting({ efmi_source_archive_max_gb: num });
+              }
+            }}
+            options={[
+              { value: '0', label: t('deps.efmiArchiveOff', '关闭（不保留）') },
+              { value: '2', label: '2 GB' },
+              { value: '5', label: '5 GB' },
+              { value: '8', label: t('deps.efmiArchiveDefault', '8 GB（推荐）') },
+              { value: '15', label: '15 GB' },
+              { value: '30', label: '30 GB' },
+              { value: '-1', label: t('deps.efmiArchiveUnlimited', '不限容量') },
+            ]}
+          />
+          {archiveInfo && archiveInfo.totalBytes > 0 ? (
+            <Button
+              size="small"
+              appearance="subtle"
+              icon={clearingArchive ? <Spinner size="extra-small" /> : <TrashIcon size={13} />}
+              disabled={clearingArchive}
+              onClick={() => {
+                setClearingArchive(true);
+                void call('library.sourceArchive.clear')
+                  .then((res) => setArchiveInfo(res.summary))
+                  .finally(() => setClearingArchive(false));
+              }}
+            >
+              {t('deps.cacheClearOne', '清理')}
+            </Button>
+          ) : null}
+        </div>
       </div>
       <div style={{ height: 1, backgroundColor: 'var(--studio-border)' }} />
       <div style={{ paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>

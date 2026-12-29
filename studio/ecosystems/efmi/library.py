@@ -21,6 +21,12 @@ from studio.core.mod_library.efmi_scan import preserve_shared_namespace_assets
 from studio.core.mod_library.efmi_scan import scan_efmi_mods_dir
 from studio.core.mod_library.importer import safe_extract_archive
 from studio.core.mod_library.importer import unique_dest
+from studio.core.mod_library.meta_store import (
+    ensure_imported_at_batch,
+    format_timestamp,
+    logical_mod_key,
+    record_mod_import,
+)
 from studio.core.mod_library.prefs import matches_ignored_folder
 from studio.core.mod_library.prefs import list_ignored_folders
 from studio.core.mod_library.scanner import dir_size_mb
@@ -256,6 +262,25 @@ def scan_efmi_library(
         for k in stale:
             _EFMI_FOLDER_CACHE.pop(k, None)
 
+    if data_root is not None and entries:
+        meta_by_key = ensure_imported_at_batch(
+            data_root,
+            [
+                {'ecosystem': 'efmi', 'path': e['path'], 'id': e['id'], 'origin': 'local'}
+                for e in entries
+            ],
+        )
+        for e in entries:
+            mrec = meta_by_key.get(logical_mod_key('efmi', e['path'], e['id'])) or {}
+            ts = float(mrec.get('imported_at') or 0.0)
+            e['imported_at'] = ts
+            emeta = e.setdefault('meta', {})
+            emeta['imported_at'] = ts
+            emeta['imported_at_iso'] = format_timestamp(ts)
+            emeta['origin'] = str(mrec.get('origin') or 'local')
+            emeta['note'] = str(mrec.get('note') or '')
+            emeta['tags'] = list(mrec.get('tags') or [])
+
     conflict_chars = sorted(cid for cid, cnt in active_by_char.items() if cnt > 1)
     entries.sort(key=lambda e: (not e['enabled'], e['name'].lower()))
     return {
@@ -390,6 +415,7 @@ def import_efmi_mod(
             (dest / '.studio-staged').unlink(missing_ok=True)
             if anc_prev is not None and not find_preview_in_dir(dest) and anc_prev.is_file():
                 shutil.copy2(anc_prev, dest / f'preview{anc_prev.suffix.lower()}')
+            record_mod_import(getattr(ctx, 'data_root', None), 'efmi', dest, origin='imported')
             imported.append(str(dest))
             return dest
 

@@ -178,6 +178,8 @@ def import_into_library(
                     plugin,
                     overwrite=False,
                     move_source=move_source,
+                    data_root=ctx.data_root,
+                    origin=str((params or {}).get('origin') or 'imported'),
                 )
             )
     if emit:
@@ -484,6 +486,8 @@ def register(registry: dict) -> None:
                 source,
                 plugin,
                 overwrite=bool(params.get('overwrite')),
+                data_root=ctx.data_root,
+                origin='imported',
             )
         _changed(ctx)
         return {'imported': [str(p) for p in imported]}
@@ -1301,6 +1305,357 @@ def register(registry: dict) -> None:
             'profiles': list_mod_profiles(ctx.data_root, ecosystem=eco),
         }
 
+    def library_mod_details(ctx: ServerContext, params):
+        if not isinstance(params, dict):
+            raise invalid_params('library.modDetails expects an object')
+        from studio.core.mod_library.details import inspect_mod_details
+
+        eco = str(params.get('ecosystem') or 'eff').strip().lower()
+        if eco not in ('eff', 'efmi', 'bem'):
+            raise invalid_params(f'unsupported ecosystem: {eco}')
+        plugin = None
+        if eco == 'eff':
+            plugin, target_path = _folder_path(ctx, params, must_exist=False, check_ignored=False)
+            mod_id = str(params.get('folder') or target_path.name)
+            in_mods = bool(params.get('inMods', True))
+        else:
+            raw_path = str(params.get('path') or '').strip()
+            if not raw_path:
+                raise invalid_params('library.modDetails requires "path" for EFMI/BEM')
+            target_path = Path(raw_path)
+            mod_id = str(params.get('modId') or target_path.name)
+            in_mods = bool(params.get('inActiveDir', True))
+        return inspect_mod_details(
+            ctx,
+            ecosystem=eco,
+            mod_path=target_path,
+            mod_id=mod_id,
+            in_mods=in_mods,
+            plugin_dir=plugin,
+        )
+
+    def library_update_mod_meta(ctx: ServerContext, params):
+        if not isinstance(params, dict):
+            raise invalid_params('library.updateModMeta expects an object')
+        from studio.core.mod_library.meta_store import update_mod_meta
+
+        eco = str(params.get('ecosystem') or 'eff').strip().lower()
+        if eco not in ('eff', 'efmi', 'bem'):
+            raise invalid_params(f'unsupported ecosystem: {eco}')
+        patch = params.get('patch')
+        if not isinstance(patch, dict):
+            raise invalid_params('library.updateModMeta requires a "patch" object')
+        if eco == 'eff':
+            _, target_path = _folder_path(ctx, params, must_exist=False, check_ignored=False)
+            mod_id = str(params.get('folder') or target_path.name)
+        else:
+            raw_path = str(params.get('path') or '').strip()
+            if not raw_path:
+                raise invalid_params('library.updateModMeta requires "path" for EFMI/BEM')
+            target_path = Path(raw_path)
+            mod_id = str(params.get('modId') or target_path.name)
+        saved = update_mod_meta(ctx.data_root, eco, str(target_path), patch, mod_id=mod_id)
+        if eco == 'eff':
+            snap = _changed(ctx)
+        elif eco == 'efmi':
+            snap = _efmi_scan_changed(ctx)
+        else:
+            from studio.ecosystems.registry import get_adapter
+            snap = get_adapter('bem').scan_mods(ctx, force=False)
+            ctx.notify('ecosystem.mods.changed', {'ecosystem': 'bem', 'scan': snap})
+        return {'meta': saved, 'scan': snap}
+
+    def library_batch_action(ctx: ServerContext, params):
+        """Execute activate / deactivate / archive / trash / delete on multiple mods in one pass."""
+        if not isinstance(params, dict):
+            raise invalid_params('library.batchAction expects an object')
+        eco = str(params.get('ecosystem') or 'eff').strip().lower()
+        action = str(params.get('action') or '').strip().lower()
+        items = params.get('items')
+        if eco not in ('eff', 'efmi', 'bem'):
+            raise invalid_params(f'unsupported ecosystem: {eco}')
+        if action not in ('activate', 'deactivate', 'archive', 'trash', 'delete'):
+            raise invalid_params(f'unsupported batch action: {action}')
+        if not isinstance(items, list) or not items:
+            raise invalid_params('library.batchAction requires a non-empty "items" array')
+        if action in ('trash', 'delete') and params.get('confirm') is not True:
+            raise invalid_params(f'library.batchAction "{action}" requires "confirm": true')
+
+        succeeded: list[str] = []
+        errors: list[dict[str, str]] = []
+
+        if eco == 'eff':
+            with LIBRARY_MUTATION_LOCK:
+                plugin = _plugin_dir(ctx, params)
+                current = scan_raw_eff_library(
+                    ctx.resource_root, plugin, force=False, data_root=ctx.data_root
+                )
+                entry_map = {
+                    (str(e.get('folder_name') or ''), bool(e.get('in_mods'))): e
+                    for e in (current.get('entries') or [])
+                }
+                for raw in items:
+                    if not isinstance(raw, dict):
+                        continue
+                    folder = str(raw.get('folder') or raw.get('id') or '').strip()
+                    in_mods = bool(raw.get('inMods', True))
+                    if not folder:
+                        continue
+                    try:
+                        _, path = _folder_path(ctx, {'folder': folder, 'inMods': in_mods})
+                        if action == 'activate':
+                            activate_mod_in_library(
+                                ctx.resource_root, plugin, path.name, data_root=ctx.data_root
+                            )
+                        elif action in ('deactivate', 'archive'):
+                            if in_mods:
+                                deactivate_mod_to_library(plugin, path.name, data_root=ctx.data_root)
+                        elif action == 'trash':
+                            ent = entry_map.get((path.name, in_mods)) or {}
+                            trash_eff_mod(
+                                ctx.data_root,
+                                plugin,
+                                path.name,
+                                in_mods,
+                                char_id=str(ent.get('char_id') or ''),
+                                char_display=str(ent.get('char_display') or ''),
+                                size_mb=float(ent.get('size_mb') or 0.0),
+                            )
+                        elif action == 'delete':
+                            delete_eff_mod(plugin, path.name, in_mods, data_root=ctx.data_root)
+                        succeeded.append(path.name)
+                    except (OSError, ValueError, RuntimeError, JsonRpcError) as exc:
+                        errors.append({'id': folder, 'error': str(exc)})
+            snap = _changed(ctx)
+            return {'succeeded': succeeded, 'errors': errors, 'scan': snap}
+
+        if eco == 'efmi':
+            from studio.ecosystems.efmi.library import (
+                delete_efmi_mod,
+                scan_efmi_library,
+                set_efmi_mod_enabled,
+            )
+
+            with LIBRARY_MUTATION_LOCK:
+                mods_root = _efmi_mods_root(ctx)
+                scan_before = (
+                    scan_efmi_library(ctx, explicit_dir=str(mods_root))
+                    if action == 'trash'
+                    else {'entries': []}
+                )
+                entry_map = {str(e.get('id') or ''): e for e in (scan_before.get('entries') or [])}
+                for raw in items:
+                    if not isinstance(raw, dict):
+                        continue
+                    mid = str(raw.get('modId') or raw.get('id') or '').strip()
+                    if not mid:
+                        continue
+                    try:
+                        if action == 'activate':
+                            set_efmi_mod_enabled(ctx, mid, True, explicit_dir=str(mods_root))
+                        elif action in ('deactivate', 'archive'):
+                            set_efmi_mod_enabled(ctx, mid, False, explicit_dir=str(mods_root))
+                        elif action == 'trash':
+                            ent = entry_map.get(mid) or {}
+                            trash_efmi_mod(
+                                ctx.data_root,
+                                mods_root,
+                                mid,
+                                char_id=str(ent.get('char_id') or ''),
+                                char_display=str(ent.get('char_display') or ''),
+                                size_mb=float(ent.get('size_mb') or 0.0),
+                            )
+                        elif action == 'delete':
+                            delete_efmi_mod(ctx, mid, explicit_dir=str(mods_root))
+                        succeeded.append(mid)
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        errors.append({'id': mid, 'error': str(exc)})
+            snap = _efmi_scan_changed(ctx)
+            return {'succeeded': succeeded, 'errors': errors, 'scan': snap}
+
+        # BEM batch actions
+        from studio.ecosystems.bem.library import (
+            delete_bem_mod,
+            scan_bem_library,
+            set_bem_mods_enabled_batch,
+        )
+
+        if action in ('activate', 'deactivate', 'archive'):
+            want_on = action == 'activate'
+            desired = {
+                str(raw.get('modId') or raw.get('id') or '').strip(): want_on
+                for raw in items
+                if isinstance(raw, dict) and str(raw.get('modId') or raw.get('id') or '').strip()
+            }
+            act_ids, deact_ids = set_bem_mods_enabled_batch(ctx, desired)
+            succeeded = act_ids if want_on else deact_ids
+        else:
+            for raw in items:
+                if not isinstance(raw, dict):
+                    continue
+                mid = str(raw.get('modId') or raw.get('id') or '').strip()
+                if not mid:
+                    continue
+                try:
+                    delete_bem_mod(ctx, mid)
+                    succeeded.append(mid)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    errors.append({'id': mid, 'error': str(exc)})
+        snap = scan_bem_library(ctx, force=False)
+        ctx.notify('ecosystem.mods.changed', {'ecosystem': 'bem', 'scan': snap})
+        return {'succeeded': succeeded, 'errors': errors, 'scan': snap}
+
+    def library_reconvert(ctx: ServerContext, params):
+        """Queue one or more installed EFF packages for reconversion from their EFMI source."""
+        if not isinstance(params, dict):
+            raise invalid_params('library.reconvert expects an object')
+        from studio.core.export_manifest import read_export_manifest
+        from studio.core.mod_library.drop import classify_and_prepare_drop
+        from studio.core.mod_library.meta_store import (
+            get_mod_meta,
+            resolve_efmi_source,
+            update_mod_meta,
+        )
+        from studio.ecosystems.efmi.runtime import resolve_efmi_mods_dir
+        from studio.paths import Work
+        from studio.server.methods.queue import queue_for
+
+        raw_targets = params.get('items')
+        if not isinstance(raw_targets, list):
+            if params.get('folder'):
+                raw_targets = [{
+                    'folder': params['folder'],
+                    'inMods': bool(params.get('inMods', True)),
+                    'overrideSourcePath': params.get('overrideSourcePath') or '',
+                }]
+            else:
+                raise invalid_params('library.reconvert requires "folder" or "items"')
+
+        plugin = _plugin_dir(ctx, params)
+        efmi_mods_dir = resolve_efmi_mods_dir(ctx)
+        staging_root = ctx.data_root / Work.DROPPED
+        staging_root.mkdir(parents=True, exist_ok=True)
+        auto_start = bool(params.get('autoStart', False))
+
+        queued_entries: list[dict] = []
+        skipped: list[dict[str, str]] = []
+
+        for raw in raw_targets:
+            if not isinstance(raw, dict) or not raw.get('folder'):
+                continue
+            folder = str(raw['folder'])
+            in_mods = bool(raw.get('inMods', True))
+            override_src = str(raw.get('overrideSourcePath') or '').strip()
+            try:
+                _, pkg_dir = _folder_path(ctx, {'folder': folder, 'inMods': in_mods})
+            except JsonRpcError as exc:
+                skipped.append({'folder': folder, 'reason': exc.message})
+                continue
+
+            manifest = read_export_manifest(pkg_dir)
+            meta = get_mod_meta(ctx.data_root, 'eff', str(pkg_dir), mod_id=folder)
+            if override_src:
+                ov = Path(override_src)
+                if not ov.exists():
+                    skipped.append({'folder': folder, 'reason': f'source not found: {override_src}'})
+                    continue
+                update_mod_meta(ctx.data_root, 'eff', str(pkg_dir), {'linked_efmi_path': str(ov.resolve())})
+                meta = get_mod_meta(ctx.data_root, 'eff', str(pkg_dir), mod_id=folder)
+
+            src = resolve_efmi_source(
+                ctx.data_root,
+                manifest=manifest,
+                meta=meta,
+                efmi_mods_dir=efmi_mods_dir,
+                scan_efmi_library_fallback=True,
+            )
+            if not src.get('canOneClickReconvert') or not src.get('path'):
+                skipped.append({'folder': folder, 'reason': 'efmi_source_missing'})
+                continue
+
+            resolved_src = Path(str(src['path']))
+            mod_dir_for_convert: Path | None = None
+            if resolved_src.is_file():
+                try:
+                    kind, targets, _reason = classify_and_prepare_drop(resolved_src, staging_root)
+                except Exception as exc:  # noqa: BLE001
+                    skipped.append({'folder': folder, 'reason': str(exc)[:180]})
+                    continue
+                if kind != 'efmi' or not targets:
+                    skipped.append({'folder': folder, 'reason': 'archive_no_efmi'})
+                    continue
+                if len(targets) == 1:
+                    mod_dir_for_convert = Path(targets[0])
+                else:
+                    efmi_name = str(src.get('efmiName') or folder).casefold()
+                    matched = next(
+                        (Path(t) for t in targets if Path(t).name.casefold() == efmi_name),
+                        Path(targets[0]),
+                    )
+                    mod_dir_for_convert = matched
+            elif resolved_src.is_dir():
+                mod_dir_for_convert = resolved_src
+
+            if mod_dir_for_convert is None or not mod_dir_for_convert.is_dir():
+                skipped.append({'folder': folder, 'reason': 'efmi_source_missing'})
+                continue
+
+            saved_opts = (
+                dict(manifest.get('convert_options'))
+                if isinstance(manifest, dict) and isinstance(manifest.get('convert_options'), dict)
+                else {}
+            )
+            character = str((manifest or {}).get('character') or saved_opts.get('character') or '')
+            install_base = str(pkg_dir.parent)
+            q_item: dict = {
+                **saved_opts,
+                'modDir': str(mod_dir_for_convert),
+                'name': folder,
+                'character': character,
+                'installDir': install_base,
+                'forceOut': True,
+                'targetEcosystem': 'eff',
+                'enabled': True,
+            }
+            if src.get('archiveId'):
+                q_item['sourceArchiveId'] = src['archiveId']
+            if src.get('originPath'):
+                q_item['sourceOriginPath'] = src['originPath']
+            if src.get('gbModId'):
+                q_item['sourceGbModId'] = int(src['gbModId'])
+            if src.get('gbFileId'):
+                q_item['sourceGbFileId'] = int(src['gbFileId'])
+            queued_entries.append(q_item)
+
+        added, duplicates = queue_for(ctx).add_detailed(queued_entries) if queued_entries else ([], [])
+        started = False
+        if auto_start and added:
+            started = queue_for(ctx).start()
+        return {
+            'added': added,
+            'duplicates': duplicates,
+            'skipped': skipped,
+            'started': started,
+        }
+
+    def library_source_archive_summary(ctx: ServerContext, params):
+        del params
+        from studio.core.mod_library.source_archive import source_archive_summary
+        return source_archive_summary(ctx.data_root, ctx.settings())
+
+    def library_source_archive_clear(ctx: ServerContext, params):
+        del params
+        from studio.core.mod_library.source_archive import clear_source_archive, source_archive_summary
+        res = clear_source_archive(ctx.data_root)
+        return {**res, 'summary': source_archive_summary(ctx.data_root, ctx.settings())}
+
+    def library_source_archive_remove(ctx: ServerContext, params):
+        if not isinstance(params, dict) or not params.get('archiveId'):
+            raise invalid_params('library.sourceArchive.remove requires "archiveId"')
+        from studio.core.mod_library.source_archive import remove_archived_source, source_archive_summary
+        res = remove_archived_source(ctx.data_root, str(params['archiveId']))
+        return {**res, 'summary': source_archive_summary(ctx.data_root, ctx.settings())}
+
     registry['library.scan'] = library_scan
     registry['library.activate'] = library_activate
     registry['library.deactivate'] = library_deactivate
@@ -1325,3 +1680,10 @@ def register(registry: dict) -> None:
     registry['library.unignore'] = library_unignore
     registry['library.groups.list'] = library_groups_list
     registry['library.groups.save'] = library_groups_save
+    registry['library.modDetails'] = library_mod_details
+    registry['library.updateModMeta'] = library_update_mod_meta
+    registry['library.batchAction'] = library_batch_action
+    registry['library.reconvert'] = library_reconvert
+    registry['library.sourceArchive.summary'] = library_source_archive_summary
+    registry['library.sourceArchive.clear'] = library_source_archive_clear
+    registry['library.sourceArchive.remove'] = library_source_archive_remove

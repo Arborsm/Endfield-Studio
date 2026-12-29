@@ -349,6 +349,8 @@ class DownloadManager:
         kind, outcome, deploy_state, deploy_job_id, fallback_path = self._deploy_payload(
             dest,
             target_eco,
+            gb_mod_id=int(rec.get('modId') or 0),
+            gb_file_id=int(rec.get('fileId') or 0),
         )
         self._update(
             rec,
@@ -369,6 +371,9 @@ class DownloadManager:
         self,
         dest: Path,
         target_eco: str,
+        *,
+        gb_mod_id: int = 0,
+        gb_file_id: int = 0,
     ) -> tuple[str, dict[str, Any], str, str, str]:
         """Classify ``dest`` and execute ecosystem-aware deployment with fallback."""
         outcome: dict[str, Any] = {}
@@ -402,6 +407,14 @@ class DownloadManager:
                     outcome['imported'] = res.get('imported', [])
                     outcome['ecosystem'] = 'bem'
                     deploy_state = 'deployed'
+                    from studio.core.mod_library.meta_store import record_mod_import
+                    for row in outcome['imported']:
+                        p = row.get('path') if isinstance(row, dict) else row
+                        if p:
+                            record_mod_import(
+                                self.ctx.data_root, 'bem', str(p),
+                                origin='gamebanana', gb_mod_id=gb_mod_id, gb_file_id=gb_file_id,
+                            )
                 else:
                     outcome['mismatch'] = (
                         f'BEM package cannot be deployed to {target_eco.upper()}; '
@@ -415,12 +428,18 @@ class DownloadManager:
                 try:
                     if target_eco in ('', 'eff'):
                         from studio.server.methods.library import import_into_library
+                        from studio.core.mod_library.meta_store import record_mod_import
                         outcome['imported'] = import_into_library(
                             self.ctx,
                             eff_targets,
-                            params={},
+                            params={'origin': 'gamebanana'},
                             move_source=staged_eff is not None,
                         )
+                        for p in outcome['imported']:
+                            record_mod_import(
+                                self.ctx.data_root, 'eff', str(p),
+                                origin='gamebanana', gb_mod_id=gb_mod_id, gb_file_id=gb_file_id,
+                            )
                         outcome['ecosystem'] = 'eff'
                         deploy_state = 'deployed'
                     else:
@@ -445,6 +464,12 @@ class DownloadManager:
                             self.ctx, import_src, move_source=staged_efmi is not None
                         )
                         outcome['imported'] = res.get('imported', [])
+                        from studio.core.mod_library.meta_store import record_mod_import
+                        for p in outcome['imported']:
+                            record_mod_import(
+                                self.ctx.data_root, 'efmi', str(p),
+                                origin='gamebanana', gb_mod_id=gb_mod_id, gb_file_id=gb_file_id,
+                            )
                         outcome['ecosystem'] = 'efmi'
                         deploy_state = 'deployed'
                     finally:
@@ -452,8 +477,23 @@ class DownloadManager:
                             shutil.rmtree(staged_efmi, ignore_errors=True)
                 elif target_eco == 'eff':
                     from studio.core.characters import auto_detect_character
+                    from studio.core.export_manifest import compute_efmi_fingerprint
+                    from studio.core.mod_library.source_archive import archive_efmi_source_file
                     from studio.server.methods.queue import queue_for
-                    default_install = str(self.ctx.settings().get('install_dir') or '').strip()
+                    settings_now = self.ctx.settings()
+                    default_install = str(settings_now.get('install_dir') or '').strip()
+                    archived_entry = None
+                    if dest.is_file():
+                        first_fp = compute_efmi_fingerprint(Path(targets[0])) if targets else ''
+                        archived_entry = archive_efmi_source_file(
+                            self.ctx.data_root,
+                            dest,
+                            mod_name=Path(targets[0]).name if targets else dest.stem,
+                            fingerprint=first_fp,
+                            gb_mod_id=gb_mod_id,
+                            gb_file_id=gb_file_id,
+                            settings=settings_now,
+                        )
                     q_entries = []
                     for mod_p in targets:
                         try:
@@ -469,6 +509,12 @@ class DownloadManager:
                             'targetEcosystem': 'eff',
                             'enabled': True,
                         }
+                        if archived_entry and archived_entry.get('id'):
+                            item['sourceArchiveId'] = str(archived_entry['id'])
+                        if gb_mod_id:
+                            item['sourceGbModId'] = gb_mod_id
+                        if gb_file_id:
+                            item['sourceGbFileId'] = gb_file_id
                         if default_install:
                             item['installDir'] = default_install
                         q_entries.append(item)
@@ -544,6 +590,8 @@ class DownloadManager:
         kind, outcome, deploy_state, deploy_job_id, fallback_path = self._deploy_payload(
             src,
             target_eco,
+            gb_mod_id=int(rec.get('modId') or 0),
+            gb_file_id=int(rec.get('fileId') or 0),
         )
         self._update(
             rec,

@@ -74,6 +74,7 @@ def _bucket_paths(data_root: Path) -> dict[str, list[Path]]:
         'animestudio_bundles': [deps / 'animestudio-workspace' / 'cache' / 'bundles'],
         'downloads': [deps / '_downloads', root / Work.GAMEBANANA],
         'official_sources': [root / 'inputs' / 'eff-character-sources'],
+        'efmi_source_archive': [root / Work.EFMI_SOURCE_ARCHIVE],
     }
 
 
@@ -175,6 +176,13 @@ def clear_cache_buckets(data_root: Path, bucket_ids: list[str] | None = None) ->
     if 'viewer_official' in targets:
         migrate_legacy_official_characters(data_root)
     for key in targets:
+        if key == 'efmi_source_archive':
+            from studio.core.mod_library.source_archive import clear_source_archive
+            res = clear_source_archive(data_root)
+            freed_total += int(res.get('freedBytes') or 0)
+            files_total += int(res.get('cleared') or 0)
+            cleared.append(key)
+            continue
         paths = buckets_map.get(key)
         if not paths:
             continue

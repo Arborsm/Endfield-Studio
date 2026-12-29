@@ -40,6 +40,7 @@ _EDITABLE_KEYS = {
     'autoLod', 'autoLodPreset', 'autoLodProtectFace', 'autoLodProtectHair', 'autoLodLockBorder',
     'generateStudioPanel', 'cutoutMode', 'cutoutMaxDim', 'materialHighlightPolicy',
     'deploy', 'autoEnable', 'staticOnly', 'bemName', 'bemAuthor', 'bemDir',
+    'sourceArchiveId', 'sourceOriginPath', 'sourceGbModId', 'sourceGbFileId',
 }
 
 

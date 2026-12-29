@@ -51,6 +51,8 @@ EXPECTED_METHODS = {
     'library.profiles.list', 'library.profiles.save', 'library.profiles.apply', 'library.profiles.delete',
     'library.rename', 'library.trash.list', 'library.restore', 'library.purge',
     'library.ignore', 'library.unignore', 'library.groups.list', 'library.groups.save',
+    'library.modDetails', 'library.updateModMeta', 'library.batchAction', 'library.reconvert',
+    'library.sourceArchive.summary', 'library.sourceArchive.clear', 'library.sourceArchive.remove',
     'viewer.describe', 'viewer.texture', 'viewer.clips', 'viewer.fetchClip', 'viewer.potential', 'viewer.motionAsset', 'viewer.stage', 'viewer.decoClip', 'viewer.saveState', 'viewer.listPackages', 'viewer.faceRig', 'viewer.savePreview',
     'gb.categories', 'gb.feed', 'gb.detail', 'gb.posts', 'gb.postReplies', 'gb.updates',
     'gb.download.start', 'gb.download.redeploy', 'gb.download.list', 'gb.download.cancel', 'gb.download.remove', 'gb.download.clear',

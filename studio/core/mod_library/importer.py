@@ -596,6 +596,8 @@ def import_eff_source(
     overwrite: bool = False,
     *,
     move_source: bool = False,
+    data_root: Path | None = None,
+    origin: str = 'imported',
 ) -> list[Path]:
     """Import an EFF mod folder or archive (.zip/.7z/.rar) into ``<plugin_dir>/mod_library/``."""
     src = Path(src_path).resolve()
@@ -637,6 +639,9 @@ def import_eff_source(
                     _copy_sibling_preview(pkg, dst, staging)
                 (dst / '.studio-staged').unlink(missing_ok=True)
                 set_folder_inis_live(dst, make_live=False)
+                if data_root is not None:
+                    from studio.core.mod_library.meta_store import record_mod_import
+                    record_mod_import(data_root, 'eff', dst, origin=origin)
                 imported.append(dst)
         return imported
 
@@ -665,6 +670,9 @@ def import_eff_source(
                 _copy_sibling_preview(pkg, dst, src)
                 (dst / '.studio-staged').unlink(missing_ok=True)
             set_folder_inis_live(dst, make_live=False)
+            if data_root is not None:
+                from studio.core.mod_library.meta_store import record_mod_import
+                record_mod_import(data_root, 'eff', dst, origin=origin)
             imported.append(dst)
         if move_source and src.exists():
             shutil.rmtree(src, ignore_errors=True)

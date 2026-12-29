@@ -10,6 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from studio.core.characters import list_characters
+from studio.core.mod_library.meta_store import (
+    ensure_imported_at_batch,
+    format_timestamp,
+    logical_mod_key,
+    record_mod_import,
+)
 from studio.core.mod_profiles import compute_character_conflicts, normalized_character
 from studio.ecosystems.base import ModRecord, make_thumbnail_from_bytes
 from studio.ecosystems.bem.reader import (
@@ -238,6 +244,26 @@ def scan_bem_library(ctx: Any, *, explicit_dir: str | None = None, force: bool =
         stale = [k for k in _BEM_SUMMARY_CACHE if k.startswith(root_prefix) and k not in live_keys]
         for k in stale:
             _BEM_SUMMARY_CACHE.pop(k, None)
+
+    data_root = getattr(ctx, 'data_root', None)
+    if data_root is not None and entries:
+        meta_by_key = ensure_imported_at_batch(
+            data_root,
+            [
+                {'ecosystem': 'bem', 'path': e['path'], 'id': e['id'], 'origin': 'local'}
+                for e in entries
+            ],
+        )
+        for e in entries:
+            mrec = meta_by_key.get(logical_mod_key('bem', e['path'], e['id'])) or {}
+            ts = float(mrec.get('imported_at') or 0.0)
+            e['imported_at'] = ts
+            emeta = e.setdefault('meta', {})
+            emeta['imported_at'] = ts
+            emeta['imported_at_iso'] = format_timestamp(ts)
+            emeta['origin'] = str(mrec.get('origin') or 'local')
+            emeta['note'] = str(mrec.get('note') or '')
+            emeta['tags'] = list(mrec.get('tags') or [])
 
     conflict_chars = sorted(cid for cid, cnt in active_by_char.items() if cnt > 1)
     entries.sort(key=lambda e: (not e['enabled'], e['name'].lower()))
@@ -472,6 +498,7 @@ def import_bem_source(
                     'package': rel_pkg,
                 },
             })
+            record_mod_import(getattr(ctx, 'data_root', None), 'bem', final_dest, origin='imported')
             imported.append({'packageId': pkg_id, 'path': str(final_dest), 'name': summary['name']})
 
         if kind == 'bem':
@@ -504,5 +531,6 @@ def import_bem_source(
                     'package': dest.relative_to(bem_root).as_posix(),
                 },
             })
+            record_mod_import(getattr(ctx, 'data_root', None), 'bem', dest, origin='imported')
             imported.append({'packageId': pkg_id, 'path': str(dest), 'name': summary['name']})
     return imported

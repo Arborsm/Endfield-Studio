@@ -17,23 +17,35 @@ export function ExportStaleBadge({ item }: { item: LibraryItem }) {
   if (!severity) {
     return null;
   }
+  // Keep main cards clean: only surface a converter upgrade badge when a local
+  // EFMI source (or retained archive) is ready for one-click reconversion.
+  if (severity === 'upgrade' && !item.canReconvert) {
+    return null;
+  }
   const staleReason =
     typeof item.meta.export_stale_reason === 'string' ? item.meta.export_stale_reason : '';
   const exportedAt =
     typeof item.meta.exported_at === 'string' ? item.meta.exported_at : '';
   const critical = severity === 'critical';
+  const isUpgrade = severity === 'upgrade';
   return (
     <span
-      title={`${staleReason}${exportedAt ? ` · exported ${exportedAt}` : ''}`}
+      title={`${staleReason}${exportedAt ? ` · ${exportedAt}` : ''}`}
       className="lib-cover-pill"
       style={{
-        background: critical ? 'rgba(185, 28, 28, 0.92)' : 'rgba(180, 83, 9, 0.92)',
+        background: critical
+          ? 'rgba(185, 28, 28, 0.92)'
+          : isUpgrade
+            ? 'rgba(14, 116, 144, 0.92)'
+            : 'rgba(180, 83, 9, 0.92)',
         color: '#FFF7ED',
       }}
     >
       {critical
         ? t('library.exportStaleCritical', '需重建')
-        : t('library.exportStaleInfo', '建议重建')}
+        : isUpgrade
+          ? t('library.exportUpgradeReady', '可升级')
+          : t('library.exportStaleInfo', '建议重建')}
     </span>
   );
 }
@@ -42,10 +54,12 @@ export function EffHeaderActions({
   busy,
   scanLoaded,
   onLibraryChanged,
+  inCapsule = false,
 }: {
   busy: boolean;
   scanLoaded: boolean;
   onLibraryChanged?: () => void;
+  inCapsule?: boolean;
 }) {
   const { t } = useTranslation();
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
@@ -112,24 +126,46 @@ export function EffHeaderActions({
     };
   }, [diagnosticsData]);
 
+  const tooltipText = entryStatus.metric
+    ? `${t('library.texdiag.entry', '显存优化')} · ${entryStatus.metric}`
+    : t('library.texdiag.entry', '显存优化');
+
   return (
     <>
-      <button
-        type="button"
-        className="lib-head-btn lib-texdiag-entry"
-        data-risk={entryStatus.risk}
-        disabled={busy}
-        onClick={() => setDiagnosticsOpen(true)}
-      >
-        <ActivityIcon size={13} />
-        <span>{t('library.texdiag.entry', '显存优化')}</span>
-        {entryStatus.metric ? (
-          <span className="lib-texdiag-metric">
-            <span className={`lib-head-dot is-${entryStatus.risk}`} aria-hidden="true" />
-            {entryStatus.metric}
-          </span>
-        ) : null}
-      </button>
+      {inCapsule ? (
+        <button
+          type="button"
+          className="lib-cap-btn"
+          data-risk={entryStatus.risk}
+          disabled={busy}
+          title={tooltipText}
+          aria-label={tooltipText}
+          onClick={() => setDiagnosticsOpen(true)}
+        >
+          <ActivityIcon size={14} />
+          {entryStatus.risk !== 'loading' ? (
+            <span className={`lib-cap-dot is-${entryStatus.risk}`} aria-hidden="true" />
+          ) : null}
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="lib-head-btn lib-texdiag-entry"
+          data-risk={entryStatus.risk}
+          disabled={busy}
+          title={tooltipText}
+          onClick={() => setDiagnosticsOpen(true)}
+        >
+          <ActivityIcon size={13} />
+          <span>{t('library.texdiag.entry', '显存优化')}</span>
+          {entryStatus.metric ? (
+            <span className="lib-texdiag-metric">
+              <span className={`lib-head-dot is-${entryStatus.risk}`} aria-hidden="true" />
+              {entryStatus.metric}
+            </span>
+          ) : null}
+        </button>
+      )}
       <TextureDiagnosticsWorkbench
         open={diagnosticsOpen}
         onClose={() => setDiagnosticsOpen(false)}

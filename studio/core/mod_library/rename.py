@@ -146,6 +146,11 @@ def rename_eff_mod(
         rename_folder_references(data_root, plugin_dir, old, clean_new)
     except Exception:  # noqa: BLE001 - reference sync must not undo the rename
         pass
+    try:
+        from studio.core.mod_library.meta_store import rename_mod_meta
+        rename_mod_meta(data_root, 'eff', src, dst)
+    except Exception:  # noqa: BLE001 - metadata sync must not undo the rename
+        pass
     return {
         'old': old,
         'new': clean_new,

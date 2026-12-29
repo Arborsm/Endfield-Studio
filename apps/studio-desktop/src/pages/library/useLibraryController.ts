@@ -72,7 +72,30 @@ export function useLibraryController(ecosystem: EcosystemId) {
   const [charFilter, setCharFilter] = useState('');
   const [charSearch, setCharSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [sortMode, setSortMode] = useState<SortMode>('active');
+  const [sortMode, setSortModeState] = useState<SortMode>(() => {
+    const saved = settings.library_sort_mode;
+    if (
+      saved === 'active' ||
+      saved === 'imported_desc' ||
+      saved === 'imported_asc' ||
+      saved === 'name' ||
+      saved === 'size' ||
+      saved === 'switches'
+    ) {
+      return saved;
+    }
+    return 'active';
+  });
+  const setSortMode = useCallback(
+    (next: SortMode) => {
+      setSortModeState(next);
+      updateSettings({ library_sort_mode: next });
+      void call('settings.set', { patch: { library_sort_mode: next } }).catch(() => undefined);
+    },
+    [updateSettings],
+  );
+  const [upgradeFilter, setUpgradeFilter] = useState<'none' | 'ready' | 'missing'>('none');
+  const [upgradeBannerDismissed, setUpgradeBannerDismissed] = useState(false);
   const [showCharRail, setShowCharRail] = useState(true);
   const [selectedId, setSelectedId] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(
@@ -138,6 +161,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
     setCharFilter('');
     setGroupFilter('');
     setConflictIds([]);
+    setUpgradeFilter('none');
     setNotice('');
     setError('');
     setImportOpen(false);
@@ -391,7 +415,28 @@ export function useLibraryController(ecosystem: EcosystemId) {
         (e) =>
           e.name.toLowerCase().includes(needle) ||
           displayCharOf(e).toLowerCase().includes(needle) ||
-          e.id.toLowerCase().includes(needle),
+          e.id.toLowerCase().includes(needle) ||
+          (e.note ?? '').toLowerCase().includes(needle) ||
+          (e.tags ?? []).some((tag) => tag.toLowerCase().includes(needle)),
+      );
+    }
+    if (upgradeFilter === 'ready') {
+      list = list.filter(
+        (e) =>
+          e.ecosystem === 'eff' &&
+          Boolean(e.canReconvert) &&
+          ((e.missedMilestonesCount ?? 0) > 0 ||
+            e.meta.export_severity === 'critical' ||
+            e.meta.export_severity === 'info'),
+      );
+    } else if (upgradeFilter === 'missing') {
+      list = list.filter(
+        (e) =>
+          e.ecosystem === 'eff' &&
+          !e.canReconvert &&
+          ((e.missedMilestonesCount ?? 0) > 0 ||
+            e.meta.export_severity === 'critical' ||
+            e.meta.export_severity === 'info'),
       );
     }
     return list;
@@ -405,6 +450,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
     groupNameByKey,
     conflictIds,
     conflictIdSet,
+    upgradeFilter,
   ]);
   const statusCounts = useMemo(() => {
     let active = 0;
@@ -437,6 +483,22 @@ export function useLibraryController(ecosystem: EcosystemId) {
         const ch = collator.compare(displayCharOf(a), displayCharOf(b));
         return ch !== 0 ? ch : collator.compare(a.name, b.name);
       }
+      if (sortMode === 'imported_desc') {
+        const aTs = a.importedAt ?? 0;
+        const bTs = b.importedAt ?? 0;
+        if (bTs !== aTs) {
+          return bTs - aTs;
+        }
+        return collator.compare(a.name, b.name);
+      }
+      if (sortMode === 'imported_asc') {
+        const aTs = (a.importedAt ?? 0) > 0 ? (a.importedAt ?? 0) : Number.MAX_SAFE_INTEGER;
+        const bTs = (b.importedAt ?? 0) > 0 ? (b.importedAt ?? 0) : Number.MAX_SAFE_INTEGER;
+        if (aTs !== bTs) {
+          return aTs - bTs;
+        }
+        return collator.compare(a.name, b.name);
+      }
       if (sortMode === 'size') {
         return b.sizeMb - a.sizeMb;
       }
@@ -448,8 +510,40 @@ export function useLibraryController(ecosystem: EcosystemId) {
     return sorted;
   }, [scopedByCharAndQuery, statusFilter, sortMode, displayCharOf, collator]);
 
+  const upgradableReadyItems = useMemo(
+    () =>
+      ecosystem === 'eff'
+        ? entries.filter(
+            (e) =>
+              Boolean(e.canReconvert) &&
+              ((e.missedMilestonesCount ?? 0) > 0 ||
+                e.meta.export_severity === 'critical' ||
+                e.meta.export_severity === 'info'),
+          )
+        : [],
+    [ecosystem, entries],
+  );
+  const upgradableMissingItems = useMemo(
+    () =>
+      ecosystem === 'eff'
+        ? entries.filter(
+            (e) =>
+              !e.canReconvert &&
+              ((e.missedMilestonesCount ?? 0) > 0 ||
+                e.meta.export_severity === 'critical' ||
+                e.meta.export_severity === 'info'),
+          )
+        : [],
+    [ecosystem, entries],
+  );
+
   const hasActiveFilters = Boolean(
-    query.trim() || charFilter || groupFilter || statusFilter !== 'all' || conflictIds.length > 0,
+    query.trim() ||
+      charFilter ||
+      groupFilter ||
+      statusFilter !== 'all' ||
+      conflictIds.length > 0 ||
+      upgradeFilter !== 'none',
   );
   const resetFilters = () => {
     setQuery('');
@@ -458,6 +552,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
     setCharSearch('');
     setStatusFilter('all');
     setConflictIds([]);
+    setUpgradeFilter('none');
   };
 
   const switchViewMode = (mode: 'grid' | 'list') => {
@@ -927,6 +1022,110 @@ export function useLibraryController(ecosystem: EcosystemId) {
 
   const clearChecked = () => setCheckedIds({});
 
+  const selectAllFiltered = useCallback(() => {
+    const next: Record<string, boolean> = {};
+    for (const item of filtered) {
+      next[item.id] = true;
+    }
+    setCheckedIds(next);
+  }, [filtered]);
+
+  const handleBatchAction = async (
+    action: 'activate' | 'deactivate' | 'archive' | 'trash' | 'delete',
+    items: LibraryItem[],
+  ) => {
+    if (!items.length) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const res = await call('library.batchAction', {
+        ecosystem,
+        action,
+        confirm: action === 'trash' || action === 'delete',
+        items: items.map((it) =>
+          ecosystem === 'eff'
+            ? { folder: it.id, inMods: it.inActiveDir }
+            : { modId: it.id, id: it.id },
+        ),
+      });
+      if (res.scan && Array.isArray(res.scan.entries)) {
+        setScan(
+          ecosystem === 'eff'
+            ? normalizeEffScan(res.scan as EffLibraryScanResult)
+            : normalizeEcoScan(res.scan as EcosystemLibraryScanResult),
+        );
+      } else {
+        refresh(true);
+      }
+      if (action === 'trash' || action === 'delete') {
+        clearChecked();
+        void refreshTrash();
+      }
+      const okCount = res.succeeded?.length ?? 0;
+      const errCount = res.errors?.length ?? 0;
+      setNotice(
+        errCount > 0
+          ? t('library.batchDoneWithErrors', '已完成 {{ok}} 项，{{err}} 项失败', {
+              ok: okCount,
+              err: errCount,
+            })
+          : t('library.batchDone', '已批量处理 {{count}} 个模组', { count: okCount }),
+      );
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReconvertItems = async (
+    items: LibraryItem[],
+    overrideSourcePath?: string,
+    autoStart = false,
+  ) => {
+    if (!items.length) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const res = await call('library.reconvert', {
+        items: items.map((it) => ({
+          folder: it.id,
+          inMods: it.inActiveDir,
+          ...(overrideSourcePath ? { overrideSourcePath } : {}),
+        })),
+        autoStart,
+      });
+      const addedCount = res.added?.length ?? 0;
+      const skippedCount = res.skipped?.length ?? 0;
+      if (addedCount > 0) {
+        setNotice(
+          t('library.reconvertQueued', '已将 {{count}} 个模组加入转换队列', {
+            count: addedCount,
+          }),
+        );
+        void navigate({ to: '/queue' });
+      } else if (skippedCount > 0) {
+        setError(
+          t('library.reconvertSkipped', '未能加入队列：{{count}} 个模组缺少原 EFMI 来源', {
+            count: skippedCount,
+          }),
+        );
+      } else {
+        setNotice(t('library.reconvertAlreadyQueued', '这些模组已在转换队列中'));
+        void navigate({ to: '/queue' });
+      }
+    } catch (err) {
+      setError(String(err));
+      throw err;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const selectChar = (name: string) => {
     setConflictIds([]);
     setGroupFilter('');
@@ -1088,6 +1287,12 @@ export function useLibraryController(ecosystem: EcosystemId) {
     },
     sortMode,
     setSortMode,
+    upgradeFilter,
+    setUpgradeFilter,
+    upgradeBannerDismissed,
+    setUpgradeBannerDismissed,
+    upgradableReadyItems,
+    upgradableMissingItems,
     showCharRail,
     setShowCharRail,
     selectedId,
@@ -1139,6 +1344,9 @@ export function useLibraryController(ecosystem: EcosystemId) {
     checkedIds,
     toggleChecked,
     clearChecked,
+    selectAllFiltered,
+    handleBatchAction,
+    handleReconvertItems,
     handleImportEco,
     openInViewer,
     sendToConvert,

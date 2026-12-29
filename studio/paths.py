@@ -52,6 +52,7 @@ class Work:
     CORPUS = ROOT / 'corpus'
     ARCHIVE = ROOT / 'archive'
     LIBRARY_TRASH = ARCHIVE / 'trash' / 'library'
+    EFMI_SOURCE_ARCHIVE = ARCHIVE / 'efmi-sources'
     SCRATCH = ROOT / 'scratch'
     RESEARCH = ROOT / 'research'
 
@@ -65,6 +66,7 @@ class Work:
     AI_VAULT = CONFIG / 'ai/ai-credentials.vault.json'
     AI_USAGE = CONFIG / 'ai/ai-usage.json'
     LIBRARY_PREFS = CONFIG / 'library-prefs.json'
+    LIBRARY_META = CONFIG / 'library-meta.json'
     TEXTURE_PROJECTS = CONFIG / 'texture-projects'
     TEXTURE_CACHE = CACHE / 'ui-textures'
 

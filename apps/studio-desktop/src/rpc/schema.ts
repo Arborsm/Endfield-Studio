@@ -191,6 +191,132 @@ export interface EffModEntry {
   export_severity?: string;
   export_studio_version?: string;
   exported_at?: string;
+  imported_at?: number;
+  imported_at_iso?: string;
+  origin?: string;
+  note?: string;
+  tags?: string[];
+  converter_rev?: number;
+  missed_milestones_count?: number;
+  source_status?: string;
+  can_reconvert?: boolean;
+}
+
+export interface ConverterMilestoneInfo {
+  rev: number;
+  minVersion: string;
+  titleKey: string;
+  summary: string;
+  tags: string[];
+}
+
+export interface EfmiSourceResolution {
+  status: 'available' | 'archived' | 'efmi_library' | 'gamebanana' | 'missing';
+  path: string;
+  isArchive: boolean;
+  archiveId: string;
+  archiveSizeBytes: number;
+  originPath: string;
+  efmiName: string;
+  fingerprint: string;
+  gbModId: number;
+  gbFileId: number;
+  gbUrl: string;
+  canOneClickReconvert: boolean;
+}
+
+export interface ModDetailsResult {
+  ecosystem: EcosystemId;
+  id: string;
+  path: string;
+  exists: boolean;
+  fileCount: number;
+  diskMb: number;
+  importedAt: number;
+  importedAtIso: string;
+  modifiedAt: number;
+  modifiedAtIso: string;
+  origin: string;
+  note: string;
+  tags: string[];
+  gbUrl: string;
+  gbModId: number;
+  gbFileId: number;
+  currentStudioVersion: string;
+  currentConverterRev: number;
+  // EFF-specific
+  location?: string;
+  isJunction?: boolean;
+  junctionTarget?: string;
+  isStudioExport?: boolean;
+  manifest?: Record<string, unknown> | null;
+  exportStatus?: {
+    state: string;
+    severity: string;
+    reason: string;
+    converterRev: number;
+    dismissedRev: number;
+    missedMilestones: ConverterMilestoneInfo[];
+  };
+  source?: EfmiSourceResolution | null;
+  resources?: {
+    textureCount: number;
+    textureMb: number;
+    meshMb: number;
+    meshGpuMb: number;
+    vramMb: number;
+    lod0Triangles: number;
+    lodLevels: number[];
+    hasRealLods: boolean;
+    hasAutoLod: boolean;
+    hasLodBackup: boolean;
+    estimatedRenderers: number;
+    count8k: number;
+    count4k: number;
+    mip1Count: number;
+    uncompressedCount: number;
+    optimizedMode: string | null;
+    hasTextureBackup: boolean;
+    textureBackupMb: number;
+  } | null;
+  switches?: EffSwitchRow[];
+  linkedTexture?: { id: string; enabled: boolean } | null;
+  // EFMI-specific
+  fingerprint?: string;
+  hasProfileSupplement?: boolean;
+  iniFiles?: string[];
+  convertedPackages?: Array<{
+    folder: string;
+    path: string;
+    inMods: boolean;
+    active: boolean;
+    studioVersion: string;
+    exportedAt: string;
+  }>;
+  // BEM-specific
+  bem?: {
+    packageId?: string;
+    formatVersion?: string;
+    author?: string;
+    version?: string;
+    characterId?: string;
+    capabilities?: string[];
+    appearances?: Array<{ id: string; name: string }>;
+    optionGroups?: Array<{ id: string; name: string }>;
+    parameterCount?: number;
+    driverCount?: number;
+    drivers?: Array<{ id: string; name: string; default_hotkey?: string }>;
+    error?: string;
+  };
+}
+
+export interface SourceArchiveSummary {
+  enabled: boolean;
+  maxGb: number;
+  totalBytes: number;
+  totalMb: number;
+  count: number;
+  dir: string;
 }
 
 export interface EffLibraryScanResult {
@@ -2178,6 +2304,74 @@ export interface RpcMethodMap {
       ecosystem?: 'eff';
     },
     { groups: LibraryGroup[]; char_assignments?: LibraryCharAssignments }
+  >;
+  'library.modDetails': RpcEndpoint<
+    {
+      ecosystem?: EcosystemId;
+      folder?: string;
+      inMods?: boolean;
+      path?: string;
+      modId?: string;
+      inActiveDir?: boolean;
+    },
+    ModDetailsResult
+  >;
+  'library.updateModMeta': RpcEndpoint<
+    {
+      ecosystem?: EcosystemId;
+      folder?: string;
+      inMods?: boolean;
+      path?: string;
+      modId?: string;
+      patch: {
+        note?: string;
+        tags?: string[];
+        dismissedConverterRev?: number;
+        linkedEfmiPath?: string;
+        gbUrl?: string;
+      };
+    },
+    {
+      meta: Record<string, unknown>;
+      scan?: EffLibraryScanResult | EcosystemLibraryScanResult;
+    }
+  >;
+  'library.batchAction': RpcEndpoint<
+    {
+      ecosystem?: EcosystemId;
+      action: 'activate' | 'deactivate' | 'archive' | 'trash' | 'delete';
+      items: Array<{ folder?: string; id?: string; modId?: string; inMods?: boolean }>;
+      confirm?: boolean;
+    },
+    {
+      succeeded: string[];
+      errors: Array<{ id: string; error: string }>;
+      scan?: EffLibraryScanResult | EcosystemLibraryScanResult;
+    }
+  >;
+  'library.reconvert': RpcEndpoint<
+    {
+      folder?: string;
+      inMods?: boolean;
+      overrideSourcePath?: string;
+      items?: Array<{ folder: string; inMods?: boolean; overrideSourcePath?: string }>;
+      autoStart?: boolean;
+    },
+    {
+      added: Array<Record<string, unknown>>;
+      duplicates: Array<Record<string, unknown>>;
+      skipped: Array<{ folder: string; reason: string }>;
+      started: boolean;
+    }
+  >;
+  'library.sourceArchive.summary': RpcEndpoint<void | Record<string, never>, SourceArchiveSummary>;
+  'library.sourceArchive.clear': RpcEndpoint<
+    void | Record<string, never>,
+    { cleared: number; freedBytes: number; freedMb: number; summary: SourceArchiveSummary }
+  >;
+  'library.sourceArchive.remove': RpcEndpoint<
+    { archiveId: string },
+    { removed: boolean; freedBytes: number; summary: SourceArchiveSummary }
   >;
   'library.import': RpcEndpoint<
     { sourcePath: string; overwrite?: boolean },

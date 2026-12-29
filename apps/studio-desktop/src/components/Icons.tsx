@@ -618,3 +618,19 @@ export const AlertIcon = (p: IconProps) => (
     <circle cx="12" cy="17.2" r="0.8" fill="currentColor" stroke="none" />
   </Svg>
 );
+
+export const SortArrowsIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M7 4v16" />
+    <path d="M3.5 7.5 7 4l3.5 3.5" />
+    <path d="M17 20V4" />
+    <path d="M13.5 16.5 17 20l3.5-3.5" />
+  </Svg>
+);
+
+export const CheckSquareIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="3.5" y="3.5" width="17" height="17" rx="3.5" />
+    <path d="M8 12.2 10.8 15 16.2 9.2" />
+  </Svg>
+);

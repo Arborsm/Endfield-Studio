@@ -14,7 +14,11 @@ from studio.core.characters import auto_detect_character
 from studio.core.characters import load_mod_profile
 from studio.core.characters import mod_stem
 from studio.core.characters import resolve_character
-from studio.core.export_manifest import write_export_manifest
+from studio.core.export_manifest import (
+    compute_efmi_fingerprint,
+    read_export_manifest,
+    write_export_manifest,
+)
 from studio.core.official_sources import canonical_package_path
 from studio.core.official_sources import find_official_character_source
 from studio.core.settings import apply_wine_environment
@@ -1108,12 +1112,147 @@ def _run_conversion(args: argparse.Namespace, root: Path, run_python_fn: Callabl
         )
 
     if not args.dry_run:
+        # Collect EFMI source provenance, optional raw archive retention, and
+        # preserve existing imported_at / preview when reconverting over an installed mod.
+        source_meta_in: dict[str, Any] = {}
+        raw_smeta = str(getattr(args, 'source_meta', '') or '').strip()
+        if raw_smeta:
+            try:
+                parsed_sm = json.loads(raw_smeta)
+                if isinstance(parsed_sm, dict):
+                    source_meta_in = parsed_sm
+            except ValueError:
+                source_meta_in = {}
+
+        staged_origin = ''
+        is_staged_mod = False
+        for probe_dir in (mod, mod.parent, mod.parent.parent):
+            marker = probe_dir / '.studio-staged'
+            if marker.is_file():
+                is_staged_mod = True
+                try:
+                    staged_origin = marker.read_text(encoding='utf-8', errors='ignore').strip()
+                except OSError:
+                    staged_origin = ''
+                break
+
+        fp = compute_efmi_fingerprint(mod)
+        gb_mod_id = int(source_meta_in.get('gb_mod_id') or 0)
+        gb_file_id = int(source_meta_in.get('gb_file_id') or 0)
+        archive_id = str(source_meta_in.get('archive_id') or '').strip()
+        origin_path = str(source_meta_in.get('origin_path') or staged_origin or '').strip()
+
+        if not archive_id and origin_path:
+            orig_p = Path(origin_path)
+            if orig_p.is_file() and orig_p.suffix.lower() in ('.zip', '.7z', '.rar'):
+                try:
+                    from studio.core.mod_library.source_archive import archive_efmi_source_file
+                    archived = archive_efmi_source_file(
+                        data_dir,
+                        orig_p,
+                        mod_name=mod.name,
+                        fingerprint=fp,
+                        gb_mod_id=gb_mod_id,
+                        gb_file_id=gb_file_id,
+                        settings=saved_settings,
+                    )
+                    if archived and archived.get('id'):
+                        archive_id = str(archived['id'])
+                except OSError:
+                    pass
+
+        source_info: dict[str, Any] = {
+            'efmi_name': mod.name,
+            'efmi_fingerprint': fp,
+            'origin': (
+                'gamebanana'
+                if gb_mod_id
+                else ('dropped_archive' if is_staged_mod else 'local_dir')
+            ),
+        }
+        if not is_staged_mod:
+            source_info['efmi_path'] = str(mod.resolve())
+        elif origin_path and not Path(origin_path).is_file():
+            source_info['efmi_path'] = origin_path
+        if archive_id:
+            source_info['archive_id'] = archive_id
+        if gb_mod_id:
+            source_info['gb_mod_id'] = gb_mod_id
+            source_info['gb_url'] = f'https://gamebanana.com/mods/{gb_mod_id}'
+        if gb_file_id:
+            source_info['gb_file_id'] = gb_file_id
+
+        convert_options: dict[str, Any] = {
+            'lods': str(args.lods or '0,1,2,3'),
+            'switches': not bool(args.no_switches),
+            'colors': not bool(args.no_colors),
+            'ttl': not bool(args.no_ttl),
+            'physics': str(args.physics or 'off'),
+            'materialHighlightPolicy': str(getattr(args, 'material_highlight_policy', 'auto') or 'auto'),
+            'generateStudioPanel': not bool(getattr(args, 'no_studio_panel', False)),
+            'optimizeTextures': bool(getattr(args, 'optimize_textures', False)),
+            'textureTier': texopt_label,
+            'textureMipPolicy': texopt_policy,
+            'textureCompressRgba': bool(texopt_compress),
+            'autoLod': bool(getattr(args, 'auto_lod', False)),
+            'autoLodPreset': str(getattr(args, 'auto_lod_preset', 'quality') or 'quality'),
+        }
+        if getattr(args, 'drop_part', None):
+            convert_options['dropParts'] = list(args.drop_part)
+        if getattr(args, 'cutout_mode', None):
+            convert_options['cutoutMode'] = str(args.cutout_mode)
+
+        features: list[str] = []
+        if str(args.physics or 'off') == 'inherit':
+            features.append('physics')
+        if bool(getattr(args, 'auto_lod', False)):
+            features.append('auto_lod')
+        if bool(getattr(args, 'optimize_textures', False)):
+            features.append('texopt')
+        if report_data.get('switches') or report_data.get('switch_count'):
+            features.append('switches')
+        if report_data.get('modular_packages') or report_data.get('is_modular'):
+            features.append('modular')
+
+        preserved_imported_at = ''
+        if args.install:
+            existing_target = rel_or_abs(args.install).resolve() / out.name
+            if existing_target.is_dir():
+                prev_mf = read_export_manifest(existing_target)
+                if isinstance(prev_mf, dict):
+                    preserved_imported_at = str(prev_mf.get('imported_at') or prev_mf.get('exported_at') or '')
+                # Preserve existing custom preview image if the fresh export lacks one.
+                if not any((out / f'preview{ext}').is_file() for ext in ('.jpg', '.jpeg', '.png', '.webp')):
+                    for ext in ('.jpg', '.jpeg', '.png', '.webp'):
+                        old_prev = existing_target / f'preview{ext}'
+                        if old_prev.is_file():
+                            try:
+                                shutil.copy2(old_prev, out / old_prev.name)
+                            except OSError:
+                                pass
+                            break
+
+        health_snap: dict[str, Any] | None = None
+        try:
+            health_snap = summarize_export_health(out, logs)
+            if health_snap.get('switches'):
+                features.append('switches')
+            if health_snap.get('physics'):
+                features.append('physics')
+        except OSError:
+            health_snap = None
+
         try:
             write_export_manifest(
                 out,
                 character=str(char_info.get('id') or char_key or ''),
                 source_eff=eff,
                 pipeline='fast' if use_fast_single_session else 'legacy',
+                imported_at=preserved_imported_at,
+                source_info=source_info,
+                convert_options=convert_options,
+                features=features,
+                health=health_snap,
             )
         except OSError as exc:
             print('[export] WARNING failed to write export manifest:', exc, flush=True)
@@ -1157,6 +1296,19 @@ def _run_conversion(args: argparse.Namespace, root: Path, run_python_fn: Callabl
             dry=args.dry_run,
             force=force_out,
         )
+        if not args.dry_run and final_out.is_dir():
+            try:
+                from studio.core.mod_library.meta_store import record_mod_import
+                record_mod_import(
+                    data_dir,
+                    'eff',
+                    final_out,
+                    origin='gamebanana' if gb_mod_id else 'converted',
+                    gb_mod_id=gb_mod_id,
+                    gb_file_id=gb_file_id,
+                )
+            except OSError:
+                pass
     emit_progress(
         stage='pipeline',
         step='done',

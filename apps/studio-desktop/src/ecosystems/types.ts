@@ -47,6 +47,7 @@ export interface UnifiedModEntry {
   switch_count: number;
   managed: boolean;
   in_active_dir: boolean;
+  imported_at?: number;
   meta: Record<string, unknown>;
 }
 
