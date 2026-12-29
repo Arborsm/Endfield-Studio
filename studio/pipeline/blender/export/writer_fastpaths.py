@@ -98,6 +98,16 @@ class _Template:
         return _clone(self.tree)
 
 
+def native_mesh_builder(build):
+    """Compact only templates whose writer replaces the discarded arrays."""
+    if not _verified(build, _MESH):
+        return build
+
+    def compact(tree, author, name):
+        return build(_Template(tree), author, name)
+    return compact
+
+
 @contextmanager
 def compact_templates(native):
     original = getattr(native, 'native_mesh_fields', None)
@@ -108,11 +118,11 @@ def compact_templates(native):
 
     def fields(modules, *args, **kwargs):
         build = modules['mesh'].native_mesh
-        if _verified(build, _MESH):
-            if build not in wrappers:
-                def compact(tree, author, name):
-                    return build(_Template(tree), author, name)
+        if build not in wrappers:
+            compact = native_mesh_builder(build)
+            if compact is not build:
                 wrappers[build] = SimpleNamespace(native_mesh=compact)
+        if build in wrappers:
             modules = dict(modules, mesh=wrappers[build])
         return original(modules, *args, **kwargs)
 

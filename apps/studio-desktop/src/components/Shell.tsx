@@ -244,10 +244,12 @@ export function Shell({ children }: { children: ReactNode }) {
     if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
       return;
     }
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     try {
       getCurrentWebviewWindow()
         .onDragDropEvent((event) => {
+          if (disposed) return;
           const kind = event.payload.type;
           if (kind === 'enter' || kind === 'over') {
             setDragOver(true);
@@ -481,13 +483,15 @@ export function Shell({ children }: { children: ReactNode }) {
           }
         })
         .then((fn) => {
-          unlisten = fn;
+          if (disposed) fn();
+          else unlisten = fn;
         })
         .catch(() => undefined);
     } catch {
       // Non-Tauri web preview.
     }
     return () => {
+      disposed = true;
       unlisten?.();
     };
   }, [navigate, setDropProgress, setDropToast, setPendingBemMod, setPendingWorkspaceMod, setViewerTarget]);

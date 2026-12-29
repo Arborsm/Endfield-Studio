@@ -657,9 +657,7 @@ class JobManagerCancelTest(unittest.TestCase):
         time.sleep(1.0)
         self.assertEqual(job.status, 'running')
         self.assertTrue(mgr.cancel(job.id))
-        deadline = time.time() + 15
-        while time.time() < deadline and job.status == 'running':
-            time.sleep(0.1)
+        self.assertTrue(job.completed.wait(15))
         self.assertEqual(job.status, 'cancelled')
         self.assertEqual(job.exit_code, -1)
         self.assertIn('job.done', events)
@@ -672,14 +670,11 @@ class JobManagerCancelTest(unittest.TestCase):
         self.assertFalse(mgr.cancel('job-404'))
 
     def test_clear_finished_removes_terminal_jobs_only(self):
-        import time
         from studio.server.jobs import JobManager
         mgr = JobManager(lambda m, p: None)
         done_job = mgr.start_callable('test', 'finished', lambda _job, _progress, _log: {})
         running_job = mgr.start('test', [sys.executable, '-c', 'import time; time.sleep(60)'], cwd=str(REPO))
-        deadline = time.time() + 5
-        while time.time() < deadline and done_job.status == 'running':
-            time.sleep(0.05)
+        self.assertTrue(done_job.completed.wait(5))
         self.assertEqual(done_job.status, 'done')
         self.assertEqual(mgr.clear_finished(), 1)
         self.assertIsNone(mgr.get(done_job.id))

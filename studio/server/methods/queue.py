@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from studio.core.characters import auto_detect_character
+from studio.core.characters import CharacterDetectionBatch
 from studio.core.conversion_summary import build_conversion_summary
 from studio.core.mod_library.drop import STAGED_MARKER, classify_and_prepare_drop
 from studio.paths import Work
@@ -369,7 +369,7 @@ class SessionQueue:
                 while job.status == 'running':
                     if not self._running:
                         self.ctx.jobs.cancel(job.id)
-                    time.sleep(0.2)
+                    job.completed.wait(0.2)
                 status = 'done' if job.status == 'done' else ('cancelled' if job.status == 'cancelled' else 'error')
                 artifacts = dict(getattr(job, 'artifacts', {}) or {})
                 finished_at = getattr(job, 'finished', None) or time.time()
@@ -507,6 +507,7 @@ def register(registry: dict) -> None:
             except Exception:  # noqa: BLE001 - Broad catch: progress notification must never abort ingest loop
                 pass
 
+        detector = CharacterDetectionBatch()
         for index, raw in enumerate(params['paths'], 1):
             src = Path(str(raw))
             if not src.exists():
@@ -530,7 +531,7 @@ def register(registry: dict) -> None:
                     dpath = Path(mod_dir)
                     notify(src, index, 'detect')
                     try:
-                        det, reason = auto_detect_character(None, dpath)
+                        det, reason = detector.detect(dpath)
                     except (OSError, ValueError, RuntimeError):
                         det, reason = None, ''
                     entry = {

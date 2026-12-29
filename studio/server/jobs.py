@@ -93,6 +93,7 @@ class Job:
         self.progress: dict[str, Any] = {}
         self.proc: subprocess.Popen | None = None
         self.cancel_requested = False
+        self.completed = threading.Event()
         self.log_ring: list[str] = []
         self.lock = threading.Lock()
 
@@ -119,6 +120,14 @@ class JobManager:
         self._counter = itertools.count(1)
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
+
+    def _publish_done(self, job: Job, started: float) -> None:
+        try:
+            summary = job.summary()
+            summary['durationSec'] = round(time.perf_counter() - started, 3)
+            self._notify('job.done', summary)
+        finally:
+            job.completed.set()
 
     def list_jobs(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -202,9 +211,7 @@ class JobManager:
                 job.error = str(exc)
             finally:
                 job.finished = time.time()
-                summary = job.summary()
-                summary['durationSec'] = round(time.perf_counter() - started, 3)
-                self._notify('job.done', summary)
+                self._publish_done(job, started)
 
         thread = threading.Thread(target=_runner, name=f'{job_id}-callable', daemon=True)
         thread.start()
@@ -330,9 +337,7 @@ class JobManager:
                 job.exit_code = -1
             job.finished = time.time()
             job.status = 'cancelled' if job.cancel_requested else ('done' if job.exit_code == 0 else 'error')
-            summary = job.summary()
-            summary['durationSec'] = round(time.perf_counter() - started, 3)
-            self._notify('job.done', summary)
+            self._publish_done(job, started)
 
     def cancel_all(self) -> None:
         with self._lock:

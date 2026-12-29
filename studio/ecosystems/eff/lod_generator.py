@@ -54,6 +54,7 @@ from studio.core.official_sources import (
 )
 from studio.deps import native_tools
 from studio.paths import data_root as default_data_root, resolve_deps_dir
+from studio.pipeline.blender.export.writer_fastpaths import native_mesh_builder
 from studio.pipeline.efmi.vanilla_base import (
     _kv,
     _read_ini,
@@ -1131,6 +1132,7 @@ def generate_package_lods(
         author_core = np_mods['author_source'].AuthorCore(runtime['core_dll'])
         author_source = np_mods['author_source'].AuthorSource(official_source, author_core)
         encode_value = np_mods['type_tree'].encode
+        build_mesh = native_mesh_builder(np_mods['mesh'].native_mesh)
         geometry_fields = np_mods['delta_apply'].GEOMETRY_FIELDS
 
         def _has_unique_mesh_template(path: str, asset: str) -> bool:
@@ -1369,9 +1371,7 @@ def generate_package_lods(
                     author_data: Any = base64.b64encode(author_bytes).decode('ascii')
                 else:
                     assert template_tree is not None
-                    native_tree, _precision = np_mods['mesh'].native_mesh(
-                        template_tree, sim_author, lod_asset
-                    )
+                    native_tree, _precision = build_mesh(template_tree, sim_author, lod_asset)
                     field_data = {
                         field: encode_value(native_tree[field]) for field in geometry_fields
                     }

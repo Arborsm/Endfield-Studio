@@ -26,6 +26,20 @@ class EfmiLibraryManagementTests(unittest.TestCase):
         )
         return folder
 
+    def test_prepare_paths_retries_failed_roster_and_refreshes_next_request(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            mods = base / 'Mods'
+            ctx = self._make_ctx(base, mods)
+            paths = [str(self._make_efmi_mod(mods, f'Outfit-{i}')) for i in range(3)]
+            prepare = build_registry()['efmi.preparePaths']
+            roster = [{'id': 'test', 'internal': 'test', 'aliases': ['outfit']}]
+            with patch('studio.core.characters.list_characters', side_effect=[OSError(), roster, []]):
+                first = prepare(ctx, {'paths': paths})['items']
+                second = prepare(ctx, {'paths': paths})['items']
+            self.assertEqual([m['character'] for m in first], ['', 'test', 'test'])
+            self.assertEqual([m['character'] for m in second], ['', '', ''])
+
     def test_efmi_ignore_list_filters_scan_and_blocks_mutations(self):
         from studio.core.mod_library.prefs import add_ignored_folder, remove_ignored_folder
         from studio.ecosystems.efmi.library import (

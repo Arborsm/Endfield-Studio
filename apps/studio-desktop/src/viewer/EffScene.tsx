@@ -85,6 +85,19 @@ function applyEyeThroughHairState(
   }
 }
 
+function collectShaderTextures(material: THREE.Material, textures: Set<THREE.Texture>) {
+  // The outline pass borrows this mask from the base material's userData.
+  const mask = material.userData.outlineMask;
+  if (mask instanceof THREE.Texture) {
+    textures.add(mask);
+  }
+  for (const { value } of Object.values((material as THREE.ShaderMaterial).uniforms ?? {})) {
+    if (value instanceof THREE.Texture) {
+      textures.add(value);
+    }
+  }
+}
+
 export function disposeSceneParts(parts: ScenePart[], keepParts: ScenePart[] = []) {
   const keepGeometries = new Set<THREE.BufferGeometry>();
   const keepSkeletons = new Set<THREE.Skeleton>();
@@ -100,12 +113,7 @@ export function disposeSceneParts(parts: ScenePart[], keepParts: ScenePart[] = [
     }
     for (const material of [...(part.materials ?? []), ...(part.extraPassMaterials ?? [])]) {
       keepMaterials.add(material);
-      const uniforms = (material as THREE.ShaderMaterial).uniforms ?? {};
-      for (const { value } of Object.values(uniforms)) {
-        if (value instanceof THREE.Texture) {
-          keepTextures.add(value);
-        }
-      }
+      collectShaderTextures(material, keepTextures);
       for (const value of Object.values(material)) {
         if (value instanceof THREE.Texture) {
           keepTextures.add(value);
@@ -152,16 +160,13 @@ export function disposeSceneParts(parts: ScenePart[], keepParts: ScenePart[] = [
     }
   }
   for (const material of materials) {
-    const uniforms = (material as THREE.ShaderMaterial).uniforms ?? {};
-    for (const { value } of Object.values(uniforms)) {
-      if (value instanceof THREE.Texture && !keepTextures.has(value)) {
-        textures.add(value);
-      }
-    }
+    collectShaderTextures(material, textures);
     material.dispose();
   }
   for (const texture of textures) {
-    texture.dispose();
+    if (!keepTextures.has(texture)) {
+      texture.dispose();
+    }
   }
 }
 
@@ -859,7 +864,8 @@ export function EffScene({
       floorDarkTex,
       framePortrait: () => { cachedBounds.clear(); syncHelpers(); applyPreset('portrait'); },
     };
-    (window as unknown as { __effScene: unknown }).__effScene = { scene, meshes };
+    const debugWindow = window as Window & { __effScene?: { scene: THREE.Scene; meshes: typeof meshes } };
+    debugWindow.__effScene = { scene, meshes };
 
     const resize = () => {
       const width = mount.clientWidth || 1;
@@ -1915,6 +1921,7 @@ export function EffScene({
 
     return () => {
       cancelAnimationFrame(raf);
+      if (debugWindow.__effScene?.scene === scene) delete debugWindow.__effScene;
       scene.remove(workshopOverlay.group);
       workshopOverlay.dispose();
       domEl.removeEventListener('pointerdown', onInteractPointerDown, { capture: true });
@@ -1983,6 +1990,8 @@ export function EffScene({
       studioCam.dispose();
       controls.dispose();
       renderer.dispose();
+      // This canvas is private to the mount and will never be reused.
+      renderer.forceContextLoss();
       mount.removeChild(renderer.domElement);
       stateRef.current = null;
     };

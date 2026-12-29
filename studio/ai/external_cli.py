@@ -16,21 +16,19 @@ import subprocess
 import tempfile
 import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import uuid
 
-from studio.ai.assistant import (
-    _CONSTANT_RULES,
-    SupplementProposal,
-    SupplementSpec,
-    _strip_empty,
-)
 from studio.ai.context import build_ai_context
 from studio.core.procstream import clean_subprocess_env
 from studio.pipeline.supplement import (
     SUPPLEMENT_SCHEMA_VERSION,
     validate_supplement,
 )
+
+# CLI discovery runs before a diagnosis and does not need the agent runtime.
+if TYPE_CHECKING:
+    from studio.ai.assistant import SupplementProposal
 
 __all__ = [
     'EXTERNAL_CLI_PRESETS',
@@ -349,6 +347,8 @@ def build_external_cli_prompt(
     language: str = 'zh',
 ) -> str:
     """Build a self-contained diagnostic prompt for an external local AI CLI."""
+    from studio.ai.assistant import _CONSTANT_RULES, SupplementProposal
+
     lang_hint = (
         'Simplified Chinese (简体中文)'
         if str(language).lower().startswith('zh')
@@ -467,6 +467,8 @@ def _iter_json_candidates(raw_text: str) -> list[str]:
 
 def parse_external_cli_proposal(raw_text: str) -> SupplementProposal:
     """Extract and validate a ``SupplementProposal`` from raw external CLI text."""
+    from studio.ai.assistant import SupplementProposal, SupplementSpec
+
     last_error: Exception | None = None
     for candidate in _iter_json_candidates(raw_text):
         try:
@@ -526,6 +528,8 @@ def diagnose_mod_external_cli(
     cancel_check: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Invoke a local external AI CLI and return a validated diagnosis result."""
+    from studio.ai.assistant import _strip_empty
+
     mod_path = Path(mod_root).resolve()
     trace: list[dict[str, Any]] = []
 

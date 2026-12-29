@@ -896,7 +896,7 @@ def register(registry: dict) -> None:
         """Enqueue conversions for all mods found by efmi.scan (or a subset)."""
         if not isinstance(params, dict):
             params = {}
-        from studio.core.characters import auto_detect_character
+        from studio.core.characters import CharacterDetectionBatch
         from studio.core.mod_library.efmi_scan import scan_efmi_mods_dir
         from studio.server.methods.queue import queue_for
         from studio.ecosystems.efmi.library import matches_efmi_ignore
@@ -916,6 +916,7 @@ def register(registry: dict) -> None:
             params.get('installDir') or ctx.settings().get('install_dir') or ''
         ).strip()
         items = []
+        detector = CharacterDetectionBatch()
         for mod in mods:
             mod_path = Path(mod['path'])
             if params.get('character'):
@@ -923,7 +924,7 @@ def register(registry: dict) -> None:
                 reason = 'manual'
             else:
                 try:
-                    det_val, reason_val = auto_detect_character(None, mod_path)
+                    det_val, reason_val = detector.detect(mod_path)
                     det = det_val or ''
                     reason = reason_val or ''
                 except (OSError, ValueError, RuntimeError):

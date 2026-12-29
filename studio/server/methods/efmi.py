@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from studio.core.characters import auto_detect_character, load_mod_profile
+from studio.core.characters import CharacterDetectionBatch, auto_detect_character, load_mod_profile
 from studio.core.mod_library.efmi_scan import detect_efmi_mods_dirs, scan_efmi_mods_dir
 from studio.ecosystems.eff.convert_cmd import (
     build_convert_command as _build_eff_convert_command,
@@ -319,6 +319,7 @@ def register(registry: dict) -> None:
             except OSError:
                 pass
 
+        detector = CharacterDetectionBatch()
         for index, raw in enumerate(params['paths'], 1):
             src = Path(str(raw))
             if not src.exists():
@@ -354,7 +355,7 @@ def register(registry: dict) -> None:
                     dpath = Path(mod_dir)
                     notify(src, index, 'detect')
                     try:
-                        det, reason = auto_detect_character(None, dpath)
+                        det, reason = detector.detect(dpath)
                     except (OSError, ValueError, RuntimeError):
                         det, reason = None, ''
                     items.append(

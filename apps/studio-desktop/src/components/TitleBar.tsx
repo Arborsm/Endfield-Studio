@@ -96,6 +96,7 @@ export function TitleBar() {
       return;
     }
     const win = getCurrentWindow();
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     win
       .isMaximized()
@@ -103,16 +104,19 @@ export function TitleBar() {
       .catch(() => undefined);
     win
       .onResized(() => {
+        if (disposed) return;
         win
           .isMaximized()
           .then(setMaximized)
           .catch(() => undefined);
       })
       .then((fn) => {
-        unlisten = fn;
+        if (disposed) fn();
+        else unlisten = fn;
       })
       .catch(() => undefined);
     return () => {
+      disposed = true;
       unlisten?.();
     };
   }, []);

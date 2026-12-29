@@ -123,14 +123,9 @@ class RosterAndFormTests(unittest.TestCase):
             notifications: list[tuple[str, dict]] = []
             ctx.notify = lambda method, params=None: notifications.append((method, params or {}))  # type: ignore[method-assign]
 
-            class _FakeJob:
-                def __init__(self, jid: str) -> None:
-                    self.id = jid
-                    self.status = 'running'
-                    self.error = ''
-                    self.artifacts = {'out': str(data_root / 'out')}
-
-            fake_job = _FakeJob('job-single-1')
+            from studio.server.jobs import Job
+            fake_job = Job('job-single-1', 'convert', 'mod_b', ['echo', 'ok'])
+            fake_job.artifacts = {'out': str(data_root / 'out')}
 
             def _fake_start(kind, cmd, cwd=None, label=''):
                 self.assertEqual(kind, 'convert')
@@ -139,6 +134,7 @@ class RosterAndFormTests(unittest.TestCase):
                 def _finish():
                     time.sleep(0.05)
                     fake_job.status = 'done'
+                    fake_job.completed.set()
                 threading.Thread(target=_finish, daemon=True).start()
                 return fake_job
 

@@ -56,10 +56,12 @@ export function useViewerCatalog({
     if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
       return;
     }
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     try {
       getCurrentWebviewWindow()
         .onDragDropEvent((event) => {
+          if (disposed) return;
           if (event.payload.type === 'over') {
             setDragOver(true);
           } else if (event.payload.type === 'leave') {
@@ -73,13 +75,15 @@ export function useViewerCatalog({
           }
         })
         .then((fn) => {
-          unlisten = fn;
+          if (disposed) fn();
+          else unlisten = fn;
         })
         .catch(() => undefined);
     } catch {
       // Non-Tauri context.
     }
     return () => {
+      disposed = true;
       unlisten?.();
     };
   }, [loadPackage]);

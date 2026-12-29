@@ -19,12 +19,10 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import sys
-import threading
 
 from studio.paths import ALT_DATA_ROOT_ENV, DATA_ROOT_ENV, Work, export_data_root_env
 from studio.server import rpc
 from studio.server.context import ServerContext
-from studio.server.methods import build_registry
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -109,6 +107,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run_texopt_worker(list(argv))
     if '--bem-convert-worker' in argv:
         return _run_bem_convert_worker(list(argv))
+    from studio.server.methods import build_registry
+
     args = parse_args(argv)
     data_root_explicit = bool(args.data_root) or bool(
         (os.environ.get(ALT_DATA_ROOT_ENV) or os.environ.get(DATA_ROOT_ENV, '')).strip()
@@ -170,21 +170,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     fast_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='rpc-fast')
     executor = ThreadPoolExecutor(max_workers=10, thread_name_prefix='rpc')
-    in_flight: list[threading.Event] = []
-    in_flight_lock = threading.Lock()
 
     def handle(message) -> None:
-        done = threading.Event()
-        with in_flight_lock:
-            in_flight.append(done)
-
         def work() -> None:
-            try:
-                response = rpc.dispatch(methods, message)
-                if response is not None:
-                    ctx.write(response)
-            finally:
-                done.set()
+            response = rpc.dispatch(methods, message)
+            if response is not None:
+                ctx.write(response)
 
         method_name = message.get('method') if isinstance(message, dict) else None
         pool = fast_executor if method_name in fast_methods else executor

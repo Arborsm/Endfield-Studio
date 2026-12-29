@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 
 from studio import platform_compat as pc
-from studio.paths import data_root
+from studio.paths import Work, data_root
 from studio.pipeline.efmi.dds_files import dds_dxgi_format
 from studio.pipeline.efmi.dds_files import resolve_case_folded
 from studio.pipeline.efmi.model import ResourceDef
@@ -35,6 +35,7 @@ class _ProbeSession:
     shared_dir: Path | None = None
     pixels: dict[tuple, bytes] = field(default_factory=dict)
     planned: set[Path] = field(default_factory=set)
+    tools: dict[tuple, bytes] = field(default_factory=dict)
 
 
 _probe_cache: ContextVar[_ProbeSession | None] = ContextVar('efmi_probe_cache', default=None)
@@ -53,6 +54,22 @@ def texture_probe_session(shared_dir: Path | None = None):
         _probe_cache.reset(token)
 
 
+def shared_probe_dir(root: Path) -> Path | None:
+    if not pc.NATIVE_WINDOWS:
+        return None
+    folder = root / Work.EFMI_PROBES
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return folder
+
+
+def _file_digest(path: Path) -> bytes:
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').digest()
+
+
 def _probe_pixels(texconv: Path, path: Path, size: int = 32) -> np.ndarray:
     """Read a small RGBA8 probe. Failed or incomplete decodes are never cached."""
     cache = _probe_cache.get()
@@ -66,15 +83,20 @@ def _probe_pixels(texconv: Path, path: Path, size: int = 32) -> np.ndarray:
             version = ()
         key = (texconv.absolute(), *version, path.absolute(), stat.st_ino, stat.st_size, stat.st_mtime_ns, size)
         pixels = cache.pixels.get(key)
-        if pixels is None and cache.shared_dir is not None:
-            # Use plain strings: Blender and the host may run different Python versions.
-            identity = '\0'.join(map(str, key)).encode('utf-8', 'surrogatepass')
-            shared = cache.shared_dir / (hashlib.sha256(identity).hexdigest() + '.rgba')
+        if pixels is None and cache.shared_dir is not None and size == 32:
+            # Only the fixed-size probe is persisted. A collision replaces one
+            # slot, never a hit unless the full input, tool and pixels match.
             try:
+                tool_key = (texconv.absolute(), *version)
+                if tool_key not in cache.tools:
+                    cache.tools[tool_key] = _file_digest(texconv)
+                source_digest = _file_digest(path)
+                identity = hashlib.sha256(b'rgba32-v2\0' + cache.tools[tool_key] + source_digest).digest()
+                shared = cache.shared_dir / (identity.hex()[:3] + '.rgba')
                 with shared.open('rb') as stream:
                     digest = stream.read(32)
                     data = stream.read(size * size * 4 + 1)
-                if len(data) == size * size * 4 and hashlib.sha256(data).digest() == digest:
+                if len(data) == size * size * 4 and hashlib.sha256(identity + data).digest() == digest:
                     cache.pixels[key] = pixels = data
             except OSError:
                 pass
@@ -93,14 +115,23 @@ def _probe_pixels(texconv: Path, path: Path, size: int = 32) -> np.ndarray:
     if cache is not None:
         cache.pixels[key] = pixels
         if shared is not None:
+            temp = None
             try:
+                # texconv opens the input independently, after the initial read.
+                if _file_digest(path) != source_digest:
+                    return np.frombuffer(pixels, dtype=np.uint8).reshape(size, size, 4)
                 # Publish atomically; another conversion may read or repair this entry.
                 with tempfile.NamedTemporaryFile(dir=shared.parent, delete=False) as stream:
-                    stream.write(hashlib.sha256(pixels).digest())
+                    temp = Path(stream.name)
+                    stream.write(hashlib.sha256(identity + pixels).digest())
                     stream.write(pixels)
-                os.replace(stream.name, shared)
+                os.replace(temp, shared)
             except OSError:
-                pass
+                if temp is not None:
+                    try:
+                        temp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
     return np.frombuffer(pixels, dtype=np.uint8).reshape(size, size, 4)
 
 

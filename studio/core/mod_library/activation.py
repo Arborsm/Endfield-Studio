@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 from typing import Any
 
+from studio.core.characters import list_characters
 from studio.core.mod_library.importer import unique_dest
 from studio.core.mod_library.junctions import is_mod_junction, remove_mod_junction
 from studio.core.mod_library.prefs import is_folder_ignored
@@ -122,8 +123,9 @@ def activate_mod_in_library(
     if not target_dir.is_dir():
         raise RuntimeError(tr('library.errors.mod_not_found', folder=folder_name))
 
-    token_map = build_char_token_map(root)
-    target_char = detect_mod_folder_char(root, target_dir, token_map)
+    roster = list_characters(root)
+    token_map = build_char_token_map(root, characters=roster)
+    target_char = detect_mod_folder_char(root, target_dir, token_map, roster=roster)
 
     # Disable & move other active mods of the same character into mod_library (scanning only mods_dir, never mod_library).
     disabled: list[str] = []
@@ -138,7 +140,7 @@ def activate_mod_in_library(
             if is_folder_ignored(data_root, plugin_dir, dent.name):
                 continue
             other_src = Path(dent.path)
-            if detect_mod_folder_char(root, other_src, token_map) != target_char:
+            if detect_mod_folder_char(root, other_src, token_map, roster=roster) != target_char:
                 continue
             if is_mod_junction(other_src):
                 try:
