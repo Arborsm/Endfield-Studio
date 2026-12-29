@@ -134,6 +134,7 @@ def _reconstruct_into_scene(
     *,
     endpoints_enabled: bool = True,
     profile: dict[str, Any] | None = None,
+    fail_on_broken_draws: bool = False,
 ) -> list[Any]:
     start = time.time()
     scene = bpy.context.scene
@@ -256,7 +257,10 @@ def _reconstruct_into_scene(
                     print(f'OBJECT {obj.name}: {triangle_count} tris, {unique_vertices} verts')
             except Exception as exc:
                 failed_cids.add(cid)
-                br.record_draw_failure(manifest, cid, draw_index, draw, exc)
+                br.record_draw_failure(
+                    manifest, cid, draw_index, draw, exc,
+                    fail_on_broken_draws=fail_on_broken_draws,
+                )
 
     endpoint_draws.finish(scene, manifest)
     br.write_scene_efmi_metadata(
@@ -272,7 +276,10 @@ def _reconstruct_into_scene(
     manifest['elapsed_seconds'] = round(time.time() - start, 3)
     manifest['object_count'] = len(manifest['objects'])
     manifest['triangle_count'] = sum(x['triangles'] for x in manifest['objects'])
-    br.save_reconstruction_report(manifest_path, manifest, parsed)
+    br.save_reconstruction_report(
+        manifest_path, manifest, parsed,
+        fail_on_broken_draws=fail_on_broken_draws,
+    )
     return created_objects
 
 
@@ -715,6 +722,7 @@ def _run_job(job: Path, analysis: str | None = None) -> int:
         cfg.get('adapters'),
         endpoints_enabled=cfg.get('efmi_switches', True),
         profile=cfg.get('profile'),
+        fail_on_broken_draws=bool(cfg.get('fail_on_broken_draws', False)),
     )
     print(f'[FAST-RECONSTRUCT] reconstructed_objects={len(created_objs)}', flush=True)
     t = _stage_timer('reconstruct', t)

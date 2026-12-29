@@ -504,15 +504,23 @@ def _run_conversion(args: argparse.Namespace, root: Path, run_python_fn: Callabl
     if material_highlight_policy not in ('auto', 'original', 'neutral', 'fabric'):
         material_highlight_policy = 'auto'
 
+    fail_on_broken_draws = bool(
+        getattr(args, 'fail_on_broken_draws', False)
+        or opts.get('fail_on_broken_draws')
+        or opts.get('skip_broken_draws') is False
+    )
+
     diffuse_manifest = None
-    if (
-        not args.dry_run
-        and not args.no_colors
-        and not args.no_switches
-        and opts.get('switches', True)
-        and opts.get('color_switches', True)
-    ):
-        diffuse_manifest = bake_diffuse_variants(mod, work)
+    if not args.dry_run:
+        color_switches_enabled = (
+            not args.no_colors
+            and not args.no_switches
+            and opts.get('switches', True)
+            and opts.get('color_switches', True)
+        )
+        diffuse_manifest = bake_diffuse_variants(
+            mod, work, unconditional_only=not color_switches_enabled
+        )
 
     if use_fast_single_session:
         emit_progress(
@@ -578,6 +586,7 @@ def _run_conversion(args: argparse.Namespace, root: Path, run_python_fn: Callabl
             'synthesize_rain_controls': bool(
                 getattr(args, 'synthesize_rain_controls', False)
             ),
+            'fail_on_broken_draws': fail_on_broken_draws,
             'bone_audit_report': str(bone_rep),
             'import_audit_report': str(import_rep),
             'geom_audit_report': str(geom_rep),
@@ -624,6 +633,8 @@ def _run_conversion(args: argparse.Namespace, root: Path, run_python_fn: Callabl
         if diffuse_manifest:
             recon_args.append(diffuse_manifest)
         recon_args.extend(['--adapters', json.dumps(adapters)])
+        if fail_on_broken_draws:
+            recon_args.append('--fail-on-broken-draws')
         run_blender_fn(
             root / 'studio' / 'pipeline' / 'blender' / 'reconstruct.py',
             recon_args,
@@ -1011,6 +1022,27 @@ def _run_conversion(args: argparse.Namespace, root: Path, run_python_fn: Callabl
         from studio.ecosystems.eff.texture_dedupe import dedupe_texture_files
 
         report_data = json.loads(report.read_text(encoding='utf-8'))
+        recon_report_path = reports / f'{stem}-reconstruct.json'
+        if recon_report_path.is_file():
+            try:
+                recon_data = json.loads(recon_report_path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                recon_data = {}
+            recon_failures = recon_data.get('reconstruction_failures')
+            if isinstance(recon_failures, list) and recon_failures:
+                report_data['reconstruction_failures'] = recon_failures
+            recon_gaps = recon_data.get('actionable_gaps')
+            if isinstance(recon_gaps, dict) and recon_gaps.get('has_gaps'):
+                merged_gaps = dict(report_data.get('actionable_gaps') or {})
+                merged_gaps['has_gaps'] = True
+                if recon_gaps.get('reconstruction_failures'):
+                    merged_gaps['reconstruction_failures'] = recon_gaps['reconstruction_failures']
+                if recon_gaps.get('buffer_layouts'):
+                    merged_gaps['buffer_layouts'] = recon_gaps['buffer_layouts']
+                counts = dict(merged_gaps.get('summary_counts') or {})
+                counts.update(recon_gaps.get('summary_counts') or {})
+                merged_gaps['summary_counts'] = counts
+                report_data['actionable_gaps'] = merged_gaps
         if isinstance(texopt_result, dict):
             report_data['texture_optimization'] = {
                 'tier': str(texopt_result.get('mode') or texopt_label),

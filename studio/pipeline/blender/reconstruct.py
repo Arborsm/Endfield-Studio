@@ -111,6 +111,18 @@ def parse_adapter_switches(argv: list[str] | None = None) -> dict[str, bool] | N
     return None
 
 
+def parse_fail_on_broken_draws(argv: list[str] | None = None) -> bool:
+    """Return True when ``--fail-on-broken-draws`` (or ``--no-skip-broken-draws``) is set."""
+    if argv is None:
+        args = sys.argv[sys.argv.index('--') + 1 :] if '--' in sys.argv else []
+    else:
+        args = list(argv)
+    return any(
+        arg in ('--fail-on-broken-draws', '--no-skip-broken-draws')
+        for arg in args
+    )
+
+
 def material_decisions_for(
     mod_root: Path,
     parsed: Any,
@@ -1649,7 +1661,7 @@ def write_scene_efmi_metadata(
     )
 
 
-def record_draw_failure(manifest, cid, draw_index, draw, exc):
+def record_draw_failure(manifest, cid, draw_index, draw, exc, *, fail_on_broken_draws: bool = False):
     reason = str(exc).replace(str(manifest['source']), '').lstrip('/\\') or type(exc).__name__
     failures = manifest.setdefault('reconstruction_failures', [])
     for row in failures:
@@ -1660,11 +1672,11 @@ def record_draw_failure(manifest, cid, draw_index, draw, exc):
         failures.append({'component': cid, 'draws': [draw_index], 'reason': reason,
                          'exception': type(exc).__name__})
     warning = f'Component{cid} draw {draw_index} {draw.mesh_name}: {reason}'
-    print('ERROR', warning)
+    print('ERROR' if fail_on_broken_draws else 'WARNING', warning)
     manifest['warnings'].append(warning)
 
 
-def save_reconstruction_report(manifest_path, manifest, parsed):
+def save_reconstruction_report(manifest_path, manifest, parsed, *, fail_on_broken_draws: bool = False):
     failures = manifest.get('reconstruction_failures', [])
     if failures:
         layouts = getattr(parsed, 'buffer_layouts', [])
@@ -1677,9 +1689,14 @@ def save_reconstruction_report(manifest_path, manifest, parsed):
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding='utf-8')
     if failures:
-        print('REPORTS', manifest_path, flush=True)
         count = sum(len(row['draws']) for row in failures)
-        raise RuntimeError(f"Mesh reconstruction failed for {count} draws; export aborted: {failures[0]['reason']}")
+        if fail_on_broken_draws:
+            print('REPORTS', manifest_path, flush=True)
+            raise RuntimeError(f"Mesh reconstruction failed for {count} draws; export aborted: {failures[0]['reason']}")
+        print(
+            f"WARNING Mesh reconstruction skipped {count} broken draws; continuing export: {failures[0]['reason']}",
+            flush=True,
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1688,6 +1705,7 @@ def main(argv: list[str] | None = None) -> int:
         parse_args(argv)
     )
     adapter_switches = parse_adapter_switches(argv)
+    fail_on_broken_draws = parse_fail_on_broken_draws(argv)
     assert mod_root is not None
     assert output_blend is not None
     assert preview_dir is not None
@@ -1796,7 +1814,10 @@ def main(argv: list[str] | None = None) -> int:
                     print(f'OBJECT {obj.name}: {triangle_count} tris, {unique_vertices} verts')
             except Exception as exc:
                 failed_cids.add(cid)
-                record_draw_failure(manifest, cid, draw_index, draw, exc)
+                record_draw_failure(
+                    manifest, cid, draw_index, draw, exc,
+                    fail_on_broken_draws=fail_on_broken_draws,
+                )
 
     endpoint_draws.finish(scene, manifest)
     write_scene_efmi_metadata(
@@ -1818,7 +1839,10 @@ def main(argv: list[str] | None = None) -> int:
     manifest['vertex_count_sum_across_split_objects'] = sum(
         x['unique_vertices'] for x in manifest['objects']
     )
-    save_reconstruction_report(manifest_path, manifest, parsed)
+    save_reconstruction_report(
+        manifest_path, manifest, parsed,
+        fail_on_broken_draws=fail_on_broken_draws,
+    )
     output_blend.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(
         filepath=str(output_blend), check_existing=False

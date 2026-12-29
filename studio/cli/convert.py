@@ -454,6 +454,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action='store_true',
         help='run full 3-script Blender audits + mod.ini key/texture checks after export',
     )
+    ap.add_argument(
+        '--fail-on-broken-draws',
+        '--no-skip-broken-draws',
+        action='store_true',
+        dest='fail_on_broken_draws',
+        help='abort export if any draw fails mesh reconstruction instead of skipping broken draws',
+    )
     ap.add_argument('--switch-overrides', help=tr('cli.help.switch_overrides'))
     ap.add_argument(
         '--switch-key',

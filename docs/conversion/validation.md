@@ -6,9 +6,9 @@
 
 ## 重建失败
 
-快速和分步 EFF 转换遇到绘制重建异常时，会汇总本轮失败并在导出前终止。队列报告指向本次 `*-reconstruct.json`，`reconstruction_failures` 按组件与原因合并，`draws` 保留绘制编号。正常的原版透传不计为异常。先核对首条错误的文件、长度和 INI 步长，再排查材质。
+快速和分步 EFF 转换遇到绘制重建异常时，默认会跳过该条异常绘制、记录到 `*-reconstruct.json` 与最终导出报告并继续转换其余绘制；传入 `--fail-on-broken-draws`（别名 `--no-skip-broken-draws`）可在导出前中断。`reconstruction_failures` 按组件与原因合并，`draws` 保留绘制编号。正常的原版透传不计为异常。先核对首条错误的文件、长度和 INI 步长，再排查材质。
 
-`actionable_gaps.buffer_layouts` 中 `handled` 表示已识别，`candidate` 表示可由 AI 诊断提出[经过本地校验的布局补丁](../efmi/buffers.md#缓冲布局推断)。在诊断抽屉中检查组件补丁，应用后重新转换并检查审计结果。没有候选时应检查原始文件和资源绑定，不能通过丢弃绘制绕过失败。
+`actionable_gaps.buffer_layouts` 中 `handled` 表示已识别，`candidate` 表示可由 AI 诊断提出[经过本地校验的布局补丁](../efmi/buffers.md#缓冲布局推断)。在诊断抽屉中检查组件补丁，应用后重新转换并检查审计结果。没有候选时应检查原始文件和资源绑定。
 
 ## AI 材质试转
 

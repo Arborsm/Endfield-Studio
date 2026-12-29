@@ -160,6 +160,8 @@ def build_convert_command(ctx: Any, opts: dict[str, Any]) -> list[str]:
             cmd += ['--switch-label', spec]
     if opts.get('audit'):
         cmd.append('--audit')
+    if opts.get('failOnBrokenDraws') or opts.get('skipBrokenDraws') is False:
+        cmd.append('--fail-on-broken-draws')
     max_tex = int(opts.get('maxTextureSize') or 0)
     if opts.get('optimizeTextures'):
         cmd.append('--optimize-textures')

@@ -4,7 +4,11 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from studio.core.conversion_summary import build_conversion_summary
-from studio.pipeline.blender.reconstruct import record_draw_failure, save_reconstruction_report
+from studio.pipeline.blender.reconstruct import (
+    parse_fail_on_broken_draws,
+    record_draw_failure,
+    save_reconstruction_report,
+)
 from studio.pipeline.efmi.buffer_layouts import infer_buffer_layouts, select_layout
 from studio.pipeline.efmi.buffers import load_mesh_buffers
 from studio.pipeline.efmi.model import ComponentDef, DrawRange, ParsedMod, ResourceDef
@@ -108,13 +112,27 @@ class LayoutTests(unittest.TestCase):
         for index in range(2):
             record_draw_failure(manifest, 0, index, self.draw, err.exception)
         path = self.root / 'report.json'
+        # Default skips broken draws and records them in the report without aborting.
+        save_reconstruction_report(path, manifest, self.mod)
+        done_summary = build_conversion_summary(
+            status='done', target_ecosystem='eff',
+            artifacts={'reports': str(path)}, options={},
+        )
+        self.assertEqual(done_summary['errorCount'], 0)
+        self.assertGreaterEqual(done_summary['warningCount'], 1)
+        self.assertIn('vb1.buf', done_summary['diagnostics'][0]['detail'])
+        self.assertEqual(json.loads(path.read_text())['reconstruction_failures'][0]['draws'], [0, 1])
+
+        # Opt-in strict mode aborts before export.
         with self.assertRaisesRegex(RuntimeError, '2 draws'):
-            save_reconstruction_report(path, manifest, self.mod)
+            save_reconstruction_report(path, manifest, self.mod, fail_on_broken_draws=True)
         summary = build_conversion_summary(status='error', target_ecosystem='eff',
                                            artifacts={'reports': str(path)}, options={})
         self.assertEqual(summary['errorCount'], 1)
         self.assertIn('vb1.buf', summary['diagnostics'][0]['detail'])
-        self.assertEqual(json.loads(path.read_text())['reconstruction_failures'][0]['draws'], [0, 1])
+        self.assertTrue(parse_fail_on_broken_draws(['a', 'b', '--fail-on-broken-draws']))
+        self.assertTrue(parse_fail_on_broken_draws(['--no-skip-broken-draws']))
+        self.assertFalse(parse_fail_on_broken_draws(['a', 'b']))
         apply_parse_supplement(self.mod, {'component_patches': {'0': {'buffer_layout_id': candidate}}})
         self.assertEqual(len(self.load()['uv']), 3)
         self.assertEqual(row['state'], 'handled')

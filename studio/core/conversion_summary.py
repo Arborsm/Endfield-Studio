@@ -672,10 +672,11 @@ def build_conversion_summary(
             'severity': 'warning', 'category': 'component', 'source': f'Component{cid}',
             'title': tr('conversion.layout_candidate'), 'detail': '',
         })
+    failure_severity = 'error' if status == 'error' else 'warning'
     for row in reversed(failures[:_MAX_DIAGNOSTICS]):
         cid = row.get('component')
         diagnostics.insert(0, {
-            'severity': 'error', 'category': 'component', 'source': f'Component{cid}',
+            'severity': failure_severity, 'category': 'component', 'source': f'Component{cid}',
             'title': tr('conversion.draw_failed', count=len(row.get('draws') or [])),
             'detail': str(row.get('reason', '')) + (' · ' + tr('conversion.layout_candidate') if cid in candidates else ''),
         })
@@ -684,7 +685,7 @@ def build_conversion_summary(
     error_count = sum(1 for d in diagnostics if d.get('severity') == 'error')
     error_summary, error_lines = _extract_error_lines(error, log_tail) if status == 'error' else ('', [])
 
-    if failures:
+    if failures and status == 'error':
         error_lines = [f"{d['source']}: {d['detail']}" for d in diagnostics if d['severity'] == 'error'][:6]
         error_summary = tr('conversion.reconstruction_failed',
                            count=len({row.get('component') for row in failures}),
