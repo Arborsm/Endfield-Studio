@@ -1044,6 +1044,7 @@ export function useLibraryController(ecosystem: EcosystemId) {
         ecosystem,
         action,
         confirm: action === 'trash' || action === 'delete',
+        exclusive: exclusivePerChar,
         items: items.map((it) =>
           ecosystem === 'eff'
             ? { folder: it.id, inMods: it.inActiveDir }

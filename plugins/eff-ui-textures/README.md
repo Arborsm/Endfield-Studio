@@ -40,16 +40,16 @@ Sprite 的拾取记录和新建绑定会保留可读的 `border`（左、下、�
 
 ## 安装与构建
 
-Windows 依赖页的 EFF 分区提供「贴图插件」。只支持配套 EFF 2.0.43。先退出游戏。安装器核对 `.eff-runtime-version.json` 与内置文件清单，替换宿主前要求确认并备份。安装记录与备份保存在 `plugin/ui_texture_state/`。卸载仅处理记录中仍为已部署内容的文件；检测到其他未知 DLL 时保留宿主。不会清除进度、散图和用户包。
+Windows 依赖页的 EFF 分区提供「贴图插件」。只支持配套 EFF 2.0.47。先退出游戏。安装器核对 `.eff-runtime-version.json` 与内置文件清单，替换宿主前要求确认并备份。安装记录与备份保存在 `plugin/ui_texture_state/`。卸载仅处理记录中仍为已部署内容的文件；检测到其他未知 DLL 时保留宿主。不会清除进度、散图和用户包。
 
 切换目录、替换 DLL 或换用其他内置版本后请重新检测。若安装或卸载中断，退出游戏后在依赖页点击「恢复上次操作」。Studio 使用 `ui_texture_state/pending.json` 和备份恢复操作前的文件；如果文件已被其他程序修改，请先核对版本并保留备份。
 
 旧目录 `plugin/texture_mods/` 只列出，插件不会加载。点击「迁移副本」校验并启用副本，保留旧目录。同 ID 的包即使停用也会阻止重复迁移，可用「导入贴图包目录」比较后更新或另存。
 
-构建需要 MSVC x64、Python 和带依赖的 EFF **v2.0.43** Git 检出（不要根据源码里的旧 VERSION 文本判断）。在仓库根目录运行：
+构建需要 MSVC x64、Python 和带依赖的 EFF **v2.0.47** Git 检出（不要根据源码里的旧 VERSION 文本判断）。在仓库根目录运行：
 
 ```powershell
-./plugins/eff-ui-textures/build-bundle.ps1 -EffSource <EFF-v2.0.43>
+./plugins/eff-ui-textures/build-bundle.ps1 -EffSource <EFF-v2.0.47>
 ```
 
 `build.ps1` 先执行 `test_player.cpp`，再编译独立 DLL。`build-host.ps1` 只在 `data/work/scratch/eff-ui-build/` 的副本中加入面板和 Unity 主线程桥接。`stage.ps1` 为 `bin/` 生成两份 DLL 与 `version.json`。便携包的 `packaging/build_tauri_release.ps1` 支持同一 `-EffSource` 参数；`-SkipPluginBuild` 仍校验内置文件。构建不会安装到游戏。

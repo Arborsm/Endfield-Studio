@@ -1,7 +1,11 @@
-/** Secondary Bone Physics ([ClothProfile*]) and Anti-Clip Colliders ([Collider*]) tab. */
+/** Secondary Bone Physics ([ClothProfile*]), Native Auto-Rig Cloth (EFFPHYS v5), and Anti-Clip Colliders ([Collider*]) tab. */
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Input, Slider, Switch, Text } from '@fluentui/react-components';
 import { StatusPill, StudioSelect } from '../../components/StudioPrimitives';
+import type { AutoRigDetectResult, AutoRigSolveResult } from '../../rpc/schema';
+import type { SkirtPreviewOptions } from '../../viewer/skirtPreview';
+import { WorkshopAutoRigPanel } from './WorkshopAutoRigPanel';
 import { WorkshopHelpButton } from './WorkshopHelpButton';
 import type {
   WorkshopColliderSpec,
@@ -15,17 +19,39 @@ function boneLeaf(path: string): string {
 }
 
 export function WorkshopPhysicsTab({
+  packageDir,
+  selectedPartId,
   info,
   spec,
   selectedBone,
+  autorigDetect,
+  autorigSolution,
+  autorigPreviewOptions,
+  onAutorigDetect,
+  onAutorigSolution,
+  onAutorigPreviewOptions,
+  onAutorigApplied,
+  onToast,
   onChangeSpec,
 }: {
+  packageDir?: string;
+  selectedPartId?: string;
   info: WorkshopInspectResult | null;
   spec: WorkshopSpec;
   selectedBone: string;
+  autorigDetect?: AutoRigDetectResult | null;
+  autorigSolution?: AutoRigSolveResult | null;
+  autorigPreviewOptions?: SkirtPreviewOptions;
+  onAutorigDetect?: (res: AutoRigDetectResult | null) => void;
+  onAutorigSolution?: (res: AutoRigSolveResult | null) => void;
+  onAutorigPreviewOptions?: (patch: Partial<SkirtPreviewOptions>) => void;
+  onAutorigApplied?: () => void;
+  onToast?: (msg: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
   onChangeSpec: (next: WorkshopSpec) => void;
 }) {
   const { t } = useTranslation();
+  const hasAutoRig = Boolean(packageDir && autorigPreviewOptions && onAutorigDetect && onAutorigSolution && onAutorigPreviewOptions && onAutorigApplied && onToast);
+  const [subMode, setSubMode] = useState<'autorig' | 'profile'>(hasAutoRig ? 'autorig' : 'profile');
 
   const addPhysics = () => {
     const n = spec.physicsProfiles.length + 1;
@@ -87,7 +113,45 @@ export function WorkshopPhysicsTab({
 
   return (
     <div className="ws-panel-stack">
-      <div className="ws-card">
+      {hasAutoRig ? (
+        <div style={{ display: 'flex', gap: 6 }}>
+          <Button
+            size="small"
+            style={{ flex: 1 }}
+            appearance={subMode === 'autorig' ? 'primary' : 'secondary'}
+            onClick={() => setSubMode('autorig')}
+          >
+            {t('workshop.physics.modeAutoRig', '原生布料加骨 (EFFPHYS v5)')}
+          </Button>
+          <Button
+            size="small"
+            style={{ flex: 1 }}
+            appearance={subMode === 'profile' ? 'primary' : 'secondary'}
+            onClick={() => setSubMode('profile')}
+          >
+            {t('workshop.physics.modeProfile', '附加全局物理 (ClothProfile)')}
+          </Button>
+        </div>
+      ) : null}
+
+      {hasAutoRig && subMode === 'autorig' ? (
+        <WorkshopAutoRigPanel
+          packageDir={packageDir!}
+          selectedPartId={selectedPartId ?? ''}
+          detectResult={autorigDetect ?? null}
+          solution={autorigSolution ?? null}
+          previewOptions={autorigPreviewOptions!}
+          onDetectResult={onAutorigDetect!}
+          onSolution={onAutorigSolution!}
+          onPreviewOptions={onAutorigPreviewOptions!}
+          onApplied={onAutorigApplied!}
+          onToast={onToast!}
+        />
+      ) : null}
+
+      {!hasAutoRig || subMode === 'profile' ? (
+        <>
+          <div className="ws-card">
         <div className="ws-card-head">
           <div className="ws-card-title-group">
             <strong style={{ fontSize: 12.5 }}>
@@ -253,6 +317,8 @@ export function WorkshopPhysicsTab({
           </div>
         ))}
       </div>
+        </>
+      ) : null}
     </div>
   );
 }

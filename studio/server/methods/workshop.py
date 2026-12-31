@@ -106,6 +106,93 @@ def register(registry: dict) -> None:
             raise invalid_params('snapshotId is required')
         return restore_backup_snapshot(pkg_dir, snap_id)
 
+    def workshop_autorig_detect(ctx: ServerContext, params):
+        from studio.workshop.autorig import detect_cloth_candidates
+
+        pkg_dir = _require_package_dir(params)
+        p = params if isinstance(params, dict) else {}
+        return detect_cloth_candidates(
+            pkg_dir,
+            part_id=str(p.get('partId') or ''),
+            garment_type=str(p.get('garmentType') or 'skirt'),
+            render_contact_sheet=bool(p.get('renderContactSheet', False)),
+        )
+
+    def workshop_autorig_solve(ctx: ServerContext, params):
+        from studio.workshop.autorig import solve_autorig
+
+        pkg_dir = _require_package_dir(params)
+        p = params if isinstance(params, dict) else {}
+        raw_comps = p.get('componentIds')
+        comp_ids = [int(x) for x in raw_comps] if isinstance(raw_comps, list) and raw_comps else None
+        return solve_autorig(
+            pkg_dir,
+            part_id=str(p.get('partId') or ''),
+            component_ids=comp_ids,
+            garment_type=str(p.get('garmentType') or 'skirt'),
+            engine=str(p.get('engine') or 'auto'),
+            ai_model_id=str(p.get('aiModelId') or 'unirig-skin-v1'),
+            ai_device=str(p.get('aiDevice') or 'auto'),
+            allow_geo_fallback=bool(p.get('allowGeoFallback', True)),
+            chain_count=int(p.get('chainCount') or 8),
+            segments=int(p.get('segments') or 3),
+            connection_mode=str(p.get('connectionMode') or 'auto'),
+            waist_height=float(p['waistHeight']) if p.get('waistHeight') is not None else None,
+            free_height=float(p['freeHeight']) if p.get('freeHeight') is not None else None,
+            smoothness=float(p['smoothness']) if p.get('smoothness') is not None else 0.62,
+            repair_strength=float(p.get('repairStrength', 1)),
+            preserve_native=bool(p.get('preserveNative')),
+            strip_leg_weights=bool(p.get('stripLegWeights', True)),
+            sync_inner_lining=bool(p.get('syncInnerLining', True)),
+            physics_style=str(p.get('physicsStyle') or 'standard_skirt'),
+            physics_overrides=p.get('physicsOverrides') if isinstance(p.get('physicsOverrides'), dict) else None,
+            collider_margin=float(p['colliderMargin']) if p.get('colliderMargin') is not None else 0.008,
+            include_pelvis_collider=bool(p.get('includePelvisCollider', True)),
+            include_calves=bool(p['includeCalves']) if p.get('includeCalves') is not None else None,
+            parent_bone_path=str(p.get('parentBonePath') or ''),
+            fixed_vertex_indices=p.get('fixedVertexIndices') if isinstance(p.get('fixedVertexIndices'), list) else None,
+            exclude_vertex_indices=p.get('excludeVertexIndices') if isinstance(p.get('excludeVertexIndices'), list) else None,
+            include_vertex_indices=p.get('includeVertexIndices') if isinstance(p.get('includeVertexIndices'), list) else None,
+            data_root=ctx.data_root,
+        )
+
+    def workshop_autorig_apply(ctx: ServerContext, params):
+        from studio.workshop.autorig.exporter import apply_autorig_solution, stage_autorig_solution
+
+        p = params if isinstance(params, dict) else {}
+        sol_path = str(p.get('solutionPath') or '').strip()
+        if not sol_path:
+            raise invalid_params('solutionPath is required')
+        out_dir = str(p.get('outputDir') or '').strip() or None
+        if p.get('stageOnly'):
+            return stage_autorig_solution(sol_path, data_root=ctx.data_root, settings=ctx.settings())
+        return apply_autorig_solution(
+            sol_path,
+            candidate_id=str(p.get('candidateId') or ''),
+            motion=p.get('motion'),
+            data_root=ctx.data_root,
+            settings=ctx.settings(),
+            output_dir=out_dir,
+            backup_label=str(p.get('backupLabel') or '自动裙摆加骨与物理'),
+            verify_import=bool(p.get('verifyImport', True)),
+        )
+
+    def workshop_ai_run(ctx: ServerContext, params):
+        from studio.workshop.ai_agent import run_workshop_ai_turn
+
+        pkg_dir = _require_package_dir(params)
+        p = params if isinstance(params, dict) else {}
+        return run_workshop_ai_turn(
+            pkg_dir,
+            str(p.get('prompt') or ''),
+            current_spec=p.get('spec') if isinstance(p.get('spec'), dict) else None,
+            selected_part=str(p.get('selectedPart') or ''),
+            auto_apply=bool(p.get('autoApply', False)),
+            prefer_llm=bool(p.get('preferLlm', True)),
+            data_root=ctx.data_root,
+            settings=ctx.settings(),
+        )
+
     registry['workshop.inspect'] = workshop_inspect
     registry['workshop.listPresets'] = workshop_list_presets
     registry['workshop.estimateGlow'] = workshop_estimate_glow
@@ -114,3 +201,7 @@ def register(registry: dict) -> None:
     registry['workshop.apply'] = workshop_apply
     registry['workshop.listBackups'] = workshop_list_backups
     registry['workshop.restoreBackup'] = workshop_restore_backup
+    registry['workshop.autorig.detect'] = workshop_autorig_detect
+    registry['workshop.autorig.solve'] = workshop_autorig_solve
+    registry['workshop.autorig.apply'] = workshop_autorig_apply
+    registry['workshop.ai.run'] = workshop_ai_run

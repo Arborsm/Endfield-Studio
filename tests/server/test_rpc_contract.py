@@ -27,6 +27,8 @@ EXPECTED_METHODS = {
     'settings.get', 'settings.set', 'settings.setWallpaper', 'settings.getDataRoot', 'settings.setDataRoot',
     'env.probe',
     'deps.list', 'deps.install', 'deps.cancel', 'deps.wineStatus',
+    'deps.aiRigging.status', 'deps.aiRigging.installRuntime',
+    'deps.aiRigging.downloadModel', 'deps.aiRigging.importModel', 'deps.aiRigging.remove',
     'chars.list', 'chars.detect',
     'efmi.detectDirs', 'efmi.scan', 'efmi.inspect', 'efmi.convert', 'efmi.preparePaths',
     'eff.lod.inspect', 'eff.lod.generate', 'eff.lod.revert', 'eff.source.generate',
@@ -61,6 +63,7 @@ EXPECTED_METHODS = {
     'ecosystem.bem.saveSelection', 'ecosystem.convert', 'ecosystem.drop',
     'workshop.inspect', 'workshop.listPresets', 'workshop.estimateGlow', 'workshop.extractMask',
     'workshop.previewDiff', 'workshop.apply', 'workshop.listBackups', 'workshop.restoreBackup',
+    'workshop.autorig.detect', 'workshop.autorig.solve', 'workshop.autorig.apply', 'workshop.ai.run',
 }
 
 

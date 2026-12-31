@@ -80,6 +80,13 @@ def main(argv: list[str] | None = None) -> int:
                 'nodes': len(obj.eiem_physics.nodes),
                 'colliders': len(obj.eiem_physics.colliders),
             })
+            if kind == 'GROUP' and obj.name.startswith('EFF_AutoCloth_'):
+                physics_objects[-1]['native'] = {
+                    field.label: float(field.value) if field.floating else int(field.integer)
+                    for field in obj.eiem_native_physics.fields if '.curve.' not in field.label
+                }
+                physics_objects[-1]['gravity'] = obj.eiem_physics.gravity
+                physics_objects[-1]['nodeRadius'] = obj.eiem_physics.node_radius
     report = {
         'package': str(package),
         'import_result': list(res),

@@ -17,13 +17,13 @@ class OptionalPlugin(unittest.TestCase):
         self.ctx = SimpleNamespace(resource_root=Path(temp.name))
         self.bundle = self.ctx.resource_root/'plugins/eff-ui-textures/bin'
         self.state = self.plugin/'ui_texture_state'
-        write_json(self.plugin/'.eff-runtime-version.json', {'tag':'v2.0.43'})
+        write_json(self.plugin/'.eff-runtime-version.json', {'tag':'v2.0.47'})
 
         self.bundle.mkdir(parents=True)
         (self.plugin/HOST).write_bytes(b'original')
         (self.bundle/HOST).write_bytes(b'bridge')
         (self.bundle/DLL).write_bytes(b'plugin')
-        write_json(self.bundle/'version.json', {'version': '1', 'host':'2.0.43', HOST: digest(self.bundle/HOST), DLL: digest(self.bundle/DLL)})
+        write_json(self.bundle/'version.json', {'version': '1', 'host':'2.0.47', HOST: digest(self.bundle/HOST), DLL: digest(self.bundle/DLL)})
 
     def test_install_uninstall_preserves_packages_and_new_host(self):
         user = self.plugin/'mods/.textures/example/texture.ini'

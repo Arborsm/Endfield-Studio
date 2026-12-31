@@ -31,6 +31,11 @@ std::atomic<int> g_effReloadMods{0};
 std::atomic<int> g_effGuiVk{VK_INSERT};
 std::atomic<int> g_effGuiMods{0};
 
+bool IsMouseButtonKey(int vKey) {
+  return vKey == VK_LBUTTON || vKey == VK_RBUTTON || vKey == VK_MBUTTON ||
+         vKey == VK_XBUTTON1 || vKey == VK_XBUTTON2;
+}
+
 bool IsGlobalKeyOrActiveMod(int vKey) {
   int rVk = g_effReloadVk.load(std::memory_order_relaxed);
   int gVk = g_effGuiVk.load(std::memory_order_relaxed);
@@ -53,7 +58,7 @@ bool IsGlobalKeyOrActiveMod(int vKey) {
 
 SHORT WINAPI HookedGetAsyncKeyState(int vKey) {
   if (g_blockModHotkeys.load(std::memory_order_relaxed)) {
-    if (IsGlobalKeyOrActiveMod(vKey) && g_origGetAsyncKeyState) {
+    if (ShouldAllowKeyWhileBlocking(vKey) && g_origGetAsyncKeyState) {
       return g_origGetAsyncKeyState(vKey);
     }
     return 0;
@@ -218,6 +223,10 @@ void LoadEffGlobalKeys(const fs::path& pluginDir) {
   g_effReloadMods.store(reload.mods, std::memory_order_relaxed);
   g_effGuiVk.store(gui.vk, std::memory_order_relaxed);
   g_effGuiMods.store(gui.mods, std::memory_order_relaxed);
+}
+
+bool ShouldAllowKeyWhileBlocking(int vKey) {
+  return IsMouseButtonKey(vKey) || IsGlobalKeyOrActiveMod(vKey);
 }
 
 bool Install(const fs::path& pluginDir) {

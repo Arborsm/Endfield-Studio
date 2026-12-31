@@ -31,6 +31,7 @@ def detect_character_bones(bones: Sequence[str]) -> dict[str, Any]:
     head = _pick_bone(bones, [r'^bip001[_\s]*head$', r'^head$', r'head(?:_0?1)?(?:_jnt)?$'])
     neck = _pick_bone(bones, [r'^bip001[_\s]*neck', r'^neck$', r'neck(?:_0?1)?(?:_jnt)?$'])
     spine2 = _pick_bone(bones, [r'^bip001[_\s]*spine2$', r'spine_?0?2', r'upper_?chest', r'chest'])
+    spine1 = _pick_bone(bones, [r'^bip001[_\s]*spine1$', r'spine_?0?1', r'^bip001[_\s]*spine$'])
     pelvis = _pick_bone(bones, [r'^bip001[_\s]*pelvis$', r'pelvis', r'^hips$'])
     chest_l, chest_r = _pick_pair(
         bones,
@@ -47,6 +48,21 @@ def detect_character_bones(bones: Sequence[str]) -> dict[str, Any]:
             r'breast.*_r',
         ],
     )
+    clavicle_l, clavicle_r = _pick_pair(
+        bones,
+        [r'^bip001[_\s]*l[_\s]*clavicle$', r'l_clavicle', r'clavicle_l', r'left.*clavicle'],
+        [r'^bip001[_\s]*r[_\s]*clavicle$', r'r_clavicle', r'clavicle_r', r'right.*clavicle'],
+    )
+    upper_arm_l, upper_arm_r = _pick_pair(
+        bones,
+        [r'^bip001[_\s]*l[_\s]*upperarm$', r'l_upperarm', r'upperarm_l', r'l_uparm', r'left.*upper.*arm'],
+        [r'^bip001[_\s]*r[_\s]*upperarm$', r'r_upperarm', r'upperarm_r', r'r_uparm', r'right.*upper.*arm'],
+    )
+    forearm_l, forearm_r = _pick_pair(
+        bones,
+        [r'^bip001[_\s]*l[_\s]*forearm$', r'l_forearm', r'forearm_l', r'left.*forearm'],
+        [r'^bip001[_\s]*r[_\s]*forearm$', r'r_forearm', r'forearm_r', r'right.*forearm'],
+    )
     thigh_l, thigh_r = _pick_pair(
         bones,
         [r'^bip001[_\s]*l[_\s]*thigh$', r'l_thigh', r'thigh_l', r'left.*thigh'],
@@ -57,6 +73,11 @@ def detect_character_bones(bones: Sequence[str]) -> dict[str, Any]:
         [r'^bip001[_\s]*l[_\s]*calf$', r'l_calf', r'calf_l', r'left.*calf'],
         [r'^bip001[_\s]*r[_\s]*calf$', r'r_calf', r'calf_r', r'right.*calf'],
     )
+    foot_l, foot_r = _pick_pair(
+        bones,
+        [r'^bip001[_\s]*l[_\s]*foot$', r'l_foot', r'foot_l', r'left.*foot'],
+        [r'^bip001[_\s]*r[_\s]*foot$', r'r_foot', r'foot_r', r'right.*foot'],
+    )
     hand_l, hand_r = _pick_pair(
         bones,
         [r'^bip001[_\s]*l[_\s]*hand$', r'l_hand', r'hand_l'],
@@ -64,21 +85,32 @@ def detect_character_bones(bones: Sequence[str]) -> dict[str, Any]:
     )
     hair_bones = [b for b in bones if re.search(r'hair|pony|braid|twintail', _leaf(b), re.IGNORECASE)][:12]
     skirt_bones = [b for b in bones if re.search(r'skirt|dress|coat|cape|ribbon', _leaf(b), re.IGNORECASE)][:12]
+    sleeve_bones = [b for b in bones if re.search(r'sleeve|xiuzi|cuff', _leaf(b), re.IGNORECASE)][:12]
     return {
         'head': head,
         'neck': neck,
         'spine2': spine2,
+        'spine1': spine1,
         'pelvis': pelvis,
         'chestL': chest_l,
         'chestR': chest_r,
+        'clavicleL': clavicle_l,
+        'clavicleR': clavicle_r,
+        'upperArmL': upper_arm_l,
+        'upperArmR': upper_arm_r,
+        'forearmL': forearm_l,
+        'forearmR': forearm_r,
         'thighL': thigh_l,
         'thighR': thigh_r,
         'calfL': calf_l,
         'calfR': calf_r,
+        'footL': foot_l,
+        'footR': foot_r,
         'handL': hand_l,
         'handR': hand_r,
         'hair': hair_bones,
         'skirt': skirt_bones,
+        'sleeve': sleeve_bones,
     }
 
 

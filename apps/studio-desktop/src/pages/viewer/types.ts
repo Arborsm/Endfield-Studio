@@ -216,6 +216,7 @@ export interface StudioPanelSpec {
 }
 
 export interface PackageModel {
+  autoCloth?: import('../../viewer/autoClothRuntime').ClothConfig | null;
   id: string;
   format: string;
   ecosystem?: 'official' | 'eff' | 'bem' | 'efmi';

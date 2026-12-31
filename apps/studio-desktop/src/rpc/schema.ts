@@ -2126,6 +2126,20 @@ export interface RpcMethodMap {
   >;
   'deps.cancel': RpcEndpoint<{ jobId: string }, { ok?: boolean }>;
   'deps.wineStatus': RpcEndpoint<void, { wine: WineStatusInfo }>;
+  'deps.aiRigging.status': RpcEndpoint<{ probeHardware?: boolean } | void, AiRiggingStatusResult>;
+  'deps.aiRigging.installRuntime': RpcEndpoint<
+    { backend?: string; mirror?: string },
+    AiRiggingStatusResult
+  >;
+  'deps.aiRigging.downloadModel': RpcEndpoint<
+    { modelId: string; mirror?: string },
+    AiRiggingStatusResult
+  >;
+  'deps.aiRigging.importModel': RpcEndpoint<
+    { modelId: string; sourcePath: string },
+    AiRiggingStatusResult
+  >;
+  'deps.aiRigging.remove': RpcEndpoint<{ target: string }, AiRiggingStatusResult>;
 
   // Multi-Ecosystem Runtime & Unified Library
   'ecosystem.list': RpcEndpoint<void, { ecosystems: RuntimeStatus[] }>;
@@ -2342,6 +2356,7 @@ export interface RpcMethodMap {
       action: 'activate' | 'deactivate' | 'archive' | 'trash' | 'delete';
       items: Array<{ folder?: string; id?: string; modId?: string; inMods?: boolean }>;
       confirm?: boolean;
+      exclusive?: boolean;
     },
     {
       succeeded: string[];
@@ -2453,7 +2468,10 @@ export interface RpcMethodMap {
     { name: string; ecosystem: EcosystemId },
     { profiles: ModProfileRecord[] }
   >;
-  'library.profiles.apply': RpcEndpoint<{ id: string; ecosystem: EcosystemId }, { ok?: boolean }>;
+  'library.profiles.apply': RpcEndpoint<
+    { id: string; ecosystem: EcosystemId; exclusive?: boolean },
+    { ok?: boolean }
+  >;
   'library.profiles.delete': RpcEndpoint<
     { id: string; ecosystem: EcosystemId },
     { profiles: ModProfileRecord[] }
@@ -2588,6 +2606,275 @@ export interface RpcMethodMap {
     { packageDir: string; snapshotId: string },
     { snapshotId: string; restoredFiles: number; removedFiles: number }
   >;
+  'workshop.autorig.detect': RpcEndpoint<
+    { packageDir: string; partId?: string; garmentType?: string; renderContactSheet?: boolean },
+    AutoRigDetectResult
+  >;
+  'workshop.autorig.solve': RpcEndpoint<AutoRigSolveParams, AutoRigSolveResult>;
+  'workshop.autorig.apply': RpcEndpoint<
+    { solutionPath: string; outputDir?: string; backupLabel?: string; verifyImport?: boolean;
+      stageOnly?: boolean; candidateId?: string; motion?: Record<string,unknown> },
+    AutoRigApplyResult
+  >;
+  'workshop.ai.run': RpcEndpoint<
+    {
+      packageDir: string;
+      prompt: string;
+      spec?: Record<string, unknown>;
+      selectedPart?: string;
+      autoApply?: boolean;
+      preferLlm?: boolean;
+    },
+    WorkshopAiRunResult
+  >;
+}
+
+export interface AiRiggingHardwareInfo {
+  cpuThreads: number;
+  gpus: Array<{ name: string; vendor: string; vramMb: number; driver: string }>;
+  hasNvidia: boolean;
+  vramGb: number;
+  cudaDriver: string;
+  directmlCandidate: boolean;
+  recommendedBackend: string;
+  tier: string;
+  summary: string;
+  uvAvailable: boolean;
+}
+
+export interface AiRiggingModelRecord {
+  id: string;
+  name: string;
+  family: string;
+  mode: string;
+  version: string;
+  paper: string;
+  repo: string;
+  license: string;
+  minVramGb: number;
+  recommendedVramGb: number;
+  approxSizeMb: number;
+  description: string;
+  installed: boolean;
+  path: string;
+  sizeBytes: number;
+  sizeMb: number;
+  source: string;
+  installedAt: string;
+  verifiedSha256: boolean;
+}
+
+export interface AiRiggingStatusResult {
+  baseDir: string;
+  hardware: AiRiggingHardwareInfo;
+  mirrors: Array<{ id: string; label: string; hfEndpoints: string[]; pypiIndexes: string[] }>;
+  runtime: {
+    installed: boolean;
+    backend: string;
+    pythonPath: string;
+    workerPath: string;
+    sizeBytes: number;
+    sizeMb: number;
+    installedAt: string;
+    packages: Record<string, unknown>;
+  };
+  models: AiRiggingModelRecord[];
+  totalSizeBytes: number;
+  totalSizeMb: number;
+}
+
+export interface AutoRigComponentCandidate {
+  id: number;
+  weldedVertices: number;
+  heightMin: number;
+  heightMax: number;
+  heightSpan: number;
+  inBandRatio: number;
+  legWeightShare: number;
+  pelvisWeightShare: number;
+  existingClothWeightShare: number;
+  meanLegClearance: number;
+  outwardDot: number;
+  isInnerLining: boolean;
+  angularCoverage: number;
+  maxAngularGapDeg: number;
+  suggestedConnectionMode: string;
+  score: number;
+}
+
+export interface AutoRigDetectResult {
+  packageDir: string;
+  partId: string;
+  meshId: string;
+  meshPath: string;
+  upAxis: number;
+  vertexCount: number;
+  weldedVertexCount: number;
+  triangleCount: number;
+  garmentType: string;
+  partCandidates: Array<{
+    partId: string;
+    meshId: string;
+    vertices: number;
+    triangles: number;
+    nameHint: boolean;
+    score: number;
+  }>;
+  components: AutoRigComponentCandidate[];
+  recommendedComponentIds: number[];
+  suggestedWaistHeight: number;
+  suggestedFreeHeight: number;
+  suggestedConnectionMode: string;
+  angularCoverage: number;
+  maxAngularGapDeg: number;
+  landmarks: Record<string, unknown>;
+  landmarkPositions: Record<string, [number, number, number]>;
+  contactSheetDataUrl?: string | null;
+}
+
+export interface AutoRigBoneSpec {
+  name: string;
+  path: string;
+  parentPath: string;
+  chainIndex: number;
+  segmentIndex: number;
+  role: 'FIXED' | 'MOVE';
+  head: [number, number, number];
+  tail: [number, number, number];
+}
+
+export interface AutoRigColliderSpec {
+  id: string;
+  name: string;
+  shape: 'CAPSULE' | 'SPHERE';
+  bonePath: string;
+  boneLeaf: string;
+  boneBPath: string;
+  boneBLeaf: string;
+  pointA: [number, number, number];
+  pointB: [number, number, number];
+  center: [number, number, number];
+  span: number;
+  radiusA: number;
+  radiusB: number;
+}
+
+export interface AutoRigEvaluation {
+  grade: 'pass' | 'warn' | 'fail';
+  affectedVertices: number;
+  totalVertices: number;
+  addedBoneCount: number;
+  colliderCount: number;
+  innerSyncedVertices: number;
+  maxNormalizationError: number;
+  indicesValid: boolean;
+  residualLegWeightMean: number;
+  residualLegWeightMax: number;
+  weightSmoothnessP95Delta: number;
+  weightSmoothnessMaxDelta: number;
+  runningSimulation: {
+    maxPenetrationMm: number;
+    penetratingNodes: number;
+    maxSwingDeg: number;
+    strideDeg: number;
+  };
+  hints: string[];
+}
+
+export interface AutoRigSolveParams {
+  preserveNative?: boolean;
+  repairStrength?: number;
+  packageDir: string;
+  partId?: string;
+  componentIds?: number[];
+  garmentType?: string;
+  engine?: string;
+  aiModelId?: string;
+  aiDevice?: string;
+  allowGeoFallback?: boolean;
+  chainCount?: number;
+  segments?: number;
+  connectionMode?: string;
+  waistHeight?: number;
+  freeHeight?: number;
+  smoothness?: number;
+  stripLegWeights?: boolean;
+  syncInnerLining?: boolean;
+  physicsStyle?: string;
+  physicsOverrides?: Record<string, unknown>;
+  colliderMargin?: number;
+  includePelvisCollider?: boolean;
+  includeCalves?: boolean;
+  parentBonePath?: string;
+}
+
+export interface AutoRigSolveResult {
+  retryParams?: AutoRigSolveParams | null;
+  layers: { role: string; affectedVertices: number }[];
+  solveId: string;
+  solutionPath: string;
+  previewPngPath?: string;
+  includeCalves?: boolean;
+  packageDir: string;
+  partId: string;
+  garmentType: string;
+  componentIds: number[];
+  engineUsed: string;
+  engineNote: string;
+  elapsedMs: number;
+  upAxis: number;
+  axisCenter: [number, number, number];
+  ringRadius: number;
+  rig: {
+    groupName: string;
+    parentBonePath: string;
+    connectionMode: string;
+    connectionModeInt: number;
+    chainCount: number;
+    segmentsPerChain: number;
+    upAxis: number;
+    waistHeight: number;
+    freeHeight: number;
+    bones: AutoRigBoneSpec[];
+  };
+  colliders: AutoRigColliderSpec[];
+  physicsParams: Record<string, unknown>;
+  physicsPresets: Array<{ id: string; label: string; [k: string]: unknown }>;
+  lodSummary: Array<{ partId: string; lodLevel: number; vertexCount: number; affectedVertices: number }>;
+  evaluation: AutoRigEvaluation;
+  preview: {
+    vertexCount: number;
+    heatmapQ100: number[];
+  };
+}
+
+export interface AutoRigApplyResult {
+  candidateId?: string;
+  motion?: {passed: boolean; reasons: string[]; averages: Record<string,Record<string,[number,number]>>};
+  ok: boolean;
+  targetDir: string;
+  backup?: Record<string, unknown> | null;
+  applyReport: Record<string, unknown>;
+  verifyReport?: Record<string, unknown> | null;
+}
+
+export interface WorkshopAiToolTraceEntry {
+  tool: string;
+  args: Record<string, unknown>;
+  summary: string;
+  elapsedMs: number;
+  ok: boolean;
+}
+
+export interface WorkshopAiRunResult {
+  reply: string;
+  modeUsed: string;
+  visionEnabled?: boolean;
+  toolTrace: WorkshopAiToolTraceEntry[];
+  autorigDetect?: AutoRigDetectResult | null;
+  autorigSolution?: AutoRigSolveResult | null;
+  autorigApply?: AutoRigApplyResult | null;
+  specPatch?: Record<string, unknown> | null;
 }
 
 export type RpcMethodName = keyof RpcMethodMap;

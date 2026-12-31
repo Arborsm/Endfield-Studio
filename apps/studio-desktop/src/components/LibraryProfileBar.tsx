@@ -114,7 +114,7 @@ export function LibraryProfileBar({
     }
     setBusy(true);
     try {
-      const res = await call('library.profiles.apply', { id, ecosystem });
+      const res = await call('library.profiles.apply', { id, ecosystem, exclusive });
       onApplied((res as { scan?: unknown } | undefined)?.scan);
     } finally {
       setBusy(false);

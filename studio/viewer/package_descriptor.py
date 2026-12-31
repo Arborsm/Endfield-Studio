@@ -1529,6 +1529,20 @@ def resolve_package_ini(pkg_dir: Path) -> Path | None:
     return None
 
 
+def _auto_cloth_config(pkg_dir: Path):
+    path = pkg_dir / 'studio_autocloth.json'
+    if path.is_file():
+        try:
+            cfg = json.loads(path.read_text(encoding='utf8'))
+            if (isinstance(cfg, dict) and cfg.get('version') == 1
+                    and isinstance(cfg.get('physicsParams'), dict)
+                    and isinstance(cfg.get('colliders'), list) and isinstance(cfg.get('layers'), list)):
+                return cfg
+        except (OSError, ValueError):
+            pass
+    return None
+
+
 def describe_package(
     pkg_dir: Path,
     *,
@@ -1984,6 +1998,7 @@ def describe_package(
         'materialProps': material_props,
         'meshes': meshes,
         'skeletons': skeletons,
+        'autoCloth': _auto_cloth_config(pkg_dir),
         'meshMeta': mesh_meta,
         'parts': parts,
         'partGroups': part_groups,

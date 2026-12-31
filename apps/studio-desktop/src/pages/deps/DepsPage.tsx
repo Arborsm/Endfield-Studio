@@ -24,6 +24,7 @@ import {
 import { MigrationBanner } from '../home/MigrationBanner';
 import { LogsPage } from '../logs/LogsPage';
 import { AiAssistantSettingsCard } from './AiAssistantSettingsCard';
+import { AiRiggingSettingsCard } from './AiRiggingSettingsCard';
 import { AppearanceTab } from './AppearanceTab';
 import { ChangelogModal } from './ChangelogModal';
 import { buildSimulatedPostUpdatePrompt } from './postUpdateChangelog';
@@ -41,7 +42,7 @@ import {
 } from './DepsStoragePrefsCards';
 import { useDepsController } from './useDepsController';
 
-type SettingsSubTab = 'eco' | 'ai' | 'theme' | 'storage' | 'logs';
+type SettingsSubTab = 'eco' | 'models' | 'ai' | 'theme' | 'storage' | 'logs';
 
 const useStyles = makeStyles({
   outer: {
@@ -107,7 +108,11 @@ export function DepsPage() {
   const search = useSearch({ strict: false }) as { tab?: string };
 
   const initialTab: SettingsSubTab =
-    search?.tab === 'ai' || search?.tab === 'theme' || search?.tab === 'storage' || search?.tab === 'logs'
+    search?.tab === 'models' ||
+    search?.tab === 'ai' ||
+    search?.tab === 'theme' ||
+    search?.tab === 'storage' ||
+    search?.tab === 'logs'
       ? search.tab
       : 'eco';
   const [subTab, setSubTab] = useState<SettingsSubTab>(initialTab);
@@ -138,6 +143,7 @@ export function DepsPage() {
   useEffect(() => {
     if (
       search?.tab === 'eco' ||
+      search?.tab === 'models' ||
       search?.tab === 'ai' ||
       search?.tab === 'theme' ||
       search?.tab === 'storage' ||
@@ -219,6 +225,7 @@ export function DepsPage() {
           {(
             [
               ['eco', t('settings.tabEco', '生态与依赖')],
+              ['models', t('settings.tabLocalModels', '本地模型')],
               ['ai', t('settings.tabAi', 'AI 助手')],
               ['theme', t('settings.tabAppearance', '外观')],
               ['storage', t('settings.tabStorage', '存储')],
@@ -600,6 +607,12 @@ export function DepsPage() {
               onCancelJob={(cardKey) => void ctl.cancel(cardKey)}
             />
           ) : null}
+        </div>
+      ) : null}
+
+      {subTab === 'models' ? (
+        <div className={styles.stack}>
+          <AiRiggingSettingsCard />
         </div>
       ) : null}
 

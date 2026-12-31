@@ -27,11 +27,16 @@ function Replace-Panel($anchor,$replacement) {
     if($index -lt 0 -or $index -ne $text.LastIndexOf($anchor,[StringComparison]::Ordinal)){throw "Unexpected panel layout: $anchor"}
     [IO.File]::WriteAllText($path,$text.Replace($anchor,$replacement))
 }
-Replace-Panel 'const float coreRightW=btnW(perfLbl)' @'
+Replace-Panel 'const float coreRightW=btnW(uiLbl)+sp+btnW(perfLbl)' @'
 const char* texturesLbl=showUiTextures?Localized(u8"返回###ui-textures","Back###ui-textures")
                                         :Localized(u8"UI 贴图 (测试中)###ui-textures","UI Textures (Beta)###ui-textures");
     const bool hasTextures=TextureCommand()!=nullptr;
-    const float coreRightW=(hasTextures?btnW(texturesLbl)+sp:0.f)+btnW(perfLbl)
+    const float coreRightW=(hasTextures?btnW(texturesLbl)+sp:0.f)+btnW(uiLbl)+sp+btnW(perfLbl)
+'@
+Replace-Panel 'if(DrawNavPill(uiLbl,showGameUi,palette)){' @'
+if(DrawNavPill(uiLbl,showGameUi,palette)){
+      if(showUiTextures)ClosePick(true);
+      showUiTextures=false;
 '@
 Replace-Panel 'if(DrawNavPill(perfLbl,showPerf,palette)){' @'
 if(hasTextures){
@@ -40,6 +45,7 @@ if(hasTextures){
         if(!showUiTextures)ClosePick(true);
         showPerf=false;
         showSettings=false;
+        showGameUi=false;
         saveLayoutAt=GetTickCount64()+500;
       }
       Item(Action::BrowseCharacter,"ui-textures");
@@ -52,8 +58,8 @@ if(hasTextures){
 Replace-Panel 'StopHold();ShowWindow(hwnd,SW_HIDE);' 'if(showUiTextures)ClosePick(true);StopHold();ShowWindow(hwnd,SW_HIDE);'
 Replace-Panel '~Window(){' '~Window(){if(pickOverlay)ClosePick(true);'
 Replace-Panel 'showSettings=!showSettings;' 'if(showUiTextures)ClosePick(true);showUiTextures=false;showSettings=!showSettings;'
-Replace-Panel 'if(showSettings)Settings();' 'if(showUiTextures)DrawUiTexturesPage(); else if(showSettings)Settings();'
-Replace-Panel '!panel->showPerf&&panel->restoreCharacter' '!panel->showPerf&&!panel->showUiTextures&&panel->restoreCharacter'
+Replace-Panel 'if(showGameUi)DrawGameUi();' 'if(showUiTextures)DrawUiTexturesPage(); else if(showGameUi)DrawGameUi();'
+Replace-Panel '!panel->showSettings&&!panel->showPerf&&!panel->showGameUi&&panel->restoreCharacter' '!panel->showSettings&&!panel->showPerf&&!panel->showGameUi&&!panel->showUiTextures&&panel->restoreCharacter'
 Push-Location $out
 try {
     cmd /c build.bat

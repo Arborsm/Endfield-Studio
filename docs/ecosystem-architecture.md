@@ -66,6 +66,8 @@ EFF 与 EFMI 的软删除内容位于数据根下的 `work/archive/trash/library
 - **EFF 与官方资产**：由 `studio/viewer/package_descriptor.py` 解析，自动分离非 LOD0 `[Replace*]` 规则至 `model.lodInfo`（避免多级 LOD 叠绘）；支持在查看器 LOD 面板中直接切换**磁盘真实 LOD（LOD0–3）**或**客户端 WASM 模拟减面预览**，并完整接入本地 VFS 离线解码的 ACL / Humanoid 动画、94 组骨骼面部表情、独立骨架伴生实体与同步多语种音效。
 - **BEM / EFMI**：分别由 `bem/viewer.py`、`efmi/viewer.py` 解码紧缩几何、蒙皮与形态增量并写入带 LRU 上限的 `work/cache/viewer/meshes/<eco>/<md5>/*.mesh`（标准 `EFFMESH\0`）；存在官方源 `inputs/eff-character-sources/<stem>.eff` 时自动借用官方 `.skel`、精确 `bindposes`、Warfarin 卡通材质、伴生实体与未替换 `baseParts`，支持「对比原版」与单包/批量 4:3 `preview.jpg` 封面生成。
 
+工坊的 `workshop.autorig.apply` 分两步：`stageOnly` 编包并回读到 `Work.AUTO_RIG_JOBS`，桌面端用查看器对照原包和候选；传回 `candidateId`、`motion` 后服务端核对路径、方案、文件摘要及逐动作指标，再放行写回。AI 助手只能交付待验收方案。报告在候选任务目录的 `motion.json`，未验收时不能使用旧的单步写回接口。
+
 ### 4. 显存诊断、UV 重排与批量优化
 
 - `library.textureDiagnostics` 显示磁盘资源、声明的 DDS、默认换装、当前保存状态及最坏可见组合的估计量。网格缓冲按顶点数 × 64 + 索引数 × 4 字节估算。无法枚举控制条件时显示保守上界；未考虑 GPU 分配、跨包共享、流送和缓存，不能作为实测显存。

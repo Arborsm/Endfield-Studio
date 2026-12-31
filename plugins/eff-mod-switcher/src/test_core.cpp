@@ -564,6 +564,21 @@ int wmain() {
     CHECK(chord.vk == VK_F4 && chord.mods == (MOD_CONTROL | MOD_SHIFT),
           "ParseKeyChord parses CTRL+SHIFT+F4");
 
+    EffHotkeyBridge::LoadEffGlobalKeys(pluginDir);
+    CHECK(EffHotkeyBridge::ShouldAllowKeyWhileBlocking(VK_LBUTTON) &&
+              EffHotkeyBridge::ShouldAllowKeyWhileBlocking(VK_RBUTTON) &&
+              EffHotkeyBridge::ShouldAllowKeyWhileBlocking(VK_MBUTTON) &&
+              EffHotkeyBridge::ShouldAllowKeyWhileBlocking(VK_XBUTTON1) &&
+              EffHotkeyBridge::ShouldAllowKeyWhileBlocking(VK_XBUTTON2),
+          "hotkey blocking preserves mouse buttons for EFF 3D pointer interaction");
+    CHECK(EffHotkeyBridge::ShouldAllowKeyWhileBlocking(VK_F10) &&
+              EffHotkeyBridge::ShouldAllowKeyWhileBlocking(VK_INSERT),
+          "hotkey blocking preserves EFF global reload and GUI keys");
+    CHECK(!EffHotkeyBridge::ShouldAllowKeyWhileBlocking('1') &&
+              !EffHotkeyBridge::ShouldAllowKeyWhileBlocking('K') &&
+              !EffHotkeyBridge::ShouldAllowKeyWhileBlocking(VK_F4),
+          "hotkey blocking still suppresses ordinary keyboard mod hotkeys");
+
     const std::string fixedInstance =
         EffControlApi::InstanceIdFromNormalizedPath("foo", "e:/test/plugin/mods/foo");
     CHECK(fixedInstance ==

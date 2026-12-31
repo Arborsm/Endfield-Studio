@@ -228,6 +228,7 @@ export async function buildSceneParts(
         }
         loaded.push({
           name: partName,
+          autoCloth: pkg.autoCloth,
           targetAsset: part.targetAsset,
           geometry,
           materialSlotCount: mesh.submeshes.length,

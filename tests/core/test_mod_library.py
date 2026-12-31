@@ -402,6 +402,83 @@ class LibraryRenameAndGroupsTests(unittest.TestCase):
             self.assertEqual({e['id'] for e in scan['entries'] if e['enabled']}, {'First', 'Second', 'Third'})
             self.assertEqual(scan['conflicts']['totalConflicts'], 0)
 
+    def test_non_exclusive_eff_activation_allows_multiple_same_char_mods(self):
+        from studio.core.mod_profiles import save_mod_profile
+        from studio.server.methods import build_registry
+        from tests.ecosystems.context import make_context
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            ctx = make_context(base / 'data', {'game_dir': str(base)})
+            plugin = base / 'plugin'
+            plugin.mkdir(parents=True, exist_ok=True)
+            (plugin / 'eff_mod_switcher.dll').write_bytes(b'dummy')
+            for idx, (name, in_mods) in enumerate((
+                ('LastriteA', True),
+                ('LastriteB', False),
+                ('LastriteC', False),
+                ('LastriteD', False),
+            )):
+                folder = plugin / ('mods' if in_mods else 'mod_library') / name
+                folder.mkdir(parents=True)
+                ini_name = 'mod.ini' if in_mods else 'mod.ini.off'
+                (folder / ini_name).write_text(
+                    f'[Mod]\nid={name}_{idx}\n'
+                    '[TextureOverride_0]\ntarget.path=assets/chr_0026_lastrite/body.fbx\n',
+                    encoding='utf-8',
+                )
+
+            rpc = build_registry()
+
+            # 1. library.activate with exclusive=False keeps LastriteA active alongside LastriteB
+            res = rpc['library.activate'](ctx, {
+                'folder': 'LastriteB', 'inMods': False, 'exclusive': False,
+            })
+            self.assertEqual(res['deactivated'], [])
+            active_ids = {e['folder_name'] for e in res['scan']['entries'] if e['active']}
+            self.assertEqual(active_ids, {'LastriteA', 'LastriteB'})
+            # Switcher state gets multi=lastrite so eff_mod_switcher.dll won't kill the second mod on launch
+            state_text = (plugin / 'eff_mod_switcher_state.ini').read_text(encoding='utf-8')
+            self.assertIn('multi=lastrite', state_text.splitlines())
+
+            # 2. ecosystem.mods.toggle with exclusive=False also preserves same-char peers
+            eco_res = rpc['ecosystem.mods.toggle'](ctx, {
+                'ecosystem': 'eff', 'modId': 'LastriteC', 'enabled': True, 'exclusive': False,
+            })
+            active_eco = {e['id'] for e in eco_res['scan']['entries'] if e['enabled']}
+            self.assertEqual(active_eco, {'LastriteA', 'LastriteB', 'LastriteC'})
+
+            # 3. library.batchAction activate with exclusive=False preserves same-char peers
+            batch_res = rpc['library.batchAction'](ctx, {
+                'ecosystem': 'eff',
+                'action': 'activate',
+                'exclusive': False,
+                'items': [{'folder': 'LastriteD', 'inMods': False}],
+            })
+            active_batch = {e['folder_name'] for e in batch_res['scan']['entries'] if e['active']}
+            self.assertEqual(active_batch, {'LastriteA', 'LastriteB', 'LastriteC', 'LastriteD'})
+
+            # 4. library.activate with exclusive=True disables all same-char peers
+            ex_res = rpc['library.activate'](ctx, {
+                'folder': 'LastriteA', 'inMods': True, 'exclusive': True,
+            })
+            self.assertEqual(set(ex_res['deactivated']), {'LastriteB', 'LastriteC', 'LastriteD'})
+            active_ex = {e['folder_name'] for e in ex_res['scan']['entries'] if e['active']}
+            self.assertEqual(active_ex, {'LastriteA'})
+
+            # 5. library.profiles.apply with exclusive=False restores multiple mods for the same character
+            prof = save_mod_profile(
+                base / 'data',
+                name='DualLastrite',
+                ecosystem='eff',
+                active_mods=['LastriteA', 'LastriteB'],
+            )
+            prof_res = rpc['library.profiles.apply'](ctx, {
+                'id': prof['id'], 'ecosystem': 'eff', 'exclusive': False,
+            })
+            active_prof = {e['folder_name'] for e in prof_res['scan']['entries'] if e['active']}
+            self.assertEqual(active_prof, {'LastriteA', 'LastriteB'})
+
     def test_groups_sanitize_and_persist(self):
         with tempfile.TemporaryDirectory() as td:
             data_root = Path(td) / 'data'

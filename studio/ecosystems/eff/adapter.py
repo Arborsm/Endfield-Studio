@@ -102,13 +102,18 @@ class EffAdapter:
         enabled: bool,
         *,
         in_active_dir: bool = True,
+        exclusive: bool = True,
     ) -> dict[str, Any]:
         del in_active_dir
         with LIBRARY_MUTATION_LOCK:
             plugin = resolve_plugin_dir(ctx, None)
             if enabled:
                 res = activate_mod_in_library(
-                    ctx.resource_root, plugin, mod_id, data_root=ctx.data_root
+                    ctx.resource_root,
+                    plugin,
+                    mod_id,
+                    data_root=ctx.data_root,
+                    enforce_mutex=exclusive,
                 )
             else:
                 res = deactivate_mod_to_library(plugin, mod_id, data_root=ctx.data_root)

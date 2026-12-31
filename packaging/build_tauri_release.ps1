@@ -62,7 +62,7 @@ try {
   }
   $textureBin = "plugins/eff-ui-textures/bin"
   $textureVersion = Get-Content -Raw "$textureBin/version.json" | ConvertFrom-Json
-  if (!$textureVersion.version -or $textureVersion.host -ne '2.0.43') { throw 'Invalid texture bridge manifest' }
+  if (!$textureVersion.version -or $textureVersion.host -ne '2.0.47') { throw 'Invalid texture bridge manifest' }
   foreach ($dll in 'eff.dll','eff_ui_textures.dll') {
     if ((Get-FileHash "$textureBin/$dll").Hash -ne $textureVersion.$dll) { throw "Invalid bundled $dll" }
   }

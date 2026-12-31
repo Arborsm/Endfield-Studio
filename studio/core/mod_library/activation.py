@@ -125,6 +125,88 @@ def toggle_linked_model(plugin_dir: Path, folder: str, enabled: bool, *, root=No
     return True
 
 
+def _ensure_switcher_multi_mod(plugin_dir: Path, char_id: str) -> bool:
+    """Persist ``multi=<char_id>`` in ``eff_mod_switcher_state.ini`` when the switcher is present.
+
+    Prevents ``eff_mod_switcher.dll`` from silently re-enforcing single-mod mutex
+    on game launch after the user intentionally activated multiple mods for the
+    same character in Studio.
+    """
+    cid = normalized_character(char_id)
+    if not cid:
+        return False
+    state_file = Path(plugin_dir) / 'eff_mod_switcher_state.ini'
+    switcher_dll = Path(plugin_dir) / 'eff_mod_switcher.dll'
+    if not state_file.is_file() and not switcher_dll.is_file():
+        return False
+    raw = ''
+    if state_file.is_file():
+        try:
+            raw = state_file.read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            return False
+    existing = {line.strip() for line in raw.splitlines()}
+    entry = f'multi={cid}'
+    if entry in existing:
+        return False
+    prefix = raw
+    if prefix and not prefix.endswith(('\n', '\r')):
+        prefix += '\r\n'
+    new_text = f'{prefix}{entry}\r\n'
+    tmp = state_file.with_name(f'.{state_file.name}.{os.getpid()}.tmp')
+    try:
+        tmp.write_text(new_text, encoding='utf-8', newline='')
+        tmp.replace(state_file)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+    return True
+
+
+def _sync_switcher_multi_if_needed(
+    root: Path,
+    plugin_dir: Path,
+    final_dir: Path,
+    ignored: list[str],
+    *,
+    roster: list[dict[str, Any]] | None = None,
+    token_map: list[tuple[str, str, str]] | None = None,
+) -> None:
+    """If ``plugin_dir`` has the in-game switcher and ``final_dir`` shares a character with
+    another live mod in ``mods/``, record ``multi=<char_id>`` in ``eff_mod_switcher_state.ini``."""
+    state_file = plugin_dir / 'eff_mod_switcher_state.ini'
+    switcher_dll = plugin_dir / 'eff_mod_switcher.dll'
+    if not state_file.is_file() and not switcher_dll.is_file():
+        return
+    if roster is None:
+        roster = list_characters(root)
+    if token_map is None:
+        token_map = build_char_token_map(root, characters=roster)
+    target_char = detect_mod_folder_char(root, final_dir, token_map, roster=roster)
+    if not normalized_character(target_char):
+        return
+    mods_dir = plugin_dir / 'mods'
+    try:
+        candidates = sorted(os.scandir(mods_dir), key=lambda d: d.name.lower())
+    except OSError:
+        return
+    for dent in candidates:
+        if dent.name == final_dir.name or dent.name.startswith('.') or not dent.is_dir():
+            continue
+        if matches_ignored_folder(ignored, dent.name.strip()):
+            continue
+        other_src = Path(dent.path)
+        live_inis, _ = find_mod_inis(other_src)
+        if not live_inis:
+            continue
+        if detect_mod_folder_char(root, other_src, token_map, roster=roster) == target_char:
+            _ensure_switcher_multi_mod(plugin_dir, target_char)
+            return
+
+
 def activate_mod_in_library(
     root: Path,
     plugin_dir: Path,
@@ -221,6 +303,15 @@ def activate_mod_in_library(
     except OSError:
         pass
     transfer_folder_meta_cache(src, final_dir, live=True)
+    if not enforce_mutex:
+        _sync_switcher_multi_if_needed(
+            root,
+            plugin_dir,
+            final_dir,
+            ignored,
+            roster=roster,
+            token_map=token_map,
+        )
     return {'activated': final_dir.name, 'disabled': disabled}
 
 

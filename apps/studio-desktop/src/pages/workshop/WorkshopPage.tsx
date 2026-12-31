@@ -34,8 +34,10 @@ import {
 } from '../../components/Icons';
 import { StatusPill } from '../../components/StudioPrimitives';
 import { call } from '../../rpc/client';
+import type { AutoRigDetectResult, AutoRigSolveResult } from '../../rpc/schema';
 import { useAppStore } from '../../stores/appStore';
 import { EffScene, type EffSceneHandle, type ScenePart } from '../../viewer/EffScene';
+import { DEFAULT_SKIRT_PREVIEW_OPTIONS, type SkirtPreviewOptions } from '../../viewer/skirtPreview';
 import { evaluateVisibility } from '../../viewer/expression';
 import type { ViewerBonePullRule, ViewerInteractHandle } from '../../viewer/materialBindings';
 import {
@@ -54,6 +56,7 @@ import { useViewerCatalog } from '../viewer/useViewerCatalog';
 import { useViewerPackage } from '../viewer/useViewerPackage';
 import { useViewerPlayback } from '../viewer/useViewerPlayback';
 import { useViewerStageSettings } from '../viewer/useViewerStageSettings';
+import { WorkshopAiPanel } from './WorkshopAiPanel';
 import { WorkshopAudioSwitchTab } from './WorkshopAudioSwitchTab';
 import { WorkshopBrushBar } from './WorkshopBrushBar';
 import { WorkshopBrushTab } from './WorkshopBrushTab';
@@ -209,10 +212,16 @@ export function WorkshopPage() {
   const [showGizmos, setShowGizmos] = useState(true);
   const [compareOriginal, setCompareOriginal] = useState(false);
 
-  // Panels & selections
+  // Panels & selections — AI-Native Workshop is primary; manual tabs are secondary fine-tuning
   const [leftDrawer, setLeftDrawer] = useState<LeftDrawerMode>('none');
   const [rightOpen, setRightOpen] = useState(true);
-  const [inspectorTab, setInspectorTab] = useState<WorkshopInspectorTab>('presets');
+  const [inspectorTab, setInspectorTab] = useState<WorkshopInspectorTab>('ai');
+  const [lastManualTab, setLastManualTab] = useState<Exclude<WorkshopInspectorTab, 'ai'>>('presets');
+  const [autorigDetect, setAutorigDetect] = useState<AutoRigDetectResult | null>(null);
+  const [autorigSolution, setAutorigSolution] = useState<AutoRigSolveResult | null>(null);
+  const [autorigPreviewOptions, setAutorigPreviewOptions] = useState<SkirtPreviewOptions>(() => ({
+    ...DEFAULT_SKIRT_PREVIEW_OPTIONS,
+  }));
   const [selectedPartId, setSelectedPartId] = useState<string>('');
   const [selectedBone, setSelectedBone] = useState<string>('');
   const [selectedInteractId, setSelectedInteractId] = useState<string>('');
@@ -259,6 +268,8 @@ export function WorkshopPage() {
       setPreviewFlowId('');
       setMaskPreviewUrls({});
       setCompareOriginal(false);
+      setAutorigDetect(null);
+      setAutorigSolution(null);
       initialPartSeededForPkgRef.current = '';
       try {
         const inspected = (await call('workshop.inspect', { packageDir: trimmed })) as unknown as WorkshopInspectResult;
@@ -946,6 +957,17 @@ export function WorkshopPage() {
     });
   }, [sceneReady, spec.lookAts, compareOriginal, isWhenActive, pkg.parts]);
 
+  // Live Auto-Rig / Skirt Physics 3D preview (bones, height rings, capsule colliders, weight heatmap)
+  useEffect(() => {
+    const handle = sceneHandle.current;
+    if (!sceneReady || !handle) return;
+    if (compareOriginal || !autorigSolution) {
+      handle.setWorkshopAutoRigPreview(null);
+      return;
+    }
+    handle.setWorkshopAutoRigPreview(autorigSolution, autorigPreviewOptions);
+  }, [sceneReady, autorigSolution, autorigPreviewOptions, compareOriginal, pkg.parts]);
+
   const browsePackageFolder = async () => {
     const res = await call('app.pickDirectory', {
       title: t('workshop.pickFolderTitle', '选择 EFF 模组目录'),
@@ -974,7 +996,7 @@ export function WorkshopPage() {
   const effectCount = countWorkshopEffects(spec);
   const hasLoadedMod = Boolean(pkg.model || info);
 
-  const INSPECTOR_TABS: ReadonlyArray<[WorkshopInspectorTab, string]> = [
+  const MANUAL_INSPECTOR_TABS: ReadonlyArray<[Exclude<WorkshopInspectorTab, 'ai'>, string]> = [
     ['presets', t('workshop.tab.presets', '配方')],
     ['material', t('workshop.tab.material', '材质')],
     ['brush', t('workshop.tab.brush', '画笔')],
@@ -984,6 +1006,13 @@ export function WorkshopPage() {
     ['physics', t('workshop.tab.physics', '物理')],
     ['audioSwitch', t('workshop.tab.audioSwitch', '音效')],
   ];
+  const isAiMode = inspectorTab === 'ai';
+  const selectInspectorTab = (tab: WorkshopInspectorTab) => {
+    setInspectorTab(tab);
+    if (tab !== 'ai') {
+      setLastManualTab(tab);
+    }
+  };
 
   return (
     <div className="ws-stage-root wf-viewport" style={{ background: stage.activeBackdrop.css }}>
@@ -1371,25 +1400,75 @@ export function WorkshopPage() {
         </div>
       ) : null}
 
-      {/* Right Single Floating Inspector (collapsible for unobstructed 3D editing) */}
+      {/* Right Single Floating Inspector (AI-Native Primary + Manual Secondary Fine-Tuning) */}
       {hasLoadedMod && rightOpen ? (
         <aside className="ws-float-right">
-          <div className="ws-inspector-tabs">
-            {INSPECTOR_TABS.map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                className="ws-insp-tab"
-                data-active={inspectorTab === id ? '1' : undefined}
-                onClick={() => setInspectorTab(id)}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="ws-mode-bar" style={{ display: 'flex', gap: 6, padding: '8px 10px 6px', borderBottom: '1px solid var(--studio-border)' }}>
+            <button
+              type="button"
+              className="ws-insp-tab"
+              style={{ flex: 1, fontWeight: 600 }}
+              data-active={isAiMode ? '1' : undefined}
+              onClick={() => selectInspectorTab('ai')}
+            >
+              {t('workshop.mode.aiPrimary', 'AI 智能制作')}
+            </button>
+            <button
+              type="button"
+              className="ws-insp-tab"
+              style={{ flex: 1 }}
+              data-active={!isAiMode ? '1' : undefined}
+              onClick={() => selectInspectorTab(lastManualTab)}
+            >
+              {t('workshop.mode.manualSecondary', '手动精调')}
+            </button>
           </div>
+          {!isAiMode ? (
+            <div className="ws-inspector-tabs">
+              {MANUAL_INSPECTOR_TABS.map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className="ws-insp-tab"
+                  data-active={inspectorTab === id ? '1' : undefined}
+                  onClick={() => selectInspectorTab(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : null}
 
           <div className="ws-inspector-body">
-            {inspectorTab === 'presets' ? (
+            {inspectorTab === 'ai' ? (
+              <WorkshopAiPanel
+                packageDir={packageDir}
+                selectedPartId={selectedPartId}
+                spec={spec as unknown as Record<string, unknown>}
+                solution={autorigSolution}
+                previewOptions={autorigPreviewOptions}
+                onDetectResult={setAutorigDetect}
+                onSolution={setAutorigSolution}
+                onSpecPatch={(patch) => {
+                  const next = mergePresetIntoSpec(spec, patch as Partial<WorkshopSpec>, selectedPartId);
+                  commitSpec(next, t('workshop.history.aiPatch', 'AI 工坊应用配置'), 'preset');
+                  toast(t('workshop.ai.specPatched', 'AI 已更新当前工坊效果配置'), 'success');
+                }}
+                onPreviewOptions={(patch) =>
+                  setAutorigPreviewOptions((prev) => ({ ...prev, ...patch }))
+                }
+                onSwitchToManual={(tab) => {
+                  const valid = MANUAL_INSPECTOR_TABS.find(([id]) => id === tab)?.[0] ?? lastManualTab;
+                  selectInspectorTab(valid);
+                }}
+                onApplied={() => {
+                  if (packageDir) {
+                    void loadModIntoWorkshop(packageDir, info?.modName);
+                  }
+                }}
+                onToast={(msg, tone) => toast(msg, tone)}
+              />
+            ) : inspectorTab === 'presets' ? (
               <WorkshopPresetsTab
                 presets={presets}
                 spec={spec}
@@ -1561,9 +1640,25 @@ export function WorkshopPage() {
               />
             ) : inspectorTab === 'physics' ? (
               <WorkshopPhysicsTab
+                packageDir={packageDir}
+                selectedPartId={selectedPartId}
                 info={mergedInfo}
                 spec={spec}
                 selectedBone={selectedBone}
+                autorigDetect={autorigDetect}
+                autorigSolution={autorigSolution}
+                autorigPreviewOptions={autorigPreviewOptions}
+                onAutorigDetect={setAutorigDetect}
+                onAutorigSolution={setAutorigSolution}
+                onAutorigPreviewOptions={(patch) =>
+                  setAutorigPreviewOptions((prev) => ({ ...prev, ...patch }))
+                }
+                onAutorigApplied={() => {
+                  if (packageDir) {
+                    void loadModIntoWorkshop(packageDir, info?.modName);
+                  }
+                }}
+                onToast={(msg, tone) => toast(msg, tone)}
                 onChangeSpec={(next) =>
                   commitSpec(
                     next,

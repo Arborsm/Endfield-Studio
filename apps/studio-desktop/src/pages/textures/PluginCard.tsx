@@ -443,7 +443,7 @@ export function PluginCard() {
               {t('textures.plugin.installedVer', '已装版本')}：{s.installed || '—'}
             </span>
             <span>
-              EFF：{s.tag || '—'} ({t('textures.plugin.effReq', '需要 EFF 2.0.43 与面板桥接')})
+              EFF：{s.tag || '—'} ({t('textures.plugin.effReq', '需要 EFF 2.0.47 与面板桥接')})
             </span>
           </div>
           {s.game ? <div className="tx-mono tx-muted">{s.game}</div> : null}

@@ -93,7 +93,7 @@ def change(plugin, bundle, remove, confirmed):
     transaction = dict(before=owned, after=after, files=files)
     if not remove:
         manifest = read(bundle/'version.json')
-        if manifest.get('host') != '2.0.43' or not manifest.get('version'):
+        if manifest.get('host') != '2.0.47' or not manifest.get('version'):
             raise ValueError('Invalid bundled texture plugin manifest')
         after['version'] = manifest['version']
     for key in ((DLL, HOST) if remove else (HOST, DLL)):
@@ -169,7 +169,7 @@ def runtime(ctx, plugin, action, p):
     tag = read(plugin/'.eff-runtime-version.json').get('tag', '')
     host = digest(plugin/HOST)
     dll = digest(plugin/DLL)
-    compatible = tag == 'v2.0.43' and bool(host)
+    compatible = tag == 'v2.0.47' and bool(host)
     bridge = bool(host and host in (manifest.get(HOST), owned.get(HOST)))
     pending = digest(child(state, 'pending.json'))
     snapshot = [str(plugin.resolve()), manifest, tag, host, dll, owned, pending]
@@ -200,8 +200,8 @@ def runtime(ctx, plugin, action, p):
         if p.get('recover') and pending:
             recover(plugin)
             return runtime(ctx, plugin, 'status', {})
-        if (not compatible and not (owned and not host and tag == 'v2.0.43')) and not p.get('remove'):
-            raise ValueError('Requires EFF 2.0.43')
+        if (not compatible and not (owned and not host and tag == 'v2.0.47')) and not p.get('remove'):
+            raise ValueError('Requires EFF 2.0.47')
         change(plugin, bundle, p.get('remove'), p.get('confirmHost'))
         return runtime(ctx, plugin, 'status', {})
     if action == 'refresh':

@@ -16,6 +16,7 @@ int ParseSingleKeyToken(const std::string& tok);
 KeyChord ParseKeyChord(const std::string& expr);
 
 void LoadEffGlobalKeys(const std::filesystem::path& pluginDir);
+bool ShouldAllowKeyWhileBlocking(int vKey);
 bool Install(const std::filesystem::path& pluginDir);
 void Uninstall();
 bool IsInstalled();

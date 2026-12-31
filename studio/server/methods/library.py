@@ -235,8 +235,16 @@ def register(registry: dict) -> None:
                                         f'exclusive deactivate failed for {fname}: {exc}',
                                     )
             result = activate_mod_in_library(
-                ctx.resource_root, plugin, path.name, data_root=ctx.data_root
+                ctx.resource_root,
+                plugin,
+                path.name,
+                data_root=ctx.data_root,
+                enforce_mutex=exclusive,
             )
+            if exclusive:
+                for fname in result.get('disabled') or []:
+                    if fname not in deactivated_others:
+                        deactivated_others.append(fname)
         snap = _changed(ctx)
         return {'result': result, 'deactivated': deactivated_others, 'scan': snap,
                 'linkedTexture': _linked_texture(plugin, path.name)}
@@ -1123,6 +1131,7 @@ def register(registry: dict) -> None:
         if profile is None:
             raise invalid_params(f'profile not found: {params["id"]}')
         eco = str(profile.get('ecosystem') or 'eff').lower()
+        exclusive = bool(params.get('exclusive', True))
         wanted = {str(x) for x in (profile.get('activeMods') or [])}
         states = profile.get('stateIni') or {}
         activated: list[str] = []
@@ -1165,7 +1174,7 @@ def register(registry: dict) -> None:
                         continue
                     if not e.get('active'):
                         cid = str(e.get('char_id') or '')
-                        if normalized_character(cid):
+                        if exclusive and normalized_character(cid):
                             prev_active = active_by_char.get(cid)
                             if prev_active and prev_active != fname:
                                 try:
@@ -1385,6 +1394,7 @@ def register(registry: dict) -> None:
         errors: list[dict[str, str]] = []
 
         if eco == 'eff':
+            exclusive = bool(params.get('exclusive', False))
             with LIBRARY_MUTATION_LOCK:
                 plugin = _plugin_dir(ctx, params)
                 current = scan_raw_eff_library(
@@ -1405,7 +1415,11 @@ def register(registry: dict) -> None:
                         _, path = _folder_path(ctx, {'folder': folder, 'inMods': in_mods})
                         if action == 'activate':
                             activate_mod_in_library(
-                                ctx.resource_root, plugin, path.name, data_root=ctx.data_root
+                                ctx.resource_root,
+                                plugin,
+                                path.name,
+                                data_root=ctx.data_root,
+                                enforce_mutex=exclusive,
                             )
                         elif action in ('deactivate', 'archive'):
                             if in_mods:

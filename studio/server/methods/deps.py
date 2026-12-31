@@ -212,10 +212,63 @@ def register(registry: dict) -> None:
         status['summary'] = wine_status_module.describe(status)
         return {'wine': status}
 
+    def deps_ai_rigging_status(ctx: ServerContext, params):
+        from studio.deps.ai_rigging import get_ai_rigging_status
+
+        p = params if isinstance(params, dict) else {}
+        return get_ai_rigging_status(ctx.data_root, probe_hardware=bool(p.get('probeHardware', True)))
+
+    def deps_ai_rigging_install_runtime(ctx: ServerContext, params):
+        from studio.deps.ai_rigging import install_ai_rigging_runtime
+
+        p = params if isinstance(params, dict) else {}
+        return install_ai_rigging_runtime(
+            ctx.data_root,
+            backend=str(p.get('backend') or 'auto'),
+            mirror=str(p.get('mirror') or 'auto'),
+        )
+
+    def deps_ai_rigging_download_model(ctx: ServerContext, params):
+        from studio.deps.ai_rigging import download_ai_rigging_model
+
+        p = params if isinstance(params, dict) else {}
+        model_id = str(p.get('modelId') or '').strip()
+        if not model_id:
+            raise invalid_params('modelId is required')
+        return download_ai_rigging_model(
+            model_id,
+            ctx.data_root,
+            mirror=str(p.get('mirror') or 'auto'),
+        )
+
+    def deps_ai_rigging_import_model(ctx: ServerContext, params):
+        from studio.deps.ai_rigging import import_ai_rigging_model
+
+        p = params if isinstance(params, dict) else {}
+        model_id = str(p.get('modelId') or '').strip()
+        source_path = str(p.get('sourcePath') or '').strip()
+        if not model_id or not source_path:
+            raise invalid_params('modelId and sourcePath are required')
+        return import_ai_rigging_model(model_id, source_path, ctx.data_root)
+
+    def deps_ai_rigging_remove(ctx: ServerContext, params):
+        from studio.deps.ai_rigging import remove_ai_rigging_asset
+
+        p = params if isinstance(params, dict) else {}
+        target = str(p.get('target') or '').strip()
+        if not target:
+            raise invalid_params('target is required')
+        return remove_ai_rigging_asset(target, ctx.data_root)
+
     registry['deps.list'] = deps_list
     registry['deps.install'] = deps_install
     registry['deps.cancel'] = deps_cancel
     registry['deps.wineStatus'] = deps_wine_status
+    registry['deps.aiRigging.status'] = deps_ai_rigging_status
+    registry['deps.aiRigging.installRuntime'] = deps_ai_rigging_install_runtime
+    registry['deps.aiRigging.downloadModel'] = deps_ai_rigging_download_model
+    registry['deps.aiRigging.importModel'] = deps_ai_rigging_import_model
+    registry['deps.aiRigging.remove'] = deps_ai_rigging_remove
 
 
 def _start_cli_job(ctx: ServerContext, action: str, params: dict, *, steps: list[str] | None = None):

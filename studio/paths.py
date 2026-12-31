@@ -92,6 +92,7 @@ class Work:
     RECONVERT_INPUTS = JOBS / 'reconvert-inputs'
     DROPPED = JOBS / 'dropped-efmi'
     DIAGNOSE = JOBS / 'ai-diagnose'
+    AUTO_RIG_JOBS = JOBS / 'auto-rig'
     MCP_CONVERSIONS = JOBS / 'mcp-conversions'
     MCP_PROFILE = JOBS / 'mcp-profile'
     SOURCE_JOB = JOBS / 'official-source'
@@ -99,6 +100,7 @@ class Work:
 
     GAMEBANANA = DOWNLOADS / 'gamebanana'
     UPDATES = DOWNLOADS / 'updates'
+    AI_RIGGING_DOWNLOADS = DOWNLOADS / 'ai-rigging'
 
     TELEGRAM = CORPUS / 'telegram'
     SAMPLES = CORPUS / 'sample-library'

@@ -135,6 +135,10 @@ def register(registry: dict) -> None:
                                     adapter.set_mod_enabled(ctx, eid, False, in_active_dir=bool(e.get('in_active_dir', True)))
                                 except (OSError, ValueError, RuntimeError) as exc:
                                     ctx.log_warning('ecosystem.mods.toggle', f'exclusive disable {eco}/{eid}: {exc}')
+            if eco == 'eff':
+                return adapter.set_mod_enabled(
+                    ctx, mod_id, enabled, in_active_dir=in_active, exclusive=exclusive
+                )
             return adapter.set_mod_enabled(ctx, mod_id, enabled, in_active_dir=in_active)
         except (ValueError, FileNotFoundError, RuntimeError) as exc:
             raise invalid_params(str(exc)) from exc

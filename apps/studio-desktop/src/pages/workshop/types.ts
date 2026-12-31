@@ -1,6 +1,7 @@
 /** Strongly typed Workshop state, inspect records, and pure spec helpers. */
 
 export type WorkshopInspectorTab =
+  | 'ai'
   | 'presets'
   | 'material'
   | 'brush'

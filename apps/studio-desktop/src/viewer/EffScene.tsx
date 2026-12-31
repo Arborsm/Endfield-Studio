@@ -18,11 +18,13 @@ import { captureBackdrop } from './stageBackdrop';
 import { loadStudioStage } from './studioStage';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ViewerAnimator, type PlaybackState } from './animation';
+import { AutoClothRuntime } from './autoClothRuntime';
 import { BoneInteractRuntime } from './boneInteract';
 import { FaceExpressionRig, type WarfarinFaceRigData } from './faceRig';
 import type { ViewerBonePullRule, ViewerInteractHandle } from './materialBindings';
 import {
   DEFAULT_BRUSH_SETTINGS,
+  normalizeScenePartKey,
   WorkshopOverlay,
   type PaintedLayerRecord,
   type WorkshopBrushSettings,
@@ -32,6 +34,8 @@ import {
   type WorkshopMaterialPreviewSpec,
   type WorkshopPickMode,
 } from './workshopOverlay';
+import { SkirtAutoRigPreviewController, type SkirtPreviewOptions } from './skirtPreview';
+import type { AutoRigSolveResult } from '../rpc/schema';
 import {
   applyShadingConfig,
   computeLightDirection,
@@ -50,6 +54,7 @@ import {
 } from './effToonMaterial';
 
 export interface ScenePart {
+  autoCloth?: import('./autoClothRuntime').ClothConfig | null;
   catalogMesh?: THREE.Mesh;
   name: string;
   targetAsset?: string;
@@ -273,6 +278,11 @@ export interface EffSceneHandle {
   setWorkshopMaterialPreview: (overrides: WorkshopMaterialPreviewSpec[]) => void;
   setWorkshopGlowPreview: (glow: WorkshopGlowPreviewSpec | null) => void;
   setWorkshopLookAtPreview: (lookAt: WorkshopLookAtPreviewSpec | null) => void;
+  setWorkshopAutoRigPreview: (
+    solution: AutoRigSolveResult | null,
+    options?: Partial<SkirtPreviewOptions>,
+  ) => void;
+  setAutoClothEnabled: (enabled: boolean) => void;
   setWorkshopMeshesVisible: (visible: boolean) => void;
 }
 
@@ -397,6 +407,7 @@ export function EffScene({
     faceRigData: WarfarinFaceRigData | null;
     faceRig: FaceExpressionRig | null;
     boneInteract: BoneInteractRuntime;
+    autoCloth: AutoClothRuntime;
     interactDefs?: ViewerInteractHandle[];
     bonePullRules?: ViewerBonePullRule[];
     shading: EffShadingConfig;
@@ -579,6 +590,8 @@ export function EffScene({
     };
     const animator = new ViewerAnimator();
     const boneInteract = new BoneInteractRuntime();
+    const autoCloth = new AutoClothRuntime();
+    let pendingClothStepDt = 0;
     const interactIndicatorGeo = new THREE.SphereGeometry(1, 20, 14);
     const interactIndicatorMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -607,6 +620,8 @@ export function EffScene({
     };
     const workshopOverlay = new WorkshopOverlay();
     scene.add(workshopOverlay.group);
+    const skirtPreview = new SkirtAutoRigPreviewController();
+    scene.add(skirtPreview.group);
     let workshopPickMode: WorkshopPickMode = 'orbit';
     let workshopBrushSettings: WorkshopBrushSettings = { ...DEFAULT_BRUSH_SETTINGS };
     let workshopPickCallbacks: {
@@ -897,6 +912,7 @@ export function EffScene({
       faceRigData: null,
       faceRig: null,
       boneInteract,
+      autoCloth,
       shading,
       stage,
       floorMesh,
@@ -1077,6 +1093,7 @@ export function EffScene({
       const st = stateRef.current;
       if (st) {
         st.boneInteract.restoreBeforeAnimation();
+        st.autoCloth.restoreBeforeAnimation();
         if (motion) {
           motion.tick(Math.min(dt / 1000, 0.1));
         } else {
@@ -1137,7 +1154,14 @@ export function EffScene({
           st.faceRig.update(dt / 1000, motion?.sourceTime ?? (playback.active ? playback.currentTime : 0), motion?.part.embeddedFace);
         }
         st.boneInteract.stepAndApply(Math.min(dt / 1000, 0.05));
+        if (pendingClothStepDt > 0) {
+          st.autoCloth.stepAndApply(pendingClothStepDt, playback.active, false);
+          pendingClothStepDt = 0;
+        } else {
+          st.autoCloth.stepAndApply(Math.min(dt / 1000, 0.05), playback.active, playback.paused);
+        }
         workshopOverlay.step(Math.min(dt / 1000, 0.05), meshes, st.skeletonRoots ?? []);
+        skirtPreview.step(Math.min(dt / 1000, 0.05));
         if (workshopPickMode === 'brush' && pendingBrushPointer.dirty) {
           if (pendingBrushPointer.painting) {
             pendingBrushPointer.dirty = false;
@@ -1643,6 +1667,7 @@ export function EffScene({
         motion.speed = speed;
         lastFacePart = -1;
         motion.seek(0);
+        st.autoCloth.reset();
         studioCam.beginCue();
         onPlaybackRef.current?.(motion.state());
       },
@@ -1756,6 +1781,7 @@ export function EffScene({
         const rootBone = st.skeletonRootRef ?? st.scene;
         animator.attach(rootBone);
         animator.play(clip, loop);
+        st.autoCloth.reset();
         if (frameOpening && st.controls.enabled) {
           animator.seek(0);
           st.framePortrait();
@@ -1768,6 +1794,8 @@ export function EffScene({
         audio.stop();
         studioCam.beginCue();
         animator.stop();
+        stateRef.current?.autoCloth.restoreBeforeAnimation();
+        stateRef.current?.autoCloth.reset();
         for (const root of stateRef.current?.skeletonRoots ?? []) {
           root.traverse((node) => {
             if (!(node as THREE.Bone).isBone) {
@@ -1814,17 +1842,44 @@ export function EffScene({
       stepFrame: direction => {
         motion?.stepFrame(direction);
         if (motion) {
+          if (direction > 0) {
+            pendingClothStepDt = Math.min(0.05, Math.max(1 / 240, direction / 60));
+          } else {
+            stateRef.current?.autoCloth.reset();
+          }
           onPlaybackRef.current?.(motion.state());
         }
       },
       getPlaybackState: () => motion?.state() ?? animator.getPlaybackState(),
       seekClip: (seconds) => {
+        const prevTime = motion ? motion.time : animator.getPlaybackState().currentTime;
+        const dur = motion ? motion.duration : animator.getPlaybackState().duration;
         if (motion) {
           motion.seekVisible(seconds);
+          const nextTime = motion.time;
+          const delta = nextTime - prevTime;
+          const wrapDelta = dur > 0.1 && prevTime > dur - 0.1 && nextTime < 0.1 ? (dur - prevTime) + nextTime : -1;
+          if (delta > 0.0005 && delta <= 0.08) {
+            pendingClothStepDt = delta;
+          } else if (wrapDelta > 0.0005 && wrapDelta <= 0.08) {
+            pendingClothStepDt = wrapDelta;
+          } else {
+            stateRef.current?.autoCloth.reset();
+          }
           onPlaybackRef.current?.(motion.state());
           return;
         }
         animator.seek(seconds);
+        const nextTime = animator.getPlaybackState().currentTime;
+        const delta = nextTime - prevTime;
+        const wrapDelta = dur > 0.1 && prevTime > dur - 0.1 && nextTime < 0.1 ? (dur - prevTime) + nextTime : -1;
+        if (delta > 0.0005 && delta <= 0.08) {
+          pendingClothStepDt = delta;
+        } else if (wrapDelta > 0.0005 && wrapDelta <= 0.08) {
+          pendingClothStepDt = wrapDelta;
+        } else {
+          stateRef.current?.autoCloth.reset();
+        }
         onPlaybackRef.current?.(animator.getPlaybackState());
       },
       setTimeScale: (scale) => {
@@ -1954,6 +2009,26 @@ export function EffScene({
       setWorkshopLookAtPreview: (lookAt) => {
         workshopOverlay.setLookAtPreview(lookAt);
       },
+      setWorkshopAutoRigPreview: (solution, options) => {
+        let targetMesh: THREE.Mesh | null = null;
+        if (solution?.partId) {
+          const want = solution.partId;
+          const normWant = normalizeScenePartKey(want);
+          for (const [name, mesh] of meshes.entries()) {
+            if (name === want || normalizeScenePartKey(name) === normWant) {
+              targetMesh = mesh;
+              break;
+            }
+          }
+        }
+        if (options) {
+          skirtPreview.setOptions(options, targetMesh);
+        }
+        skirtPreview.setSolution(solution, targetMesh);
+      },
+      setAutoClothEnabled: (enabled) => {
+        stateRef.current?.autoCloth.setEnabled(enabled);
+      },
       setWorkshopMeshesVisible: (visible) => {
         for (const [name, mesh] of meshes.entries()) {
           const allow = visible && (partVisibility.get(name) ?? true);
@@ -1975,6 +2050,8 @@ export function EffScene({
       if (debugWindow.__effScene?.scene === scene) delete debugWindow.__effScene;
       scene.remove(workshopOverlay.group);
       workshopOverlay.dispose();
+      scene.remove(skirtPreview.group);
+      skirtPreview.dispose();
       domEl.removeEventListener('pointerdown', onInteractPointerDown, { capture: true });
       domEl.removeEventListener('pointermove', onInteractPointerMove);
       domEl.removeEventListener('pointerup', finishInteractDrag);
@@ -1983,6 +2060,7 @@ export function EffScene({
       domEl.removeEventListener('wheel', onWorkshopWheel, { capture: true });
       domEl.style.cursor = '';
       boneInteract.restoreBeforeAnimation();
+      autoCloth.restoreBeforeAnimation();
       scene.remove(interactIndicator);
       interactIndicatorGeo.dispose();
       interactIndicatorMat.dispose();
@@ -2096,6 +2174,7 @@ export function EffScene({
     st.hairOutlineMats.clear();
     st.partVisibility.clear();
     st.boneInteract.restoreBeforeAnimation();
+    st.autoCloth.restoreBeforeAnimation();
     st.faceRig?.dispose();
     st.faceRig = null;
     if (st.skeletonRoots) {
@@ -2388,6 +2467,7 @@ export function EffScene({
       st.faceRig = new FaceExpressionRig(st.faceRigData, st.skeletonRootRef);
     }
     st.boneInteract.configure(st.interactDefs, st.bonePullRules, st.skeletonRoots ?? []);
+    st.autoCloth.configure(st.skeletonRoots ?? [], parts.find(p => !p.packageIndex && p.autoCloth)?.autoCloth, st.meshes);
     disposeSceneParts(prevParts, parts);
     prevPartsRef.current = parts;
 

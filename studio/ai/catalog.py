@@ -50,6 +50,7 @@ __all__ = [
     'load_ai_registry_state',
     'load_user_ai_config',
     'resolve_model_limits',
+    'resolve_model_supports_vision',
     'resolve_model_thinking_spec',
     'save_user_ai_config',
     'sync_models_dev',
@@ -145,6 +146,49 @@ def _normalize_release_date(raw: Any) -> str:
     if m2:
         return f'{m2.group(1)}-{m2.group(2)}-{m2.group(3)}'
     return ''
+
+
+def _infer_model_vision(
+    model_id: str,
+    name: str = '',
+    description: str = '',
+    *,
+    modalities: Mapping[str, Any] | None = None,
+    explicit: Any = None,
+) -> bool:
+    """Infer whether a model accepts image/vision inputs from metadata or known multimodal families."""
+    if isinstance(explicit, bool):
+        return explicit
+    if isinstance(modalities, Mapping):
+        in_mods = modalities.get('input')
+        if isinstance(in_mods, (list, tuple, set)):
+            return any(str(m).strip().lower() in ('image', 'vision', 'video') for m in in_mods)
+    low = f'{model_id} {name} {description}'.lower()
+    if any(k in low for k in ('embedding', 'tts', 'whisper', 'rerank', 'deepseek-v4-pro', 'deepseek-reasoner')):
+        return False
+    return any(
+        k in low
+        for k in (
+            'vision',
+            'visual',
+            'multimodal',
+            'image',
+            '-vl',
+            'vl-',
+            '4o',
+            '4.1',
+            'gpt-5',
+            'gpt-6',
+            'gemini',
+            'claude',
+            'deepseek-flash',
+            'deepseek-v4.1',
+            'glm-5',
+            'glm-4v',
+            'kimi-k2.5',
+            'group/cheap-first',
+        )
+    )
 
 
 def _infer_model_release_date(model_id: str, name: str = '', explicit: Any = None) -> str:
@@ -683,7 +727,7 @@ def _load_genai_prices_models() -> dict[str, list[dict[str, Any]]]:
                 'cacheReadCost': cache_cost,
                 'reasoning': any(k in low for k in ('reason', 'thinking', 'r1', 'o1', 'o3', 'o4', 'v4', 'pro', 'opus')),
                 'toolCall': 'embedding' not in low and 'tts' not in low and 'whisper' not in low,
-                'vision': any(k in low for k in ('vision', 'visual', 'multimodal', 'image', '4o', '4.1', 'gemini', 'claude', 'v4.1')),
+                'vision': _infer_model_vision(mid, name, desc),
                 'releaseDate': rdate,
                 'deprecated': bool(getattr(m, 'deprecated', False)),
                 'source': 'genai-prices',
@@ -905,6 +949,13 @@ def load_ai_registry_state(
             )
             m['thinking'] = tspec
             m['reasoning'] = tspec['mode'] != 'none'
+            m['vision'] = _infer_model_vision(
+                m['id'],
+                str(m.get('name') or ''),
+                str(m.get('description') or ''),
+                modalities=m.get('modalities') if isinstance(m.get('modalities'), Mapping) else None,
+                explicit=m.get('vision') if isinstance(m.get('vision'), bool) else None,
+            )
             rdate = _infer_model_release_date(
                 m['id'],
                 str(m.get('name') or ''),
@@ -1155,6 +1206,35 @@ def resolve_model_limits(
     }
 
 
+def resolve_model_supports_vision(
+    provider_id: str,
+    model_id: str,
+    protocol: str = '',
+    *,
+    data_root: Path | None = None,
+) -> bool:
+    """Return True when the configured provider/model supports image inputs."""
+    pid = str(provider_id or '').strip().lower()
+    mid = str(model_id or '').strip()
+    try:
+        entry = get_provider_entry(pid, data_root=data_root)
+        if entry:
+            want = mid.lower()
+            for m in entry.get('models') or ():
+                if str(m.get('id') or '').strip().lower() == want:
+                    if isinstance(m.get('vision'), bool):
+                        return bool(m['vision'])
+                    return _infer_model_vision(
+                        mid,
+                        str(m.get('name') or ''),
+                        str(m.get('description') or ''),
+                        modalities=m.get('modalities') if isinstance(m.get('modalities'), Mapping) else None,
+                    )
+    except Exception:
+        pass
+    return _infer_model_vision(mid)
+
+
 def get_provider_entry(
     provider_id: str,
     settings: Mapping[str, Any] | None = None,
@@ -1253,25 +1333,25 @@ def fetch_remote_models(
                 m_name,
                 item.get('created') or item.get('created_at') or item.get('release_date'),
             )
+            modalities = item.get('modalities') if isinstance(item.get('modalities'), Mapping) else None
+            has_vision = _infer_model_vision(
+                mid,
+                m_name,
+                str(item.get('description') or ''),
+                modalities=modalities,
+                explicit=item.get('vision') if isinstance(item.get('vision'), bool) else None,
+            )
+            ctx_raw = item.get('context_length') or item.get('context_window') or item.get('inputTokenLimit')
+            out_raw = item.get('outputTokenLimit') or item.get('max_output_tokens')
             discovered.append({
                 'id': mid,
                 'name': m_name,
-                'contextWindow': (
-                    int(item['context_length'])
-                    if isinstance(item.get('context_length'), (int, float))
-                    else (
-                        int(item['inputTokenLimit'])
-                        if isinstance(item.get('inputTokenLimit'), (int, float))
-                        else None
-                    )
-                ),
-                'maxOutput': (
-                    int(item['outputTokenLimit'])
-                    if isinstance(item.get('outputTokenLimit'), (int, float))
-                    else None
-                ),
+                'contextWindow': int(ctx_raw) if isinstance(ctx_raw, (int, float)) else None,
+                'maxOutput': int(out_raw) if isinstance(out_raw, (int, float)) else None,
                 'releaseDate': rdate,
-                'toolCall': True,
+                'reasoning': bool(item.get('reasoning')) if 'reasoning' in item else None,
+                'toolCall': bool(item.get('tool_call', True)),
+                'vision': has_vision,
                 'source': 'remote',
             })
         discovered.sort(key=lambda m: m['id'])

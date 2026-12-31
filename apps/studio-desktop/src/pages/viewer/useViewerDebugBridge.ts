@@ -141,6 +141,10 @@ export function useViewerDebugBridge({
       }
     },
     setPaused: (paused: boolean) => sceneHandle.current?.setPaused(paused),
+    stepFrame: (direction: number) => sceneHandle.current?.stepFrame(direction),
+    setAutoClothEnabled: (enabled: boolean) => sceneHandle.current?.setAutoClothEnabled(enabled),
+    setUseCameraTracks: (enabled: boolean) => sceneHandle.current?.setUseCameraTracks(enabled),
+    setCameraDistanceScale: (scale: number) => sceneHandle.current?.setCameraDistanceScale(scale),
     setVariable: (name: string, value: number) => setVariableValue(name, value),
     resetAndSetVariable: (name: string, value: number) => resetAndSetVariable(name, value),
     resetVariables: () => resetVariables(),
