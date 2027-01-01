@@ -41,6 +41,29 @@ def _find_by_hash(components, wanted: str):
     return None
 
 
+def _find_by_vb2(components, vb2_name: str, *, exclude=None):
+    wanted = str(vb2_name or '').strip().casefold()
+    if not wanted:
+        return None
+    matches = []
+    for component in (components or {}).values():
+        if component is exclude:
+            continue
+        comp_vb2 = str((getattr(component, 'resources', None) or {}).get('vb2') or '').strip().casefold()
+        if comp_vb2 == wanted:
+            matches.append(component)
+    if not matches:
+        return None
+    return max(
+        matches,
+        key=lambda item: (
+            bool(getattr(item, 'draws', None)),
+            not bool(getattr(item, 'ib_skip_only', False)),
+            -int(getattr(item, 'component_id', 0)),
+        ),
+    )
+
+
 def draw_provider_hash(component, draw) -> str:
     """Return the eight-character hash of *draw*'s BLEND provider, if any.
 
@@ -120,15 +143,15 @@ def reassign_cross_component_draws(components) -> list[dict]:
         kept = []
         for draw in list(component.draws):
             provider_hash = draw_provider_hash(component, draw)
-            # A draw whose blend buffer belongs to the section's own hash is a
-            # local draw, even when a later skip-only section shares that hash.
-            if (
-                not provider_hash
-                or provider_hash == str(getattr(component, 'hash', '') or '').lower()
-            ):
-                kept.append(draw)
-                continue
-            target = by_hash.get(provider_hash)
+            comp_hash = str(getattr(component, 'hash', '') or '').lower()
+            target = None
+            if provider_hash and provider_hash != comp_hash:
+                target = by_hash.get(provider_hash)
+            if target is None and not (provider_hash and provider_hash == comp_hash):
+                draw_vb2 = str((getattr(draw, 'resources', None) or {}).get('vb2') or '').strip()
+                comp_vb2 = str((getattr(component, 'resources', None) or {}).get('vb2') or '').strip()
+                if draw_vb2 and draw_vb2.casefold() != comp_vb2.casefold():
+                    target = _find_by_vb2(components, draw_vb2, exclude=component)
             if target is None or target is component:
                 kept.append(draw)
                 continue
@@ -194,6 +217,11 @@ def resolve_draw_bone_offset(component, draw, components) -> int:
     match = _RESOURCE_HASH_RE.search(vb2_name)
     if match:
         source = _find_by_hash(components, match.group(1))
+        if source is not None:
+            return _component_offset(source)
+    comp_vb2 = str((getattr(component, 'resources', None) or {}).get('vb2') or '').strip()
+    if vb2_name.strip().casefold() != comp_vb2.casefold():
+        source = _find_by_vb2(components, vb2_name, exclude=component)
         if source is not None:
             return _component_offset(source)
     return fallback
