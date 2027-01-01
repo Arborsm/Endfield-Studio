@@ -1,4 +1,4 @@
-# EFF Mod Switcher (`eff_mod_switcher.dll` v1.3.1)
+# EFF Mod Switcher (`eff_mod_switcher.dll` v1.3.2)
 
 《明日方舟：终末地》EFF 框架配套的游戏内角色换装与部件切换插件（ApplePie Plugin API）。按下 **`END`** 即可在游戏内呼出悬浮面板，支持 3 列大图卡片预览、按角色与形态（本体/大招/首领）切换或叠加 Mod、热重载、卡片内联部件开关与体型滑条。
 

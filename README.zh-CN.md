@@ -79,7 +79,7 @@
 
 ### 游戏内换装面板（`END`）
 
-- 游戏内按 **`END`**（`eff_mod_switcher.dll` v1.3.1）呼出悬浮面板，支持换装热重载和全屏封面预览。默认单选，可按角色和形态开启「多 Mod」叠加使用。
+- 游戏内按 **`END`**（`eff_mod_switcher.dll` v1.3.2）呼出悬浮面板，支持换装热重载和全屏封面预览。默认单选，可按角色和形态开启「多 Mod」叠加使用。
 - 生效卡片内直接切换部件开关与体型滑条（基于 EFF v2.0.19+ 官方控制 API）。默认保留 Mod 原生热键，可在顶部开启屏蔽。
 - 完整配置说明见 **[plugins/eff-mod-switcher/README.md](plugins/eff-mod-switcher/README.md)**。
 
