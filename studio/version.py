@@ -3,6 +3,6 @@
 APP_NAME = 'Endfield Studio'
 PACKAGE_NAME = 'Endfield-Studio'
 LEGACY_PACKAGE_NAME = 'Endfield-EFF-Studio'
-APP_VERSION = '1.9.0'
+APP_VERSION = '1.9.1'
 SWITCHER_VERSION = '1.3.1'
 GITHUB_REPO = 'Arborsm/Endfield-Studio'
