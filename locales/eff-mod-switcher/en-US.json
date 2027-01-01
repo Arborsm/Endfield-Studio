@@ -90,6 +90,27 @@
     "overlay.title": "EFF Mod Switcher",
     "overlay.zoom": "Zoom",
     "overlay.sliders_title": "Sliders",
-    "overlay.sliders_waiting": "Sliders require EFF v2.0.19 or newer"
+    "overlay.sliders_waiting": "Sliders require EFF v2.0.19 or newer",
+    "overlay.appearance": "Display",
+    "overlay.appearance.title": "Panel Display & Size",
+    "overlay.appearance.opacity": "Opacity",
+    "overlay.appearance.bg_alpha": "Backdrop",
+    "overlay.appearance.theme": "Theme",
+    "overlay.appearance.theme.dark": "Dark",
+    "overlay.appearance.theme.glass": "Glass",
+    "overlay.appearance.theme.obsidian": "Black",
+    "overlay.appearance.theme.light": "Light",
+    "overlay.appearance.size": "Window Size",
+    "overlay.appearance.size.compact": "Compact",
+    "overlay.appearance.size.standard": "Standard",
+    "overlay.appearance.size.large": "Large",
+    "overlay.appearance.dock": "Snap",
+    "overlay.appearance.dock.left": "Left",
+    "overlay.appearance.dock.center": "Center",
+    "overlay.appearance.dock.right": "Right",
+    "overlay.appearance.reset": "Reset",
+    "overlay.appearance.resize_hint": "Drag window edges/corner to resize; double-click header to fold",
+    "overlay.fold": "Fold",
+    "overlay.unfold": "Unfold"
   }
 }

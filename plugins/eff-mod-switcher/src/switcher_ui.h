@@ -38,7 +38,9 @@ struct Picker {
 
 enum PanelAction {
   Appearance = 13, OriginalPanel, AllControls, SelectTab, Cycle, SetOption, Reset, Slider, SV, Hue,
-  ToggleMultiMod
+  ToggleMultiMod,
+  UiDisplayToggle, UiFoldToggle, UiThemePreset, UiSizePreset, UiDockPreset, UiResetDisplay,
+  UiOpacitySlider, UiBgAlphaSlider, UiPopoverCatch
 };
 
 struct PanelView {
@@ -87,8 +89,11 @@ struct ChipLayout {
 class OverlayWindow {
  public:
   static constexpr UINT kRefreshPanel = WM_APP + 1;
-  int windowWidth = 1200;
-  int windowHeight = 1000;
+  static constexpr int kMinWindowWidth = 640;
+  static constexpr int kMinWindowHeight = 440;
+  int windowWidth = 1080;
+  int windowHeight = 780;
+  int expandedHeight = 780;
   static constexpr int kHeaderH = 54;
   static constexpr int kStatusH = 34;
   static constexpr int kLeftW = 216;
@@ -102,6 +107,11 @@ class OverlayWindow {
   SwitcherCore::Manager* mgr = nullptr;
   HWND hwnd = nullptr;
   bool visible = false;
+  bool collapsed = false;
+  bool appearanceOpen = false;
+  int opacityPct = 96;
+  int bgAlphaPct = 96;
+  int themeId = 0;  // 0=Dark, 1=Glass, 2=PureBlack, 3=Light
   std::string selectedCharKey;
   int leftScroll = 0;
   int rightScroll = 0;
@@ -113,8 +123,9 @@ class OverlayWindow {
   fs::path lightboxPath;
   std::wstring lightboxTitle;
 
-  // Window dragging state
+  // Window dragging & 8-way edge resizing state
   bool dragging = false;
+  int resizeEdge = 0;  // bitmask: 1=left, 2=right, 4=top, 8=bottom
   POINT dragStartScreen{};
   RECT dragStartWin{};
 
@@ -184,8 +195,19 @@ class OverlayWindow {
 
   void Render();
 
+  int EffectiveLeftWidth() const;
+  int EffectiveCardCols(float rightWidth) const;
+  void ApplySizePreset(int presetIdx);
+  void DockWindow(int align);
+  void ToggleCollapsed();
+  void ResetDisplayPrefs();
+  void PersistDisplayPrefs();
+
  private:
   int HitTest(float x, float y) const;
+  int ResizeEdgeAt(float x, float y) const;
+  void UpdateResizeCursor(int edge) const;
+  void ClampAndMoveWindow(int x, int y, int w, int h);
 
   float PanelHeight(const PanelView& view, float galleryHeight) const;
   void DrawPanel(Gdiplus::Graphics& g, const Gdiplus::RectF& drawer,

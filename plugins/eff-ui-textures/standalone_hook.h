@@ -142,9 +142,9 @@ bool TryInstallHook(void** assemblies, size_t count) noexcept {
     const char* label;
   };
   static constexpr Candidate kCandidates[] = {
+      {"UnityEngine.EventSystems", "EventSystem", "Update", "EventSystem.Update"},
       {"UnityEngine.UI", "CanvasUpdateRegistry", "PerformUpdate", "CanvasUpdateRegistry.PerformUpdate"},
       {"Beyond", "TailGameLoop", "Update", "Beyond.TailGameLoop.Update"},
-      {"UnityEngine.EventSystems", "EventSystem", "Update", "EventSystem.Update"},
   };
   for (const auto& c : kCandidates) {
     void* addr = FindZeroArgVoidInstanceMethod(assemblies, count, c.ns, c.cls, c.method);
@@ -200,12 +200,23 @@ void InitWorker() noexcept {
   }
 }
 
+DWORD WINAPI InitWorkerProc(LPVOID) noexcept {
+  InitWorker();
+  return 0;
+}
+
 }  // namespace
 
 inline void Start() {
   if (g_started.exchange(true)) return;
   g_stopping.store(false);
-  std::thread(InitWorker).detach();
+  HANDLE th = CreateThread(nullptr, 0, InitWorkerProc, nullptr, 0, nullptr);
+  if (th) {
+    CloseHandle(th);
+  } else {
+    g_started.store(false);
+    Log("[UI-TEX-HOOK] CreateThread failed (err=%lu)", GetLastError());
+  }
 }
 
 inline void Stop() noexcept {

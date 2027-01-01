@@ -16,6 +16,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -38,6 +40,9 @@ struct Palette {
   ImVec4 windowBg{0.075f, 0.086f, 0.114f, 1.0f};
   ImVec4 cardBg{0.105f, 0.120f, 0.158f, 1.0f};
   ImVec4 frameBg{0.145f, 0.165f, 0.215f, 1.0f};
+  ImVec4 frameHover{0.200f, 0.230f, 0.300f, 1.0f};
+  ImVec4 frameActive{0.240f, 0.280f, 0.360f, 1.0f};
+  ImVec4 popupBg{0.090f, 0.105f, 0.140f, 0.98f};
   ImVec4 borderSubtle{0.235f, 0.268f, 0.345f, 0.72f};
   ImVec4 textPrimary{0.935f, 0.948f, 0.975f, 1.0f};
   ImVec4 textSecondary{0.735f, 0.775f, 0.855f, 1.0f};
@@ -52,7 +57,54 @@ struct Palette {
   ImVec4 warnSoft{0.965f, 0.690f, 0.220f, 0.20f};
   ImVec4 danger{0.950f, 0.375f, 0.395f, 1.0f};
   ImVec4 dangerSoft{0.950f, 0.375f, 0.395f, 0.20f};
+  bool isLight = false;
 };
+
+inline Palette MakeThemePalette(int themeId) noexcept {
+  Palette p{};
+  if (themeId == 1) {
+    // Glass / Translucent cool slate
+    p.windowBg = {0.060f, 0.078f, 0.112f, 1.0f};
+    p.cardBg = {0.095f, 0.120f, 0.168f, 1.0f};
+    p.frameBg = {0.145f, 0.180f, 0.245f, 1.0f};
+    p.frameHover = {0.195f, 0.238f, 0.320f, 1.0f};
+    p.frameActive = {0.235f, 0.285f, 0.380f, 1.0f};
+    p.borderSubtle = {0.345f, 0.430f, 0.565f, 0.76f};
+  } else if (themeId == 2) {
+    // Pure Black / OLED high-contrast
+    p.windowBg = {0.025f, 0.028f, 0.036f, 1.0f};
+    p.cardBg = {0.055f, 0.060f, 0.075f, 1.0f};
+    p.frameBg = {0.105f, 0.115f, 0.142f, 1.0f};
+    p.frameHover = {0.155f, 0.170f, 0.210f, 1.0f};
+    p.frameActive = {0.195f, 0.215f, 0.265f, 1.0f};
+    p.popupBg = {0.045f, 0.050f, 0.064f, 0.99f};
+    p.borderSubtle = {0.220f, 0.240f, 0.295f, 0.85f};
+  } else if (themeId == 3) {
+    // Light Frost
+    p.isLight = true;
+    p.windowBg = {0.945f, 0.955f, 0.975f, 1.0f};
+    p.cardBg = {0.990f, 0.992f, 0.998f, 1.0f};
+    p.frameBg = {0.885f, 0.905f, 0.940f, 1.0f};
+    p.frameHover = {0.825f, 0.855f, 0.905f, 1.0f};
+    p.frameActive = {0.770f, 0.810f, 0.875f, 1.0f};
+    p.popupBg = {0.985f, 0.988f, 0.995f, 0.99f};
+    p.borderSubtle = {0.720f, 0.760f, 0.830f, 0.92f};
+    p.textPrimary = {0.100f, 0.125f, 0.180f, 1.0f};
+    p.textSecondary = {0.260f, 0.305f, 0.395f, 1.0f};
+    p.textMuted = {0.420f, 0.465f, 0.555f, 1.0f};
+    p.accent = {0.760f, 0.530f, 0.020f, 1.0f};
+    p.accentSoft = {0.880f, 0.650f, 0.040f, 0.18f};
+    p.cyan = {0.060f, 0.480f, 0.720f, 1.0f};
+    p.cyanSoft = {0.080f, 0.540f, 0.800f, 0.14f};
+    p.good = {0.070f, 0.540f, 0.300f, 1.0f};
+    p.goodSoft = {0.090f, 0.620f, 0.350f, 0.15f};
+    p.warn = {0.760f, 0.430f, 0.040f, 1.0f};
+    p.warnSoft = {0.850f, 0.520f, 0.080f, 0.16f};
+    p.danger = {0.780f, 0.160f, 0.190f, 1.0f};
+    p.dangerSoft = {0.850f, 0.220f, 0.250f, 0.15f};
+  }
+  return p;
+}
 
 namespace {
 
@@ -60,6 +112,7 @@ std::atomic<bool> g_started{false};
 std::atomic<bool> g_stopping{false};
 std::atomic<bool> g_english{false};
 std::atomic<bool> g_requestHide{false};
+std::atomic<bool> g_requestToggle{false};
 HMODULE g_module = nullptr;
 
 bool DetectDefaultEnglish() noexcept {
@@ -123,16 +176,16 @@ void DrawPillBadge(const char* text, ImVec4 bg, ImVec4 fg) {
 }
 
 bool DrawAccentButton(const char* label, const Palette& p, bool primary) {
-  ImVec4 bg = primary ? ImVec4(0.88f, 0.70f, 0.06f, 1.0f) : ImVec4(0.18f, 0.21f, 0.28f, 1.0f);
-  ImVec4 hov = primary ? ImVec4(0.96f, 0.79f, 0.14f, 1.0f) : ImVec4(0.24f, 0.28f, 0.37f, 1.0f);
-  ImVec4 act = primary ? ImVec4(0.76f, 0.59f, 0.04f, 1.0f) : ImVec4(0.15f, 0.18f, 0.24f, 1.0f);
+  ImVec4 bg = primary ? ImVec4(0.88f, 0.70f, 0.06f, 1.0f) : p.frameBg;
+  ImVec4 hov = primary ? ImVec4(0.96f, 0.79f, 0.14f, 1.0f) : p.frameHover;
+  ImVec4 act = primary ? ImVec4(0.76f, 0.59f, 0.04f, 1.0f) : p.frameActive;
   ImVec4 fg = primary ? ImVec4(0.06f, 0.07f, 0.09f, 1.0f) : p.textPrimary;
   ImGui::PushStyleColor(ImGuiCol_Button, bg);
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hov);
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, act);
   ImGui::PushStyleColor(ImGuiCol_Text, fg);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {11.f, 5.5f});
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {10.f, 5.f});
   const bool clicked = ImGui::Button(label);
   ImGui::PopStyleVar(2);
   ImGui::PopStyleColor(4);
@@ -141,14 +194,14 @@ bool DrawAccentButton(const char* label, const Palette& p, bool primary) {
 
 bool DrawNavPill(const char* label, bool active, const Palette& p) {
   ImVec4 bg = active ? p.accentSoft : p.frameBg;
-  ImVec4 hov = active ? ImVec4(0.95f, 0.76f, 0.05f, 0.30f) : ImVec4(0.21f, 0.24f, 0.31f, 1.0f);
+  ImVec4 hov = active ? ImVec4(p.accent.x, p.accent.y, p.accent.z, 0.28f) : p.frameHover;
   ImVec4 fg = active ? p.accent : p.textSecondary;
   ImGui::PushStyleColor(ImGuiCol_Button, bg);
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hov);
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, hov);
   ImGui::PushStyleColor(ImGuiCol_Text, fg);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {10.f, 5.f});
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {9.f, 4.5f});
   const bool clicked = ImGui::Button(label);
   ImGui::PopStyleVar(2);
   ImGui::PopStyleColor(4);
@@ -161,8 +214,8 @@ void TextColoredWrapped(ImVec4 col, const char* text) {
   ImGui::PopStyleColor();
 }
 
-void TextDisabledWrapped(const char* text) {
-  ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.58f, 0.62f, 0.71f, 1.0f));
+void TextDisabledWrapped(const char* text, const Palette& p) {
+  ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
   ImGui::TextWrapped("%s", text);
   ImGui::PopStyleColor();
 }
@@ -183,11 +236,25 @@ CreateD3D11DeviceFn ResolveSystemD3D11CreateDevice() noexcept {
 
 class PanelWindow {
  public:
+  static constexpr int kMinWidth = 360;
+  static constexpr int kMinHeight = 280;
+  static constexpr int kCollapsedHeight = 46;
+  static constexpr UINT_PTR kSizeMoveTimer = 7;
+
   HWND hwnd = nullptr;
   HWND pickOverlay = nullptr;
   bool shown = false;
+  int posX = INT_MIN;
+  int posY = INT_MIN;
   int width = 560;
-  int height = 650;
+  int height = 520;
+  int expandedHeight = 520;
+  float opacity = 0.94f;
+  int themeId = 0;  // 0=Dark, 1=Glass, 2=PureBlack, 3=Light
+  float fontScale = 1.0f;
+  bool collapsed = false;
+  bool showAppearance = false;
+  int headerButtonsWidth = 136;
   ULONGLONG copiedUntil = 0;
   Palette palette{};
 
@@ -199,9 +266,193 @@ class PanelWindow {
   UINT surfaceW = 0, surfaceH = 0;
   std::vector<uint32_t> pixels;
   ImGuiContext* gui = nullptr;
+  bool win32Ready = false;
   bool dx11Ready = false;
 
   ~PanelWindow() { Destroy(); }
+
+  static std::filesystem::path SettingsFilePath() noexcept {
+    try {
+      wchar_t buf[32768]{};
+      HMODULE mod = g_module ? g_module : GetModuleHandleW(nullptr);
+      if (GetModuleFileNameW(mod, buf, 32768) == 0) return {};
+      return std::filesystem::path(buf).parent_path() / L"eff_ui_textures_ui.ini";
+    } catch (...) {
+      return {};
+    }
+  }
+
+  void LoadSettings() noexcept {
+    const auto path = SettingsFilePath();
+    if (path.empty()) return;
+    try {
+      std::ifstream in(path);
+      if (!in.is_open()) return;
+      std::string line;
+      while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string k = line.substr(0, eq);
+        const std::string v = line.substr(eq + 1);
+        try {
+          if (k == "x") posX = std::stoi(v);
+          else if (k == "y") posY = std::stoi(v);
+          else if (k == "w") width = std::clamp(std::stoi(v), kMinWidth, 1600);
+          else if (k == "h") expandedHeight = height = std::clamp(std::stoi(v), kMinHeight, 1200);
+          else if (k == "opacity") opacity = std::clamp(std::stof(v), 0.35f, 1.0f);
+          else if (k == "theme") themeId = std::clamp(std::stoi(v), 0, 3);
+          else if (k == "font_scale") fontScale = std::clamp(std::stof(v), 0.85f, 1.30f);
+        } catch (...) {
+        }
+      }
+    } catch (...) {
+    }
+  }
+
+  void SaveSettings() const noexcept {
+    const auto path = SettingsFilePath();
+    if (path.empty()) return;
+    try {
+      int saveX = posX;
+      int saveY = posY;
+      if (hwnd) {
+        RECT rc{};
+        if (GetWindowRect(hwnd, &rc)) {
+          saveX = rc.left;
+          saveY = rc.top;
+        }
+      }
+      std::ofstream out(path, std::ios::trunc | std::ios::binary);
+      if (!out.is_open()) return;
+      out << "x=" << saveX << "\r\n";
+      out << "y=" << saveY << "\r\n";
+      out << "w=" << width << "\r\n";
+      out << "h=" << (collapsed ? expandedHeight : height) << "\r\n";
+      out << "opacity=" << opacity << "\r\n";
+      out << "theme=" << themeId << "\r\n";
+      out << "font_scale=" << fontScale << "\r\n";
+    } catch (...) {
+    }
+  }
+
+  RECT TargetWorkArea() const noexcept {
+    RECT area{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    if (HWND game = FindGameWindow()) {
+      RECT rc{};
+      if (GetWindowRect(game, &rc) && (rc.right - rc.left) >= 400 && (rc.bottom - rc.top) >= 300) {
+        return rc;
+      }
+    }
+    RECT wa{};
+    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) return wa;
+    return area;
+  }
+
+  void ApplyOpacity() noexcept {
+    if (!hwnd) return;
+    const BYTE alpha = static_cast<BYTE>(std::clamp(int(std::lround(opacity * 255.0f)), 89, 255));
+    SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+  }
+
+  void ApplyTheme() noexcept {
+    palette = MakeThemePalette(themeId);
+    if (hwnd) {
+      if (HMODULE dwm = LoadLibraryW(L"dwmapi.dll")) {
+        using DwmSetAttrFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+        if (auto setAttr = reinterpret_cast<DwmSetAttrFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"))) {
+          BOOL dark = palette.isLight ? FALSE : TRUE;
+          setAttr(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+        }
+      }
+    }
+    if (!gui) return;
+    ImGui::SetCurrentContext(gui);
+    if (palette.isLight) ImGui::StyleColorsLight();
+    else ImGui::StyleColorsDark();
+    ImGuiStyle& st = ImGui::GetStyle();
+    st.WindowRounding = 0.f;
+    st.ChildRounding = 9.f;
+    st.FrameRounding = 6.f;
+    st.PopupRounding = 7.f;
+    st.ScrollbarRounding = 6.f;
+    st.WindowBorderSize = 0.f;
+    st.Colors[ImGuiCol_WindowBg] = palette.windowBg;
+    st.Colors[ImGuiCol_ChildBg] = palette.cardBg;
+    st.Colors[ImGuiCol_Border] = palette.borderSubtle;
+    st.Colors[ImGuiCol_Text] = palette.textPrimary;
+    st.Colors[ImGuiCol_FrameBg] = palette.frameBg;
+    st.Colors[ImGuiCol_FrameBgHovered] = palette.frameHover;
+    st.Colors[ImGuiCol_FrameBgActive] = palette.frameActive;
+    st.Colors[ImGuiCol_PopupBg] = palette.popupBg;
+    st.Colors[ImGuiCol_Header] = palette.accentSoft;
+    st.Colors[ImGuiCol_HeaderHovered] = ImVec4(palette.accent.x, palette.accent.y, palette.accent.z, 0.28f);
+    st.Colors[ImGuiCol_HeaderActive] = ImVec4(palette.accent.x, palette.accent.y, palette.accent.z, 0.38f);
+    st.Colors[ImGuiCol_SliderGrab] = palette.accent;
+    st.Colors[ImGuiCol_SliderGrabActive] = palette.accent;
+  }
+
+  void ApplyWindowSize(int newW, int newH) noexcept {
+    RECT wa = TargetWorkArea();
+    const int maxW = std::max(kMinWidth, int(wa.right - wa.left) - 24);
+    const int maxH = std::max(kMinHeight, int(wa.bottom - wa.top) - 24);
+    width = std::clamp(newW, kMinWidth, maxW);
+    expandedHeight = std::clamp(newH, kMinHeight, maxH);
+    height = collapsed ? kCollapsedHeight : expandedHeight;
+    if (hwnd) {
+      RECT rc{};
+      GetWindowRect(hwnd, &rc);
+      int nx = std::clamp(int(rc.left), int(wa.left) + 8, std::max(int(wa.left) + 8, int(wa.right) - width - 8));
+      int ny = std::clamp(int(rc.top), int(wa.top) + 8, std::max(int(wa.top) + 8, int(wa.bottom) - height - 8));
+      posX = nx;
+      posY = ny;
+      SetWindowPos(hwnd, HWND_TOPMOST, nx, ny, width, height, SWP_NOACTIVATE);
+    }
+    SaveSettings();
+  }
+
+  void DockWindow(int align) noexcept {
+    // align: -1=left, 0=center, 1=right
+    RECT wa = TargetWorkArea();
+    const int pad = 18;
+    int nx = wa.left + pad;
+    if (align == 0) nx = wa.left + std::max(pad, int((wa.right - wa.left) - width) / 2);
+    else if (align > 0) nx = std::max(int(wa.left) + pad, int(wa.right) - width - pad);
+    int ny = wa.top + std::max(pad, int((wa.bottom - wa.top) - height) / 2);
+    if (align != 0) ny = wa.top + 54;
+    posX = nx;
+    posY = ny;
+    if (hwnd) {
+      SetWindowPos(hwnd, HWND_TOPMOST, nx, ny, width, height, SWP_NOACTIVATE);
+    }
+    SaveSettings();
+  }
+
+  void SetCollapsed(bool fold) noexcept {
+    if (collapsed == fold) return;
+    collapsed = fold;
+    if (collapsed) {
+      if (height >= kMinHeight) expandedHeight = height;
+      height = kCollapsedHeight;
+    } else {
+      height = std::max(kMinHeight, expandedHeight);
+    }
+    if (hwnd) {
+      SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, width, height, SWP_NOMOVE | SWP_NOACTIVATE);
+    }
+    SaveSettings();
+  }
+
+  void ResetAppearance() noexcept {
+    opacity = 0.94f;
+    themeId = 0;
+    fontScale = 1.0f;
+    collapsed = false;
+    ApplyTheme();
+    ApplyOpacity();
+    ApplyWindowSize(560, 520);
+    DockWindow(0);
+  }
 
   void ClosePick(bool cancel) {
     if (pickOverlay) {
@@ -490,28 +741,64 @@ class PanelWindow {
       ImGui::SetCurrentContext(self->gui);
       if (ImGui_ImplWin32_WndProcHandler(w, msg, wp, lp)) return 1;
     }
+    if (msg == WM_NCCALCSIZE && wp) return 0;
+    if (msg == WM_GETMINMAXINFO && self) {
+      auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
+      mmi->ptMinTrackSize.x = kMinWidth;
+      mmi->ptMinTrackSize.y = self->collapsed ? kCollapsedHeight : kMinHeight;
+      return 0;
+    }
+    if (msg == WM_ENTERSIZEMOVE && self) {
+      SetTimer(w, kSizeMoveTimer, 16, nullptr);
+      return 0;
+    }
+    if (msg == WM_EXITSIZEMOVE && self) {
+      KillTimer(w, kSizeMoveTimer);
+      RECT rc{};
+      if (GetWindowRect(w, &rc)) {
+        self->posX = rc.left;
+        self->posY = rc.top;
+      }
+      self->SaveSettings();
+      return 0;
+    }
+    if (msg == WM_TIMER && wp == kSizeMoveTimer && self) {
+      if (self->shown) self->RenderFrame();
+      return 0;
+    }
     if (msg == WM_SIZE && self && wp != SIZE_MINIMIZED) {
-      self->width = std::max(360, int(LOWORD(lp)));
-      self->height = std::max(360, int(HIWORD(lp)));
+      self->width = std::max(kMinWidth, int(LOWORD(lp)));
+      const int nh = int(HIWORD(lp));
+      self->height = self->collapsed ? kCollapsedHeight : std::max(kMinHeight, nh);
+      if (!self->collapsed && nh >= kMinHeight) self->expandedHeight = nh;
+      return 0;
+    }
+    if (msg == WM_NCLBUTTONDBLCLK && wp == HTCAPTION && self) {
+      self->SetCollapsed(!self->collapsed);
+      return 0;
+    }
+    if (msg == WM_PAINT && self) {
+      self->Paint();
       return 0;
     }
     if (msg == WM_NCHITTEST && self) {
       POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
       ScreenToClient(w, &pt);
-      constexpr int border = 6;
+      constexpr int border = 7;
       const bool left = pt.x < border;
       const bool right = pt.x >= self->width - border;
-      const bool top = pt.y < border;
-      const bool bottom = pt.y >= self->height - border;
+      const bool top = !self->collapsed && pt.y < border;
+      const bool bottom = !self->collapsed && pt.y >= self->height - border;
       if (top && left) return HTTOPLEFT;
       if (top && right) return HTTOPRIGHT;
       if (bottom && left) return HTBOTTOMLEFT;
       if (bottom && right) return HTBOTTOMRIGHT;
+      if (!self->collapsed && pt.x >= self->width - 16 && pt.y >= self->height - 16) return HTBOTTOMRIGHT;
       if (left) return HTLEFT;
       if (right) return HTRIGHT;
       if (top) return HTTOP;
       if (bottom) return HTBOTTOM;
-      if (pt.y < 36 && pt.x < self->width - 44) return HTCAPTION;
+      if (pt.y < 38 && pt.x < self->width - self->headerButtonsWidth - 20) return HTCAPTION;
       return HTCLIENT;
     }
     if (msg == WM_KEYDOWN && wp == VK_ESCAPE && self) {
@@ -558,6 +845,8 @@ class PanelWindow {
 
   bool Create() {
     if (hwnd) return true;
+    LoadSettings();
+    palette = MakeThemePalette(themeId);
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.style = CS_HREDRAW | CS_VREDRAW;
@@ -567,57 +856,60 @@ class PanelWindow {
     wc.lpszClassName = L"EFF.UiTexturesPanel.V1";
     RegisterClassExW(&wc);
 
-    int x = 120, y = 90;
-    if (HWND game = FindGameWindow()) {
-      RECT rc{};
-      if (GetWindowRect(game, &rc)) {
-        x = rc.left + std::max(24, int((rc.right - rc.left) - width) / 2);
-        y = rc.top + std::max(24, int((rc.bottom - rc.top) - height) / 2);
+    RECT wa = TargetWorkArea();
+    const int maxW = std::max(kMinWidth, int(wa.right - wa.left) - 24);
+    const int maxH = std::max(kMinHeight, int(wa.bottom - wa.top) - 24);
+    width = std::clamp(width, kMinWidth, maxW);
+    expandedHeight = height = std::clamp(expandedHeight, kMinHeight, maxH);
+    int x = (posX == INT_MIN) ? (wa.left + std::max(24, int((wa.right - wa.left) - width) / 2)) : posX;
+    int y = (posY == INT_MIN) ? (wa.top + std::max(24, int((wa.bottom - wa.top) - height) / 2)) : posY;
+    x = std::clamp(x, int(wa.left) + 4, std::max(int(wa.left) + 4, int(wa.right) - width - 4));
+    y = std::clamp(y, int(wa.top) + 4, std::max(int(wa.top) + 4, int(wa.bottom) - height - 4));
+    posX = x;
+    posY = y;
+
+    hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, wc.lpszClassName, L"EFF UI Textures",
+                           WS_POPUP | WS_THICKFRAME, x, y, width, height, nullptr, nullptr, wc.hInstance, this);
+    if (!hwnd) {
+      Log("[UI-TEX-PANEL] CreateWindowExW failed (err=%lu)", GetLastError());
+      return false;
+    }
+    ApplyOpacity();
+    if (HMODULE dwm = LoadLibraryW(L"dwmapi.dll")) {
+      using DwmSetAttrFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+      if (auto setAttr = reinterpret_cast<DwmSetAttrFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"))) {
+        BOOL dark = palette.isLight ? FALSE : TRUE;
+        setAttr(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+        DWORD cornerPref = 2 /* DWMWCP_ROUND */;
+        setAttr(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerPref, sizeof(cornerPref));
       }
     }
-    hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, wc.lpszClassName, L"EFF UI Textures",
-                           WS_POPUP | WS_THICKFRAME, x, y, width, height, nullptr, nullptr, wc.hInstance, this);
-    if (!hwnd) return false;
 
     auto createDev = ResolveSystemD3D11CreateDevice();
     HRESULT hr = createDev(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
                            D3D11_SDK_VERSION, &device, nullptr, &context);
     if (FAILED(hr)) {
+      Log("[UI-TEX-PANEL] D3D11CreateDevice(WARP) failed hr=0x%08lX, falling back to HARDWARE", (unsigned long)hr);
       hr = createDev(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
                      D3D11_SDK_VERSION, &device, nullptr, &context);
     }
     if (FAILED(hr)) {
+      Log("[UI-TEX-PANEL] D3D11CreateDevice failed hr=0x%08lX", (unsigned long)hr);
       Destroy();
       return false;
     }
 
+    IMGUI_CHECKVERSION();
     gui = ImGui::CreateContext();
     ImGui::SetCurrentContext(gui);
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
+    io.LogFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    ApplyTheme();
 
-    ImGui::StyleColorsDark();
-    ImGuiStyle& st = ImGui::GetStyle();
-    st.WindowRounding = 0.f;
-    st.ChildRounding = 9.f;
-    st.FrameRounding = 6.f;
-    st.PopupRounding = 7.f;
-    st.ScrollbarRounding = 6.f;
-    st.WindowBorderSize = 0.f;
-    st.Colors[ImGuiCol_WindowBg] = palette.windowBg;
-    st.Colors[ImGuiCol_ChildBg] = palette.cardBg;
-    st.Colors[ImGuiCol_Border] = palette.borderSubtle;
-    st.Colors[ImGuiCol_Text] = palette.textPrimary;
-    st.Colors[ImGuiCol_FrameBg] = palette.frameBg;
-    st.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.20f, 0.23f, 0.30f, 1.0f);
-    st.Colors[ImGuiCol_FrameBgActive] = ImVec4(0.24f, 0.28f, 0.36f, 1.0f);
-    st.Colors[ImGuiCol_PopupBg] = ImVec4(0.09f, 0.105f, 0.14f, 0.98f);
-    st.Colors[ImGuiCol_Header] = palette.accentSoft;
-    st.Colors[ImGuiCol_HeaderHovered] = ImVec4(0.953f, 0.765f, 0.055f, 0.28f);
-    st.Colors[ImGuiCol_HeaderActive] = ImVec4(0.953f, 0.765f, 0.055f, 0.38f);
-
-    // Load Windows CJK UI font for crisp Chinese/English text
+    // ImGui 1.92+ uses a dynamic glyph atlas — do NOT pass GetGlyphRangesChineseFull()
+    // (which eagerly bakes 21k+ glyphs and can blow out WARP texture allocation).
     wchar_t winDir[MAX_PATH]{};
     if (GetWindowsDirectoryW(winDir, MAX_PATH) > 0) {
       std::wstring fontCandidates[] = {
@@ -630,7 +922,7 @@ class PanelWindow {
         if (GetFileAttributesW(wf.c_str()) != INVALID_FILE_ATTRIBUTES) {
           char utf8[MAX_PATH * 3]{};
           if (WideCharToMultiByte(CP_UTF8, 0, wf.c_str(), -1, utf8, sizeof(utf8), nullptr, nullptr) > 0) {
-            if (io.Fonts->AddFontFromFileTTF(utf8, 16.0f, nullptr, io.Fonts->GetGlyphRangesChineseFull())) {
+            if (io.Fonts->AddFontFromFileTTF(utf8, 16.0f)) {
               break;
             }
           }
@@ -638,15 +930,19 @@ class PanelWindow {
       }
     }
 
-    if (!ImGui_ImplWin32_Init(hwnd)) {
+    win32Ready = ImGui_ImplWin32_Init(hwnd);
+    if (!win32Ready) {
+      Log("[UI-TEX-PANEL] ImGui_ImplWin32_Init failed");
       Destroy();
       return false;
     }
     if (!ImGui_ImplDX11_Init(device.Get(), context.Get()) || !ImGui_ImplDX11_CreateDeviceObjects()) {
+      Log("[UI-TEX-PANEL] ImGui_ImplDX11_Init/CreateDeviceObjects failed");
       Destroy();
       return false;
     }
     dx11Ready = true;
+    Log("[UI-TEX-PANEL] panel window created (%dx%d)", width, height);
     return true;
   }
 
@@ -658,7 +954,10 @@ class PanelWindow {
         ImGui_ImplDX11_Shutdown();
         dx11Ready = false;
       }
-      ImGui_ImplWin32_Shutdown();
+      if (win32Ready) {
+        ImGui_ImplWin32_Shutdown();
+        win32Ready = false;
+      }
       ImGui::DestroyContext(gui);
       gui = nullptr;
     }
@@ -674,17 +973,47 @@ class PanelWindow {
     shown = false;
   }
 
+  void Paint() {
+    PAINTSTRUCT ps{};
+    HDC dc = BeginPaint(hwnd, &ps);
+    if (dc && !pixels.empty() && surfaceW > 0 && surfaceH > 0) {
+      BITMAPINFO bi{};
+      bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+      bi.bmiHeader.biWidth = LONG(surfaceW);
+      bi.bmiHeader.biHeight = -LONG(surfaceH);
+      bi.bmiHeader.biPlanes = 1;
+      bi.bmiHeader.biBitCount = 32;
+      bi.bmiHeader.biCompression = BI_RGB;
+      StretchDIBits(dc, 0, 0, int(surfaceW), int(surfaceH), 0, 0, int(surfaceW), int(surfaceH), pixels.data(), &bi,
+                    DIB_RGB_COLORS, SRCCOPY);
+    }
+    EndPaint(hwnd, &ps);
+  }
+
   void Show() {
     if (!hwnd && !Create()) return;
     shown = true;
+    ClipCursor(nullptr);
+    while (ShowCursor(TRUE) < 0) {
+    }
+    RenderFrame();
     ShowWindow(hwnd, SW_SHOW);
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     SetForegroundWindow(hwnd);
+    Log("[UI-TEX-PANEL] panel shown");
   }
 
   void Hide() {
     ClosePick(true);
+    SaveSettings();
+    const bool hadFocus = hwnd && (GetForegroundWindow() == hwnd);
     shown = false;
     if (hwnd) ShowWindow(hwnd, SW_HIDE);
+    if (hadFocus) {
+      if (HWND game = FindGameWindow()) {
+        if (IsWindow(game) && !IsIconic(game)) SetForegroundWindow(game);
+      }
+    }
   }
 
   void DrawContent() {
@@ -703,21 +1032,134 @@ class PanelWindow {
       ImGui::PopStyleColor(2);
     };
 
-    // Custom frameless header bar (draggable via WM_NCHITTEST HTCAPTION)
+    // Custom frameless header bar (draggable via WM_NCHITTEST HTCAPTION, dbl-click folds)
+    ImGui::SetWindowFontScale(fontScale);
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(palette.accent, "%s", Loc(u8"UI 贴图插件", "UI Textures"));
-    ImGui::SameLine();
-    DrawPillBadge("Home", palette.frameBg, palette.textSecondary);
-    ImGui::SameLine();
-    DrawPillBadge(Loc(u8"独立模式", "Standalone"), palette.goodSoft, palette.good);
-    const float closeX = ImGui::GetWindowContentRegionMax().x - 28.f;
-    if (closeX > ImGui::GetCursorPosX()) ImGui::SameLine(closeX);
+    if (width >= 430) {
+      ImGui::SameLine();
+      DrawPillBadge("Home", palette.frameBg, palette.textSecondary);
+    }
+    if (width >= 490) {
+      ImGui::SameLine();
+      DrawPillBadge(Loc(u8"独立模式", "Standalone"), palette.goodSoft, palette.good);
+    }
+    const char* dispLabel = Loc(u8"外观##ui_disp", "Look##ui_disp");
+    const char* dispVis = Loc(u8"外观", "Look");
+    const float wDisp = ImGui::CalcTextSize(dispVis).x + 18.f;
+    const float wFold = ImGui::CalcTextSize("+").x + 20.f;
+    const float wClose = ImGui::CalcTextSize("X").x + 20.f;
+    const float actionsW = wDisp + wFold + wClose + 10.f;
+    headerButtonsWidth = int(std::ceil(actionsW));
+    const float rightEdge = ImGui::GetWindowContentRegionMax().x;
+    if (rightEdge - actionsW > ImGui::GetCursorPosX()) ImGui::SameLine(rightEdge - actionsW);
+    if (DrawNavPill(dispLabel, showAppearance, palette)) {
+      if (collapsed) SetCollapsed(false);
+      showAppearance = !showAppearance;
+    }
+    ImGui::SameLine(0.f, 5.f);
+    if (DrawAccentButton(collapsed ? "+##ui_fold" : "-##ui_fold", palette, false)) {
+      SetCollapsed(!collapsed);
+    }
+    ImGui::SameLine(0.f, 5.f);
     if (DrawAccentButton("X##ui_close", palette, false)) {
       Hide();
       return;
     }
+    if (collapsed) return;
+
     ImGui::Separator();
     ImGui::Spacing();
+
+    if (showAppearance) {
+      if (beginCard("##ui_tex_appearance")) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(palette.accent, "%s", Loc(u8"面板外观与尺寸", "Panel Display & Size"));
+        ImGui::SameLine();
+        char dimBuf[48]{};
+        snprintf(dimBuf, sizeof(dimBuf), "%d×%d · %d%%", width, height, int(std::lround(opacity * 100.f)));
+        DrawPillBadge(dimBuf, palette.frameBg, palette.textSecondary);
+        ImGui::Spacing();
+
+        int opPct = int(std::lround(opacity * 100.f));
+        ImGui::SetNextItemWidth(std::max(140.f, ImGui::GetContentRegionAvail().x - 90.f));
+        if (ImGui::SliderInt(Loc(u8"透明度##ui_opacity", "Opacity##ui_opacity"), &opPct, 35, 100, "%d%%")) {
+          opacity = float(opPct) / 100.f;
+          ApplyOpacity();
+          SaveSettings();
+        }
+        ImGui::Spacing();
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(palette.textSecondary, "%s", Loc(u8"背景", "Theme"));
+        ImGui::SameLine();
+        const char* themeLabels[4] = {
+            Loc(u8"暗夜##th0", "Dark##th0"),
+            Loc(u8"通透##th1", "Glass##th1"),
+            Loc(u8"纯黑##th2", "Black##th2"),
+            Loc(u8"浅色##th3", "Light##th3"),
+        };
+        for (int i = 0; i < 4; ++i) {
+          if (i > 0) ImGui::SameLine(0.f, 5.f);
+          if (DrawNavPill(themeLabels[i], themeId == i, palette)) {
+            themeId = i;
+            if (i == 1 && opacity > 0.86f) {
+              opacity = 0.78f;
+              ApplyOpacity();
+            } else if (i != 1 && opacity < 0.82f) {
+              opacity = 0.94f;
+              ApplyOpacity();
+            }
+            ApplyTheme();
+            SaveSettings();
+          }
+        }
+        ImGui::Spacing();
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(palette.textSecondary, "%s", Loc(u8"尺寸", "Size"));
+        ImGui::SameLine();
+        if (DrawNavPill(Loc(u8"紧凑##sz0", "Compact##sz0"), width <= 450, palette)) ApplyWindowSize(420, 420);
+        ImGui::SameLine(0.f, 5.f);
+        if (DrawNavPill(Loc(u8"标准##sz1", "Standard##sz1"), width > 450 && width <= 630, palette))
+          ApplyWindowSize(560, 520);
+        ImGui::SameLine(0.f, 5.f);
+        if (DrawNavPill(Loc(u8"宽大##sz2", "Large##sz2"), width > 630, palette)) ApplyWindowSize(720, 640);
+        ImGui::Spacing();
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(palette.textSecondary, "%s", Loc(u8"停靠", "Dock"));
+        ImGui::SameLine();
+        if (DrawNavPill(Loc(u8"靠左##dkL", "Left##dkL"), false, palette)) DockWindow(-1);
+        ImGui::SameLine(0.f, 5.f);
+        if (DrawNavPill(Loc(u8"居中##dkC", "Center##dkC"), false, palette)) DockWindow(0);
+        ImGui::SameLine(0.f, 5.f);
+        if (DrawNavPill(Loc(u8"靠右##dkR", "Right##dkR"), false, palette)) DockWindow(1);
+        ImGui::SameLine(0.f, 10.f);
+        if (DrawNavPill(Loc(u8"字小##fs0", "A-##fs0"), fontScale < 0.95f, palette)) {
+          fontScale = 0.90f;
+          SaveSettings();
+        }
+        ImGui::SameLine(0.f, 4.f);
+        if (DrawNavPill(Loc(u8"默认##fs1", "A##fs1"), fontScale >= 0.95f && fontScale <= 1.07f, palette)) {
+          fontScale = 1.00f;
+          SaveSettings();
+        }
+        ImGui::SameLine(0.f, 4.f);
+        if (DrawNavPill(Loc(u8"字大##fs2", "A+##fs2"), fontScale > 1.07f, palette)) {
+          fontScale = 1.15f;
+          SaveSettings();
+        }
+        ImGui::SameLine(0.f, 8.f);
+        if (DrawNavPill(Loc(u8"重置##rst", "Reset##rst"), false, palette)) ResetAppearance();
+        ImGui::Spacing();
+        TextDisabledWrapped(Loc(u8"提示：可拖动四边/右下角自由缩放，双击顶栏快速折叠。",
+                                "Tip: drag edges/corner to resize; double-click header to fold."),
+                            palette);
+      }
+      endCard();
+      ImGui::Spacing();
+    }
 
     struct MasterRow {
       std::string key, pack, name, mode, file;
@@ -816,12 +1258,16 @@ class PanelWindow {
     }
 
     // 1. Global Controls Card
+    const char* hookName = Entry::StandaloneHook::ActiveHookName();
+    const bool hookReady = hookName && *hookName;
     if (beginCard("##ui_tex_header")) {
       ImGui::AlignTextToFramePadding();
       ImGui::TextColored(palette.accent, "%s", Loc(u8"全局 UI 贴图", "Global UI Textures"));
       ImGui::SameLine();
-      if (state == -2) {
-        DrawPillBadge(Loc(u8"等待主线程…", "Syncing..."), palette.cyanSoft, palette.cyan);
+      if (!hookReady && !hasV2) {
+        DrawPillBadge(Loc(u8"等待游戏主线程…", "Waiting for Unity..."), palette.cyanSoft, palette.cyan);
+      } else if (state == -2) {
+        DrawPillBadge(Loc(u8"同步中…", "Syncing..."), palette.cyanSoft, palette.cyan);
       } else if (state == -1) {
         DrawPillBadge(Loc(u8"加载失败", "Load Failed"), palette.dangerSoft, palette.danger);
       } else if (state >= 0) {
@@ -896,7 +1342,8 @@ class PanelWindow {
       }
       ImGui::SameLine();
       TextDisabledWrapped(Loc(u8"左键锁定 · 滚轮切层 · 右键 / Esc 取消",
-                              "Click lock · Wheel cycles layers · Right-click / Esc cancels"));
+                              "Click lock · Wheel cycles layers · Right-click / Esc cancels"),
+                          palette);
 
       if (hasV2 && !sPickCode.empty()) {
         ImGui::Spacing();
@@ -998,7 +1445,8 @@ class PanelWindow {
 
         if (masters.empty()) {
           TextDisabledWrapped(Loc(u8"当前未启用任何 UI 贴图包。可在 Endfield Studio「贴图」页创建并发布。",
-                                  "No active UI texture packs. Publish one from Endfield Studio > Textures."));
+                                  "No active UI texture packs. Publish one from Endfield Studio > Textures."),
+                              palette);
         } else {
           const MasterRow* cur = &masters.front();
           for (const auto& m : masters) {
@@ -1085,9 +1533,24 @@ class PanelWindow {
       endCard();
     } else {
       if (beginCard("##ui_tex_v1_fallback")) {
+        ImGui::TextColored(palette.accent, "%s", Loc(u8"当前目标与轮播控制", "Targets & Playback"));
+        ImGui::Spacing();
         char text[4096]{};
         EFF_UI_StatusV1(text, sizeof(text));
-        ImGui::TextWrapped("%s", text);
+        if (text[0] != '\0') {
+          ImGui::TextWrapped("%s", text);
+        } else if (hookReady) {
+          char msgBuf[256]{};
+          snprintf(msgBuf, sizeof(msgBuf),
+                   Loc(u8"已挂接 %s，等待首个游戏画面帧同步状态…",
+                       "Hooked %s, waiting for first gameplay frame..."),
+                   hookName);
+          TextDisabledWrapped(msgBuf, palette);
+        } else {
+          TextDisabledWrapped(Loc(u8"正在等待游戏 IL2CPP 与主线程初始化完成，进入游戏后将自动连接。",
+                                  "Waiting for Unity IL2CPP main thread initialization..."),
+                              palette);
+        }
       }
       endCard();
     }
@@ -1115,6 +1578,14 @@ class PanelWindow {
       DrawContent();
     }
     ImGui::End();
+    if (!collapsed) {
+      auto* fg = ImGui::GetForegroundDrawList();
+      const ImU32 gripCol = ImGui::GetColorU32(palette.borderSubtle);
+      for (float inset : {4.f, 8.f, 12.f}) {
+        fg->AddLine({float(w) - 16.f + inset, float(h) - 3.f}, {float(w) - 3.f, float(h) - 16.f + inset}, gripCol,
+                    1.2f);
+      }
+    }
     ImGui::PopStyleVar();
     ImGui::Render();
 
@@ -1154,12 +1625,20 @@ class PanelWindow {
 };
 
 void UiThreadMain() noexcept {
+  Log("[UI-TEX-PANEL] UI thread started (hotkey=Home)");
   PanelWindow panel;
   bool homeDownPrev = false;
   MSG msg{};
   while (!g_stopping.load(std::memory_order_relaxed)) {
     if (g_requestHide.exchange(false)) {
       panel.Hide();
+    }
+    if (g_requestToggle.exchange(false)) {
+      if (panel.shown) {
+        panel.Hide();
+      } else {
+        panel.Show();
+      }
     }
     const bool homeDown = (GetAsyncKeyState(VK_HOME) & 0x8000) != 0;
     const bool modsDown = ((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU) | GetAsyncKeyState(VK_SHIFT)) &
@@ -1187,6 +1666,11 @@ void UiThreadMain() noexcept {
   panel.Destroy();
 }
 
+DWORD WINAPI UiThreadProc(LPVOID) noexcept {
+  UiThreadMain();
+  return 0;
+}
+
 }  // namespace
 
 inline void Start(HMODULE mod) {
@@ -1194,8 +1678,16 @@ inline void Start(HMODULE mod) {
   g_module = mod;
   g_english.store(DetectDefaultEnglish(), std::memory_order_relaxed);
   g_stopping.store(false);
-  std::thread(UiThreadMain).detach();
+  HANDLE th = CreateThread(nullptr, 0, UiThreadProc, nullptr, 0, nullptr);
+  if (th) {
+    CloseHandle(th);
+  } else {
+    g_started.store(false);
+    Log("[UI-TEX-PANEL] CreateThread failed (err=%lu)", GetLastError());
+  }
 }
+
+inline void Toggle() noexcept { g_requestToggle.store(true, std::memory_order_relaxed); }
 
 inline void Hide() noexcept { g_requestHide.store(true, std::memory_order_relaxed); }
 

@@ -354,12 +354,32 @@ void Manager::ReconcileLibraryPlacementLocked() {
   if (anyMoved) ScanLocked();
 }
 
+void Manager::SaveUiPrefs(int posX, int posY, int width, int height, int opacityPct,
+                          int bgAlphaPct, int theme) {
+  std::lock_guard<std::mutex> lk(mtx);
+  uiPosX = posX;
+  uiPosY = posY;
+  uiWidth = width;
+  uiHeight = height;
+  uiOpacityPct = std::clamp(opacityPct, 35, 100);
+  uiBgAlphaPct = std::clamp(bgAlphaPct, 20, 100);
+  uiTheme = std::clamp(theme, 0, 3);
+  SaveStateLocked();
+}
+
 void Manager::SaveStateLocked() {
   if (stateFile.empty()) return;
   std::ofstream ofs(stateFile, std::ios::trunc | std::ios::binary);
   if (!ofs.is_open() || !ofs.good()) return;
   ofs << "suspended=" << (globalSuspended ? "1" : "0") << "\r\n";
   ofs << "block_hotkeys_v2=" << (blockModHotkeys ? "1" : "0") << "\r\n";
+  if (uiPosX != INT_MIN) ofs << "ui_x=" << uiPosX << "\r\n";
+  if (uiPosY != INT_MIN) ofs << "ui_y=" << uiPosY << "\r\n";
+  if (uiWidth > 0) ofs << "ui_w=" << uiWidth << "\r\n";
+  if (uiHeight > 0) ofs << "ui_h=" << uiHeight << "\r\n";
+  ofs << "ui_opacity=" << std::clamp(uiOpacityPct, 35, 100) << "\r\n";
+  ofs << "ui_bg_alpha=" << std::clamp(uiBgAlphaPct, 20, 100) << "\r\n";
+  ofs << "ui_theme=" << std::clamp(uiTheme, 0, 3) << "\r\n";
   for (const auto& key : multiModCharacters) ofs << "multi=" << key << "\r\n";
   for (const auto& fn : suspendedFolders) {
     ofs << "mod=" << WideToUtf8(fn) << "\r\n";
@@ -376,8 +396,22 @@ void Manager::LoadStateLocked() {
   blockModHotkeys = false;
   multiModCharacters.clear();
   selectedByChar.clear();
+  uiPosX = INT_MIN;
+  uiPosY = INT_MIN;
+  uiWidth = 0;
+  uiHeight = 0;
+  uiOpacityPct = 96;
+  uiBgAlphaPct = 96;
+  uiTheme = 0;
   std::ifstream ifs(stateFile, std::ios::binary);
   if (!ifs) return;
+  auto parseInt = [](const std::string& s, int fallback) -> int {
+    try {
+      return std::stoi(s);
+    } catch (...) {
+      return fallback;
+    }
+  };
   std::string line;
   while (std::getline(ifs, line)) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -385,6 +419,20 @@ void Manager::LoadStateLocked() {
       globalSuspended = true;
     } else if (line == "block_hotkeys_v2=0" || line == "block_hotkeys_v2=1") {
       blockModHotkeys = line.back() == '1';
+    } else if (line.rfind("ui_x=", 0) == 0) {
+      uiPosX = parseInt(line.substr(5), INT_MIN);
+    } else if (line.rfind("ui_y=", 0) == 0) {
+      uiPosY = parseInt(line.substr(5), INT_MIN);
+    } else if (line.rfind("ui_w=", 0) == 0) {
+      uiWidth = parseInt(line.substr(5), 0);
+    } else if (line.rfind("ui_h=", 0) == 0) {
+      uiHeight = parseInt(line.substr(5), 0);
+    } else if (line.rfind("ui_opacity=", 0) == 0) {
+      uiOpacityPct = std::clamp(parseInt(line.substr(11), 96), 35, 100);
+    } else if (line.rfind("ui_bg_alpha=", 0) == 0) {
+      uiBgAlphaPct = std::clamp(parseInt(line.substr(12), 96), 20, 100);
+    } else if (line.rfind("ui_theme=", 0) == 0) {
+      uiTheme = std::clamp(parseInt(line.substr(9), 0), 0, 3);
     } else if (line.rfind("multi=", 0) == 0 && line.size() > 6) {
       multiModCharacters.insert(line.substr(6));
     } else if (line.rfind("mod=", 0) == 0) {

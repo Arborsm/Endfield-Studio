@@ -490,6 +490,14 @@ void OverlayWindow::ApplyControlDrag(float x, float y) {
   const HitRect& hit = controlDrag;
   const auto& track = hit.track;
   double u = Fraction(x, track.X, track.GetRight());
+  if (hit.kind == UiOpacitySlider) {
+    opacityPct = std::clamp(static_cast<int>(std::lround(35.0 + u * 65.0)), 35, 100);
+    return;
+  }
+  if (hit.kind == UiBgAlphaSlider) {
+    bgAlphaPct = std::clamp(static_cast<int>(std::lround(20.0 + u * 80.0)), 20, 100);
+    return;
+  }
   if (hit.kind == 12) {
     mgr->SetSliderValue(hit.charKey, hit.folderName, hit.index,
                         hit.minimum + u * (hit.maximum - hit.minimum));

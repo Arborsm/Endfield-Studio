@@ -90,6 +90,27 @@
     "overlay.title": "EFF Mod 角色切换器",
     "overlay.zoom": "放大",
     "overlay.sliders_title": "参数滑条",
-    "overlay.sliders_waiting": "参数滑条需要 EFF v2.0.19 或更新版本"
+    "overlay.sliders_waiting": "参数滑条需要 EFF v2.0.19 或更新版本",
+    "overlay.appearance": "外观",
+    "overlay.appearance.title": "面板外观与尺寸",
+    "overlay.appearance.opacity": "整体透明度",
+    "overlay.appearance.bg_alpha": "背景不透明度",
+    "overlay.appearance.theme": "背景风格",
+    "overlay.appearance.theme.dark": "暗夜",
+    "overlay.appearance.theme.glass": "通透",
+    "overlay.appearance.theme.obsidian": "纯黑",
+    "overlay.appearance.theme.light": "浅色",
+    "overlay.appearance.size": "窗口尺寸",
+    "overlay.appearance.size.compact": "紧凑",
+    "overlay.appearance.size.standard": "标准",
+    "overlay.appearance.size.large": "宽大",
+    "overlay.appearance.dock": "快速停靠",
+    "overlay.appearance.dock.left": "靠左",
+    "overlay.appearance.dock.center": "居中",
+    "overlay.appearance.dock.right": "靠右",
+    "overlay.appearance.reset": "恢复默认",
+    "overlay.appearance.resize_hint": "可拖动窗口四边/右下角缩放，双击顶栏折叠",
+    "overlay.fold": "收起",
+    "overlay.unfold": "展开"
   }
 }

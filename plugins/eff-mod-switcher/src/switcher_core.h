@@ -152,11 +152,22 @@ class Manager {
   std::vector<std::wstring> suspendedFolders;
   // Last explicitly selected mod per character.
   std::map<std::string, std::wstring> selectedByChar;
+  // Persistent overlay window appearance & geometry preferences.
+  int uiPosX = INT_MIN;
+  int uiPosY = INT_MIN;
+  int uiWidth = 0;
+  int uiHeight = 0;
+  int uiOpacityPct = 96;
+  int uiBgAlphaPct = 96;
+  int uiTheme = 0;  // 0=Dark, 1=Glass, 2=PureBlack, 3=Light
   std::wstring lastStatus = SwitcherI18n::tr("core.ready");
   ULONGLONG pendingStateSyncTick = 0;
   mutable std::mutex mtx;
 
   void Init(const fs::path& dir);
+
+  void SaveUiPrefs(int posX, int posY, int width, int height, int opacityPct, int bgAlphaPct,
+                   int theme);
 
   void ToggleBlockModHotkeys();
 

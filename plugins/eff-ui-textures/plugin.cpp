@@ -13,14 +13,30 @@
 namespace fs = std::filesystem;
 namespace T = Entry::UiTextures;
 static fs::path folder;
+static std::mutex logLock;
 static std::atomic<bool> enabled{true};
 static std::atomic<int> pending{0}, status{0};
-static HMODULE module;
+static HMODULE module = nullptr;
+
+static fs::path EnsurePluginFolder() noexcept {
+  if (!folder.empty()) return folder;
+  HMODULE mod = module;
+  if (!mod) return {};
+  wchar_t path[32768]{};
+  if (GetModuleFileNameW(mod, path, 32768) == 0) return {};
+  try {
+    folder = fs::path(path).parent_path();
+  } catch (...) {
+  }
+  return folder;
+}
 
 void Log(const char* fmt, ...) {
-  if (folder.empty()) return;
+  std::lock_guard<std::mutex> lock(logLock);
+  const fs::path dir = EnsurePluginFolder();
+  if (dir.empty()) return;
   FILE* f = nullptr;
-  if (_wfopen_s(&f, (folder / L"eff_ui_textures.log").c_str(), L"ab")) return;
+  if (_wfopen_s(&f, (dir / L"eff_ui_textures.log").c_str(), L"ab")) return;
   SYSTEMTIME t{};
   GetLocalTime(&t);
   fprintf(f, "[%02u:%02u:%02u tid=%lu] ", t.wHour, t.wMinute, t.wSecond, GetCurrentThreadId());
@@ -218,8 +234,17 @@ APPLEPIE_PLUGIN_EXPORT AP_PluginInfo* AP_GetPluginInfo() {
                             false};
   return &info;
 }
+static DWORD WINAPI BootstrapWorker(LPVOID) noexcept {
+  EnsurePluginFolder();
+  Log("[UI-TEX] standalone plugin v1.1.0 loaded (pid=%lu)", GetCurrentProcessId());
+  Entry::StandaloneHook::Start();
+  Entry::StandalonePanel::Start(module);
+  return 0;
+}
+
 APPLEPIE_PLUGIN_EXPORT bool AP_PluginEnable() {
   if (!enabled.exchange(true)) pending = 1;
+  EnsurePluginFolder();
   Entry::StandaloneHook::Start();
   Entry::StandalonePanel::Start(module);
   return true;
@@ -246,11 +271,21 @@ APPLEPIE_PLUGIN_EXPORT int AP_GetHotkeys(AP_HotkeyInfo* out, int maxCount) {
 APPLEPIE_PLUGIN_EXPORT void AP_SetLanguage(const char* lang) {
   Entry::StandalonePanel::SetLanguage(lang);
 }
+APPLEPIE_PLUGIN_EXPORT void EFF_UI_TogglePanelV1() {
+  EnsurePluginFolder();
+  Entry::StandalonePanel::Start(module);
+  Entry::StandalonePanel::Toggle();
+}
 
 BOOL WINAPI DllMain(HMODULE instance, DWORD reason, LPVOID) {
   if (reason == DLL_PROCESS_ATTACH) {
     module = instance;
     DisableThreadLibraryCalls(instance);
+    // EFF's vulkan-1.dll loader only calls LoadLibrary without invoking AP_PluginEnable,
+    // so launch a Win32 bootstrap thread (never std::thread under loader lock) to start
+    // the standalone main-thread hook and the Home-key ImGui panel immediately.
+    HANDLE th = CreateThread(nullptr, 0, BootstrapWorker, nullptr, 0, nullptr);
+    if (th) CloseHandle(th);
   } else if (reason == DLL_PROCESS_DETACH) {
     Entry::UnityApi::managedAlive = false;
     Entry::StandalonePanel::Stop();
