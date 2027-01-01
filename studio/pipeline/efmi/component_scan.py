@@ -230,25 +230,18 @@ def _callback_is_texture_only(section, section_map) -> bool:
                 continue
             # Any other nested run is opaque — treat as potential geometry.
             return False
-    efmi_v1_component = re.fullmatch(
-        r'commandlist_draw_component\d+(?:_lod\d+)?', target.casefold()
-    ) is not None
-    if efmi_v1_component and not saw_draw:
-        # EFMIv1 per-component callbacks that neither bind geometry nor emit a
-        # pass-through draw rely on the entry point's own run chain.  When that
-        # chain skips the original (``handling = skip`` in the shared
-        # initialiser), the component renders nothing and the official mesh
-        # must be hidden rather than kept as texture-only passthrough.
+    if not saw_draw:
+        # Callbacks (including obfuscated names such as CommandListk*) that
+        # neither bind geometry nor emit a pass-through draw rely on the entry
+        # point's own run chain.  When that chain skips the original
+        # (``handling = skip`` in the shared initialiser), the component
+        # renders nothing and the official mesh must be hidden rather than kept
+        # as texture-only passthrough.
         return not _entry_suppresses_original(section, section_map)
     if saw_active:
         # The object-system API redraws the original through its own instance
         # draw; texture-only or pass-through callbacks keep vanilla geometry.
         return True
-    # An entirely empty callback draws nothing on its own.  Vanilla geometry
-    # only survives when the original draw still executes — i.e. no
-    # ``handling = skip`` anywhere in the entry point's run chain (e.g. the
-    # shared ``CommandList_Component_DrawInstances`` initialiser).  With the
-    # original suppressed the component renders nothing and must be hidden.
     return not _entry_suppresses_original(section, section_map)
 
 
@@ -807,6 +800,7 @@ def discover_component_entrypoints(
                         comp = components.setdefault(
                             post_cid, ComponentDef(post_cid)
                         )
+                        comp.merged_skeleton_id = post_cid
                         incoming_mc = None
                         if 'match_index_count' in section.kv:
                             try:
