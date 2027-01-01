@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [1.9.2] - 2027-01-02
+
+### 升级提示
+- 「贴图」页配套的 **EFF UI 贴图插件（测试中）** 升级至 **v1.1.1**，修复关闭终末地后重开时触发 `Fatal error in GC` 弹窗崩溃及进程残留的问题；更新插件前请先退出游戏并确认任务管理器中无残留的 `Endfield.exe` 进程。
+
+### EFF UI 贴图插件稳定性修复（v1.1.1）
+- **修复启动时触发 Boehm GC 致命错误（`Collecting from unknown thread` / `Threads explicit registering is not previously enabled`）**：`standalone_hook` 在检测到 `GameAssembly.dll` 后先等待 3.5 秒并通过 `il2cpp_thread_get_all_attached_threads` 确认 Unity 主线程已注册，再使用 RAII `il2cpp_thread_attach` / `il2cpp_thread_detach` 包裹元数据查找，并在 detach 后再安装 MinHook，避免与 `il2cpp_init()` 抢跑或与 GC STW 互锁。
+- **精确查类与安全卸载**：改用 `il2cpp_class_from_name` 替代启动期全量遍历类表，减少早期元数据与 GC 分配；在 `DllMain(DLL_PROCESS_ATTACH)` 过滤 `CrashHandler` / `PlatformProcess` / `QtWebEngine` 等辅助进程，并在进程退出阶段（`DLL_PROCESS_DETACH` 且 `reserved != nullptr`）跳过 Loader Lock 下的 MinHook 卸载调用，防止退出卡死。
+
 ## [1.9.1] - 2027-01-01
 
 ### 升级提示
