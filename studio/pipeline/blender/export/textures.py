@@ -1092,6 +1092,22 @@ def ensure_eff_supported_texture(
     return str(dest), f'transcoded {path.name} ({fmt_tag} -> {target_fmt})'
 
 
+def _has_bound_tex_slot(source_mat: Any, slot: str) -> bool:
+    """Return True when ``source_mat`` actually binds a texture on ``slot``."""
+    return 'eiem_texture.' + slot in source_mat
+
+
+def _pick_tex_slot(source_mat: Any, slots: Sequence[str]) -> str | None:
+    """Prefer slots with a real ``eiem_texture.*`` binding over empty stubs."""
+    for prop in slots:
+        if _has_bound_tex_slot(source_mat, prop):
+            return prop
+    for prop in slots:
+        if _has_tex_slot(source_mat, prop):
+            return prop
+    return None
+
+
 def _has_tex_slot(source_mat: Any, slot: str) -> bool:
     """Return True when ``source_mat`` can supply ``slot`` texture metadata."""
     if 'eiem_texture.' + slot in source_mat:
@@ -1264,9 +1280,9 @@ def resolve_material_slot_for_kind(
         )
     slots = texture_slots(kind)
     if slots:
-        for prop in slots:
-            if _has_tex_slot(source_mat, prop):
-                return prop, None
+        chosen = _pick_tex_slot(source_mat, slots)
+        if chosen is not None:
+            return chosen, None
         if kind == 'EmotionMap':
             # Shared emotion atlases also reach non-face passes.
             return None, None

@@ -486,10 +486,15 @@ def find_mod_preview_image(mod_root: Path) -> Path | None:
     search_dirs = [mod_root]
     cur = mod_root.parent
     for _ in range(2):
-        if cur != mod_root and cur.is_dir() and cur.name.lower() not in skip_parents:
+        if (
+            cur != mod_root
+            and cur.is_dir()
+            and cur.name.lower() not in skip_parents
+            and cur.parent.name.lower() not in skip_parents
+        ):
             try:
                 subdirs = [d for d in cur.iterdir() if d.is_dir()]
-                if len(subdirs) <= 6:
+                if len(subdirs) <= 3:
                     search_dirs.append(cur)
                     cur = cur.parent
                     continue
@@ -497,7 +502,7 @@ def find_mod_preview_image(mod_root: Path) -> Path | None:
                 pass
         break
 
-    candidates: list[tuple[tuple[int, int], Path]] = []
+    candidates: list[tuple[tuple[int, int, int, int], Path]] = []
     for depth, sdir in enumerate(search_dirs):
         try:
             entries = list(sdir.iterdir())
@@ -527,7 +532,7 @@ def find_mod_preview_image(mod_root: Path) -> Path | None:
                 prio = 80
             else:
                 prio = 50 - depth * 5
-            candidates.append(((prio, sz), p))
+            candidates.append(((1 if prio >= 80 else 0, 1 if depth == 0 else 0, prio, sz), p))
     if not candidates:
         return None
     candidates.sort(key=lambda item: item[0], reverse=True)
