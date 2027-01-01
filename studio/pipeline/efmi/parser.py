@@ -18,6 +18,7 @@ from studio.pipeline.efmi.buffers import decode_texcoords  # noqa: F401
 from studio.pipeline.efmi.buffers import load_mesh_buffers  # noqa: F401
 from studio.pipeline.efmi.command_parser import BranchTracker
 from studio.pipeline.efmi.derived_vars import collect_present_derivations
+from studio.pipeline.efmi.derived_vars import collect_present_identity_copies
 from studio.pipeline.efmi.derived_vars import expand_derived_conditions
 from studio.pipeline.efmi.command_parser import TextureHelperTracer  # noqa: F401
 from studio.pipeline.efmi.command_parser import collect_component_draws
@@ -695,6 +696,13 @@ def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> P
             # translations (``$v035 = $v039 == 3``); surface them as real
             # switches so export emits multi-state ``persist`` controls.
             key_swaps.setdefault(p_name, dict(panel_entry))
+    identity_copies = collect_present_identity_copies(all_sections, all_known_switches)
+    parse_switches: dict[str, dict[str, Any]] = dict(all_known_switches)
+    for dst_var, src_var in identity_copies.items():
+        if src_var in all_known_switches:
+            parse_switches.setdefault(dst_var, dict(all_known_switches[src_var]))
+        if src_var in defaults:
+            defaults[dst_var] = defaults[src_var]
     # Derived outfit switches must survive steady-state folding for UV and
     # material selection to stay scoped to the original draw conditions.
     expression_aliases = {
@@ -703,7 +711,7 @@ def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> P
     dynamic_variables = collect_dynamic_variables(
         all_sections,
         persist_variables=persist_variables,
-        switch_variables=set(all_known_switches) | set(float_key_swaps) | expression_aliases,
+        switch_variables=set(parse_switches) | set(float_key_swaps) | expression_aliases,
     )
 
     ttl_alpha_globals: dict[str, int | float] = {}
@@ -728,8 +736,13 @@ def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> P
             return None
 
     derived_conditions = collect_present_derivations(all_sections, key_swaps)
+    for dst_var, src_var in identity_copies.items():
+        derived_conditions.setdefault(
+            dst_var,
+            {'controller': src_var, 'values': {}, 'identity': True},
+        )
     entry_switch_vars = (
-        set(all_known_switches)
+        set(parse_switches)
         | set(float_key_swaps)
         | set(persist_variables)
         | set(toggle_aliases)
@@ -825,12 +838,12 @@ def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> P
         resources,
         defaults,
         infer_texture_kind,
-        key_swaps=all_known_switches,
+        key_swaps=parse_switches,
         dynamic_variables=dynamic_variables,
     )
     _trace_texture_helper = texture_helper_tracer._trace_texture_helper
     material_sites = material_draw_sites(
-        material_sections, section_map, resources, defaults, key_swaps
+        material_sections, section_map, resources, defaults, parse_switches
     )
 
     def collect(target_components, tracer):
@@ -853,7 +866,7 @@ def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> P
             var_dispatch_textures,
             var_dispatch_all,
             material_sites,
-            key_swaps=all_known_switches,
+            key_swaps=parse_switches,
             section_map=section_map,
             dynamic_variables=dynamic_variables,
             dds_dims=_dds_dims,
@@ -898,7 +911,7 @@ def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> P
         resolve_ttl_alpha,
         material_sites,
         defaults=defaults,
-        key_swaps=all_known_switches,
+        key_swaps=parse_switches,
         dynamic_variables=dynamic_variables,
         protected_variables=(
             set(float_key_swaps)
@@ -934,7 +947,7 @@ def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> P
         resources,
         components,
         section_map,
-        all_known_switches,
+        parse_switches,
         defaults,
         _trace_texture_helper,
         callback_entries=callback_entries,
@@ -950,7 +963,7 @@ def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> P
         components,
         infer_texture_kind,
         defaults,
-        all_known_switches,
+        parse_switches,
         draw_sections=draw_sections,
         draw_section_to_cids=draw_section_to_cids,
     )
@@ -1024,7 +1037,7 @@ def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> P
         print('SHADER_VARIANT_DRAWS_COLLAPSED', collapsed_variants)
 
     conditional_texture_overrides = extract_conditional_texture_overrides(
-        all_sections, resources, all_known_switches, dynamic_variables
+        all_sections, resources, parse_switches, dynamic_variables
     )
     native_ib_overrides = collect_native_ib_overrides(
         all_sections, resources, components

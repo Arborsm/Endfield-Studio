@@ -50,6 +50,48 @@ _MESH_SAVE_RE = re.compile(
 )
 _ATOM_EQ_RE = re.compile(r'^\(?\s*(\$[\\\w]+)\s*==\s*(-?\d+)\s*\)?$')
 _VAR_ASSIGN_RE = re.compile(r'^(?:local\s+)?\$([\\\w]+)\s*=\s*(-?\d+)\s*$', re.IGNORECASE)
+_ANY_VAR_ASSIGN_RE = re.compile(r'^(?:local\s+)?(\$[\\\w]+)\s*=(?!=)\s*(.+)$', re.IGNORECASE)
+_FORMAT_TERM_RE = re.compile(r'\bps-t\d+->Format\b', re.IGNORECASE)
+_PREDICATE_USE_RE = re.compile(r'^\$([\\\w]+)(?:\s*==\s*1)?$', re.IGNORECASE)
+
+
+def _extract_format_predicate_assign(code: str) -> tuple[str, str] | None:
+    """Return ``('$var', rhs)`` for ``$var = ps-tK->Format == ...`` lines."""
+    m = _ANY_VAR_ASSIGN_RE.match(code)
+    if not m:
+        return None
+    rhs = m.group(2).strip()
+    if not _FORMAT_TERM_RE.search(rhs):
+        return None
+    return m.group(1), rhs
+
+
+def _expand_format_predicates(cond: str, predicates: dict[str, str]) -> str:
+    """Expand positive ``$slot_matchK`` / ``$slot_matchK == 1`` terms."""
+    if not predicates or '$' not in cond:
+        return cond
+    parts = _split_top_and(_strip_parens(cond))
+    if not parts:
+        return cond
+    changed = False
+    out: list[str] = []
+    for part in parts:
+        stripped = _strip_parens(part)
+        pm = _PREDICATE_USE_RE.fullmatch(stripped)
+        if pm:
+            replacement = predicates.get(('$' + pm.group(1)).casefold())
+            if replacement is not None:
+                out.append(f'({replacement})')
+                changed = True
+                continue
+        out.append(part)
+    return ' && '.join(out) if changed else cond
+
+
+def _forget_local_var(variables: dict[str, int], var_name: str) -> None:
+    key_cf = var_name.lstrip('$').casefold()
+    for existing in [k for k in variables if k.lstrip('$').casefold() == key_cf]:
+        variables.pop(existing, None)
 _VAR_TOKEN_RE = re.compile(r'\$([\\\w]+)')
 _CUTOUT_SLOTS = frozenset({'ps-t61', 'ps-t116'})
 
@@ -406,6 +448,16 @@ class VariableStateTracker:
         self.assigned_on_path.add(name)
         if self.frames:
             self.frames[-1]['arm_assigned'].add(name)
+
+    def forget(self, name: str) -> None:
+        """Drop any stale integer value for ``$name`` (e.g. non-integer RHS)."""
+        key_cf = name.lstrip('$').casefold()
+        for existing in [k for k in self.variables if k.lstrip('$').casefold() == key_cf]:
+            self.variables.pop(existing, None)
+        for existing in [k for k in self.assigned_on_path if k.lstrip('$').casefold() == key_cf]:
+            self.assigned_on_path.discard(existing)
+        if self.frames:
+            self.frames[-1]['arm_assigned'].add(name.lstrip('$'))
 
     def _replace(self, values: dict[str, int]) -> None:
         self.variables.clear()
@@ -1268,6 +1320,7 @@ class TextureHelperTracer:
         # flags, shader probes) keep the verdict unknown and the arm is still
         # explored, preserving colour-variant harvesting.
         local_vars: dict[str, int] = dict(var_env or {})
+        format_predicates: dict[str, str] = {}
         eval_frames: list[dict[str, bool]] = []
 
         def _verdict(cond: str) -> bool | None:
@@ -1296,7 +1349,7 @@ class TextureHelperTracer:
                 continue
             low = st.lower()
             if low.startswith('if '):
-                cond = st[3:].strip()
+                cond = _expand_format_predicates(st[3:].strip(), format_predicates)
                 branches.push_if(cond)
                 verdict = _verdict(cond)
                 eval_frames.append({
@@ -1305,7 +1358,8 @@ class TextureHelperTracer:
                 })
                 continue
             if low.startswith('elif ') or low.startswith('else if '):
-                cond = st[5:].strip() if low.startswith('elif ') else st[8:].strip()
+                raw_cond = st[5:].strip() if low.startswith('elif ') else st[8:].strip()
+                cond = _expand_format_predicates(raw_cond, format_predicates)
                 branches.next_elif(cond)
                 if eval_frames:
                     fr = eval_frames[-1]
@@ -1336,7 +1390,17 @@ class TextureHelperTracer:
                     local_vars[var_assign.group(1)] = int(var_assign.group(2))
                 except (TypeError, ValueError):
                     pass
+                format_predicates.pop(('$' + var_assign.group(1)).casefold(), None)
                 continue
+            fmt_pred = _extract_format_predicate_assign(st)
+            if fmt_pred is not None:
+                _forget_local_var(local_vars, fmt_pred[0])
+                format_predicates[fmt_pred[0].casefold()] = fmt_pred[1]
+                continue
+            any_assign = _ANY_VAR_ASSIGN_RE.match(st)
+            if any_assign:
+                _forget_local_var(local_vars, any_assign.group(1))
+                format_predicates.pop(any_assign.group(1).casefold(), None)
             h_conds = branches.conditions
             am = None if self.texture_bind_re.search(st) else alias_re.match(st)
             if am:
@@ -1705,6 +1769,7 @@ def collect_component_draws(
         active_cutouts: list[tuple[tuple[str, ...], str]] = []
         variables: dict[str, int] = {}
         variable_branches = VariableStateTracker(variables, branches, defaults)
+        format_predicates: dict[str, str] = {}
         pass_eval = PassPartialEvaluator(
             pass_ctx=MAIN_COLOR_PASS,
             defaults=defaults,
@@ -2045,10 +2110,21 @@ def collect_component_draws(
                 variable_branches.assign(
                     var_assign.group(1), int(var_assign.group(2))
                 )
+                format_predicates.pop(('$' + var_assign.group(1)).casefold(), None)
+            else:
+                fmt_pred = _extract_format_predicate_assign(code)
+                if fmt_pred is not None:
+                    variable_branches.forget(fmt_pred[0])
+                    format_predicates[fmt_pred[0].casefold()] = fmt_pred[1]
+                else:
+                    any_assign = _ANY_VAR_ASSIGN_RE.match(code)
+                    if any_assign:
+                        variable_branches.forget(any_assign.group(1))
+                        format_predicates.pop(any_assign.group(1).casefold(), None)
 
             if low_code.startswith('if '):
                 outer_conds = branches.conditions
-                cond_expr = code[3:].strip()
+                cond_expr = _expand_format_predicates(code[3:].strip(), format_predicates)
                 variable_branches.push_if()
                 branches.push_if(cond_expr)
                 pass_eval.push_if(cond_expr)
@@ -2071,7 +2147,10 @@ def collect_component_draws(
                 )
                 continue
             if low_code.startswith('elif ') or low_code.startswith('else if '):
-                rhs_cond = code[5:].strip() if low_code.startswith('elif ') else code[8:].strip()
+                rhs_cond = _expand_format_predicates(
+                    code[5:].strip() if low_code.startswith('elif ') else code[8:].strip(),
+                    format_predicates,
+                )
                 arm_was_active = pass_eval.is_active
                 if tex_stack and branches:
                     cur_cond = branches.conditions[-1]
@@ -3282,6 +3361,7 @@ def replay_external_draws(
             local_variables, local_branches, defaults_map,
             assigned_on_path=inherited_parameters,
         )
+        local_format_predicates: dict[str, str] = {}
         local_pass_eval = PassPartialEvaluator(
             pass_ctx=MAIN_COLOR_PASS,
             defaults=defaults_map,
@@ -3372,21 +3452,32 @@ def replay_external_draws(
                 local_variable_branches.assign(
                     var_assign.group(1), int(var_assign.group(2))
                 )
+                local_format_predicates.pop(('$' + var_assign.group(1)).casefold(), None)
+            else:
+                fmt_pred = _extract_format_predicate_assign(code)
+                if fmt_pred is not None:
+                    local_variable_branches.forget(fmt_pred[0])
+                    local_format_predicates[fmt_pred[0].casefold()] = fmt_pred[1]
+                else:
+                    any_assign = _ANY_VAR_ASSIGN_RE.match(code)
+                    if any_assign:
+                        local_variable_branches.forget(any_assign.group(1))
+                        local_format_predicates.pop(any_assign.group(1).casefold(), None)
 
             if low_code.startswith('if '):
-                cond_expr = code[3:].strip()
+                cond_expr = _expand_format_predicates(code[3:].strip(), local_format_predicates)
                 local_variable_branches.push_if()
                 local_branches.push_if(cond_expr)
                 local_pass_eval.push_if(cond_expr)
                 continue
             if low_code.startswith('elif '):
-                cond_expr = code[5:].strip()
+                cond_expr = _expand_format_predicates(code[5:].strip(), local_format_predicates)
                 local_variable_branches.switch_arm()
                 local_branches.next_elif(cond_expr)
                 local_pass_eval.next_elif(cond_expr)
                 continue
             if low_code.startswith('else if '):
-                cond_expr = code[8:].strip()
+                cond_expr = _expand_format_predicates(code[8:].strip(), local_format_predicates)
                 local_variable_branches.switch_arm()
                 local_branches.next_elif(cond_expr)
                 local_pass_eval.next_elif(cond_expr)

@@ -31,6 +31,7 @@ from typing import Any, Iterable
 
 _GUARD_ATOM_RE = re.compile(r'^\(?\s*\$([\\\w]+)\s*(==|!=)\s*(-?\d+)\s*\)?$')
 _ASSIGN_RE = re.compile(r'^\$([\\\w]+)\s*=\s*(-?\d+)$')
+_IDENTITY_ASSIGN_RE = re.compile(r'^\$([\\\w]+)\s*=\s*\$([\\\w]+)$')
 _ALIAS_RE = re.compile(r'^\$([\\\w]+)\s*=\s*(\(.+\))$')
 _IF_RE = re.compile(r'^if\s+(.+)$', re.IGNORECASE)
 _ELIF_RE = re.compile(r'^(?:elif|else\s+if)\s+(.+)$', re.IGNORECASE)
@@ -38,6 +39,7 @@ _ENDIF = 'endif'
 
 __all__ = [
     'collect_present_derivations',
+    'collect_present_identity_copies',
     'expand_derived_conditions',
     'rewrite_condition',
 ]
@@ -242,6 +244,66 @@ def _parse_chain(
     return index
 
 
+def collect_present_identity_copies(
+    sections: list[Any],
+    known_switches: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """Return ``{'$dst': '$src'}`` for unconditional ``[Present]`` identity copies.
+
+    QAQM dual-bridge mods commonly update ``Bridge_A\\var_value_N`` in one INI
+    and copy it unconditionally inside ``[Present]`` to
+    ``Bridge_B\\var_key_N = Bridge_A\\var_value_N`` while draw conditions only
+    read ``key_N``.  Only top-level (``if_depth == 0``), conflict-free copies
+    whose RHS is a known switch and whose LHS is not already a known switch are
+    returned.
+    """
+    canonical_swaps = {name.casefold(): name for name in (known_switches or {})}
+    if not canonical_swaps:
+        return {}
+    candidates: dict[str, tuple[str, str]] = {}
+    all_writes: dict[str, set[str]] = {}
+    for section in sections:
+        if section.name.casefold() != 'present':
+            continue
+        if_depth = 0
+        for raw in section.lines:
+            line = _clean(raw)
+            if not line:
+                continue
+            low = line.casefold()
+            if low.startswith('if '):
+                if_depth += 1
+                continue
+            if low == 'endif' or low.startswith('endif '):
+                if_depth = max(0, if_depth - 1)
+                continue
+            wm = re.match(r'^\$([\\\w]+)\s*=(?!=)\s*(.+)$', line)
+            if not wm:
+                continue
+            dst_raw = '$' + wm.group(1)
+            dst_cf = dst_raw.casefold()
+            rhs = wm.group(2).strip()
+            all_writes.setdefault(dst_cf, set()).add(rhs.casefold() if if_depth == 0 else f'<cond:{if_depth}>:{rhs.casefold()}')
+            if if_depth != 0:
+                continue
+            im = _IDENTITY_ASSIGN_RE.fullmatch(line)
+            if not im:
+                continue
+            src_raw = '$' + im.group(2)
+            src_cf = src_raw.casefold()
+            if dst_cf == src_cf or dst_cf in canonical_swaps:
+                continue
+            src_canon = canonical_swaps.get(src_cf)
+            if src_canon is None:
+                continue
+            candidates[dst_cf] = (dst_raw, src_canon)
+    result: dict[str, str] = {}
+    for dst_cf, (dst_raw, src_canon) in candidates.items():
+        if all_writes.get(dst_cf) == {src_canon.casefold()}:
+            result[dst_raw] = src_canon
+    return result
+
+
 def _controller_expression(controller: str, values: frozenset[int]) -> str:
     if not values:
         return '(0)'
@@ -252,11 +314,17 @@ def _controller_expression(controller: str, values: frozenset[int]) -> str:
 def rewrite_condition(condition: str, derivations: dict[str, dict[str, Any]]) -> str:
     """Substitute derived variables in ``condition`` with their controller sets."""
     text = str(condition or '')
-    for variable, info in derivations.items():
+    for variable, info in sorted(
+        derivations.items(), key=lambda kv: len(kv[0]), reverse=True
+    ):
+        controller = info['controller']
+        if info.get('identity'):
+            id_pat = re.compile(re.escape(variable) + r'(?![\\\w])')
+            text = id_pat.sub(lambda _m, c=controller: c, text)
+            continue
         pattern = re.compile(
             re.escape(variable) + r'\s*(==|!=)\s*(-?\d+)'
         )
-        controller = info['controller']
         table: dict[int, frozenset[int]] = info['values']
 
         boolean = bool(info.get('boolean'))
@@ -277,6 +345,24 @@ def rewrite_condition(condition: str, derivations: dict[str, dict[str, Any]]) ->
 
         text = pattern.sub(replace, text)
     return text
+
+
+def _rewrite_color_binding_keys(
+    bindings: dict[str, dict[str, str]] | None,
+    derivations: dict[str, dict[str, Any]],
+) -> int:
+    if not bindings:
+        return 0
+    changed = 0
+    rebuilt: dict[str, dict[str, str]] = {}
+    for cond_key, arm in bindings.items():
+        updated = rewrite_condition(str(cond_key), derivations)
+        changed += int(updated != str(cond_key))
+        rebuilt.setdefault(updated, {}).update(arm)
+    if changed:
+        bindings.clear()
+        bindings.update(rebuilt)
+    return changed
 
 
 def expand_derived_conditions(
@@ -304,6 +390,12 @@ def expand_derived_conditions(
                     (tuple(rewrite_condition(cond, derivations) for cond in conds), res)
                     for conds, res in draw.cutout_refs
                 ]
+            rewritten += _rewrite_color_binding_keys(
+                getattr(draw, 'color_bindings', None), derivations
+            )
+        rewritten += _rewrite_color_binding_keys(
+            getattr(component, 'color_bindings', None), derivations
+        )
         if component.pass_through_conditions:
             component.pass_through_conditions = [
                 tuple(rewrite_condition(cond, derivations) for cond in stack)
