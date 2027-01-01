@@ -582,8 +582,8 @@
 }
 
 .lib-empty-card {
-  height: 320px;
-  flex-shrink: 0;
+  flex: 1 1 0;
+  min-height: 220px;
   display: flex;
   flex-direction: column;
   align-items: center;

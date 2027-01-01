@@ -35,4 +35,24 @@ describe('MarkdownView parser & safety', () => {
     expect(isSafeMarkdownHref('javascript:alert(1)')).toBe(false);
     expect(isSafeMarkdownHref('data:text/html,<script>alert(1)</script>')).toBe(false);
   });
+
+  it('parses GFM pipe tables cleanly instead of flattening them into paragraphs', () => {
+    const sample = [
+      '1. 部件选择',
+      '',
+      '| 部件 | 判定 | 处理 |',
+      '| --- | --- | --- |',
+      '| `PartC1` | 长裙 | 已求解 |',
+      '| `PartC0` | 身体素体 | 跳过 |',
+    ].join('\n');
+    const blocks = parseMarkdownBlocks(sample);
+    expect(blocks.map((b) => b.kind)).toEqual(['list', 'table']);
+    const tbl = blocks[1];
+    expect(tbl.kind).toBe('table');
+    if (tbl.kind === 'table') {
+      expect(tbl.headers).toEqual(['部件', '判定', '处理']);
+      expect(tbl.rows).toHaveLength(2);
+      expect(tbl.rows[0][0]).toBe('`PartC1`');
+    }
+  });
 });

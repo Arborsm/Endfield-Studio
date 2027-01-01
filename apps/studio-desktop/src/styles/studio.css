@@ -690,6 +690,40 @@ input[type='range'], input[type='checkbox'], input[type='radio'] {
   text-underline-offset: 2px;
 }
 
+.studio-md-table-wrap {
+  margin: 6px 0;
+  overflow-x: auto;
+  border: 1px solid var(--studio-border);
+  border-radius: 7px;
+  background: var(--studio-card-bg);
+}
+
+.studio-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.studio-md-table th,
+.studio-md-table td {
+  padding: 4px 7px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.studio-md-table th {
+  font-weight: 600;
+  background: var(--studio-card-subtle);
+  color: var(--studio-text);
+  white-space: nowrap;
+}
+
+.studio-md-table tr:last-child td {
+  border-bottom: none;
+}
+
 .studio-notes-box {
   padding: 10px 13px;
   border-radius: var(--studio-r-ctl);

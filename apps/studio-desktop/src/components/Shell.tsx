@@ -635,8 +635,18 @@ export function Shell({ children }: { children: ReactNode }) {
               }
               padding="10px 12px"
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <Text size={200} style={{ flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                <Text
+                  size={200}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    overflowWrap: 'anywhere',
+                    wordBreak: 'break-word',
+                    maxHeight: 140,
+                    overflowY: 'auto',
+                  }}
+                >
                   {dropToast.message}
                 </Text>
                 <Button

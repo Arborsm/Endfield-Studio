@@ -915,14 +915,11 @@ export function useLibraryController(ecosystem: EcosystemId) {
       setTrashItems([]);
       return;
     }
-    setTrashBusy(true);
     try {
       const res = await call('library.trash.list', { ecosystem });
       setTrashItems(res.items ?? []);
     } catch (err) {
       setError(String(err));
-    } finally {
-      setTrashBusy(false);
     }
   }, [ecosystem]);
 

@@ -2,7 +2,7 @@
  * Dialogs for the Unified Mod Library: delete/trash confirmation, recycle bin,
  * ignore list, folder rename, custom groups, and cover lightbox.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Button,
@@ -128,11 +128,13 @@ export function LibraryTrashDialog({
   onPurge,
 }: LibraryTrashDialogProps) {
   const { t } = useTranslation();
+  const onRefreshRef = useRef(onRefresh);
+  onRefreshRef.current = onRefresh;
   useEffect(() => {
     if (open) {
-      onRefresh();
+      onRefreshRef.current();
     }
-  }, [open, onRefresh]);
+  }, [open]);
   return (
     <Dialog
       open={open}
@@ -151,7 +153,15 @@ export function LibraryTrashDialog({
                 {t('library.trashEmpty', '回收站为空')}
               </div>
             ) : (
-              <div style={{ display: 'grid', gap: 8, maxHeight: '50vh', overflow: 'auto' }}>
+              <div
+                style={{
+                  display: 'grid',
+                  gap: 8,
+                  maxHeight: '50vh',
+                  overflowY: 'auto',
+                  paddingRight: 6,
+                }}
+              >
                 {items.map((item) => (
                   <div
                     key={item.id}

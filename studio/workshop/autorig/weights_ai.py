@@ -1,9 +1,10 @@
-"""Subprocess bridge invoking local AI rigging/skinning models (UniRig / MagicArticulate)."""
+"""Subprocess bridge invoking the local UniRig AI skinning model."""
 from __future__ import annotations
 
 import json
 import os
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -111,26 +112,42 @@ def solve_ai_cloth_weights(
     export_data_root_env(data_root)
     env = os.environ.copy()
     env['PYTHONUTF8'] = '1'
+    env['PYTHONUNBUFFERED'] = '1'
     env['PYTORCH_CUDA_ALLOC_CONF'] = 'expandable_segments:True'
 
     cmd = [str(py_exe), str(worker_script), '--request', str(req_json)]
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding='utf-8',
-        errors='replace',
-        env=env,
-    )
+    popen_kwargs: dict[str, Any] = {
+        'stdin': subprocess.DEVNULL,
+        'stdout': subprocess.PIPE,
+        'stderr': subprocess.STDOUT,
+        'text': True,
+        'encoding': 'utf-8',
+        'errors': 'replace',
+        'env': env,
+    }
+    if os.name == 'nt':
+        popen_kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    proc = subprocess.Popen(cmd, **popen_kwargs)
     stderr_lines: list[str] = []
     last_event: dict[str, Any] = {}
     started = time.monotonic()
+    timed_out = threading.Event()
+
+    def _kill_on_timeout() -> None:
+        timed_out.set()
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    watchdog = threading.Timer(float(timeout_sec), _kill_on_timeout)
+    watchdog.daemon = True
+    watchdog.start()
 
     assert proc.stdout is not None
     try:
         for line in proc.stdout:
-            if time.monotonic() - started > timeout_sec:
+            if timed_out.is_set() or time.monotonic() - started > timeout_sec:
                 proc.kill()
                 raise RuntimeError(f'AI rigging worker timed out after {timeout_sec}s')
             s = line.strip()
@@ -144,12 +161,15 @@ def solve_ai_cloth_weights(
                         on_progress(ev)
             except json.JSONDecodeError:
                 stderr_lines.append(s)
+        if timed_out.is_set():
+            raise RuntimeError(f'AI rigging worker timed out after {timeout_sec}s')
         rc = proc.wait(timeout=max(5, int(timeout_sec - (time.monotonic() - started))))
     finally:
-        if proc.stderr is not None:
-            err_tail = proc.stderr.read().strip()
-            if err_tail:
-                stderr_lines.append(err_tail)
+        watchdog.cancel()
+        try:
+            proc.stdout.close()
+        except Exception:
+            pass
 
     if rc != 0 or not output_npz.is_file():
         err_msg = last_event.get('error') or '\n'.join(stderr_lines[-8:]) or f'worker exited with code {rc}'

@@ -1137,7 +1137,7 @@ export function LibraryPage({
         items={ctl.trashItems}
         busy={ctl.trashBusy}
         onClose={() => setTrashOpen(false)}
-        onRefresh={() => void ctl.refreshTrash()}
+        onRefresh={ctl.refreshTrash}
         onRestore={(id) => void ctl.handleRestoreTrash(id)}
         onPurge={(id) => void ctl.handlePurgeTrash(id)}
       />

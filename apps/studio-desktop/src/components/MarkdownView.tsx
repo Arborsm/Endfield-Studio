@@ -11,7 +11,8 @@ export type MarkdownBlock =
   | { kind: 'blockquote'; lines: string[] }
   | { kind: 'code'; lang: string; code: string }
   | { kind: 'hr' }
-  | { kind: 'list'; ordered: boolean; items: MarkdownListItem[] };
+  | { kind: 'list'; ordered: boolean; items: MarkdownListItem[] }
+  | { kind: 'table'; headers: string[]; rows: string[][] };
 
 export interface MarkdownListItem {
   text: string;
@@ -25,6 +26,19 @@ const HR_RE = /^(?:---+|\*\*\*+|___+)\s*$/;
 const UL_RE = /^(\s*)[-*+]\s+(.*)$/;
 const OL_RE = /^(\s*)\d+[.)]\s+(.*)$/;
 const BQ_RE = /^>\s?(.*)$/;
+const TABLE_SEP_RE = /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?$/;
+
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => cell.trim());
+}
+
+function isTableStart(lines: string[], idx: number): boolean {
+  if (idx + 1 >= lines.length) return false;
+  const header = lines[idx].trim();
+  const sep = lines[idx + 1].trim();
+  return header.includes('|') && TABLE_SEP_RE.test(sep);
+}
 
 function measureIndent(raw: string): number {
   let n = 0;
@@ -161,6 +175,20 @@ export function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
       continue;
     }
 
+    if (isTableStart(lines, i)) {
+      const headers = splitTableRow(lines[i]);
+      i += 2; // skip header + separator
+      const rows: string[][] = [];
+      while (i < lines.length) {
+        const rowLine = lines[i].trim();
+        if (!rowLine || !rowLine.includes('|')) break;
+        rows.push(splitTableRow(rowLine));
+        i++;
+      }
+      blocks.push({ kind: 'table', headers, rows });
+      continue;
+    }
+
     if (UL_RE.test(line) || OL_RE.test(line)) {
       const { block, nextIdx } = parseListBlock(lines, i);
       blocks.push(block);
@@ -178,6 +206,7 @@ export function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
         FENCE_RE.test(curTrim) ||
         HR_RE.test(curTrim) ||
         BQ_RE.test(curTrim) ||
+        isTableStart(lines, i) ||
         UL_RE.test(cur) ||
         OL_RE.test(cur)
       ) {
@@ -335,6 +364,31 @@ export function MarkdownView({
             return <hr key={k} className="studio-md-hr" />;
           case 'list':
             return <div key={k}>{renderListItems(block.items, block.ordered, k)}</div>;
+          case 'table':
+            return (
+              <div key={k} className="studio-md-table-wrap">
+                <table className="studio-md-table">
+                  <thead>
+                    <tr>
+                      {block.headers.map((h, hi) => (
+                        <th key={`${k}-h-${hi}`}>{renderInlineMarkdown(h, `${k}-h-${hi}`)}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, ri) => (
+                      <tr key={`${k}-r-${ri}`}>
+                        {block.headers.map((_h, ci) => (
+                          <td key={`${k}-r-${ri}-c-${ci}`}>
+                            {renderInlineMarkdown(row[ci] ?? '', `${k}-r-${ri}-c-${ci}`)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
         }
       })}
     </div>

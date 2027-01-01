@@ -216,8 +216,7 @@ _sync_worker_script = sync_ai_rigging_worker_files
 def resolve_preferred_skinning_engine(data_root: Path | None = None) -> dict[str, Any]:
     """Return the highest-priority ready skinning engine without triggering slow GPU probes.
 
-    When the isolated AI rigging runtime and a compatible neural skinning model (preferring
-    ``unirig-skin-v1``, then ``unirig-full-v1``) are already installed, returns
+    When the isolated AI rigging runtime and ``unirig-skin-v1`` are already installed, returns
     ``engine='ai_skinning'`` so callers prioritize GPU/local neural skinning over CPU geometry.
     """
     st = get_ai_rigging_status(data_root, probe_hardware=False)
@@ -225,9 +224,8 @@ def resolve_preferred_skinning_engine(data_root: Path | None = None) -> dict[str
     pkgs = rt.get('packages') or {}
     installed_models = [m for m in (st.get('models') or []) if m.get('installed')]
     if rt.get('installed') and installed_models:
-        # Prefer UniRig skinning checkpoints over unimplemented placeholder slots
         preferred = next(
-            (m for m in installed_models if m['id'] in ('unirig-skin-v1', 'unirig-full-v1')),
+            (m for m in installed_models if m['id'] == 'unirig-skin-v1'),
             None,
         )
         if preferred is not None:
@@ -690,9 +688,13 @@ def remove_ai_rigging_asset(
             shutil.rmtree(paths['runtime_dir'], ignore_errors=True)
     else:
         spec = get_model_spec(clean)
-        if spec is None:
+        if spec is not None:
+            mdir = paths['models_dir'] / spec['id']
+        elif clean in {'unirig-full-v1', 'magicarticulate-skin-v1'}:
+            # Allow cleaning up retired placeholder model folders from older installs.
+            mdir = paths['models_dir'] / clean
+        else:
             raise ValueError(f'Unknown AI rigging removal target: {target}')
-        mdir = paths['models_dir'] / spec['id']
         if mdir.exists():
             shutil.rmtree(mdir, ignore_errors=True)
     return get_ai_rigging_status(data_root, probe_hardware=False)

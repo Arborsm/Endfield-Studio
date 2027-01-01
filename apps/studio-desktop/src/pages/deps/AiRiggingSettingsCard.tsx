@@ -1,4 +1,4 @@
-/** Optional Local AI Auto-Rigging & Auto-Skinning (UniRig / MagicArticulate) runtime and model manager card. */
+/** Optional Local AI Auto-Skinning (UniRig) runtime and model manager card. */
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Spinner, Text } from '@fluentui/react-components';
@@ -104,7 +104,7 @@ export function AiRiggingSettingsCard() {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <strong style={{ fontSize: 13.5 }}>
-            {t('deps.aiRigging.title', '本地 AI 自动骨骼与权重模型（UniRig / MagicArticulate）')}
+            {t('deps.aiRigging.title', '本地 AI 自动权重模型（UniRig）')}
           </strong>
           <StatusPill tone="info">{t('deps.aiRigging.optional', '可选增强')}</StatusPill>
           {status?.totalSizeMb ? (
@@ -136,7 +136,7 @@ export function AiRiggingSettingsCard() {
       <Text size={200} style={{ color: 'var(--studio-text-muted)' }}>
         {t(
           'deps.aiRigging.subtitle',
-          '工坊默认内置毫秒级纯 CPU 几何拉普拉斯权重引擎（0 下载）。安装独立推理运行时与 UniRig 权重后，可在复杂多层裙摆、大衣下摆和飘带上启用本地 AI 蒙皮加速。',
+          '工坊默认内置毫秒级纯 CPU 几何拉普拉斯权重引擎（0 下载）。安装隔离运行时与 UniRig Skinning 后，可在复杂多层裙摆、大衣下摆和飘带上启用本地 GPU 神经蒙皮加速。',
         )}
       </Text>
 
