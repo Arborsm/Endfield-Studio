@@ -1,10 +1,10 @@
-param([Parameter(Mandatory)][string]$HostPath)
 $ErrorActionPreference='Stop'
 $bin=New-Item -ItemType Directory -Force "$PSScriptRoot/bin"
-Copy-Item -LiteralPath $HostPath -Destination "$bin/eff.dll"
+Remove-Item -LiteralPath "$bin/eff.dll" -Force -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath "$PSScriptRoot/../../data/work/scratch/eff-ui-build/plugin/eff_ui_textures.dll" -Destination $bin
-$manifest=@{version='1.0.0';host='2.0.47'}
-foreach($file in 'eff.dll','eff_ui_textures.dll'){
-    $manifest[$file]=(Get-FileHash "$bin/$file").Hash.ToLowerInvariant()
+$manifest=@{
+    version='1.1.0'
+    mode='standalone'
+    'eff_ui_textures.dll'=(Get-FileHash "$bin/eff_ui_textures.dll").Hash.ToLowerInvariant()
 }
 $manifest | ConvertTo-Json | Set-Content -Encoding utf8 "$bin/version.json"

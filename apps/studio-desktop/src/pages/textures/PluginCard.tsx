@@ -39,7 +39,7 @@ function usePluginStrings() {
       '上次安装或卸载中断，请先恢复到操作前的状态。',
     ),
     broken: t('textures.plugin.broken', '贴图插件不完整，修复后才能在游戏内使用。'),
-    incompatible: t('textures.plugin.incompatible', '当前 EFF 与贴图插件不兼容。'),
+    incompatible: t('textures.plugin.incompatible', '请先安装 EFF 运行时框架后再安装贴图插件。'),
     update: t('textures.plugin.update', '贴图插件有新版本，当前版本仍可使用。'),
     offline: t(
       'textures.plugin.offline',
@@ -443,7 +443,7 @@ export function PluginCard() {
               {t('textures.plugin.installedVer', '已装版本')}：{s.installed || '—'}
             </span>
             <span>
-              EFF：{s.tag || '—'} ({t('textures.plugin.effReq', '需要 EFF 2.0.47 与面板桥接')})
+              EFF：{s.tag || '—'} · {t('textures.plugin.effReq', '独立插件（不替换 eff.dll · 游戏内按 Home 呼出面板）')}
             </span>
           </div>
           {s.game ? <div className="tx-mono tx-muted">{s.game}</div> : null}

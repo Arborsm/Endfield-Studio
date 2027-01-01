@@ -1,4 +1,4 @@
-"""Optional plugin installation, ownership and local refresh protocol."""
+"""Optional standalone UI texture plugin installation, ownership and local refresh protocol."""
 from hashlib import file_digest, sha256
 import json
 import os
@@ -79,7 +79,12 @@ def _cleanup(state, transaction, committed):
                 pass  # A locked leftover must not invalidate a completed transaction.
 
 
-def change(plugin, bundle, remove, confirmed):
+def _is_standalone_manifest(manifest):
+    return manifest.get('mode') == 'standalone' or (bool(manifest.get(DLL)) and not manifest.get(HOST))
+
+
+def change(plugin, bundle, remove, confirmed=False):
+    del confirmed
     state = child(plugin, 'ui_texture_state')
     state.mkdir(exist_ok=True)
     journal = child(state, 'pending.json')
@@ -93,43 +98,57 @@ def change(plugin, bundle, remove, confirmed):
     transaction = dict(before=owned, after=after, files=files)
     if not remove:
         manifest = read(bundle/'version.json')
-        if manifest.get('host') != '2.0.47' or not manifest.get('version'):
+        if not manifest.get('version') or not _is_standalone_manifest(manifest):
             raise ValueError('Invalid bundled texture plugin manifest')
         after['version'] = manifest['version']
-    for key in ((DLL, HOST) if remove else (HOST, DLL)):
-        path = child(plugin, key)
+        # Clear any legacy v1.0.0 host-bridge tracking once migrated to standalone mode.
+        for legacy_key in (HOST, HOST+'Backup', HOST+'Original'):
+            after.pop(legacy_key, None)
+
+    legacy_host_backup_to_remove = None
+
+    def _queue_legacy_host_restore():
+        nonlocal legacy_host_backup_to_remove
+        path = child(plugin, HOST)
         current = digest(path)
-        backup = uuid4().hex + '.bak'
-        if remove:
-            if not current or current != owned.get(key):
-                continue
-            if key == HOST:
-                if (plugin/DLL).exists() and (plugin/DLL) not in changes:
-                    continue
-                if any(p.name.lower() not in (DLL, HOST, 'eff_mod_switcher.dll') for p in plugin.glob('*.dll')):
-                    continue
-            original = owned.get(key+'Backup')
-            if not original and key == HOST:
-                continue
-            src = child(state, original) if original else None
-            target = owned.get(key+'Original') if original else ''
-            if src and (not target or digest(src) != target):
-                raise ValueError('Invalid backup: ' + key)
-        else:
-            src = bundle/key
-            target = digest(src)
-            if not target or target != manifest.get(key):
-                raise ValueError('Invalid bundled file: ' + key)
-            if current == target:
-                continue
-            if key == HOST and not confirmed:
-                raise ValueError('Confirm host replacement')
-            if current and owned.get(key) != current:
-                after[key+'Backup'] = backup
-                after[key+'Original'] = current
-            after[key] = target
+        if not current or current != owned.get(HOST):
+            return
+        if remove and any(p.name.lower() not in (DLL, HOST, 'eff_mod_switcher.dll') for p in plugin.glob('*.dll')):
+            return
+        original = owned.get(HOST+'Backup')
+        if not original:
+            return
+        src = child(state, original)
+        target = owned.get(HOST+'Original') or ''
+        if not target or digest(src) != target:
+            raise ValueError('Invalid backup: ' + HOST)
         changes[path] = src
-        files[key] = dict(before=current, after=target, backup=backup, stage=uuid4().hex+'.new')
+        files[HOST] = dict(before=current, after=target, backup=uuid4().hex+'.bak', stage=uuid4().hex+'.new')
+        legacy_host_backup_to_remove = src
+
+    if remove:
+        dll_path = child(plugin, DLL)
+        current_dll = digest(dll_path)
+        if current_dll and current_dll == owned.get(DLL):
+            changes[dll_path] = None
+            files[DLL] = dict(before=current_dll, after='', backup=uuid4().hex+'.bak', stage=uuid4().hex+'.new')
+        if not (plugin/DLL).exists() or (plugin/DLL) in changes:
+            _queue_legacy_host_restore()
+    else:
+        # If upgrading from a legacy v1.0.0 host-bridge installation whose bridged eff.dll
+        # is still deployed, automatically restore the user's original eff.dll backup.
+        _queue_legacy_host_restore()
+        dll_path = child(plugin, DLL)
+        current_dll = digest(dll_path)
+        src = bundle/DLL
+        target = digest(src)
+        if not target or target != manifest.get(DLL):
+            raise ValueError('Invalid bundled file: ' + DLL)
+        if current_dll != target:
+            changes[dll_path] = src
+            files[DLL] = dict(before=current_dll, after=target, backup=uuid4().hex+'.bak', stage=uuid4().hex+'.new')
+        after[DLL] = target
+
     write_json(journal, transaction)
     try:
         for path, src in changes.items():
@@ -151,6 +170,11 @@ def change(plugin, bundle, remove, confirmed):
         recover(plugin)
         raise
     _cleanup(state, transaction, True)
+    if legacy_host_backup_to_remove is not None:
+        try:
+            legacy_host_backup_to_remove.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def runtime(ctx, plugin, action, p):
@@ -169,25 +193,30 @@ def runtime(ctx, plugin, action, p):
     tag = read(plugin/'.eff-runtime-version.json').get('tag', '')
     host = digest(plugin/HOST)
     dll = digest(plugin/DLL)
-    compatible = tag == 'v2.0.47' and bool(host)
-    bridge = bool(host and host in (manifest.get(HOST), owned.get(HOST)))
+    # Standalone mode never replaces eff.dll and works with any installed EFF runtime.
+    compatible = bool(host)
+    legacy_bridge_active = bool(owned.get(HOST) and host and host == owned.get(HOST))
     pending = digest(child(state, 'pending.json'))
     snapshot = [str(plugin.resolve()), manifest, tag, host, dll, owned, pending]
     preview = sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
-    status.update(busy=busy, preview=preview, replaceHost=host != manifest.get(HOST), managed=bool(owned), tag=tag,
-                  installed=(owned.get('version', '') if dll and dll == owned.get(DLL)
-                             else manifest.get('version','') if dll and dll == manifest.get(DLL) else ''))
+    status.update(
+        busy=busy,
+        preview=preview,
+        replaceHost=False,
+        managed=bool(owned),
+        tag=tag,
+        installed=(owned.get('version', '') if dll and dll == owned.get(DLL)
+                   else manifest.get('version', '') if dll and dll == manifest.get(DLL) else ''),
+    )
     if pending:
         code = 'interrupted'
-    elif not host and owned:
-        code = 'broken'
     elif not compatible:
         code = 'incompatible'
     elif not dll and not owned:
         code = 'missing'
-    elif not bridge or not dll or dll not in (owned.get(DLL), manifest.get(DLL)):
+    elif not dll or dll not in (owned.get(DLL), manifest.get(DLL)):
         code = 'broken'
-    elif manifest and (dll != manifest.get(DLL) or host != manifest.get(HOST)):
+    elif (manifest and dll != manifest.get(DLL)) or legacy_bridge_active:
         code = 'update'
     else:
         code = 'connected' if live else 'disconnected' if busy else 'offline'
@@ -200,8 +229,8 @@ def runtime(ctx, plugin, action, p):
         if p.get('recover') and pending:
             recover(plugin)
             return runtime(ctx, plugin, 'status', {})
-        if (not compatible and not (owned and not host and tag == 'v2.0.47')) and not p.get('remove'):
-            raise ValueError('Requires EFF 2.0.47')
+        if not compatible and not p.get('remove'):
+            raise ValueError('请先安装 EFF 运行时框架')
         change(plugin, bundle, p.get('remove'), p.get('confirmHost'))
         return runtime(ctx, plugin, 'status', {})
     if action == 'refresh':

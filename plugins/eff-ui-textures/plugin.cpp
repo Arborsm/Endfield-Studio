@@ -7,6 +7,8 @@
 #include "unity.h"
 #include "ui_textures.h"
 #include "runtime.h"
+#include "standalone_hook.h"
+#include "standalone_panel.h"
 
 namespace fs = std::filesystem;
 namespace T = Entry::UiTextures;
@@ -211,23 +213,39 @@ APPLEPIE_PLUGIN_EXPORT AP_PluginInfo* AP_GetPluginInfo() {
   static AP_PluginInfo info{APPLEPIE_PLUGIN_API_VERSION,
                             "eff_ui_textures",
                             "EFF UI Textures",
-                            "UI texture overrides for the EFF panel",
+                            "Standalone UI texture override plugin (Press Home to open panel)",
                             "",
                             false};
   return &info;
 }
 APPLEPIE_PLUGIN_EXPORT bool AP_PluginEnable() {
   if (!enabled.exchange(true)) pending = 1;
+  Entry::StandaloneHook::Start();
+  Entry::StandalonePanel::Start(module);
   return true;
 }
 APPLEPIE_PLUGIN_EXPORT bool AP_PluginDisable() {
   enabled = false;
   pending = 2;
+  Entry::StandalonePanel::Hide();
   return true;
 }
-APPLEPIE_PLUGIN_EXPORT bool AP_ReloadConfig() { return true; }
-APPLEPIE_PLUGIN_EXPORT int AP_GetHotkeys(AP_HotkeyInfo*, int) { return 0; }
-APPLEPIE_PLUGIN_EXPORT void AP_SetLanguage(const char*) {}
+APPLEPIE_PLUGIN_EXPORT bool AP_ReloadConfig() {
+  if (enabled.load()) pending = 1;
+  return true;
+}
+APPLEPIE_PLUGIN_EXPORT int AP_GetHotkeys(AP_HotkeyInfo* out, int maxCount) {
+  if (out && maxCount > 0) {
+    out[0].name = "Toggle UI Textures panel";
+    out[0].configKey = "toggle_key";
+    out[0].currentVK = VK_HOME;
+    return 1;
+  }
+  return 1;
+}
+APPLEPIE_PLUGIN_EXPORT void AP_SetLanguage(const char* lang) {
+  Entry::StandalonePanel::SetLanguage(lang);
+}
 
 BOOL WINAPI DllMain(HMODULE instance, DWORD reason, LPVOID) {
   if (reason == DLL_PROCESS_ATTACH) {
@@ -235,6 +253,8 @@ BOOL WINAPI DllMain(HMODULE instance, DWORD reason, LPVOID) {
     DisableThreadLibraryCalls(instance);
   } else if (reason == DLL_PROCESS_DETACH) {
     Entry::UnityApi::managedAlive = false;
+    Entry::StandalonePanel::Stop();
+    Entry::StandaloneHook::Stop();
   }
   return TRUE;
 }

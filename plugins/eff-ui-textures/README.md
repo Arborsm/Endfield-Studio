@@ -40,23 +40,23 @@ Sprite 的拾取记录和新建绑定会保留可读的 `border`（左、下、�
 
 ## 安装与构建
 
-Windows 依赖页的 EFF 分区提供「贴图插件」。只支持配套 EFF 2.0.47。先退出游戏。安装器核对 `.eff-runtime-version.json` 与内置文件清单，替换宿主前要求确认并备份。安装记录与备份保存在 `plugin/ui_texture_state/`。卸载仅处理记录中仍为已部署内容的文件；检测到其他未知 DLL 时保留宿主。不会清除进度、散图和用户包。
+Windows 依赖页的 EFF 分区提供「贴图插件」（`eff_ui_textures.dll` 独立插件，**不替换官方 `eff.dll`**，兼容任意版本 EFF）。先退出游戏。安装器核对内置文件清单并记录安装状态到 `plugin/ui_texture_state/`；若检测到旧版宿主桥接记录，更新或卸载时会自动还原原版 `eff.dll` 备份。不会清除进度、散图和用户包。
 
 切换目录、替换 DLL 或换用其他内置版本后请重新检测。若安装或卸载中断，退出游戏后在依赖页点击「恢复上次操作」。Studio 使用 `ui_texture_state/pending.json` 和备份恢复操作前的文件；如果文件已被其他程序修改，请先核对版本并保留备份。
 
 旧目录 `plugin/texture_mods/` 只列出，插件不会加载。点击「迁移副本」校验并启用副本，保留旧目录。同 ID 的包即使停用也会阻止重复迁移，可用「导入贴图包目录」比较后更新或另存。
 
-构建需要 MSVC x64、Python 和带依赖的 EFF **v2.0.47** Git 检出（不要根据源码里的旧 VERSION 文本判断）。在仓库根目录运行：
+构建需要 MSVC x64 和 `upstream/EFF` 子模块中的头文件/MinHook/ImGui 依赖。在仓库根目录运行：
 
 ```powershell
-./plugins/eff-ui-textures/build-bundle.ps1 -EffSource <EFF-v2.0.47>
+./plugins/eff-ui-textures/build-bundle.ps1
 ```
 
-`build.ps1` 先执行 `test_player.cpp`，再编译独立 DLL。`build-host.ps1` 只在 `data/work/scratch/eff-ui-build/` 的副本中加入面板和 Unity 主线程桥接。`stage.ps1` 为 `bin/` 生成两份 DLL 与 `version.json`。便携包的 `packaging/build_tauri_release.ps1` 支持同一 `-EffSource` 参数；`-SkipPluginBuild` 仍校验内置文件。构建不会安装到游戏。
+`build.ps1` 先执行 `test_player.cpp` 与 `native_runtime.cpp` 离线回归，再编译独立 `eff_ui_textures.dll`（内置不与 EFF 冲突的 Unity 主线程 Hook 与 `Home` 键离屏 WARP ImGui 悬浮面板）。`stage.ps1` 为 `bin/` 生成 `eff_ui_textures.dll` 与 `version.json`。构建不会安装到游戏。
 
 ## 游戏内操作
 
-在 EFF 右上角「UI 贴图」中通过目标下拉菜单（或上一目标/下一目标）切换目标，使用上一张、下一张、暂停/继续、恢复原图/重新应用或立即应用。拾取期间以鼠标定位，滚轮或方向键/`Tab` 实时切换鼠标下的重叠候选层，左键或 `Enter`/`Space` 锁定，右键或 `Esc` 取消；回面板可在候选列表中直接点选重叠候选，并发送到 Studio、复制名称或请求导出原图。在「贴图模组 → 最近拾取」重新读取记录。拾取层、坐标投影和实际输入隔离尚待实机验证，尤其是相机空间 Canvas。
+游戏内按 **`Home`** 呼出或收起独立 UI 贴图面板（与 EFF `Ins` 面板和切换器 `End` 面板互不冲突），通过目标下拉菜单切换目标，使用上一张、下一张、暂停/继续、恢复原图/重新应用或立即应用。拾取期间以鼠标定位，滚轮或方向键/`Tab` 实时切换鼠标下的重叠候选层，左键或 `Enter`/`Space` 锁定，右键或 `Esc` 取消；回面板可在候选列表中直接点选重叠候选，并发送到 Studio、复制名称或请求导出原图。在「贴图模组 → 最近拾取」重新读取记录。拾取层、坐标投影和实际输入隔离尚待实机验证，尤其是相机空间 Canvas。
 
 拾取浮层的局部画面仅供定位，可能包含遮挡。锁定后可复制名称或请求导出原图。导出请求由 Studio 的「最近拾取」处理：点「查找原图」，选择候选，核对预览后再选择导出目录。Studio 会复核类型、原图尺寸、纹理名、记录中可用的底图尺寸及 Sprite 矩形，不覆盖同名导出文件。没有可靠来源时可仅绑定静态控件。动态 RawImage 记录只作诊断，不允许导出或绑定。
 

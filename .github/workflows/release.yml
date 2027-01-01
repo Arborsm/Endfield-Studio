@@ -81,14 +81,12 @@ jobs:
         shell: cmd
         run: plugins\eff-mod-switcher\build.bat
 
-      - name: Build EFF UI Textures plugin & host bridge (EFF v2.0.47)
+      - name: Build standalone EFF UI Textures plugin (eff_ui_textures.dll)
         shell: pwsh
         run: |
-          $effDir = Join-Path $env:RUNNER_TEMP "eff-v2.0.47"
-          if (Test-Path $effDir) { Remove-Item -Recurse -Force $effDir }
-          git clone --depth 1 --branch v2.0.47 https://github.com/ssice-a/EFF.git $effDir
-          if ($LASTEXITCODE -ne 0) { throw "Failed to clone EFF v2.0.47" }
-          powershell -ExecutionPolicy Bypass -File plugins/eff-ui-textures/build-bundle.ps1 -EffSource $effDir
+          git submodule update --init --depth 1 upstream/EFF
+          if ($LASTEXITCODE -ne 0) { throw "Failed to init upstream/EFF headers" }
+          powershell -ExecutionPolicy Bypass -File plugins/eff-ui-textures/build-bundle.ps1 -EffSource upstream/EFF
           if ($LASTEXITCODE -ne 0) { throw "Failed to build eff-ui-textures bundle" }
 
       - name: Package Studio & Switcher release zips

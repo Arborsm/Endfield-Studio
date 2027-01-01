@@ -62,9 +62,9 @@ try {
   }
   $textureBin = "plugins/eff-ui-textures/bin"
   $textureVersion = Get-Content -Raw "$textureBin/version.json" | ConvertFrom-Json
-  if (!$textureVersion.version -or $textureVersion.host -ne '2.0.47') { throw 'Invalid texture bridge manifest' }
-  foreach ($dll in 'eff.dll','eff_ui_textures.dll') {
-    if ((Get-FileHash "$textureBin/$dll").Hash -ne $textureVersion.$dll) { throw "Invalid bundled $dll" }
+  if (!$textureVersion.version -or $textureVersion.mode -ne 'standalone') { throw 'Invalid standalone texture plugin manifest' }
+  if ((Get-FileHash "$textureBin/eff_ui_textures.dll").Hash -ne $textureVersion.'eff_ui_textures.dll') {
+    throw "Invalid bundled eff_ui_textures.dll"
   }
   $switcherDll = "plugins/eff-mod-switcher/bin/eff_mod_switcher.dll"
   if (-not (Test-Path $switcherDll)) {
@@ -134,7 +134,7 @@ try {
 
   New-Item -ItemType Directory -Force "$Output/plugins/eff-mod-switcher/bin" | Out-Null
   New-Item -ItemType Directory -Force "$Output/$textureBin" | Out-Null
-  foreach ($file in 'version.json','eff.dll','eff_ui_textures.dll') {
+  foreach ($file in 'version.json','eff_ui_textures.dll') {
     Copy-Item "$textureBin/$file" "$Output/$textureBin/"
   }
   Copy-Item $switcherDll "$Output/plugins/eff-mod-switcher/bin/eff_mod_switcher.dll"
