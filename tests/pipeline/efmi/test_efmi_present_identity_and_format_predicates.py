@@ -10,7 +10,10 @@ from studio.pipeline.efmi.command_parser import (
     _expand_format_predicates,
     _extract_format_predicate_assign,
 )
-from studio.pipeline.efmi.derived_vars import collect_present_identity_copies
+from studio.pipeline.efmi.derived_vars import (
+    collect_present_identity_copies,
+    rewrite_condition,
+)
 from studio.pipeline.efmi.parser import parse_mod
 
 
@@ -92,6 +95,45 @@ class PresentIdentityCopyTests(unittest.TestCase):
             self.assertFalse(
                 any('Si_key_0' in str(c) for c in draw.conditions)
             )
+
+    def test_identity_rewrite_is_case_insensitive_and_rewrites_conditional_texture_overrides(self) -> None:
+        derivations = {
+            r'$\Bridge_B\Si_key_0': {
+                'controller': r'$\Bridge_A\Si_val_0',
+                'values': {},
+                'identity': True,
+            }
+        }
+        self.assertEqual(
+            rewrite_condition(r'$\bridge_b\si_key_0 == 1', derivations),
+            r'$\Bridge_A\Si_val_0 == 1',
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'mod.ini').write_text(
+                '[Constants]\n'
+                r'global persist $\Bridge_A\Si_val_0 = 0' '\n'
+                r'global persist $\Bridge_B\Si_key_0 = 0' '\n'
+                '[KeyOutfit]\n'
+                'key = CTRL+SHIFT+1\n'
+                'type = cycle\n'
+                r'$\Bridge_A\Si_val_0 = 0,1' '\n'
+                '[Present]\n'
+                r'$\Bridge_B\Si_key_0 = $\Bridge_A\Si_val_0' '\n'
+                '[TextureOverride_TexHash]\n'
+                'hash = 1234abcd\n'
+                r'if $\bridge_b\si_key_0 == 1' '\n'
+                '    this = ResourceTexAlt\n'
+                'endif\n'
+                '[ResourceTexAlt]\n'
+                'filename = alt_d.dds\n',
+                encoding='utf-8',
+            )
+            parsed = parse_mod(root)
+            self.assertEqual(len(parsed.conditional_texture_overrides), 1)
+            conds = parsed.conditional_texture_overrides[0]['conditions']
+            self.assertEqual(conds, (r'$\Bridge_A\Si_val_0 == 1',))
+            self.assertFalse(any('si_key_0' in c.lower() for c in conds))
 
 
 class FormatPredicateTests(unittest.TestCase):

@@ -1093,8 +1093,9 @@ def ensure_eff_supported_texture(
 
 
 def _has_bound_tex_slot(source_mat: Any, slot: str) -> bool:
-    """Return True when ``source_mat`` actually binds a texture on ``slot``."""
-    return 'eiem_texture.' + slot in source_mat
+    """Return True when ``source_mat`` actually binds a non-empty texture on ``slot``."""
+    key = 'eiem_texture.' + slot
+    return key in source_mat and bool(str(source_mat.get(key) or '').strip())
 
 
 def _pick_tex_slot(source_mat: Any, slots: Sequence[str]) -> str | None:

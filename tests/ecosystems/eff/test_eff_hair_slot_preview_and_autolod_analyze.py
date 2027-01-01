@@ -23,6 +23,16 @@ class HairSplitNormalSlotTests(unittest.TestCase):
         self.assertEqual(prop, '_SplitNormalMap')
         self.assertIsNone(warn)
 
+    def test_empty_bump_binding_value_does_not_beat_bound_split_normal(self) -> None:
+        hair_mat = {
+            'eiem_texture._BaseMap': 'hair_d.dds',
+            'eiem_texture._BumpMap': '',
+            'eiem_texture._SplitNormalMap': 'hair_hn.dds',
+        }
+        prop, warn = resolve_material_slot_for_kind('NormalMap', hair_mat, Path('hair_n.dds'))
+        self.assertEqual(prop, '_SplitNormalMap')
+        self.assertIsNone(warn)
+
     def test_scale_stub_only_emission_still_falls_back(self) -> None:
         mat = {
             'eiem_texture._BaseMap': 'base.dds',

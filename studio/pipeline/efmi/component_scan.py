@@ -202,12 +202,10 @@ def _callback_is_texture_only(section, section_map) -> bool:
     if cb_sec is None:
         return False
     saw_draw = False
-    saw_active = False
     for raw in cb_sec.lines:
         line = raw.partition(';')[0].strip().casefold()
         if not line:
             continue
-        saw_active = True
         if re.match(r'^(?:handling|ib|vb\d+)\s*=', line):
             return False
         dm = re.match(r'^drawindexed\w*\s*=\s*(\S+)', line)
@@ -238,11 +236,8 @@ def _callback_is_texture_only(section, section_map) -> bool:
         # renders nothing and the official mesh must be hidden rather than kept
         # as texture-only passthrough.
         return not _entry_suppresses_original(section, section_map)
-    if saw_active:
-        # The object-system API redraws the original through its own instance
-        # draw; texture-only or pass-through callbacks keep vanilla geometry.
-        return True
-    return not _entry_suppresses_original(section, section_map)
+    # Pass-through draw callbacks redraw vanilla geometry at runtime.
+    return True
 
 
 _VAR_TOKEN_RE = re.compile(r'\$[\\\w]+')

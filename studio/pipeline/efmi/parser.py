@@ -20,6 +20,7 @@ from studio.pipeline.efmi.command_parser import BranchTracker
 from studio.pipeline.efmi.derived_vars import collect_present_derivations
 from studio.pipeline.efmi.derived_vars import collect_present_identity_copies
 from studio.pipeline.efmi.derived_vars import expand_derived_conditions
+from studio.pipeline.efmi.derived_vars import rewrite_condition
 from studio.pipeline.efmi.command_parser import TextureHelperTracer  # noqa: F401
 from studio.pipeline.efmi.command_parser import collect_component_draws
 from studio.pipeline.efmi.command_parser import drop_shader_variant_draws
@@ -1042,6 +1043,18 @@ def _parse_mod(root, ini_name, apply_supplement, profile, adapter_switches) -> P
     native_ib_overrides = collect_native_ib_overrides(
         all_sections, resources, components
     )
+    if derived_conditions:
+        for ov in conditional_texture_overrides:
+            conds = ov.get('conditions')
+            if conds:
+                ov['conditions'] = tuple(
+                    rewrite_condition(cc, derived_conditions) for cc in conds
+                )
+        for nib in native_ib_overrides:
+            if nib.conditions:
+                nib.conditions = tuple(
+                    rewrite_condition(cc, derived_conditions) for cc in nib.conditions
+                )
 
     uav_variants_collapsed = collapse_uav_only_material_variants(
         components, resources, key_swaps=key_swaps, defaults=defaults

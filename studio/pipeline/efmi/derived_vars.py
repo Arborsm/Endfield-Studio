@@ -319,11 +319,12 @@ def rewrite_condition(condition: str, derivations: dict[str, dict[str, Any]]) ->
     ):
         controller = info['controller']
         if info.get('identity'):
-            id_pat = re.compile(re.escape(variable) + r'(?![\\\w])')
+            id_pat = re.compile(re.escape(variable) + r'(?![\\\w])', re.IGNORECASE)
             text = id_pat.sub(lambda _m, c=controller: c, text)
             continue
         pattern = re.compile(
-            re.escape(variable) + r'\s*(==|!=)\s*(-?\d+)'
+            re.escape(variable) + r'\s*(==|!=)\s*(-?\d+)',
+            re.IGNORECASE,
         )
         table: dict[int, frozenset[int]] = info['values']
 
