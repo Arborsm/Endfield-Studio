@@ -619,7 +619,12 @@ class TextureKindInference:
             or low.endswith(('_d', '-d', '_d1', '_d2'))
         ):
             return 'Diffuse'
-        if 'normal' in low or low.endswith(('_n', '-n', '_n1', '_n2', '_hn')):
+        if (
+            low.endswith(('_hn', '-hn'))
+            or stem_low.endswith(('_hn', '-hn'))
+        ):
+            return 'SplitNormalMap'
+        if 'normal' in low or low.endswith(('_n', '-n', '_n1', '_n2')):
             return 'NormalMap'
         if stem_low == 'sn' or stem_low.endswith(('_sn', '-sn')):
             is_srgb_dds = False

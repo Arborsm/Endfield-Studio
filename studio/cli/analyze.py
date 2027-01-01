@@ -2476,6 +2476,9 @@ def _runtime_gated_variables(plan, conditions) -> list[str]:
 _CONDITION_VARIABLE_RE = re.compile(r'\$[\\\w]+')
 
 
+_AUTOLOD_PART_RE = re.compile(r'_autolod[1-9]\d*(?:_\d+)?$', re.IGNORECASE)
+
+
 def export_naming(parsed, pkg_dir: Path) -> dict:
     """Report whether the package's copy Parts follow the current naming or a pre-M21 one.
 
@@ -2492,7 +2495,10 @@ def export_naming(parsed, pkg_dir: Path) -> dict:
     if not mod_ini.is_file():
         return {'naming': 'unknown', 'reason': 'no mod.ini'}
     sections = parse_export_ini(mod_ini)['sections']
-    parts = [name for name, section in sections.items() if name.startswith('Part') and section]
+    parts = [
+        name for name, section in sections.items()
+        if name.startswith('Part') and section and not _AUTOLOD_PART_RE.search(name)
+    ]
     _found, legacy_parts = resolve_part_naming(
         parts, parsed, {name: sections[name].get('mesh', '') for name in parts},
     )
@@ -2552,7 +2558,10 @@ def check_switch_alignment(parsed, pkg_dir: Path, max_states: int = MAX_EXPORT_S
     if not mod_ini.is_file():
         mod_ini = pkg_dir / 'mod.ini.off'
     sections = parse_export_ini(mod_ini)['sections']
-    parts = [name for name, section in sections.items() if name.startswith('Part') and section]
+    parts = [
+        name for name, section in sections.items()
+        if name.startswith('Part') and section and not _AUTOLOD_PART_RE.search(name)
+    ]
     if not parts:
         return {'status': 'skip', 'reason': 'no Part sections'}
     with contextlib.redirect_stdout(io.StringIO()):
