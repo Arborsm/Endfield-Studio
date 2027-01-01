@@ -14,7 +14,10 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from studio.pipeline.blender.runtime import ensure_eff_addon  # noqa: E402
+from studio.pipeline.blender.runtime import (  # noqa: E402
+    ensure_eff_addon,
+    scene_rig_armatures,
+)
 
 
 def _parent_path(path: str) -> str:
@@ -183,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
     import EFF_Blender.eiem_physics_native as native
     import EFF_Blender.eiem_physics_source as source
 
-    armatures = [o for o in bpy.data.objects if o.type == 'ARMATURE']
+    armatures = scene_rig_armatures(bpy)
     if len(armatures) != 1:
         raise RuntimeError(
             f'expected exactly one armature, got {len(armatures)}'

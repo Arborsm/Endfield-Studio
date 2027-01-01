@@ -15,7 +15,11 @@ ROOT = Path(__file__).resolve().parents[4]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from studio.pipeline.blender.runtime import ensure_eff_addon  # noqa: E402
+from studio.pipeline.blender.runtime import (  # noqa: E402
+    ensure_eff_addon,
+    import_eff_package,
+    scene_rig_armatures,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -36,8 +40,8 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(args[1])
     start = time.time()
     include_physics = '--include-physics' in args
-    res = bpy.ops.eiem.import_package(
-        directory=str(package), clean=False, include_physics=include_physics
+    res = import_eff_package(
+        package, clean=False, include_physics=include_physics
     )
     objects: list[dict[str, Any]] = []
     depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -66,8 +70,7 @@ def main(argv: list[str] | None = None) -> int:
         })
     armatures = [
         {'name': o.name, 'bones': len(o.data.bones)}
-        for o in bpy.data.objects
-        if o.type == 'ARMATURE'
+        for o in scene_rig_armatures(bpy)
     ]
     physics_objects: list[dict[str, Any]] = []
     for obj in bpy.data.objects:

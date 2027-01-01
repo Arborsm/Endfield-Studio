@@ -20,7 +20,11 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from studio.pipeline.blender.runtime import ensure_eff_addon  # noqa: E402
+from studio.pipeline.blender.runtime import (  # noqa: E402
+    ensure_eff_addon,
+    import_eff_package,
+    scene_rig_armatures,
+)
 
 
 def _world_positions(bpy: Any, obj: Any) -> np.ndarray:
@@ -87,10 +91,10 @@ def main(argv: list[str] | None = None) -> int:
         if o.type == 'MESH' and 'efmi_component' in o
     }
     print('RECON_OBJECTS', len(recon))
-    bpy.ops.eiem.import_package(
-        directory=str(package), clean=False, include_physics=False
+    import_eff_package(
+        package, clean=False, include_physics=False
     )
-    armatures = [o for o in bpy.data.objects if o.type == 'ARMATURE']
+    armatures = scene_rig_armatures(bpy)
     armature: Any = None
     bone_names: set[str] = set()
     if len(armatures) == 1:

@@ -15,7 +15,10 @@ ROOT = Path(__file__).resolve().parents[4]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from studio.pipeline.blender.runtime import ensure_eff_addon  # noqa: E402
+from studio.pipeline.blender.runtime import (  # noqa: E402
+    ensure_eff_addon,
+    import_eff_package,
+)
 
 
 def _edge_limit_for_object(obj: Any) -> float:
@@ -44,8 +47,8 @@ def main(argv: list[str] | None = None) -> int:
     package = Path(args[0]).resolve()
     out = Path(args[1]).resolve()
 
-    res = bpy.ops.eiem.import_package(
-        directory=str(package), clean=False, include_physics=False
+    res = import_eff_package(
+        package, clean=False, include_physics=False
     )
     report: dict[str, Any] = {
         'package': str(package),

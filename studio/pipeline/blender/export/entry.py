@@ -35,6 +35,7 @@ from studio.pipeline.blender.export.branch_coverage import (  # noqa: E402
     PartTextures, bound_texture, part_origins, reconcile_texture_parts, selectors_known,
 )
 from studio.pipeline.blender.bone_slots import _load_or_compute_official_texture_hashes  # noqa: E402
+from studio.pipeline.blender.runtime import is_rig_armature  # noqa: E402
 from studio.pipeline.blender.export.bones import json_prop  # noqa: E402
 from studio.pipeline.blender.export.bones import object_bone_source_catalog  # noqa: E402
 from studio.pipeline.blender.export.bones import official_slot_donor  # noqa: E402
@@ -70,7 +71,10 @@ from studio.pipeline.blender.export.naming import material_pass_name  # noqa: E4
 from studio.pipeline.blender.export.naming import native_ib_variant_name  # noqa: E402
 from studio.pipeline.blender.export.naming import unculled_source_name  # noqa: E402
 from studio.pipeline.blender.export.naming import vanilla_fallback_name  # noqa: E402
-from studio.pipeline.blender.export.resource_ids import least_texture_template_patch  # noqa: E402
+from studio.pipeline.blender.export.resource_ids import (  # noqa: E402
+    least_texture_template_patch,
+    preload_texture_template_patch,
+)
 from studio.pipeline.blender.export.resource_ids import local_path_identity  # noqa: E402
 from studio.pipeline.blender.export.resource_ids import material_content_items  # noqa: E402
 from studio.pipeline.blender.export.resource_ids import stable_material_ids  # noqa: E402
@@ -1019,7 +1023,7 @@ def _main_impl(argv: list[str] | None = None) -> int:
         and all(int(v.get('palette_count', 0)) == 0 for v in components.values())
     )
     arm = next(
-        (o for o in bpy.data.objects if o.type == 'ARMATURE'), None
+        (o for o in bpy.data.objects if is_rig_armature(o)), None
     )
     if arm is None and not is_static_package:
         raise RuntimeError('missing armature')
@@ -4214,6 +4218,7 @@ def _main_impl(argv: list[str] | None = None) -> int:
 
     try:
         with (material_slot_patch, least_texture_template_patch(addon.native_export),
+              preload_texture_template_patch(addon.native_export),
               compact_templates(addon.native_export),
               reuse_colour_snapshots(addon.native_export, export_objects, derived_copies, skin_rows)):
             result = addon.export_package(

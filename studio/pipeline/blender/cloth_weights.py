@@ -16,6 +16,12 @@ import sys
 import time
 from typing import Any
 
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from studio.pipeline.blender.runtime import scene_rig_armatures  # noqa: E402
+
 
 def main(argv: list[str] | None = None) -> int:
     """Apply configured cloth bone-chain weight transfer rules to a blend scene."""
@@ -42,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
             '{"rules": [...]} object'
         )
 
-    armatures = [o for o in bpy.data.objects if o.type == 'ARMATURE']
+    armatures = scene_rig_armatures(bpy)
     if len(armatures) != 1:
         raise RuntimeError(
             f'expected exactly one armature, got {len(armatures)}'

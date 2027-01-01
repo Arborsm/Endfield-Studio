@@ -17,7 +17,11 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from studio.pipeline.blender.runtime import ensure_eff_addon  # noqa: E402
+from studio.pipeline.blender.runtime import (  # noqa: E402
+    ensure_eff_addon,
+    import_eff_package,
+    scene_rig_armatures,
+)
 
 
 def compute_capsule_collider_basis(
@@ -268,21 +272,21 @@ def main(argv: list[str] | None = None) -> int:
     lods_spec = solution.get('lods') or []
 
     # 1. Import full EFF package cleanly into Blender
-    bpy.ops.eiem.import_package(directory=str(pkg_dir), clean=True, include_physics=True)
+    import_eff_package(pkg_dir, clean=True, include_physics=True)
     bpy.context.view_layer.update()
 
-    armatures = [o for o in bpy.data.objects if o.type == 'ARMATURE']
+    armatures = scene_rig_armatures(bpy)
     if not armatures and official_source is not None and official_source.is_dir():
         # Ordinary EFF Mod packages omit [Skeleton*] when reusing the vanilla skeleton.
         # Import the official character armature first, discard official visual meshes, then re-import the Mod.
-        bpy.ops.eiem.import_package(directory=str(official_source), clean=True, include_physics=False)
+        import_eff_package(official_source, clean=True, include_physics=False)
         bpy.context.view_layer.update()
         for obj in list(bpy.data.objects):
             if obj.type == 'MESH':
                 bpy.data.objects.remove(obj, do_unlink=True)
-        bpy.ops.eiem.import_package(directory=str(pkg_dir), clean=False, include_physics=True)
+        import_eff_package(pkg_dir, clean=False, include_physics=True)
         bpy.context.view_layer.update()
-        armatures = [o for o in bpy.data.objects if o.type == 'ARMATURE']
+        armatures = scene_rig_armatures(bpy)
         if armatures:
             shared_rig = armatures[0]
             for obj in bpy.data.objects:
@@ -560,7 +564,10 @@ def main(argv: list[str] | None = None) -> int:
     }
     if official_source is not None and official_source.is_dir():
         export_kwargs['source_baseline'] = str(official_source)
-    export_result = addon.export_package(out_dir, **export_kwargs)
+    from studio.pipeline.blender.export.resource_ids import preload_texture_template_patch
+
+    with preload_texture_template_patch(getattr(addon, 'native_export', None)):
+        export_result = addon.export_package(out_dir, **export_kwargs)
 
     report = {
         'ok': True,

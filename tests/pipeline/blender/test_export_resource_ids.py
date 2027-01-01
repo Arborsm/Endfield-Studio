@@ -9,10 +9,14 @@ from pathlib import Path
 
 import numpy as np
 
-from studio.pipeline.blender.export.resource_ids import least_texture_template_patch
-from studio.pipeline.blender.export.resource_ids import local_path_identity
-from studio.pipeline.blender.export.resource_ids import material_content_items
-from studio.pipeline.blender.export.resource_ids import stable_material_ids
+from studio.pipeline.blender.export.resource_ids import (
+    _preload_texture_template_is_valid,
+    least_texture_template_patch,
+    local_path_identity,
+    material_content_items,
+    preload_texture_template_patch,
+    stable_material_ids,
+)
 from studio.pipeline.blender.export.textures import bake_cutout_diffuse
 from studio.pipeline.efmi.linear_dds import rgba8_unorm_dds
 
@@ -224,6 +228,108 @@ class BakedTextureNameTests(unittest.TestCase):
             self.assertRegex(stem, r'^Cutout_[0-9a-f]{10}$')
             # The EFF exporter keeps the stem: no run of 12 hex digits to strip.
             self.assertIsNone(_PUBLIC_STRIPPED.search(stem))
+
+
+class PreloadTextureTemplateTests(unittest.TestCase):
+    """Weapon EFFSOURCE packages embed Texture2Ds in the prefab's m_PreloadTable."""
+
+    @staticmethod
+    def _node(val):
+        return type('_Node', (), {'data': val})()
+
+    def _make_source(
+        self,
+        *,
+        container_path: str = 'assets/beyond/dynamicassets/gameplay/prefabs/weapons/wpn_lance_0006.prefab',
+        prefab_id: int = 100,
+        tex_id: int = 200,
+        tex_name: str = 'T_wpn_lance_0006_01_D',
+        preload_ids: tuple[int, ...] = (100, 200),
+        tex_dim: int = 2,
+    ):
+        node = self._node
+        bundle_tree = node({
+            'm_Container': node({
+                'Array': node([
+                    node({
+                        'first': node(container_path),
+                        'second': node({
+                            'preloadIndex': node(0),
+                            'preloadSize': node(len(preload_ids)),
+                            'asset': node({'m_FileID': node(0), 'm_PathID': node(prefab_id)}),
+                        }),
+                    }),
+                ]),
+            }),
+            'm_PreloadTable': node({
+                'Array': node([
+                    node({'m_FileID': node(0), 'm_PathID': node(pid)}) for pid in preload_ids
+                ]),
+            }),
+        })
+        tex_tree = node({
+            'm_Name': node(tex_name),
+            'm_PlatformBlob': node({'Array': node([])}),
+            'm_ImageCount': node(1),
+            'm_TextureDimension': node(tex_dim),
+        })
+
+        class _Serialized:
+            objects = {1: {'classId': 142}, tex_id: {'classId': 28}}
+
+            def tree(self, pid):
+                return bundle_tree if pid == 1 else tex_tree
+
+        class _Source:
+            def file(self, _res):
+                return _Serialized()
+
+        resource = {
+            'logicalPath': container_path,
+            'name': tex_name,
+            'native': {'classId': 28, 'pathId': tex_id},
+        }
+        return _Source(), resource
+
+    def test_preload_validator_accepts_prefab_owned_texture2d(self):
+        src, res = self._make_source()
+        self.assertTrue(_preload_texture_template_is_valid(src, res))
+
+    def test_preload_validator_rejects_unowned_or_non_2d_texture(self):
+        src_unowned, res_unowned = self._make_source(preload_ids=(100, 999))
+        self.assertFalse(_preload_texture_template_is_valid(src_unowned, res_unowned))
+        src_cube, res_cube = self._make_source(tex_dim=4)
+        self.assertFalse(_preload_texture_template_is_valid(src_cube, res_cube))
+
+    def test_patch_falls_back_only_when_direct_template_is_absent(self):
+        src, res = self._make_source()
+
+        class _FakeFormat3:
+            def _texture_template_identity_is_valid(self, _source, _resource):
+                return False
+
+            def resolve_templates(self, sources, rules, *, include_texture=False, additional=()):
+                if include_texture:
+                    if not self._texture_template_identity_is_valid(src, res):
+                        raise ValueError('Texture2D author template is absent from EFFSOURCE')
+                    return [{'kind': 'Texture2D', 'path': res['logicalPath'], 'asset': res['name']}]
+                return []
+
+        fake_f3 = _FakeFormat3()
+        original_resolve = fake_f3.resolve_templates
+        original_valid = fake_f3._texture_template_identity_is_valid
+
+        class _FakeNative:
+            def pack_modules(self):
+                return {'author_format3': fake_f3}, 'eff_author_core.dll'
+
+        with preload_texture_template_patch(_FakeNative()):
+            rows = fake_f3.resolve_templates([src], [], include_texture=True)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]['asset'], 'T_wpn_lance_0006_01_D')
+
+        self.assertEqual(fake_f3.resolve_templates, original_resolve)
+        self.assertEqual(fake_f3._texture_template_identity_is_valid, original_valid)
 
 
 if __name__ == '__main__':

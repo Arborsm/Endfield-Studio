@@ -202,3 +202,129 @@ def least_texture_template_patch(native_export: Any) -> Iterator[None]:
         yield
     finally:
         native_export.collect_material = original
+
+
+def _preload_texture_template_is_valid(source: Any, resource: Mapping[str, Any]) -> bool:
+    """Validate a Texture2D manifest row owned via an AssetBundle ``m_PreloadTable``.
+
+    Weapon EFFSOURCE packages embed their Texture2Ds inside the prefab's own
+    serialized bundle rather than giving each texture a standalone
+    ``m_Container`` entry.  C++ ``EiemAuthorMeshBundle::TemplateIdentity`` and
+    ``EiemDemandTextureBuild::Build`` accept preload-owned Texture2D assets,
+    whereas ``EFF_Blender``'s ``_texture_template_identity_is_valid`` only
+    checks direct ``m_Container`` pointers.
+    """
+    if not hasattr(source, 'file'):
+        return True
+    try:
+        native = resource.get('native') or {}
+        if int(native.get('classId', 0)) != 28:
+            return False
+        expected_path = str(resource.get('logicalPath', '')).replace('\\', '/').casefold()
+        expected_asset = str(resource.get('name', ''))
+        expected_id = int(native['pathId'])
+        serialized = source.file(resource)
+        target = serialized.objects.get(expected_id)
+        if target is None or int(target.get('classId', 0)) != 28:
+            return False
+        target_tree = serialized.tree(expected_id)
+        if str(target_tree.data['m_Name'].data) != expected_asset:
+            return False
+        if 'm_PlatformBlob' in target_tree.data:
+            blob = target_tree.data['m_PlatformBlob'].data
+            if isinstance(blob, dict) and 'Array' in blob and len(blob['Array'].data) != 0:
+                return False
+        if 'm_ImageCount' in target_tree.data and int(target_tree.data['m_ImageCount'].data) != 1:
+            return False
+        if (
+            'm_TextureDimension' in target_tree.data
+            and int(target_tree.data['m_TextureDimension'].data) != 2
+        ):
+            return False
+
+        for path_id, row in serialized.objects.items():
+            if int(row.get('classId', 0)) != 142:
+                continue
+            bundle = serialized.tree(path_id)
+            container = bundle.data['m_Container'].data['Array'].data
+            preloads = bundle.data['m_PreloadTable'].data['Array'].data
+            for pair in container:
+                fields = pair.data
+                path = str(fields['first'].data).replace('\\', '/').casefold()
+                if path != expected_path:
+                    continue
+                info = fields['second'].data
+                pointer = info['asset'].data
+                if (
+                    int(pointer['m_FileID'].data) == 0
+                    and int(pointer['m_PathID'].data) == expected_id
+                ):
+                    return True
+                start = int(info['preloadIndex'].data)
+                count = int(info['preloadSize'].data)
+                if start < 0 or count < 0 or start + count > len(preloads):
+                    continue
+                for idx in range(start, start + count):
+                    pref = preloads[idx].data
+                    if (
+                        int(pref['m_FileID'].data) == 0
+                        and int(pref['m_PathID'].data) == expected_id
+                    ):
+                        return True
+        return False
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+@contextlib.contextmanager
+def preload_texture_template_patch(native_export: Any) -> Iterator[None]:
+    """Fall back to ``m_PreloadTable``-owned Texture2D templates when direct ones are absent.
+
+    Runs upstream ``author_format3.resolve_templates`` unchanged first so
+    packages with standalone Texture2D container entries keep identical output.
+    Only when ``include_texture=True`` fails with
+    ``Texture2D author template is absent from EFFSOURCE`` (e.g. weapon prefab
+    EFFSOURCE packages whose textures live in the prefab's ``m_PreloadTable``)
+    does it retry with preload-ownership validation enabled.
+    """
+    pack_modules = getattr(native_export, 'pack_modules', None)
+    if pack_modules is None:
+        yield
+        return
+    try:
+        modules, _dll = pack_modules()
+        author_format3 = modules.get('author_format3') if isinstance(modules, Mapping) else None
+    except Exception:
+        yield
+        return
+    if author_format3 is None:
+        yield
+        return
+    original_resolve = getattr(author_format3, 'resolve_templates', None)
+    original_valid = getattr(author_format3, '_texture_template_identity_is_valid', None)
+    if original_resolve is None or original_valid is None:
+        yield
+        return
+
+    @functools.wraps(original_resolve)
+    def resolve_with_preload_fallback(*args, **kwargs):
+        try:
+            return original_resolve(*args, **kwargs)
+        except ValueError as exc:
+            if (
+                not kwargs.get('include_texture')
+                or 'Texture2D author template is absent from EFFSOURCE' not in str(exc)
+            ):
+                raise
+            author_format3._texture_template_identity_is_valid = _preload_texture_template_is_valid
+            try:
+                return original_resolve(*args, **kwargs)
+            finally:
+                author_format3._texture_template_identity_is_valid = original_valid
+
+    author_format3.resolve_templates = resolve_with_preload_fallback
+    try:
+        yield
+    finally:
+        author_format3.resolve_templates = original_resolve
+        author_format3._texture_template_identity_is_valid = original_valid

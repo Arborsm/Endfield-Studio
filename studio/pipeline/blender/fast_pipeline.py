@@ -33,6 +33,10 @@ if str(ROOT) not in sys.path:
 from studio.paths import Work, migrated_work_path  # noqa: E402
 from studio.deps.progress import emit_progress as _emit_progress  # noqa: E402
 from studio.paths import data_root as _data_root  # noqa: E402
+from studio.pipeline.blender.runtime import (  # noqa: E402
+    import_eff_package,
+    scene_rig_armatures,
+)
 import studio.pipeline.blender.reconstruct as br  # noqa: E402
 from studio.pipeline.blender.runtime import ensure_eff_addon  # noqa: E402
 from studio.pipeline.efmi.bone_offsets import resolve_draw_bone_offset  # noqa: E402
@@ -92,8 +96,8 @@ def _load_or_cache_official(eff_dir: Path, cache_dir: Path) -> Path:
     scene = bpy.context.scene
     scene.unit_settings.system = 'METRIC'
     scene.unit_settings.scale_length = 1.0
-    res = bpy.ops.eiem.import_package(
-        directory=str(eff_dir), clean=False, include_physics=False
+    res = import_eff_package(
+        eff_dir, clean=False, include_physics=False
     )
     print(
         f'[FAST-CACHE] imported official package {eff_dir.name} -> {res}',
@@ -450,7 +454,7 @@ def _slot_map_is_static(slot_map: dict[str, Any]) -> bool:
 
 
 def _attach_armature_in_memory(slot_map: dict[str, Any]) -> None:
-    armatures = [o for o in bpy.data.objects if o.type == 'ARMATURE']
+    armatures = scene_rig_armatures(bpy)
     if len(armatures) == 0 and _slot_map_is_static(slot_map):
         static_count = 0
         for obj in bpy.data.objects:
@@ -513,8 +517,8 @@ def _combined_import_and_geometry_audit(
 ) -> None:
     t0 = time.time()
     bpy.ops.wm.read_homefile(use_empty=True)
-    res = bpy.ops.eiem.import_package(
-        directory=str(package_dir), clean=False, include_physics=False
+    res = import_eff_package(
+        package_dir, clean=False, include_physics=False
     )
 
     verify_objects: list[dict[str, Any]] = []
@@ -625,8 +629,7 @@ def _combined_import_and_geometry_audit(
 
     armatures = [
         {'name': o.name, 'bones': len(o.data.bones)}
-        for o in bpy.data.objects
-        if o.type == 'ARMATURE'
+        for o in scene_rig_armatures(bpy)
     ]
     import_report = {
         'package': str(package_dir),

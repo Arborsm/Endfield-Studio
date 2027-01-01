@@ -420,27 +420,27 @@ class BemToolsIntegrityTests(unittest.TestCase):
             _exe, cat, ver = resolver.find_bem_tools()
             self.assertEqual(cat, (bem_dir / 'catalog').resolve())
             self.assertEqual(ver, deps_constants.BEM_TOOLS_VERSION)
-            self.assertEqual(ver, '1.7.6')
+            self.assertEqual(ver, '1.7.7')
 
-            archive = base / 'BEM-Tools-1.7.6-win-x64.zip'
+            archive = base / 'BEM-Tools-1.7.7-win-x64.zip'
             _write_zip(archive, {'BEM-Tools/catalog/chr.json': b'{}'})
             with (
                 mock.patch.object(
                     DependencyResolver,
                     'fetch_latest_bem_tools_release',
-                    return_value=('v4.4.5', 'BEM-Tools-1.7.6-win-x64.zip', 'https://example.invalid/BEM-Tools-1.7.6-win-x64.zip'),
+                    return_value=('v4.4.6', 'BEM-Tools-1.7.7-win-x64.zip', 'https://example.invalid/BEM-Tools-1.7.7-win-x64.zip'),
                 ),
                 mock.patch.object(DependencyResolver, 'download', return_value=archive) as download,
             ):
                 resolver.install_bem_tools()
             download.assert_called_once_with(
-                'BEM-Tools v1.7.6',
-                'https://example.invalid/BEM-Tools-1.7.6-win-x64.zip',
+                'BEM-Tools v1.7.7',
+                'https://example.invalid/BEM-Tools-1.7.7-win-x64.zip',
                 sha256=deps_constants.BEM_TOOLS_WIN64_SHA256,
             )
             meta = json.loads((bem_dir / '.version.json').read_text(encoding='utf-8'))
-            self.assertEqual(meta['version'], '1.7.6')
-            self.assertEqual(meta['tag'], '1.7.6')
+            self.assertEqual(meta['version'], '1.7.7')
+            self.assertEqual(meta['tag'], '1.7.7')
 
     def test_bem_tools_release_version_comes_from_asset_name_and_uses_asset_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
