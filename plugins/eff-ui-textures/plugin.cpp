@@ -234,9 +234,37 @@ APPLEPIE_PLUGIN_EXPORT AP_PluginInfo* AP_GetPluginInfo() {
                             false};
   return &info;
 }
+static bool IsIgnoredAuxiliaryHostProcess() noexcept {
+  wchar_t exePath[1024]{};
+  const DWORD len = GetModuleFileNameW(nullptr, exePath, _countof(exePath));
+  if (len == 0 || len >= _countof(exePath)) return false;
+  const wchar_t* name = exePath;
+  for (const wchar_t* p = exePath; *p; ++p) {
+    if (*p == L'\\' || *p == L'/') name = p + 1;
+  }
+  auto containsCI = [](const wchar_t* hay, const wchar_t* needle) -> bool {
+    for (const wchar_t* h = hay; *h; ++h) {
+      const wchar_t* a = h;
+      const wchar_t* b = needle;
+      while (*a && *b) {
+        const wchar_t ca = (*a >= L'A' && *a <= L'Z') ? wchar_t(*a - L'A' + L'a') : *a;
+        const wchar_t cb = (*b >= L'A' && *b <= L'Z') ? wchar_t(*b - L'A' + L'a') : *b;
+        if (ca != cb) break;
+        ++a;
+        ++b;
+      }
+      if (!*b) return true;
+    }
+    return false;
+  };
+  return containsCI(name, L"platformprocess") || containsCI(name, L"qtwebengine") ||
+         containsCI(name, L"crashhandler") || containsCI(name, L"crashreport") ||
+         containsCI(name, L"zfgamebrowser") || containsCI(name, L"hgwebview");
+}
+
 static DWORD WINAPI BootstrapWorker(LPVOID) noexcept {
   EnsurePluginFolder();
-  Log("[UI-TEX] standalone plugin v1.1.0 loaded (pid=%lu)", GetCurrentProcessId());
+  Log("[UI-TEX] standalone plugin v1.1.1 loaded (pid=%lu)", GetCurrentProcessId());
   Entry::StandaloneHook::Start();
   Entry::StandalonePanel::Start(module);
   return 0;
@@ -277,8 +305,9 @@ APPLEPIE_PLUGIN_EXPORT void EFF_UI_TogglePanelV1() {
   Entry::StandalonePanel::Toggle();
 }
 
-BOOL WINAPI DllMain(HMODULE instance, DWORD reason, LPVOID) {
+BOOL WINAPI DllMain(HMODULE instance, DWORD reason, LPVOID reserved) {
   if (reason == DLL_PROCESS_ATTACH) {
+    if (IsIgnoredAuxiliaryHostProcess()) return FALSE;
     module = instance;
     DisableThreadLibraryCalls(instance);
     // EFF's vulkan-1.dll loader only calls LoadLibrary without invoking AP_PluginEnable,
@@ -289,7 +318,9 @@ BOOL WINAPI DllMain(HMODULE instance, DWORD reason, LPVOID) {
   } else if (reason == DLL_PROCESS_DETACH) {
     Entry::UnityApi::managedAlive = false;
     Entry::StandalonePanel::Stop();
-    Entry::StandaloneHook::Stop();
+    // Never call MH_DisableHook/MH_RemoveHook under the loader lock during process
+    // termination (reserved != nullptr), since sibling threads may already be stopped.
+    Entry::StandaloneHook::Stop(reserved != nullptr);
   }
   return TRUE;
 }
