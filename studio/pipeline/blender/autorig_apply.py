@@ -20,6 +20,50 @@ if str(ROOT) not in sys.path:
 from studio.pipeline.blender.runtime import ensure_eff_addon  # noqa: E402
 
 
+def compute_capsule_collider_basis(
+    bone_native_world: np.ndarray,
+    point_a: np.ndarray,
+    point_b: np.ndarray,
+    radius_a: float,
+    radius_b: float,
+) -> tuple[np.ndarray, float, float, float]:
+    """Compute bone-local ``matrix_basis`` for a centered EFF capsule collider.
+
+    ``EFF_Blender`` maps Unity capsule axis ``+Y`` to Blender local ``+Z`` via
+    ``unity_transform_matrix_to_blender_basis()`` and stores transforms in the
+    parent bone's native frame (``matrix_basis``), not world space.  For a
+    tapered centered capsule (``aligned_on_center=True``), the ``start`` cap
+    (``radius_a``) sits at ``+start_distance`` and the ``end`` cap
+    (``radius_b``) sits at ``-end_distance``, so the geometric center is
+    shifted by ``0.5 * (radius_a - radius_b) * u`` toward ``point_a``.
+    """
+    bw = np.asarray(bone_native_world, dtype=np.float64).reshape(4, 4)
+    pa = np.asarray(point_a, dtype=np.float64).reshape(3)
+    pb = np.asarray(point_b, dtype=np.float64).reshape(3)
+    ra = float(radius_a)
+    rb = float(radius_b)
+    # Point local +Z from end cap (pb, rb) toward start cap (pa, ra).
+    axis = pa - pb
+    span = float(np.linalg.norm(axis))
+    if span < abs(ra - rb) + 0.005:
+        rb = ra
+    u = (axis / span) if span > 1e-6 else np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    center = 0.5 * (pa + pb) + 0.5 * (ra - rb) * u
+    x_hint = np.array([1.0, 0.0, 0.0], dtype=np.float64)
+    if abs(float(np.dot(u, x_hint))) > 0.999:
+        x_hint = np.array([0.0, 1.0, 0.0], dtype=np.float64)
+    y_axis = np.cross(u, x_hint)
+    y_axis /= np.linalg.norm(y_axis)
+    x_axis = np.cross(y_axis, u)
+    x_axis /= np.linalg.norm(x_axis)
+    rot = np.column_stack((x_axis, y_axis, u))
+    target_rig_mat = np.eye(4, dtype=np.float64)
+    target_rig_mat[:3, :3] = rot
+    target_rig_mat[:3, 3] = center
+    basis_mat = np.linalg.inv(bw) @ target_rig_mat
+    return basis_mat, span, ra, rb
+
+
 def _fit_mesh_to_blender_transform(
     eff_verts: np.ndarray,
     bl_verts: np.ndarray,
@@ -182,7 +226,7 @@ def _write_weights_to_blender_mesh(
 
 def main(argv: list[str] | None = None) -> int:
     import bpy
-    from mathutils import Vector
+    from mathutils import Matrix, Vector
 
     ensure_eff_addon()
     import EFF_Blender.eiem_blender_addon as addon
@@ -428,21 +472,15 @@ def main(argv: list[str] | None = None) -> int:
         col_obj = author.create_collider(rig, col_bone, shape='CAPSULE', name=str(cspec['id']))
         pa = _to_rig_vec(cspec['pointA'])
         pb = _to_rig_vec(cspec['pointB'])
-        mid = 0.5 * (pa + pb)
-        axis = pb - pa
-        span = float(axis.length)
-        ra = float(cspec['radiusA'])
-        rb = float(cspec['radiusB'])
-        if span < abs(ra - rb) + 0.005:
-            rb = ra
-        # Set collider transform in world space (bone-parented helper)
-        world_mid = rig.matrix_world @ mid
-        world_axis = (rig.matrix_world.to_3x3() @ axis)
-        rot_q = world_axis.normalized().to_track_quat('Y', 'Z') if world_axis.length > 1e-6 else col_obj.rotation_quaternion
-        col_obj.matrix_world = (
-            rot_q.to_matrix().to_4x4()
+        bone_world = np.array(author.native_world(rig, col_bone), dtype=np.float64)
+        basis_mat, span, ra, rb = compute_capsule_collider_basis(
+            bone_world,
+            np.array(pa, dtype=np.float64),
+            np.array(pb, dtype=np.float64),
+            float(cspec['radiusA']),
+            float(cspec['radiusB']),
         )
-        col_obj.matrix_world.translation = world_mid
+        col_obj.matrix_basis = Matrix(basis_mat.tolist())
         p = col_obj.eiem_physics
         p.radius = ra
         p.end_radius = rb
