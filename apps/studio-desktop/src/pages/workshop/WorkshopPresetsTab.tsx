@@ -1,5 +1,5 @@
 /** One-click Workshop Recipes / Presets panel with matched-bone badges and applied indicator. */
-import { useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Text } from '@fluentui/react-components';
 import { StatusPill } from '../../components/StudioPrimitives';
@@ -46,6 +46,21 @@ export function WorkshopPresetsTab({
 }) {
   const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [catFilter, setCatFilter] = useState<'all' | 'glow' | 'material' | 'interact' | 'surface' | 'physics'>('all');
+
+  const filteredPresets = useMemo(
+    () => (catFilter === 'all' ? presets : presets.filter((p) => p.category === catFilter)),
+    [presets, catFilter],
+  );
+
+  const catOptions: ReadonlyArray<{ id: typeof catFilter; label: string }> = [
+    { id: 'all', label: t('workshop.presets.catAll', '全部') },
+    { id: 'material', label: t('workshop.presets.catMaterial', '材质') },
+    { id: 'glow', label: t('workshop.presets.catGlow', '流光') },
+    { id: 'interact', label: t('workshop.presets.catInteract', '互动') },
+    { id: 'surface', label: t('workshop.presets.catSurface', '消融/天气') },
+    { id: 'physics', label: t('workshop.presets.catPhysics', '防穿模') },
+  ];
 
   return (
     <div className="ws-panel-stack">
@@ -84,7 +99,23 @@ export function WorkshopPresetsTab({
         </Text>
       </div>
 
-      {presets.map((preset) => {
+      <div className="ws-preset-filter-bar" role="tablist">
+        {catOptions.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            role="tab"
+            aria-selected={catFilter === c.id}
+            className="ws-ai-cat-pill"
+            data-active={catFilter === c.id ? '1' : undefined}
+            onClick={() => setCatFilter(c.id)}
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
+
+      {filteredPresets.map((preset) => {
         const applied = isPresetApplied(preset, spec);
         return (
           <div key={preset.id} className="ws-card" data-applied={applied ? '1' : undefined}>

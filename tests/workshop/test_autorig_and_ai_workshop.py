@@ -552,8 +552,8 @@ class TestLocalAiRiggingAndWorkshopAgent(unittest.TestCase):
             root = Path(td)
             st0 = get_ai_rigging_status(root)
             self.assertFalse(st0['runtime']['installed'])
-            self.assertGreaterEqual(len(st0['models']), 3)
-            self.assertTrue(any(m['id'] == 'unirig-skin-v1' and not m['installed'] for m in st0['models']))
+            self.assertEqual([m['id'] for m in st0['models']], ['unirig-skin-v1'])
+            self.assertFalse(st0['models'][0]['installed'])
 
             src_weights = root / 'dummy_unirig.safetensors'
             src_weights.write_bytes(b'UNIRIG_TEST_WEIGHTS_PAYLOAD' * 64)
@@ -566,6 +566,13 @@ class TestLocalAiRiggingAndWorkshopAgent(unittest.TestCase):
             st2 = remove_ai_rigging_asset('unirig-skin-v1', data_root=root)
             m2 = next(m for m in st2['models'] if m['id'] == 'unirig-skin-v1')
             self.assertFalse(m2['installed'])
+
+            # Retired placeholder folders from older installs remain safely removable.
+            legacy_dir = Path(m1['path']).parent / 'unirig-full-v1'
+            legacy_dir.mkdir(parents=True, exist_ok=True)
+            (legacy_dir / 'skin.safetensors').write_bytes(b'LEGACY')
+            remove_ai_rigging_asset('unirig-full-v1', data_root=root)
+            self.assertFalse(legacy_dir.exists())
 
     def test_ai_rigging_worker_probe_subprocess(self) -> None:
         worker = Path(__file__).resolve().parents[2] / 'studio' / 'workshop' / 'autorig' / 'worker' / 'ai_rigging_worker.py'
@@ -630,6 +637,47 @@ class TestLocalAiRiggingAndWorkshopAgent(unittest.TestCase):
             self.assertIn('workshop_apply_preset', tool_names)
             self.assertIsNotNone(res['specPatch'])
             self.assertTrue(res['reply'])
+
+            # Unrecognized chat/noise like "1" must NEVER blindly trigger auto-rigging in local mode
+            noise = run_workshop_ai_turn(
+                pkg,
+                '1',
+                current_spec={},
+                selected_part='PartBody',
+                auto_apply=False,
+                prefer_llm=False,
+                data_root=Path(td),
+            )
+            self.assertEqual(noise['toolTrace'], [])
+            self.assertIsNone(noise['autorigSolution'])
+            self.assertIn('极速本地', noise['reply'])
+
+            # Material/interact/effect one-click presets route cleanly to real WorkshopSpec patches
+            glossy = run_workshop_ai_turn(
+                pkg,
+                '为当前选中部件套用油亮丝袜/漆皮高光材质，提升光滑度与反射质感。',
+                current_spec={},
+                selected_part='PartBody',
+                auto_apply=False,
+                prefer_llm=False,
+                data_root=Path(td),
+            )
+            self.assertIn('materialOverrides', glossy['specPatch'])
+            self.assertEqual(
+                glossy['specPatch']['materialOverrides'][0]['staticEdits']['float._Smoothness'],
+                '0.880',
+            )
+
+            look = run_workshop_ai_turn(
+                pkg,
+                '为角色头部添加视线跟随鼠标（LookAt）实时跟随效果。',
+                current_spec={},
+                selected_part='PartBody',
+                auto_apply=False,
+                prefer_llm=False,
+                data_root=Path(td),
+            )
+            self.assertIn('lookAts', look['specPatch'])
 
     def test_vision_capability_detection_and_modalities(self) -> None:
         self.assertTrue(_infer_model_vision('deepseek-v4.1-flash', {'modalities': {'input': ['text', 'image']}}))

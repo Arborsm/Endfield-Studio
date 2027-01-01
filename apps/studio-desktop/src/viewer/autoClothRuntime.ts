@@ -159,6 +159,21 @@ function closestDistToSegment(
   return { dist: Math.sqrt(dx * dx + dy * dy + dz * dz), t };
 }
 
+interface ClothGrabParticle {
+  chain: ClothChain;
+  nodeIndex: number;
+  weight: number;
+  restOffset: THREE.Vector3;
+}
+
+export interface ClothGrabIndicatorState {
+  visible: boolean;
+  dragging: boolean;
+  anchor: THREE.Vector3;
+  target: THREE.Vector3;
+  radius: number;
+}
+
 export class AutoClothRuntime {
   private config?: ClothConfig;
   private children: AutoClothRuntime[] = [];
@@ -166,6 +181,19 @@ export class AutoClothRuntime {
   private capsules: CapsuleSpec[] = [];
   private enabled = true;
   private hasAppliedPose = false;
+  private breezeEnabled = false;
+  private breezeTime = 0;
+  private pulseTimer = 0;
+  private pulseDir = new THREE.Vector3(1, 0.15, 0.6);
+  private settleTimer = 0;
+  private grabActive = false;
+  private grabPlane = new THREE.Plane();
+  private grabOrigin = new THREE.Vector3();
+  private grabTarget = new THREE.Vector3();
+  private grabParticles: ClothGrabParticle[] = [];
+  private grabHoverActive = false;
+  private grabHoverPoint = new THREE.Vector3();
+  private readonly raycaster = new THREE.Raycaster();
 
   // Reusable scratch math objects to keep rAF allocations at zero.
   private readonly tmpVecA = new THREE.Vector3();
@@ -182,6 +210,10 @@ export class AutoClothRuntime {
     return this.groups.length > 0 || this.children.some(c => c.hasCloth);
   }
 
+  get isGrabbing(): boolean {
+    return this.grabActive || this.children.some((c) => c.isGrabbing);
+  }
+
   get chainCount(): number {
     return this.groups.reduce((acc, g) => acc + g.chains.length, 0) + this.children.reduce((n,c) => n+c.chainCount, 0);
   }
@@ -195,9 +227,261 @@ export class AutoClothRuntime {
     this.enabled = enabled;
     for (const child of this.children) child.setEnabled(enabled);
     if (!enabled) {
+      this.endGrab();
       this.restoreBeforeAnimation();
       this.reset();
     }
+  }
+
+  setBreezeEnabled(enabled: boolean): void {
+    if (this.breezeEnabled === enabled) return;
+    this.breezeEnabled = enabled;
+    if (!enabled && !this.grabActive) {
+      this.settleTimer = Math.max(this.settleTimer, 1.8);
+    }
+    for (const child of this.children) child.setBreezeEnabled(enabled);
+  }
+
+  pulseGust(dirX = 1, dirZ = 0.65): void {
+    this.pulseDir.set(dirX, 0.2, dirZ).normalize();
+    this.pulseTimer = 0.45;
+    this.settleTimer = Math.max(this.settleTimer, 3.2);
+    for (const child of this.children) child.pulseGust(dirX, dirZ);
+  }
+
+  private resolveClothHitPoint(
+    ndcX: number,
+    ndcY: number,
+    camera: THREE.Camera,
+    meshes?: ReadonlyMap<string, THREE.Mesh>,
+  ): { point: THREE.Vector3; nearestDist: number } | null {
+    if (!this.hasCloth) return null;
+    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+    const ray = this.raycaster.ray;
+
+    const findNearestParticleDist = (pt: THREE.Vector3): number => {
+      let bestSq = Infinity;
+      for (const grp of this.groups) {
+        for (const ch of grp.chains) {
+          const pts = grp.initialized ? ch.curPos : ch.targetWorld;
+          for (let k = 1; k < pts.length; k++) {
+            const dSq = pt.distanceToSquared(pts[k]);
+            if (dSq < bestSq) bestSq = dSq;
+          }
+        }
+      }
+      return Math.sqrt(bestSq);
+    };
+
+    // 1. Prefer exact surface raycast onto visible SkinnedMeshes near cloth particles
+    if (meshes && meshes.size > 0) {
+      const candidates: THREE.Object3D[] = [];
+      for (const mesh of meshes.values()) {
+        if (mesh.visible && (mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+          candidates.push(mesh);
+        }
+      }
+      if (candidates.length) {
+        const hits = this.raycaster.intersectObjects(candidates, false);
+        for (const hit of hits) {
+          const nearest = findNearestParticleDist(hit.point);
+          if (nearest <= 0.28) {
+            return { point: hit.point.clone(), nearestDist: nearest };
+          }
+        }
+      }
+    }
+
+    // 2. Fallback: direct ray proximity to cloth chain nodes (works even with mesh hidden / wireframe)
+    let bestRayDistSq = 0.16 * 0.16;
+    let bestPoint: THREE.Vector3 | null = null;
+    for (const grp of this.groups) {
+      for (const ch of grp.chains) {
+        const pts = grp.initialized ? ch.curPos : ch.targetWorld;
+        for (let k = 1; k < pts.length; k++) {
+          const dSq = ray.distanceSqToPoint(pts[k]);
+          if (dSq < bestRayDistSq) {
+            bestRayDistSq = dSq;
+            bestPoint = pts[k];
+          }
+        }
+      }
+    }
+    if (bestPoint) {
+      return { point: bestPoint.clone(), nearestDist: Math.sqrt(bestRayDistSq) };
+    }
+    return null;
+  }
+
+  hoverGrab(
+    ndcX: number,
+    ndcY: number,
+    camera: THREE.Camera,
+    meshes?: ReadonlyMap<string, THREE.Mesh>,
+  ): boolean {
+    if (this.children.length) {
+      let over = false;
+      for (const child of this.children) {
+        if (!over && child.hoverGrab(ndcX, ndcY, camera, meshes)) {
+          over = true;
+        } else {
+          child.clearGrabHover();
+        }
+      }
+      return over;
+    }
+    if (this.grabActive) return true;
+    const hit = this.resolveClothHitPoint(ndcX, ndcY, camera, meshes);
+    if (hit) {
+      this.grabHoverPoint.copy(hit.point);
+      this.grabHoverActive = true;
+      return true;
+    }
+    this.grabHoverActive = false;
+    return false;
+  }
+
+  clearGrabHover(): void {
+    this.grabHoverActive = false;
+    for (const child of this.children) child.clearGrabHover();
+  }
+
+  beginGrab(
+    ndcX: number,
+    ndcY: number,
+    camera: THREE.Camera,
+    meshes?: ReadonlyMap<string, THREE.Mesh>,
+  ): boolean {
+    if (this.children.length) {
+      for (const child of this.children) {
+        if (child.beginGrab(ndcX, ndcY, camera, meshes)) return true;
+      }
+      return false;
+    }
+    if (!this.enabled || !this.groups.length) return false;
+    const hit = this.resolveClothHitPoint(ndcX, ndcY, camera, meshes);
+    if (!hit) return false;
+
+    // Ensure particle positions are fresh before computing offsets
+    for (const grp of this.groups) {
+      if (!grp.initialized) {
+        grp.anchor.updateWorldMatrix(true, false);
+        for (const ch of grp.chains) {
+          ch.anchor.updateWorldMatrix(true, false);
+          for (let k = 0; k < ch.restAnchorPos.length; k++) {
+            ch.targetWorld[k].copy(ch.restAnchorPos[k]).applyMatrix4(ch.anchor.matrixWorld);
+            ch.curPos[k].copy(ch.targetWorld[k]);
+            ch.prevPos[k].copy(ch.targetWorld[k]);
+          }
+        }
+        grp.anchor.getWorldPosition(grp.lastAnchorPos);
+        grp.initialized = true;
+      }
+    }
+
+    const candidates: Array<{ chain: ClothChain; nodeIndex: number; dist: number }> = [];
+    for (const grp of this.groups) {
+      for (const ch of grp.chains) {
+        for (let k = 1; k < ch.curPos.length; k++) {
+          const dist = ch.curPos[k].distanceTo(hit.point);
+          if (dist <= 0.36) {
+            candidates.push({ chain: ch, nodeIndex: k, dist });
+          }
+        }
+      }
+    }
+    if (!candidates.length) return false;
+    candidates.sort((a, b) => a.dist - b.dist);
+
+    const grabRadius = 0.26;
+    const within = candidates.filter((c) => c.dist <= grabRadius);
+    const picked = within.length ? within : candidates.slice(0, 3);
+    const sigma = 0.11;
+    const invTwoSigmaSq = 1 / (2 * sigma * sigma);
+    const minDist = picked[0].dist;
+    const peakGauss = Math.exp(-(minDist * minDist) * invTwoSigmaSq);
+
+    this.grabParticles = picked.map((c) => {
+      const w = Math.min(1, Math.exp(-(c.dist * c.dist) * invTwoSigmaSq) / Math.max(peakGauss, 1e-4));
+      return {
+        chain: c.chain,
+        nodeIndex: c.nodeIndex,
+        weight: w,
+        restOffset: c.chain.curPos[c.nodeIndex].clone().sub(hit.point),
+      };
+    });
+
+    this.grabOrigin.copy(hit.point);
+    this.grabTarget.copy(hit.point);
+    const camDir = this.tmpVecA;
+    camera.getWorldDirection(camDir).negate();
+    this.grabPlane.setFromNormalAndCoplanarPoint(camDir, hit.point);
+    this.grabActive = true;
+    this.grabHoverActive = false;
+    this.settleTimer = 4.0;
+    return true;
+  }
+
+  moveGrab(ndcX: number, ndcY: number, camera: THREE.Camera): void {
+    if (this.children.length) {
+      for (const child of this.children) {
+        if (child.isGrabbing) child.moveGrab(ndcX, ndcY, camera);
+      }
+      return;
+    }
+    if (!this.grabActive) return;
+    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+    const hitPt = this.tmpVecA;
+    if (!this.raycaster.ray.intersectPlane(this.grabPlane, hitPt)) return;
+    const delta = this.tmpVecB.subVectors(hitPt, this.grabOrigin);
+    const maxPull = 0.55;
+    if (delta.lengthSq() > maxPull * maxPull) {
+      delta.setLength(maxPull);
+    }
+    this.grabTarget.copy(this.grabOrigin).add(delta);
+    this.settleTimer = 4.0;
+  }
+
+  endGrab(): void {
+    if (this.grabActive) {
+      this.grabActive = false;
+      this.grabParticles = [];
+      this.settleTimer = Math.max(this.settleTimer, 3.8);
+    }
+    for (const child of this.children) child.endGrab();
+  }
+
+  getGrabIndicator(out: ClothGrabIndicatorState): boolean {
+    if (this.children.length) {
+      for (const child of this.children) {
+        if (child.getGrabIndicator(out)) return true;
+      }
+      return false;
+    }
+    if (this.grabActive && this.grabParticles.length) {
+      let wSum = 0;
+      out.anchor.set(0, 0, 0);
+      for (const gp of this.grabParticles) {
+        out.anchor.addScaledVector(gp.chain.curPos[gp.nodeIndex], gp.weight);
+        wSum += gp.weight;
+      }
+      if (wSum > 1e-5) out.anchor.multiplyScalar(1 / wSum);
+      else out.anchor.copy(this.grabOrigin);
+      out.target.copy(this.grabTarget);
+      out.visible = true;
+      out.dragging = true;
+      out.radius = 0.036;
+      return true;
+    }
+    if (this.grabHoverActive) {
+      out.anchor.copy(this.grabHoverPoint);
+      out.target.copy(this.grabHoverPoint);
+      out.visible = true;
+      out.dragging = false;
+      out.radius = 0.03;
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -205,10 +489,13 @@ export class AutoClothRuntime {
    * leg/pelvis collision capsules from the rest pose.
    */
   configure(roots: Iterable<THREE.Bone>, config?: ClothConfig | null, meshes?: ReadonlyMap<string, THREE.Mesh>): void {
+    this.endGrab();
     this.restoreBeforeAnimation();
     this.groups = [];
     this.capsules = [];
     this.hasAppliedPose = false;
+    this.settleTimer = 0;
+    this.pulseTimer = 0;
 
     const rootList = Array.from(roots);
     this.children = [];
@@ -218,6 +505,7 @@ export class AutoClothRuntime {
         const child = new AutoClothRuntime();
         child.configure([root], config, meshes);
         child.setEnabled(this.enabled);
+        child.setBreezeEnabled(this.breezeEnabled);
         return child;
       });
       return;
@@ -883,15 +1171,18 @@ export class AutoClothRuntime {
     }
     if (!this.enabled || !this.groups.length) return false;
 
-    // Keep clean T-pose when no animation is active.
-    if (!active) {
+    const interactiveLive =
+      this.breezeEnabled || this.grabActive || this.settleTimer > 0 || this.pulseTimer > 0;
+
+    // Keep clean T-pose when no animation AND no interactive breeze/grab test is active.
+    if (!active && !interactiveLive) {
       this.reset();
       return false;
     }
 
-    // When paused, re-apply the frozen simulated bone rotations without advancing time.
-    // If paused right after a seek/reset (uninitialized), snap to rest + push out of capsules once.
-    if (paused) {
+    // When paused (and not interactively testing breeze/grab), keep the frozen simulated pose.
+    // If the user grabs or toggles breeze while paused mid-stride, let XPBD stay live!
+    if (paused && !interactiveLive) {
       let needsStaticPush = false;
       for (const grp of this.groups) {
         if (!grp.initialized) {
@@ -962,6 +1253,15 @@ export class AutoClothRuntime {
     }
 
     const clampedDt = Math.min(Math.max(dtSeconds, 1 / 240), 1 / 24);
+    if (this.breezeEnabled) {
+      this.breezeTime += clampedDt;
+    }
+    if (this.pulseTimer > 0) {
+      this.pulseTimer = Math.max(0, this.pulseTimer - clampedDt);
+    }
+    if (!this.grabActive && !this.breezeEnabled && this.settleTimer > 0) {
+      this.settleTimer = Math.max(0, this.settleTimer - clampedDt);
+    }
     this.refreshCapsules();
 
     const substeps = clampedDt > 1 / 45 ? 3 : 2;
@@ -1069,6 +1369,20 @@ export class AutoClothRuntime {
             const gravScale = isSleeve ? (0.75 + 0.25 * depthRatio) : (0.45 + 0.55 * depthRatio);
             cur.y += gravity * gravScale * subDt * subDt;
 
+            // Optional organic breeze / gust pulse for live 3D inspection
+            if (this.breezeEnabled) {
+              const phase = ch.chainIndex * 0.55 + k * 0.4;
+              const wx = (Math.sin(this.breezeTime * 2.4 + phase) * 2.1 + Math.sin(this.breezeTime * 5.2 + phase * 1.7) * 0.9);
+              const wz = (Math.cos(this.breezeTime * 1.9 + phase * 0.8) * 2.4 + Math.cos(this.breezeTime * 4.3 + phase) * 0.8);
+              const wScale = (0.35 + 0.65 * depthRatio) * subDt * subDt;
+              cur.x += wx * wScale;
+              cur.z += wz * wScale;
+            }
+            if (this.pulseTimer > 0) {
+              const pStrength = 14.0 * (this.pulseTimer / 0.45) * (0.3 + 0.7 * depthRatio) * subDt * subDt;
+              cur.addScaledVector(this.pulseDir, pStrength);
+            }
+
             if (isSleeve) {
               // Hanging wide sleeves drape under gravity with only very light root shape-keeping;
               // never pull lower silk segments back to the forearm-rotated bind pose!
@@ -1082,6 +1396,17 @@ export class AutoClothRuntime {
               const restore = (0.11 - 0.055 * depthRatio) * (subDt * 60) * (params ? 2 * params.angleRestorationStiffness : 1);
               cur.lerp(ch.targetWorld[k], Math.min(0.32, Math.max(0, restore)));
             }
+          }
+        }
+
+        // 1b. Interactive mouse spring-grab pull force (applied before constraints so
+        // inextensible chain lengths, surface coupling & thigh capsule collisions remain physical!)
+        if (this.grabActive && this.grabParticles.length) {
+          for (let g = 0; g < this.grabParticles.length; g++) {
+            const gp = this.grabParticles[g];
+            const desired = this.tmpVecB.copy(this.grabTarget).add(gp.restOffset);
+            const pullAlpha = Math.min(0.65, 0.38 * gp.weight);
+            gp.chain.curPos[gp.nodeIndex].lerp(desired, pullAlpha);
           }
         }
 

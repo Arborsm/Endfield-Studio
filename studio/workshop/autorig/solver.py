@@ -1,6 +1,7 @@
 """High-level Auto-Rig & Auto-Weight solver orchestrating geometry/AI engines, postprocessing, and preview."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 import time
@@ -152,6 +153,15 @@ def solve_autorig(
     write it directly into EFF Format 3 without recomputing.
     """
     started = time.perf_counter()
+
+    def _emit_stage(stage: str, percent: int, message: str) -> None:
+        if on_progress is not None:
+            try:
+                on_progress({'stage': stage, 'percent': int(percent), 'message': message})
+            except Exception:
+                pass
+
+    _emit_stage('load', 5, '正在加载网格与原始骨架...')
     root = Path(pkg_dir).resolve()
     eff_data_root = Path(data_root).resolve() if data_root is not None else resolve_data_root()
     source_stamp = package_stamp(root)
@@ -242,6 +252,7 @@ def solve_autorig(
         axis_center = np.mean(welded.positions[selected_mask], axis=0)
 
     # 3. Procedural bone chain generation (sleeves vs skirts/long_skirts/coats/ribbons)
+    _emit_stage('rig', 14, '正在生成布料骨链...')
     custom_alpha_welded: np.ndarray | None = None
     active_sleeve_sides: tuple[str, ...] = ('L', 'R')
     eff_segments = int(segments)
@@ -295,6 +306,17 @@ def solve_autorig(
 
     if effective_engine in ('ai', 'ai_skinning', 'ai_full', 'unirig'):
         ai_mode = 'full' if effective_engine == 'ai_full' else 'skinning'
+        _emit_stage('ai_weights', 20, '正在启动本地 UniRig GPU 神经蒙皮...')
+
+        def _forward_ai_progress(ev: dict[str, Any]) -> None:
+            raw_pct = int(ev.get('percent') or 0)
+            mapped = 20 + int(max(0, min(100, raw_pct)) * 0.62)
+            _emit_stage(
+                str(ev.get('stage') or 'ai_weights'),
+                mapped,
+                str(ev.get('message') or '正在运行神经网络蒙皮推理...'),
+            )
+
         try:
             ai_res = solve_ai_cloth_weights(
                 eff_data_root,
@@ -306,13 +328,14 @@ def solve_autorig(
                 model_id=effective_model_id,
                 mode=ai_mode,
                 device=ai_device,
-                on_progress=on_progress,
+                on_progress=_forward_ai_progress,
             )
             raw_cloth_weights = ai_res['weights']
             engine_used = f"ai:{effective_model_id} ({ai_res['backend']})"
         except AiRiggingUnavailableError as exc:
             if not allow_geo_fallback:
                 raise
+            _emit_stage('geo_weights', 48, '本地 AI 不可用，已回退至内置几何扩散求解...')
             raw_cloth_weights = solve_geometric_cloth_weights(
                 welded.positions,
                 welded.triangles,
@@ -323,6 +346,7 @@ def solve_autorig(
             engine_used = 'geometry (fallback)'
             engine_note = f'{exc}（已自动回退至内置几何引擎）'
     else:
+        _emit_stage('geo_weights', 45, '正在使用内置几何扩散求解权重...')
         raw_cloth_weights = solve_geometric_cloth_weights(
             welded.positions,
             welded.triangles,
@@ -332,6 +356,7 @@ def solve_autorig(
         )
 
     # 5. Unified post-processing (dual-shell sync, waist/arm smoothstep, leg-strip, Top-4, unweld)
+    _emit_stage('postprocess', 85, '正在同步内外壳并平滑过渡权重...')
     new_bone_paths = [b.path for b in rig.bones]
     post = combine_and_postprocess_weights(
         loaded,
@@ -353,6 +378,7 @@ def solve_autorig(
     )
 
     # 6. Multi-LOD weight transfer (LOD1..LOD3 siblings)
+    _emit_stage('lod', 90, '正在向低精度 LOD 网格传递权重...')
     param_defaults = {str(v.get('variable') or ''): str(v.get('default') or '0') for v in (info.get('parameters') or [])}
     layers, lod_transfers, body_pts = resolve_outfit(
         root, parts, loaded, post, up_axis, rig.waist_height,
@@ -423,6 +449,7 @@ def solve_autorig(
     physics_params['connectionMode'] = rig.connection_mode_int
 
     # 8. Deterministic quality & motion simulation evaluation
+    _emit_stage('evaluate', 95, '正在拟合防穿模胶囊并执行跨步体检...')
     evaluation = evaluate_autorig_solution(
         welded,
         selected_mask,
@@ -537,6 +564,19 @@ def solve_autorig(
     # Downsample heatmap indices if huge, or encode as quantized integers (fast to parse in JS)
     heatmap_q = np.rint(np.clip(heatmap_val, -1.0, 1.0) * 100.0).astype(np.int8)
 
+    # Compact sparse skinning payload so the 3D Workshop can bind virtual cloth bones
+    # and run live XPBD mesh deformation + interactive mouse pull BEFORE Blender packaging!
+    aff_idx = np.flatnonzero(sel_o).astype('<u4')
+    aff_si = np.clip(post['skinIndices'][aff_idx], 0, 65535).astype('<u2')
+    aff_sw_q16 = np.rint(np.clip(post['skinWeights'][aff_idx], 0.0, 1.0) * 65535.0).astype('<u2')
+    live_skin_preview = {
+        'bonePaths': [str(p) for p in post['bonePaths']],
+        'affectedCount': int(len(aff_idx)),
+        'vertexIndicesB64': base64.b64encode(aff_idx.tobytes()).decode('ascii'),
+        'skinIndicesB64': base64.b64encode(aff_si.tobytes()).decode('ascii'),
+        'skinWeightsQ16B64': base64.b64encode(aff_sw_q16.tobytes()).decode('ascii'),
+    }
+
     # Compute waist & free ring radius for 3D height-ring overlay
     sel_pts = welded.positions[selected_mask]
     ring_r = float(
@@ -592,5 +632,6 @@ def solve_autorig(
         'preview': {
             'vertexCount': len(loaded.vertices),
             'heatmapQ100': heatmap_q.tolist(),
+            'liveSkin': live_skin_preview,
         },
     }

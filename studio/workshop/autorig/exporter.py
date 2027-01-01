@@ -367,6 +367,7 @@ def stage_autorig_solution(
         blender_args.extend(['--official-source', str(official_source)])
     env = os.environ.copy()
     env['PYTHONUTF8'] = '1'
+    env['EFF_STUDIO_IMPORT_VIEW_ROOT'] = str(work_dir)
     if addon_dir is not None:
         env['EFF_ADDON_DIR'] = str(addon_dir)
 

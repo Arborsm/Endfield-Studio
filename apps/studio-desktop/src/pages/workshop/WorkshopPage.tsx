@@ -33,11 +33,16 @@ import {
   WorkshopIcon,
 } from '../../components/Icons';
 import { StatusPill } from '../../components/StudioPrimitives';
-import { call } from '../../rpc/client';
-import type { AutoRigDetectResult, AutoRigSolveResult } from '../../rpc/schema';
+import { call, onNotification } from '../../rpc/client';
+import type { AutoRigDetectResult, AutoRigSolveResult, WorkshopAiToolTraceEntry } from '../../rpc/schema';
 import { useAppStore } from '../../stores/appStore';
 import { EffScene, type EffSceneHandle, type ScenePart } from '../../viewer/EffScene';
-import { DEFAULT_SKIRT_PREVIEW_OPTIONS, type SkirtPreviewOptions } from '../../viewer/skirtPreview';
+import {
+  DEFAULT_SKIRT_PREVIEW_OPTIONS,
+  type AutoRigComponentHighlightSpec,
+  type BoneWeightInspectSummary,
+  type SkirtPreviewOptions,
+} from '../../viewer/skirtPreview';
 import { evaluateVisibility } from '../../viewer/expression';
 import type { ViewerBonePullRule, ViewerInteractHandle } from '../../viewer/materialBindings';
 import {
@@ -56,8 +61,9 @@ import { useViewerCatalog } from '../viewer/useViewerCatalog';
 import { useViewerPackage } from '../viewer/useViewerPackage';
 import { useViewerPlayback } from '../viewer/useViewerPlayback';
 import { useViewerStageSettings } from '../viewer/useViewerStageSettings';
-import { WorkshopAiPanel } from './WorkshopAiPanel';
+import { WorkshopAiPanel, type AiChatEntry, type AiLiveProgress } from './WorkshopAiPanel';
 import { WorkshopAudioSwitchTab } from './WorkshopAudioSwitchTab';
+import { WorkshopAutoRigPanel } from './WorkshopAutoRigPanel';
 import { WorkshopBrushBar } from './WorkshopBrushBar';
 import { WorkshopBrushTab } from './WorkshopBrushTab';
 import { WorkshopDiffModal } from './WorkshopDiffModal';
@@ -219,9 +225,17 @@ export function WorkshopPage() {
   const [lastManualTab, setLastManualTab] = useState<Exclude<WorkshopInspectorTab, 'ai'>>('presets');
   const [autorigDetect, setAutorigDetect] = useState<AutoRigDetectResult | null>(null);
   const [autorigSolution, setAutorigSolution] = useState<AutoRigSolveResult | null>(null);
+  const [aiMessages, setAiMessages] = useState<AiChatEntry[]>([]);
+  const [aiRunning, setAiRunning] = useState(false);
+  const [aiLiveProgress, setAiLiveProgress] = useState<AiLiveProgress | null>(null);
+  const [aiPreferLlm, setAiPreferLlm] = useState(true);
   const [autorigPreviewOptions, setAutorigPreviewOptions] = useState<SkirtPreviewOptions>(() => ({
     ...DEFAULT_SKIRT_PREVIEW_OPTIONS,
   }));
+  const [autorigHighlight, setAutorigHighlight] = useState<AutoRigComponentHighlightSpec | null>(null);
+  const [boneInspectActive, setBoneInspectActive] = useState(false);
+  const [inspectedBone, setInspectedBone] = useState<string>('');
+  const [boneWeightSummary, setBoneWeightSummary] = useState<BoneWeightInspectSummary | null>(null);
   const [selectedPartId, setSelectedPartId] = useState<string>('');
   const [selectedBone, setSelectedBone] = useState<string>('');
   const [selectedInteractId, setSelectedInteractId] = useState<string>('');
@@ -270,6 +284,10 @@ export function WorkshopPage() {
       setCompareOriginal(false);
       setAutorigDetect(null);
       setAutorigSolution(null);
+      setAutorigHighlight(null);
+      setBoneInspectActive(false);
+      setInspectedBone('');
+      setBoneWeightSummary(null);
       initialPartSeededForPkgRef.current = '';
       try {
         const inspected = (await call('workshop.inspect', { packageDir: trimmed })) as unknown as WorkshopInspectResult;
@@ -355,11 +373,11 @@ export function WorkshopPage() {
     onOpenPicker: openPicker,
   });
 
-  // Auto-detect actor motions & facial expressions when opening the Motion Drawer on an
-  // already-loaded mod (covers HMR, late mount, or fallback actor resolution).
+  // Auto-detect actor motions & facial expressions when opening the Motion Drawer or Rigging Tab
+  // so one-click sprint/cloth preview works without opening the Motion Drawer first.
   const motionAutoRetryForRef = useRef<string>('');
   useEffect(() => {
-    if (leftDrawer !== 'motion' || !pkg.model) return;
+    if ((leftDrawer !== 'motion' && inspectorTab !== 'rigging') || !pkg.model) return;
     if (playback.loadingClips || playback.clips.length > 0 || playback.faceEmotionNames.length > 0) {
       return;
     }
@@ -369,6 +387,7 @@ export function WorkshopPage() {
     pkg.reloadActorMotion();
   }, [
     leftDrawer,
+    inspectorTab,
     pkg.model,
     pkg.reloadActorMotion,
     playback.loadingClips,
@@ -705,6 +724,9 @@ export function WorkshopPage() {
       },
       onPickBone: (boneName) => {
         setSelectedBone(boneName);
+        if (boneInspectActive) {
+          setInspectedBone(boneName);
+        }
       },
       onGizmoSelect: (id) => {
         setSelectedInteractId(id);
@@ -775,7 +797,7 @@ export function WorkshopPage() {
         setBrushSettings((prev) => ({ ...prev, radius }));
       },
     });
-  }, [sceneReady, pickMode, compareOriginal, mergedInfo, spec, brushSettings.toolMode, commitSpec, commitSpecUpdater, t]);
+  }, [sceneReady, pickMode, compareOriginal, mergedInfo, spec, brushSettings.toolMode, boneInspectActive, commitSpec, commitSpecUpdater, t]);
 
   // Skeleton visibility: temporary while pickMode==='bone', or pinned when showSkeleton===true (NEVER leaks!)
   const effectiveSkeleton = !compareOriginal && (showSkeleton || pickMode === 'bone');
@@ -961,12 +983,186 @@ export function WorkshopPage() {
   useEffect(() => {
     const handle = sceneHandle.current;
     if (!sceneReady || !handle) return;
-    if (compareOriginal || !autorigSolution) {
+    if (compareOriginal || !autorigSolution || (inspectorTab === 'rigging' && boneInspectActive)) {
       handle.setWorkshopAutoRigPreview(null);
       return;
     }
     handle.setWorkshopAutoRigPreview(autorigSolution, autorigPreviewOptions);
-  }, [sceneReady, autorigSolution, autorigPreviewOptions, compareOriginal, pkg.parts]);
+  }, [sceneReady, autorigSolution, autorigPreviewOptions, compareOriginal, inspectorTab, boneInspectActive, pkg.parts]);
+
+  // Live 3D connected-component highlight & pre-solve waist/free height rings
+  useEffect(() => {
+    const handle = sceneHandle.current;
+    if (!sceneReady || !handle) return;
+    if (compareOriginal || inspectorTab !== 'rigging' || boneInspectActive || !autorigHighlight) {
+      handle.setWorkshopAutoRigComponentHighlight(null);
+      return;
+    }
+    handle.setWorkshopAutoRigComponentHighlight(autorigHighlight);
+  }, [
+    sceneReady,
+    autorigHighlight,
+    autorigSolution?.solveId,
+    compareOriginal,
+    inspectorTab,
+    boneInspectActive,
+    pkg.parts,
+  ]);
+
+  // Live progress + elapsed seconds for AI Workshop turns (persists across tab switches!)
+  useEffect(() => {
+    if (!aiRunning) {
+      setAiLiveProgress(null);
+      return;
+    }
+    const startedAt = Date.now();
+    setAiLiveProgress({
+      percent: 4,
+      message: t('workshop.ai.starting', '正在启动 AI 工坊任务...'),
+      elapsedSec: 0,
+      steps: [],
+    });
+    const normPkg = packageDir.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const unsub = onNotification('workshop.ai.progress', (raw) => {
+      const ev = raw as {
+        packageDir?: string;
+        percent?: number;
+        message?: string;
+        step?: WorkshopAiToolTraceEntry;
+      } | null;
+      if (!ev) return;
+      if (ev.packageDir && normPkg) {
+        const evPkg = ev.packageDir.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+        if (evPkg !== normPkg) return;
+      }
+      setAiLiveProgress((prev) => {
+        const nextSteps = ev.step ? [...(prev?.steps ?? []), ev.step] : (prev?.steps ?? []);
+        return {
+          percent:
+            typeof ev.percent === 'number'
+              ? Math.max(prev?.percent ?? 0, Math.min(100, ev.percent))
+              : (prev?.percent ?? 8),
+          message: ev.message || prev?.message || t('workshop.ai.starting', '正在启动 AI 工坊任务...'),
+          elapsedSec: Math.floor((Date.now() - startedAt) / 1000),
+          steps: nextSteps,
+        };
+      });
+    });
+    const timer = window.setInterval(() => {
+      setAiLiveProgress((prev) =>
+        prev ? { ...prev, elapsedSec: Math.floor((Date.now() - startedAt) / 1000) } : prev,
+      );
+    }, 1000);
+    return () => {
+      unsub();
+      window.clearInterval(timer);
+    };
+  }, [aiRunning, packageDir, t]);
+
+  const handleRunAiPrompt = useCallback(
+    async (text: string) => {
+      const clean = text.trim();
+      if (!clean || !packageDir || aiRunning) return;
+      const historySnapshot = aiMessages.slice(-8).map((m) => ({
+        role: m.role,
+        text: m.text,
+      }));
+      setAiRunning(true);
+      setAiMessages((prev) => [...prev, { id: `u_${Date.now()}`, role: 'user', text: clean }]);
+      try {
+        const res = await call('workshop.ai.run', {
+          packageDir,
+          prompt: clean,
+          spec: spec as unknown as Record<string, unknown>,
+          selectedPart: selectedPartId,
+          autoApply: false,
+          preferLlm: aiPreferLlm,
+          history: historySnapshot,
+        });
+        if (res.autorigDetect) {
+          setAutorigDetect(res.autorigDetect);
+        }
+        if (res.autorigSolution) {
+          setAutorigSolution(res.autorigSolution);
+        }
+        if (res.specPatch) {
+          const next = mergePresetIntoSpec(spec, res.specPatch as Partial<WorkshopSpec>, selectedPartId);
+          commitSpec(next, t('workshop.history.aiPatch', 'AI 工坊应用配置'), 'preset');
+          toast(t('workshop.ai.specPatched', 'AI 已更新当前工坊效果配置'), 'success');
+        }
+        setAiMessages((prev) => [
+          ...prev,
+          {
+            id: `a_${Date.now()}`,
+            role: 'assistant',
+            text: res.reply,
+            modeUsed: res.modeUsed,
+            toolTrace: res.toolTrace,
+          },
+        ]);
+      } catch (err) {
+        const msg = String(err);
+        const firstLine = msg.split(/\r?\n/)[0]?.slice(0, 180) || msg;
+        setAiMessages((prev) => [
+          ...prev,
+          { id: `e_${Date.now()}`, role: 'assistant', text: `执行失败：${msg}`, error: true },
+        ]);
+        toast(firstLine, 'error');
+      } finally {
+        setAiRunning(false);
+      }
+    },
+    [packageDir, aiRunning, aiMessages, spec, selectedPartId, aiPreferLlm, commitSpec, toast, t],
+  );
+
+  // Reset AI session transcript when switching to a different mod package
+  useEffect(() => {
+    setAiMessages([]);
+  }, [packageDir]);
+
+  const handleToggleQuickSprint = useCallback(() => {
+    if (playback.playback.active) {
+      playback.stopClip();
+      return;
+    }
+    const featuredItems = playback.featuredWithCache.flatMap((g) => g.items);
+    const sprintFeatured =
+      featuredItems.find((it) => it.file === '@sprint') ??
+      featuredItems.find(
+        (it) =>
+          /sprint|run/i.test(`${it.file} ${it.id} ${it.name} ${it.labelKey}`) ||
+          /冲刺|奔跑|小跑/.test(it.name),
+      );
+    if (sprintFeatured) {
+      void playback.playClipFile(sprintFeatured.file);
+      return;
+    }
+    const runClip =
+      playback.clips.find((c) => /sprint|run_loop|run_f|jog|dash/i.test(`${c.file} ${c.name}`)) ??
+      playback.clips.find((c) => /walk|move|idle/i.test(`${c.file} ${c.name}`)) ??
+      playback.clips[0];
+    if (runClip) {
+      void playback.playClipFile(runClip.file);
+      return;
+    }
+    // Kick off actor motion scan if not loaded yet
+    motionAutoRetryForRef.current = '';
+    pkg.reloadActorMotion();
+    toast(t('workshop.rig.loadingMotion', '正在载入角色动作库，请稍候再点一次「小跑验收」'), 'info');
+  }, [playback, pkg, toast, t]);
+
+  // Live per-bone skin weight inspector across all visible SkinnedMeshes
+  useEffect(() => {
+    const handle = sceneHandle.current;
+    if (!sceneReady || !handle) return;
+    if (compareOriginal || inspectorTab !== 'rigging' || !boneInspectActive || !inspectedBone) {
+      handle.setWorkshopBoneWeightInspect(null);
+      setBoneWeightSummary(null);
+      return;
+    }
+    const summary = handle.setWorkshopBoneWeightInspect(inspectedBone);
+    setBoneWeightSummary(summary);
+  }, [sceneReady, inspectorTab, boneInspectActive, inspectedBone, compareOriginal, pkg.parts]);
 
   const browsePackageFolder = async () => {
     const res = await call('app.pickDirectory', {
@@ -998,6 +1194,7 @@ export function WorkshopPage() {
 
   const MANUAL_INSPECTOR_TABS: ReadonlyArray<[Exclude<WorkshopInspectorTab, 'ai'>, string]> = [
     ['presets', t('workshop.tab.presets', '配方')],
+    ['rigging', t('workshop.tab.rigging', '权重')],
     ['material', t('workshop.tab.material', '材质')],
     ['brush', t('workshop.tab.brush', '画笔')],
     ['glow', t('workshop.tab.glow', '流光')],
@@ -1212,8 +1409,8 @@ export function WorkshopPage() {
             type="button"
             className="ws-rail-btn"
             data-active={pickMode === 'interact' ? '1' : undefined}
-            onClick={() => setPickMode('interact')}
-            title={t('workshop.tool.interact', '试拖交互（拖拽 3D 球体测试手感）')}
+            onClick={() => setPickMode((m) => (m === 'interact' ? 'part' : 'interact'))}
+            title={t('workshop.tool.interact', '物理拨动 / 交互拖拽（直接拖住 3D 布料、骨骼或交互球施加拉力测试）')}
           >
             <HandDragIcon size={16} />
           </button>
@@ -1439,24 +1636,30 @@ export function WorkshopPage() {
             </div>
           ) : null}
 
-          <div className="ws-inspector-body">
+          <div className="ws-inspector-body" data-ai={isAiMode ? '1' : undefined}>
             {inspectorTab === 'ai' ? (
               <WorkshopAiPanel
                 packageDir={packageDir}
-                selectedPartId={selectedPartId}
-                spec={spec as unknown as Record<string, unknown>}
                 solution={autorigSolution}
                 previewOptions={autorigPreviewOptions}
-                onDetectResult={setAutorigDetect}
+                messages={aiMessages}
+                running={aiRunning}
+                liveProgress={aiLiveProgress}
+                preferLlm={aiPreferLlm}
+                forceGrabActive={pickMode === 'interact'}
+                quickMotionActive={playback.playback.active}
+                quickMotionLoading={playback.loadingClips || Boolean(playback.loadingClipFile)}
+                onPreferLlmChange={setAiPreferLlm}
+                onRunPrompt={(text) => void handleRunAiPrompt(text)}
+                onClearMessages={() => setAiMessages([])}
                 onSolution={setAutorigSolution}
-                onSpecPatch={(patch) => {
-                  const next = mergePresetIntoSpec(spec, patch as Partial<WorkshopSpec>, selectedPartId);
-                  commitSpec(next, t('workshop.history.aiPatch', 'AI 工坊应用配置'), 'preset');
-                  toast(t('workshop.ai.specPatched', 'AI 已更新当前工坊效果配置'), 'success');
-                }}
                 onPreviewOptions={(patch) =>
                   setAutorigPreviewOptions((prev) => ({ ...prev, ...patch }))
                 }
+                onToggleForceGrab={() => {
+                  setPickMode((m) => (m === 'interact' ? 'part' : 'interact'));
+                }}
+                onToggleQuickSprint={handleToggleQuickSprint}
                 onSwitchToManual={(tab) => {
                   const valid = MANUAL_INSPECTOR_TABS.find(([id]) => id === tab)?.[0] ?? lastManualTab;
                   selectInspectorTab(valid);
@@ -1520,6 +1723,53 @@ export function WorkshopPage() {
                     toast(String(err), 'error');
                   }
                 }}
+              />
+            ) : inspectorTab === 'rigging' ? (
+              <WorkshopAutoRigPanel
+                packageDir={packageDir}
+                selectedPartId={selectedPartId}
+                info={mergedInfo}
+                detectResult={autorigDetect}
+                solution={autorigSolution}
+                previewOptions={autorigPreviewOptions}
+                boneInspectActive={boneInspectActive}
+                inspectedBone={inspectedBone}
+                boneWeightSummary={boneWeightSummary}
+                forceGrabActive={pickMode === 'interact'}
+                quickMotionActive={playback.playback.active}
+                quickMotionLoading={playback.loadingClips || Boolean(playback.loadingClipFile)}
+                onDetectResult={setAutorigDetect}
+                onSolution={setAutorigSolution}
+                onPreviewOptions={(patch) =>
+                  setAutorigPreviewOptions((prev) => ({ ...prev, ...patch }))
+                }
+                onHighlightChange={setAutorigHighlight}
+                onBoneInspectModeChange={(active) => {
+                  setBoneInspectActive(active);
+                  if (active) {
+                    setShowSkeleton(true);
+                    setPickMode('bone');
+                  } else if (pickMode === 'bone') {
+                    setPickMode('part');
+                  }
+                }}
+                onSelectInspectedBone={(bone) => {
+                  setInspectedBone(bone);
+                  setSelectedBone(bone);
+                }}
+                onToggleForceGrab={() => {
+                  setPickMode((m) => (m === 'interact' ? (boneInspectActive ? 'bone' : 'part') : 'interact'));
+                }}
+                onPulseGust={() => {
+                  sceneHandle.current?.pulseWorkshopClothGust();
+                }}
+                onToggleQuickSprint={handleToggleQuickSprint}
+                onApplied={() => {
+                  if (packageDir) {
+                    void loadModIntoWorkshop(packageDir, info?.modName);
+                  }
+                }}
+                onToast={(msg, tone) => toast(msg, tone)}
               />
             ) : inspectorTab === 'material' ? (
               <WorkshopMaterialTab
@@ -1640,25 +1890,10 @@ export function WorkshopPage() {
               />
             ) : inspectorTab === 'physics' ? (
               <WorkshopPhysicsTab
-                packageDir={packageDir}
-                selectedPartId={selectedPartId}
                 info={mergedInfo}
                 spec={spec}
                 selectedBone={selectedBone}
-                autorigDetect={autorigDetect}
-                autorigSolution={autorigSolution}
-                autorigPreviewOptions={autorigPreviewOptions}
-                onAutorigDetect={setAutorigDetect}
-                onAutorigSolution={setAutorigSolution}
-                onAutorigPreviewOptions={(patch) =>
-                  setAutorigPreviewOptions((prev) => ({ ...prev, ...patch }))
-                }
-                onAutorigApplied={() => {
-                  if (packageDir) {
-                    void loadModIntoWorkshop(packageDir, info?.modName);
-                  }
-                }}
-                onToast={(msg, tone) => toast(msg, tone)}
+                onOpenRigging={() => selectInspectorTab('rigging')}
                 onChangeSpec={(next) =>
                   commitSpec(
                     next,

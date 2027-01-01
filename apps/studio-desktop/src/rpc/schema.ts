@@ -2624,6 +2624,7 @@ export interface RpcMethodMap {
       selectedPart?: string;
       autoApply?: boolean;
       preferLlm?: boolean;
+      history?: Array<{ role: 'user' | 'assistant'; text: string }>;
     },
     WorkshopAiRunResult
   >;
@@ -2712,6 +2713,16 @@ export interface AutoRigDetectResult {
   weldedVertexCount: number;
   triangleCount: number;
   garmentType: string;
+  isLongSkirt?: boolean;
+  recommendedSegments?: number;
+  recommendedChainCount?: number;
+  recommendedPhysicsStyle?: string;
+  partLegWeightShare?: number;
+  partArmWeightShare?: number;
+  partClothWeightShare?: number;
+  rigStatus?: string;
+  needsAutoRig?: boolean;
+  nativeClothWarning?: string;
   partCandidates: Array<{
     partId: string;
     meshId: string;
@@ -2722,6 +2733,10 @@ export interface AutoRigDetectResult {
   }>;
   components: AutoRigComponentCandidate[];
   recommendedComponentIds: number[];
+  axisCenter?: [number, number, number];
+  ringRadius?: number;
+  heightBounds?: [number, number];
+  vertexComponentIds?: number[];
   suggestedWaistHeight: number;
   suggestedFreeHeight: number;
   suggestedConnectionMode: string;
@@ -2845,6 +2860,13 @@ export interface AutoRigSolveResult {
   preview: {
     vertexCount: number;
     heatmapQ100: number[];
+    liveSkin?: {
+      bonePaths: string[];
+      affectedCount: number;
+      vertexIndicesB64: string;
+      skinIndicesB64: string;
+      skinWeightsQ16B64: string;
+    };
   };
 }
 

@@ -87,6 +87,7 @@ def _isolate_protocol_stdout():
         stdout_fd = sys.stdout.fileno()
         stderr_fd = sys.stderr.fileno()
         proto_fd = os.dup(stdout_fd)
+        os.set_inheritable(proto_fd, False)
         os.dup2(stderr_fd, stdout_fd)
         sys.stdout = sys.stderr
         return os.fdopen(proto_fd, 'wb')
@@ -94,6 +95,29 @@ def _isolate_protocol_stdout():
         proto = getattr(sys.stdout, 'buffer', sys.stdout)
         sys.stdout = sys.stderr
         return proto
+
+
+def _isolate_protocol_stdin():
+    """Move the JSON-RPC stdin pipe off fd 0 onto a private non-inheritable fd.
+
+    On Windows, anonymous pipes are synchronous: while the RPC reader thread holds
+    a blocking ``ReadFile`` on fd 0, any child process that inherits fd 0 deadlocks
+    in the kernel I/O lock inside ``Py_Initialize`` / ``fstat(0)``.  Replacing fd 0
+    with ``os.devnull`` guarantees child processes can never inherit or block on
+    the JSON-RPC pipe.
+    """
+    try:
+        stdin_fd = sys.stdin.fileno()
+        proto_fd = os.dup(stdin_fd)
+        os.set_inheritable(proto_fd, False)
+        devnull_fd = os.open(os.devnull, os.O_RDONLY)
+        try:
+            os.dup2(devnull_fd, stdin_fd)
+        finally:
+            os.close(devnull_fd)
+        return os.fdopen(proto_fd, 'rb')
+    except (AttributeError, OSError, ValueError):
+        return getattr(sys.stdin, 'buffer', sys.stdin)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -131,6 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     from studio.core.settings import apply_wine_environment
     apply_wine_environment()
 
+    proto_stdin = _isolate_protocol_stdin()
     proto_stdout = _isolate_protocol_stdout()
     ctx = ServerContext(resource_root, data_root, proto_stdout, data_root_explicit=data_root_explicit)
     ctx.roots.register('resource', resource_root)
@@ -180,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
         pool.submit(work)
 
     try:
-        for message in rpc.read_messages(sys.stdin.buffer):
+        for message in rpc.read_messages(proto_stdin):
             if ctx.shutdown_event.is_set():
                 break
             if _is_shutdown_request(message):

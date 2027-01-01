@@ -492,6 +492,79 @@ def list_workshop_presets(bones: Sequence[str] | None = None, selected_part: str
             },
         },
         {
+            'id': 'glossy_latex_stocking',
+            'category': 'material',
+            'logicCompatible': False,
+            'titleKey': 'workshop.preset.glossyLatex.title',
+            'descKey': 'workshop.preset.glossyLatex.desc',
+            'tags': ['Gloss', 'Silk / Latex', 'Ins Slider'],
+            'patch': {
+                'materialOverrides': [{
+                    'partId': selected_part,
+                    'materialId': '',
+                    'staticEdits': {
+                        'float._Smoothness': '0.880',
+                        'float._Metallic': '0.140',
+                    },
+                    'liveControls': [{
+                        'id': 'GlossySmoothness',
+                        'property': '_Smoothness',
+                        'kind': 'float',
+                        'label': '油亮光滑度',
+                        'min': 0.1,
+                        'max': 0.98,
+                        'default': 0.88,
+                    }],
+                }],
+            },
+        },
+        {
+            'id': 'metallic_armor',
+            'category': 'material',
+            'logicCompatible': False,
+            'titleKey': 'workshop.preset.metallicArmor.title',
+            'descKey': 'workshop.preset.metallicArmor.desc',
+            'tags': ['Metallic', 'Armor', 'Ins Slider'],
+            'patch': {
+                'materialOverrides': [{
+                    'partId': selected_part,
+                    'materialId': '',
+                    'staticEdits': {
+                        'float._Metallic': '0.820',
+                        'float._Smoothness': '0.780',
+                    },
+                    'liveControls': [{
+                        'id': 'ArmorMetallic',
+                        'property': '_Metallic',
+                        'kind': 'float',
+                        'label': '金属质感',
+                        'min': 0.0,
+                        'max': 1.0,
+                        'default': 0.82,
+                    }],
+                }],
+            },
+        },
+        {
+            'id': 'matte_velvet',
+            'category': 'material',
+            'logicCompatible': False,
+            'titleKey': 'workshop.preset.matteVelvet.title',
+            'descKey': 'workshop.preset.matteVelvet.desc',
+            'tags': ['Matte', 'Velvet'],
+            'patch': {
+                'materialOverrides': [{
+                    'partId': selected_part,
+                    'materialId': '',
+                    'staticEdits': {
+                        'float._Smoothness': '0.180',
+                        'float._Metallic': '0.000',
+                    },
+                    'liveControls': [],
+                }],
+            },
+        },
+        {
             'id': 'leg_colliders',
             'category': 'physics',
             'logicCompatible': True,

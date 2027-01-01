@@ -154,6 +154,10 @@ def register(registry: dict) -> None:
             exclude_vertex_indices=p.get('excludeVertexIndices') if isinstance(p.get('excludeVertexIndices'), list) else None,
             include_vertex_indices=p.get('includeVertexIndices') if isinstance(p.get('includeVertexIndices'), list) else None,
             data_root=ctx.data_root,
+            on_progress=lambda ev: ctx.notify(
+                'workshop.autorig.progress',
+                {'packageDir': str(pkg_dir), **(ev if isinstance(ev, dict) else {})},
+            ),
         )
 
     def workshop_autorig_apply(ctx: ServerContext, params):
@@ -182,6 +186,8 @@ def register(registry: dict) -> None:
 
         pkg_dir = _require_package_dir(params)
         p = params if isinstance(params, dict) else {}
+        raw_history = p.get('history')
+        history = [m for m in raw_history if isinstance(m, dict)] if isinstance(raw_history, list) else None
         return run_workshop_ai_turn(
             pkg_dir,
             str(p.get('prompt') or ''),
@@ -189,8 +195,13 @@ def register(registry: dict) -> None:
             selected_part=str(p.get('selectedPart') or ''),
             auto_apply=bool(p.get('autoApply', False)),
             prefer_llm=bool(p.get('preferLlm', True)),
+            history=history,
             data_root=ctx.data_root,
             settings=ctx.settings(),
+            on_progress=lambda ev: ctx.notify(
+                'workshop.ai.progress',
+                {'packageDir': str(pkg_dir), **(ev if isinstance(ev, dict) else {})},
+            ),
         )
 
     registry['workshop.inspect'] = workshop_inspect

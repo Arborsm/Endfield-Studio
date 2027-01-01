@@ -21,6 +21,11 @@ from studio.workshop.autorig.mesh_ops import (
 from studio.workshop.package_io import inspect_workshop_package
 
 _LEG_BONE_RE = re.compile(r'(?:thigh|calf|knee|leg|foot|toe|shin|hip_twist)', re.IGNORECASE)
+_FOOT_HAND_BONE_RE = re.compile(
+    r'(?:foot|toe|ankle|hand|finger|thumb|index|middle|ring|pinky)',
+    re.IGNORECASE,
+)
+_BODY_TARGET_RE = re.compile(r'(?:^|[_\.\-])body(?:[_\.\-\d]|$)', re.IGNORECASE)
 _ARM_BONE_RE = re.compile(r'(?:upperarm|uparm|forearm|foretwist|hand|clavicle|elbow|wrist)', re.IGNORECASE)
 _PELVIS_BONE_RE = re.compile(r'(?:pelvis|hips?|waist|spine\b|spine0?\b)', re.IGNORECASE)
 _EXISTING_CLOTH_RE = re.compile(r'(?:skirt|cloth|dress|cape|coat|ribbon|tail|hair|sleeve|hem|qipao)', re.IGNORECASE)
@@ -30,6 +35,44 @@ _NON_SKIRT_PART_RE = re.compile(
     r'(?:stocking|siwa|tui(?:_|\d|$)|shoe|boot|body_?base|legchain|leg_?chain|legbelt|kuzi|nk(?:_|\d|$)|jiao|skin|naked|feet|hair|face|eye|brow|lash|xiabanshen|(?:^|[_\.\-])(?:body|pants|underwear|panty|bra|socks?|tail|wings?)(?:[_\.\-\d]|$))',
     re.IGNORECASE,
 )
+
+
+def _compute_full_leg_clearance(
+    pts: np.ndarray,
+    bone_positions: dict[str, np.ndarray],
+    landmarks: dict[str, Any],
+    up_axis: int,
+    pelvis_up: float,
+) -> float:
+    """Measure mean radial clearance from BOTH thighs and calves/feet for vertices below the pelvis.
+
+    Measuring only the thigh segment caused calves and feet on full-body base meshes
+    to appear 0.35m+ away from the thigh, disguising naked legs + boots as a long skirt.
+    """
+    thigh_l = _bone_pos_or_fallback(bone_positions, landmarks, 'thighL')
+    thigh_r = _bone_pos_or_fallback(bone_positions, landmarks, 'thighR')
+    if thigh_l is None or thigh_r is None or len(pts) == 0:
+        return 0.08
+    calf_l = _bone_pos_or_fallback(bone_positions, landmarks, 'calfL')
+    calf_r = _bone_pos_or_fallback(bone_positions, landmarks, 'calfR')
+    foot_l = _bone_pos_or_fallback(bone_positions, landmarks, 'footL')
+    foot_r = _bone_pos_or_fallback(bone_positions, landmarks, 'footR')
+
+    up_unit = np.eye(3)[up_axis]
+    kl = calf_l if calf_l is not None else (thigh_l - up_unit * 0.42)
+    kr = calf_r if calf_r is not None else (thigh_r - up_unit * 0.42)
+    fl = foot_l if foot_l is not None else (kl - up_unit * 0.42)
+    fr = foot_r if foot_r is not None else (kr - up_unit * 0.42)
+
+    leg_band = pts[:, up_axis] <= pelvis_up - 0.04
+    sample = pts[leg_band] if int(np.sum(leg_band)) >= 20 else pts
+    d_min = np.minimum(
+        _point_to_segment_distance(sample, thigh_l, kl),
+        _point_to_segment_distance(sample, thigh_r, kr),
+    )
+    d_min = np.minimum(d_min, _point_to_segment_distance(sample, kl, fl))
+    d_min = np.minimum(d_min, _point_to_segment_distance(sample, kr, fr))
+    return float(np.mean(d_min))
 
 
 def _compute_drop_below_arm(
@@ -473,29 +516,25 @@ def inspect_all_garment_parts(
         span = hi - lo
         lat_max = float(np.max(np.abs(pts[:, h0] - center_h0)))
         leg_w = _skin_group_share(loaded, _LEG_BONE_RE)
+        foot_hand_w = _skin_group_share(loaded, _FOOT_HAND_BONE_RE)
         arm_w = _skin_group_share(loaded, _ARM_BONE_RE)
         cloth_w = _skin_group_share(loaded, _EXISTING_CLOTH_RE)
         pelvis_w = _skin_group_share(loaded, _PELVIS_BONE_RE)
         dom = _dominant_bones(loaded, top_k=3)
         pid = loaded.part_id
-        non_skirt_hint = bool(_NON_SKIRT_PART_RE.search(pid))
+        target_asset = str(p.get('targetAsset') or '')
+        mat_id = str(p.get('materialId') or '')
+        ident_text = f'{pid} {target_asset} {mat_id}'
+        is_body_target = bool(_BODY_TARGET_RE.search(ident_text))
+        non_skirt_hint = bool(_NON_SKIRT_PART_RE.search(pid) or is_body_target)
         sleeve_hint = bool(_SLEEVE_PART_RE.search(pid)) or any('sleeve' in b.lower() for b in dom)
         skirt_hint = bool(_SKIRT_PART_RE.search(pid)) or any('skirt' in b.lower() for b in dom)
 
-        # Compute mean clearance from thighs strictly on vertices inside the leg height band
-        # (<= pelvis - 0.04) so upper-torso/chest vertices on combined body+stocking meshes
-        # never inflate leg clearance and disguise tight stockings as a long skirt.
-        if thigh_l is not None and thigh_r is not None:
-            kl = calf_l if calf_l is not None else (thigh_l - np.eye(3)[up_axis] * 0.42)
-            kr = calf_r if calf_r is not None else (thigh_r - np.eye(3)[up_axis] * 0.42)
-            leg_band = pts[:, up_axis] <= pelvis_up - 0.04
-            sample_leg_pts = pts[leg_band] if int(np.sum(leg_band)) >= 20 else pts
-            mean_leg_clear = float(np.mean(np.minimum(
-                _point_to_segment_distance(sample_leg_pts, thigh_l, kl),
-                _point_to_segment_distance(sample_leg_pts, thigh_r, kr),
-            )))
-        else:
-            mean_leg_clear = 0.08
+        # Compute mean clearance from FULL lower limbs (thighs + calves + feet) below pelvis
+        # so base body meshes, stockings, calves, and boots never masquerade as flared skirts.
+        mean_leg_clear = _compute_full_leg_clearance(
+            pts, bone_positions, landmarks, up_axis, pelvis_up
+        )
 
         # Compute vertical hanging drop below the UpperArm->Forearm->Hand polyline so skin-tight
         # A-pose arm gloves are distinguished from genuine hanging wide sleeves (Hanfu / kimono).
@@ -503,7 +542,7 @@ def inspect_all_garment_parts(
             pts, bone_positions, landmarks, up_axis, h0, center_h0, shoulder_up
         )
 
-        # Classify likely role cleanly
+        # Classify likely role cleanly (exclude full-body / foot-skinned / body_01 BEFORE skirt rules!)
         if 'hair' in pid.lower() or (lo > shoulder_up - 0.15 and hi > shoulder_up + 0.18 and arm_w < 0.15):
             role = 'hair'
             pri = 0.1
@@ -511,9 +550,12 @@ def inspect_all_garment_parts(
             is_hanging_wide_sleeve = drop_below_arm >= 0.14 or cloth_w >= 0.15
             role = 'sleeve' if is_hanging_wide_sleeve else 'fitted_sleeve'
             pri = (0.92 if sleeve_hint else (0.78 + min(span, 0.4) * 0.3)) if is_hanging_wide_sleeve else 0.15
-        elif non_skirt_hint and not skirt_hint:
-            role = 'stocking_or_leg' if leg_w >= 0.30 else ('body' if span > 0.70 else 'accessory')
-            pri = 0.05
+        elif (non_skirt_hint and not skirt_hint) or (foot_hand_w >= 0.06 and cloth_w < 0.15 and not skirt_hint):
+            role = 'body' if (is_body_target or span > 0.70 or foot_hand_w >= 0.06) else ('stocking_or_leg' if leg_w >= 0.30 else 'accessory')
+            pri = 0.04
+        elif span > 0.90 and lo < 0.15 and hi > shoulder_up - 0.05 and (foot_hand_w >= 0.02 or mean_leg_clear < 0.095) and cloth_w < 0.10 and not skirt_hint:
+            role = 'body'
+            pri = 0.04
         elif span < 0.14:
             role = 'accessory'
             pri = 0.05
@@ -526,9 +568,6 @@ def inspect_all_garment_parts(
         elif leg_w >= 0.22 and mean_leg_clear < 0.082:
             role = 'stocking_or_leg'
             pri = 0.08
-        elif span > 0.90 and lo < 0.15 and hi > shoulder_up - 0.05:
-            role = 'body'
-            pri = 0.05
         else:
             role = 'cloth_other' if cloth_w >= 0.20 else 'accessory'
             pri = 0.45 if role == 'cloth_other' else 0.10
@@ -542,6 +581,7 @@ def inspect_all_garment_parts(
         row = {
             'partId': pid,
             'meshId': loaded.mesh_id,
+            'targetAsset': target_asset,
             'vertices': len(pts),
             'heightRange': [round(lo, 3), round(hi, 3)],
             'heightSpan': round(span, 3),
@@ -694,22 +734,21 @@ def detect_cloth_candidates(
                         if leg_share > 0.15 or lo_v < 0.08 or 'hair' in pid.lower():
                             s -= 0.70
                     else:
+                        t_asset = str(p.get('targetAsset') or '')
+                        m_id = str(p.get('materialId') or '')
+                        foot_hand_share = _skin_group_share(loaded, _FOOT_HAND_BONE_RE)
+                        is_body_p = bool(_BODY_TARGET_RE.search(f'{pid} {t_asset} {m_id}'))
                         if _SKIRT_PART_RE.search(pid):
                             s += 0.45
-                        if _NON_SKIRT_PART_RE.search(pid) and not _SKIRT_PART_RE.search(pid):
-                            s -= 0.85
+                        if (_NON_SKIRT_PART_RE.search(pid) or is_body_p) and not _SKIRT_PART_RE.search(pid):
+                            s -= 1.25
+                        if foot_hand_share >= 0.06 and cloth_share < 0.12 and not _SKIRT_PART_RE.search(pid):
+                            s -= 1.20
                         band_lo_p = (ref_knee_up - 0.48) if garment_type == 'long_skirt' else (ref_pelvis_up - 0.62)
                         in_band = float(np.mean((up_vals >= band_lo_p) & (up_vals <= ref_pelvis_up + 0.22)))
-                        # Compute thigh radial clearance so tight stockings/leg-chains lose to flared skirts/dresses
-                        if thigh_l is not None and thigh_r is not None:
-                            kl = calf_l if calf_l is not None else (thigh_l - np.eye(3)[up_axis] * 0.42)
-                            kr = calf_r if calf_r is not None else (thigh_r - np.eye(3)[up_axis] * 0.42)
-                            mean_clear_p = float(np.mean(np.minimum(
-                                _point_to_segment_distance(loaded.vertices, thigh_l, kl),
-                                _point_to_segment_distance(loaded.vertices, thigh_r, kr),
-                            )))
-                        else:
-                            mean_clear_p = 0.08
+                        mean_clear_p = _compute_full_leg_clearance(
+                            loaded.vertices, bone_positions, landmarks, up_axis, ref_pelvis_up
+                        )
                         clear_bonus = float(np.clip((mean_clear_p - 0.055) / 0.09, 0.0, 1.0))
                         span_bonus = float(np.clip((v_span - 0.12) / 0.35, 0.0, 1.0))
                         if v_span < 0.14:
@@ -717,7 +756,7 @@ def detect_cloth_candidates(
                         if leg_share > 0.82 and mean_clear_p < 0.075 and cloth_share < 0.05:
                             s -= 0.65  # Reject skin-tight stockings / legs
                         if lo_v < 0.06 and hi_v > ref_pelvis_up + 0.45 and cloth_share < 0.05:
-                            s -= 0.55  # Reject full body base mesh
+                            s -= 1.10  # Reject full body base mesh
                         s += 0.35 * in_band + 0.35 * clear_bonus + 0.30 * span_bonus
                         s += 0.25 * min(leg_share * 1.1, 0.8) if mean_clear_p >= 0.068 else 0.0
                         if garment_type in ('skirt', 'long_skirt', 'coat'):
@@ -984,6 +1023,24 @@ def detect_cloth_candidates(
         eff_role, part_leg_w, part_arm_w, part_cloth_w
     )
 
+    rec_pts = welded.positions[rec_mask] if np.any(rec_mask) else welded.positions
+    if len(rec_pts):
+        rec_rad = np.hypot(rec_pts[:, h0] - axis_center[h0], rec_pts[:, h1] - axis_center[h1])
+        ring_radius = max(float(np.percentile(rec_rad, 75)), 0.08)
+    else:
+        ring_radius = 0.18
+    part_lo = float(np.percentile(all_up, 1)) if len(all_up) else float(rec_lo)
+    part_hi = float(np.percentile(all_up, 99)) if len(all_up) else float(rec_hi)
+    height_lo = min(part_lo, float(rec_lo), float(suggested_free))
+    height_hi = max(part_hi, float(rec_hi), float(suggested_waist))
+    if height_hi - height_lo < 0.05:
+        height_hi = height_lo + 0.25
+    vertex_comp_ids = (
+        welded.component_ids[welded.orig_to_welded].astype(int).tolist()
+        if len(welded.orig_to_welded) <= 150_000
+        else []
+    )
+
     return {
         'packageDir': str(root),
         'partId': loaded.part_id,
@@ -1009,6 +1066,10 @@ def detect_cloth_candidates(
         'partCandidates': part_candidates,
         'components': components[:32],
         'recommendedComponentIds': recommended,
+        'axisCenter': [round(float(x), 5) for x in axis_center],
+        'ringRadius': round(float(ring_radius), 4),
+        'heightBounds': [round(float(height_lo), 4), round(float(height_hi), 4)],
+        'vertexComponentIds': vertex_comp_ids,
         'suggestedWaistHeight': round(float(suggested_waist), 4),
         'suggestedFreeHeight': round(float(suggested_free), 4),
         'suggestedConnectionMode': overall_mode,

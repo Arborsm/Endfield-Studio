@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import time
-from typing import Any
+from typing import Any, Callable
 
 try:
     from pydantic_ai import Agent, BinaryContent, RunContext, ToolReturn, UsageLimits
@@ -47,6 +47,7 @@ class WorkshopAiSessionState:
     selected_part: str = ''
     settings: dict[str, Any] = field(default_factory=dict)
     vision_enabled: bool = False
+    on_progress: Callable[[dict[str, Any]], None] | None = None
     tool_trace: list[dict[str, Any]] = field(default_factory=list)
     latest_overview: dict[str, Any] | None = None
     latest_detect: dict[str, Any] | None = None
@@ -54,14 +55,40 @@ class WorkshopAiSessionState:
     latest_apply: dict[str, Any] | None = None
     spec_patch: dict[str, Any] = field(default_factory=dict)
 
+    def emit_progress(self, stage: str, percent: int, message: str, *, step: dict[str, Any] | None = None) -> None:
+        if self.on_progress is None:
+            return
+        payload: dict[str, Any] = {
+            'stage': stage,
+            'percent': max(0, min(100, int(percent))),
+            'message': message,
+        }
+        if step is not None:
+            payload['step'] = step
+        try:
+            self.on_progress(payload)
+        except Exception:
+            pass
+
     def record_tool(self, name: str, args: dict[str, Any], summary: str, elapsed_ms: float, *, ok: bool = True) -> None:
-        self.tool_trace.append({
+        entry = {
             'tool': name,
             'args': args,
             'summary': summary,
             'elapsedMs': round(elapsed_ms, 1),
             'ok': ok,
-        })
+        }
+        self.tool_trace.append(entry)
+        pct_map = {
+            'deps_ai_rigging_status': 12,
+            'autorig_inspect_package': 22,
+            'autorig_detect': 36,
+            'autorig_solve': 88,
+            'workshop_apply_preset': 85,
+            'workshop_patch_spec': 85,
+            'llm_fallback': 40,
+        }
+        self.emit_progress(name, pct_map.get(name, 70), summary, step=entry)
 
 
 def _merge_spec_patch(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
@@ -97,6 +124,7 @@ def tool_autorig_inspect_package(
     render_overview: bool = False,
 ) -> tuple[dict[str, Any], bytes | None]:
     t0 = time.perf_counter()
+    state.emit_progress('autorig_inspect_package', 14, '正在扫描全部 LOD0 部件与初始权重...')
     res = inspect_all_garment_parts(
         state.package_dir,
         render_overview=render_overview,
@@ -126,6 +154,7 @@ def tool_autorig_detect(
     render_contact_sheet: bool = False,
 ) -> tuple[dict[str, Any], bytes | None]:
     t0 = time.perf_counter()
+    state.emit_progress('autorig_detect', 28, f'正在分析部件连通片与腰线范围（{garment_type}）...')
     res = detect_cloth_candidates(
         state.package_dir,
         part_id=part_id or state.selected_part,
@@ -229,6 +258,16 @@ def tool_autorig_solve(
     include_calves: bool | None = None,
 ) -> tuple[dict[str, Any], bytes | None]:
     t0 = time.perf_counter()
+    state.emit_progress('autorig_solve', 40, '正在生成骨链并计算蒙皮权重...')
+
+    def _fwd_solve_progress(ev: dict[str, Any]) -> None:
+        if not isinstance(ev, dict):
+            return
+        sub_pct = int(ev.get('percent') or 0)
+        mapped = 40 + int(round(max(0, min(100, sub_pct)) * 0.46))
+        msg = str(ev.get('message') or '正在计算骨链与权重...')
+        state.emit_progress('autorig_solve', mapped, msg)
+
     res = solve_autorig(
         state.package_dir,
         part_id=part_id or (state.latest_detect['partId'] if state.latest_detect else state.selected_part),
@@ -247,6 +286,7 @@ def tool_autorig_solve(
         collider_margin=collider_margin,
         include_calves=include_calves,
         data_root=state.data_root,
+        on_progress=_fwd_solve_progress,
     )
     state.latest_solution = res
     ev = res['evaluation']
@@ -353,8 +393,8 @@ def tool_workshop_patch_spec(state: WorkshopAiSessionState, patch: dict[str, Any
     if not isinstance(patch, dict):
         return {'ok': False, 'error': 'patch must be an object'}
     allowed = {
-        'materials', 'glowFlows', 'interacts', 'physicsProfiles', 'colliders',
-        'lookAts', 'dissolves', 'weather', 'audio', 'switches', 'logicMode',
+        'materials', 'materialOverrides', 'glowFlows', 'interacts', 'physicsProfiles', 'colliders',
+        'lookAts', 'dissolve', 'dissolves', 'weather', 'audio', 'switches', 'springs', 'faceRules', 'logicMode',
     }
     clean_patch = {k: v for k, v in patch.items() if k in allowed}
     state.spec_patch = _merge_spec_patch(state.spec_patch, clean_patch)
@@ -387,25 +427,55 @@ def _run_local_smart_planner(state: WorkshopAiSessionState, prompt: str, *, auto
     want_coat = any(k in low for k in ('大衣', '外套', '披风', 'coat', 'cape', 'cloak'))
     want_ribbon = any(k in low for k in ('飘带', '丝带', '领带', 'ribbon', 'scarf', 'tie'))
     want_hair = any(k in low for k in ('头发', '长发', '马尾', 'hair', 'ponytail', 'twintail'))
-    want_status_check = any(k in low for k in ('状态', 'status', '检查模型', '查看模型'))
+    want_status_check = any(k in low for k in ('状态', 'status', '检查模型', '查看模型', '检查本地模型'))
+    want_inspect = any(k in low for k in ('扫描', '有哪些部件', '看看部件', '查看部件', '检查部件', 'inspect', 'list parts'))
+    want_recheck_clip = any(k in low for k in ('加厚防穿模', '增大胶囊', '减少穿模', '穿模重算', 'collider margin'))
+    want_soften_weights = any(k in low for k in ('柔化权重', '平滑权重', '消除折痕', '拉扯尖刺', 'smooth weights'))
     want_skirt = any(k in low for k in ('裙', '绑腿', '布料', '物理', '穿模', '加骨', '刷权重', '自动权重', 'skirt', 'dress', 'cloth', 'rig', 'auto-weight'))
-    want_sheer = any(k in low for k in ('纱', '轻盈', '百褶', '柔', '软', 'sheer', 'pleated', 'soft'))
+    want_sheer_cloth = any(k in low for k in ('轻盈纱裙', '轻纱百褶', '百褶', '柔', '软', 'sheer_pleated', 'pleated', 'soft'))
     want_gown = any(k in low for k in ('礼服', '厚', '挺', '硬', 'gown', 'structured', 'heavy'))
-    want_ai_model = any(k in low for k in ('unirig', '本地模型', 'ai权重', 'ai 权重', '大模型', 'magicarticulate'))
-    want_glow = any(k in low for k in ('流光', '发光', '霓虹', '呼吸灯', 'glow', 'neon', 'rainbow', 'sweep'))
-    want_interact = any(k in low for k in ('互动', '拖拽', '拉扯', '摸头', '胸', '猫耳', 'interact', 'drag'))
-    want_glossy = any(k in low for k in ('油亮', '湿身', '高光', '金属', 'glossy', 'wet', 'metallic'))
+    want_ai_model = any(k in low for k in ('unirig', '本地模型', 'ai权重', 'ai 权重', '大模型'))
+    want_glow_rainbow = any(k in low for k in ('霓虹', '彩虹流光', 'neon', 'rainbow'))
+    want_glow_sweep = any(k in low for k in ('扫光', '方向流光', '定向流光', 'sweep'))
+    want_glow_ring = any(k in low for k in ('环形流光', '单向流光', 'ring glow'))
+    want_glow_breath = any(k in low for k in ('呼吸自发光', '呼吸灯', '常亮发光', 'breath glow', 'steady glow'))
+    want_glow_fresnel = any(k in low for k in ('轮廓光', '边缘辉光', '边缘光', '菲涅尔', 'fresnel', 'rim'))
+    want_glow = want_glow_rainbow or want_glow_sweep or want_glow_ring or any(k in low for k in ('流光', 'glow'))
+    want_sheer_mat = any(k in low for k in ('半透', '透明薄布', '轻纱薄布', 'dither', 'transparent'))
+    want_glossy = any(k in low for k in ('油亮', '丝袜', '漆皮', '高光', 'glossy', 'latex'))
+    want_metallic = any(k in low for k in ('金属质感', '金属光泽', '装甲金属', 'metallic', 'armor'))
+    want_matte = any(k in low for k in ('哑光', '丝绒', '去油光', '去油', 'matte', 'velvet'))
+    want_head_pat = any(k in low for k in ('摸头', '微笑互动', 'head pat', 'head_pat'))
+    want_chest_drag = any(k in low for k in ('胸部', '胸拖拽', '胸弹性', 'chest drag', 'chest_drag'))
+    want_look_at = any(k in low for k in ('视线跟随', '看向鼠标', '眼球跟随', 'lookat', 'look at', 'look_at'))
+    want_dissolve = any(k in low for k in ('消融', '赛博消融', 'dissolve'))
+    want_rain = any(k in low for k in ('雨天', '湿身', '水痕', 'rain', 'wetness'))
+    want_interact = any(k in low for k in ('互动', '拖拽', '拉扯', 'interact', 'drag')) and not (want_head_pat or want_chest_drag)
 
+    is_cloth_intent = (
+        want_sleeve or want_long_skirt or want_skirt or want_coat or want_ribbon
+        or want_hair or want_recheck_clip or want_soften_weights
+    )
     replies: list[str] = []
 
-    if want_status_check and not (want_skirt or want_sleeve or want_long_skirt or want_coat or want_ribbon or want_hair):
+    if want_status_check and not is_cloth_intent:
         ai_st = tool_deps_ai_rigging_status(state)
         replies.append(
             f'本地 AI 权重模型状态：运行时{"已就绪" if ai_st["runtimeInstalled"] else "未安装"}，'
             f'已安装模型：{", ".join(ai_st["installedModels"]) if ai_st["installedModels"] else "无（默认使用内置几何扩散引擎）"}。'
         )
 
-    if want_sleeve or want_long_skirt or want_skirt or want_coat or want_ribbon or want_hair or not (want_glow or want_interact or want_glossy or want_status_check):
+    if want_inspect and not is_cloth_intent:
+        ov, _ = tool_autorig_inspect_package(state, render_overview=False)
+        parts = ov.get('parts') or []
+        lines = [f'共扫描到 **{len(parts)}** 个 LOD0 部件：']
+        for p in parts[:10]:
+            lines.append(
+                f"- `{p.get('partId')}`（{p.get('vertexCount', 0)} 顶点 · 推测：`{p.get('likelyRole', 'unknown')}` · 状态：`{p.get('rigStatus', 'unknown')}`）"
+            )
+        replies.append('\n'.join(lines))
+
+    if is_cloth_intent:
         if want_sleeve:
             garment = 'sleeve'
         elif want_hair:
@@ -421,10 +491,10 @@ def _run_local_smart_planner(state: WorkshopAiSessionState, prompt: str, *, auto
 
         ai_st = tool_deps_ai_rigging_status(state)
         want_cpu_geo = any(k in low for k in ('仅几何', '用几何', '纯cpu', 'cpu几何', 'geometry'))
-        installed_unirig = [m for m in ai_st['installedModels'] if m in ('unirig-skin-v1', 'unirig-full-v1')]
+        installed_unirig = [m for m in ai_st['installedModels'] if m == 'unirig-skin-v1']
         if not want_cpu_geo and ai_st['runtimeInstalled'] and installed_unirig:
             use_engine = 'ai_skinning'
-            ai_model = 'unirig-skin-v1' if 'unirig-skin-v1' in installed_unirig else installed_unirig[0]
+            ai_model = 'unirig-skin-v1'
         else:
             use_engine = 'geometry'
             ai_model = 'unirig-skin-v1'
@@ -434,19 +504,23 @@ def _run_local_smart_planner(state: WorkshopAiSessionState, prompt: str, *, auto
         segs = int(det.get('recommendedSegments') or (4 if garment in ('long_skirt', 'coat') else 3))
         if want_sleeve:
             style = 'wide_sleeve'
-        elif want_sheer:
+        elif want_sheer_cloth:
             style = 'sheer_pleated'
         elif want_gown:
             style = 'long_gown' if (garment == 'long_skirt' or det.get('isLongSkirt')) else 'structured_gown'
         else:
             style = str(det.get('recommendedPhysicsStyle') or 'standard_skirt')
-        smooth = 0.65
-        margin = 0.008 if garment == 'sleeve' else 0.010
+        smooth = 0.84 if want_soften_weights else 0.65
+        margin = 0.016 if want_recheck_clip else (0.008 if garment == 'sleeve' else 0.010)
+        if want_recheck_clip:
+            chains = min(16, max(chains + 2, 14))
 
+        # Use ALL recommended components (component_ids=None) rather than det['recommendedComponentIds']
+        # which is truncated to 16 entries for compact LLM tool outputs.
         sol, _ = tool_autorig_solve(
             state,
             part_id=det['partId'],
-            component_ids=det['recommendedComponentIds'],
+            component_ids=None,
             garment_type=garment,
             engine=use_engine,
             ai_model_id=ai_model,
@@ -476,7 +550,7 @@ def _run_local_smart_planner(state: WorkshopAiSessionState, prompt: str, *, auto
                 sol, _ = tool_autorig_solve(
                     state,
                     part_id=det['partId'],
-                    component_ids=det['recommendedComponentIds'],
+                    component_ids=None,
                     garment_type=garment,
                     engine=use_engine,
                     ai_model_id=ai_model,
@@ -491,9 +565,10 @@ def _run_local_smart_planner(state: WorkshopAiSessionState, prompt: str, *, auto
                 ev = sol['evaluation']
 
         sim = ev['runningSimulation']
+        comp_total = int(det.get('recommendedComponentCount') or len(det.get('recommendedComponentIds') or []))
         line = (
             f"已完成 **{det['partId']}** 的自动布料加骨与权重求解（类型：`{garment}`，引擎：`{sol['engineUsed']}`）：\n"
-            f"- 选区连通片：共 `{len(det['recommendedComponentIds'])}` 片，连接模式：`{sol['connectionMode']}`\n"
+            f"- 选区连通片：共 `{comp_total}` 片，连接模式：`{sol['connectionMode']}`\n"
             f"- 新增骨骼：**{sol['boneCount']}** 根（{sol['chainCount']}×{sol['segmentsPerChain']}）+ "
             f"防穿模胶囊：**{sol['colliderCount']}** 枚（`{', '.join(sol['colliderIds'])}`）\n"
             f"- 体检评分：**{ev['grade'].upper()}**（自由区残留腿骨 `{ev['residualLegWeightMean'] * 100:.1f}%`、"
@@ -519,40 +594,73 @@ def _run_local_smart_planner(state: WorkshopAiSessionState, prompt: str, *, auto
         replies.append(line)
 
     if want_glow:
-        preset_id = 'directional_sweep_glow' if any(k in low for k in ('扫光', '方向', 'sweep')) else 'neon_rainbow_glow'
+        if want_glow_ring:
+            preset_id = 'ring_unidirectional_glow'
+            label = '环形单向流光'
+        elif want_glow_sweep:
+            preset_id = 'directional_sweep_glow'
+            label = '定向扫光特效'
+        else:
+            preset_id = 'neon_rainbow_glow'
+            label = '霓虹彩虹流光'
         tool_workshop_apply_preset(state, preset_id)
-        replies.append(f'已为当前选中部件添加流光预设（`{preset_id}`），可在 3D 视口实时预览并微调。')
+        replies.append(f'已为当前选中部件套用 **{label}**（`{preset_id}`），3D 视口已开启实时流光预览。')
 
-    if want_interact:
-        info = inspect_workshop_package(state.package_dir)
-        lm = detect_character_bones(info.get('bones') or [])
-        bone_path = lm.get('chestL') or lm.get('head') or lm.get('pelvis') or 'Bip001_Spine2'
-        bone_leaf = str(bone_path).rsplit('/', 1)[-1]
-        tool_workshop_patch_spec(state, {
-            'interacts': [{
-                'id': 'AiDrag1',
-                'label': 'AI 自动互动点',
-                'enabled': True,
-                'bone': bone_leaf,
-                'radius': 0.12,
-                'maxPull': 0.08,
-                'stiffness': 0.45,
-                'damping': 0.2,
-                'mode': 'pull',
-            }],
-        })
-        replies.append(f'已围绕骨骼 `{bone_leaf}` 添加 3D 鼠标拖拽互动点（`AiDrag1`）。')
+    if want_glow_breath:
+        tool_workshop_apply_preset(state, 'steady_breath_glow')
+        replies.append('已为当前选中部件套用 **呼吸自发光**（`steady_breath_glow`），可在材质面板或游戏内 `Ins` 面板调节亮度。')
+
+    if want_glow_fresnel:
+        tool_workshop_apply_preset(state, 'fresnel_rim_glow')
+        replies.append('已为当前选中部件套用 **边缘轮廓辉光**（`fresnel_rim_glow`），3D 视口已生效。')
+
+    if want_sheer_mat:
+        tool_workshop_apply_preset(state, 'sheer_transparent')
+        replies.append('已为当前选中部件套用 **半透轻纱薄布**（`sheer_transparent`），并附带游戏内不透明度调节滑块。')
 
     if want_glossy:
-        part_target = state.selected_part or (state.latest_detect['partId'] if state.latest_detect else '')
-        if part_target:
-            tool_workshop_patch_spec(state, {
-                'materials': [{
-                    'partId': part_target,
-                    'floats': {'_Smoothness': 0.85, '_Metallic': 0.12},
-                }],
-            })
-            replies.append(f'已提升 `{part_target}` 的光滑度与高光反射参数。')
+        tool_workshop_apply_preset(state, 'glossy_latex_stocking')
+        replies.append('已为当前选中部件套用 **油亮丝袜 / 漆皮高光**（`glossy_latex_stocking`），已提升光滑度与高光反射。')
+
+    if want_metallic:
+        tool_workshop_apply_preset(state, 'metallic_armor')
+        replies.append('已为当前选中部件套用 **金属质感增强**（`metallic_armor`），3D 视口已同步金属反射效果。')
+
+    if want_matte:
+        tool_workshop_apply_preset(state, 'matte_velvet')
+        replies.append('已为当前选中部件套用 **哑光丝绒柔化**（`matte_velvet`），已去除多余油光。')
+
+    if want_head_pat:
+        tool_workshop_apply_preset(state, 'head_pat_suite')
+        replies.append('已自动匹配头部骨骼并套用 **摸头微笑互动**（`head_pat_suite`），切到「物理拨动」手掌工具即可试拖。')
+
+    if want_chest_drag:
+        tool_workshop_apply_preset(state, 'chest_drag_physics')
+        replies.append('已自动匹配胸部骨骼并套用 **胸部弹性拖拽 + 附加物理**（`chest_drag_physics`），切到「物理拨动」工具即可试拖。')
+
+    if want_look_at:
+        tool_workshop_apply_preset(state, 'look_at_cursor')
+        replies.append('已自动匹配头部骨骼并套用 **视线跟随鼠标**（`look_at_cursor`），在 3D 视口移动鼠标即可看到实时跟随效果。')
+
+    if want_dissolve:
+        tool_workshop_apply_preset(state, 'cyber_dissolve')
+        replies.append('已开启 **赛博消融切换**（`cyber_dissolve`），可在「消融」面板调整边缘颜色与扫过方向。')
+
+    if want_rain:
+        tool_workshop_apply_preset(state, 'rain_water_streaks')
+        replies.append('已开启 **雨天湿身水痕**（`rain_water_streaks`），可在「消融 / 天气」面板微调湿润度。')
+
+    if want_interact:
+        tool_workshop_apply_preset(state, 'head_pat_suite')
+        replies.append('已自动匹配角色骨骼并添加 **3D 鼠标拖拽互动**（`head_pat_suite`），切到左侧手掌工具即可试拖，也可在「交互」页调整热区。')
+
+    if not replies:
+        snippet = prompt.strip()[:32]
+        return (
+            f'当前是「极速本地」指令模式（不走大模型对话），未能识别「{snippet}」对应的操作。\n'
+            '可输入明确指令（如：短裙去绑腿、长裙礼服加骨、宽袖摆物理、大衣披风、加霓虹流光、加拖拽互动、扫描部件），'
+            '或切到右上角「云端 AI」进行自由多轮对话。'
+        )
 
     return '\n\n'.join(replies)
 
@@ -600,6 +708,7 @@ def _run_llm_agent(
     cfg: Any,
     *,
     auto_apply: bool = False,
+    history: list[dict[str, str]] | None = None,
 ) -> tuple[str, str]:
     from studio.ai.catalog import resolve_model_supports_vision
     from studio.ai.providers import build_model_settings, build_pydantic_model
@@ -623,7 +732,7 @@ def _run_llm_agent(
     ai_rig_st = get_ai_rigging_status(state.data_root, probe_hardware=True)
     ai_rt_ready = bool((ai_rig_st.get('runtime') or {}).get('installed'))
     ai_installed_ids = [m['id'] for m in (ai_rig_st.get('models') or []) if m.get('installed')]
-    ai_unirig_ready = ai_rt_ready and any(m in ('unirig-skin-v1', 'unirig-full-v1') for m in ai_installed_ids)
+    ai_unirig_ready = ai_rt_ready and ('unirig-skin-v1' in ai_installed_ids)
     hw_probe = ai_rig_st.get('hardware') or {}
     if ai_unirig_ready:
         rig_engine_note = (
@@ -639,11 +748,14 @@ def _run_llm_agent(
         rig_engine_note = ''
 
     instructions = (
-        '你是 Endfield Studio 的 AI 原生工坊专家（3D 角色布料骨骼与蒙皮权重工程师），负责给游戏角色 Mod 自动生成裙摆、'
-        '长裙/礼服、宽袖摆（振袖/广袖）、大衣/披风、飘带的程序化骨骼链、平滑蒙皮权重与防穿模胶囊碰撞体。\n'
+        '你是 Endfield Studio 的 AI 原生工坊专家（3D 角色布料骨骼与蒙皮权重工程师），负责协助用户分析角色 Mod，并按需生成裙摆、'
+        '长裙/礼服、宽袖摆（振袖/广袖）、大衣/披风、飘带的程序化骨骼链、平滑蒙皮权重、防穿模胶囊以及流光/互动配置。\n'
         + vision_note
         + rig_engine_note
-        + '严格执行以下 4 步工作流，避免重复无意义调用：\n'
+        + '【先判断用户意图，切忌盲目执行重计算】\n'
+        '- 如果用户只是打招呼、测试连通性（如“1”、“你好”、“在吗”）或询问用法/概念，请直接用 1~2 句自然中文简短回复，**不要调用任何生骨或求解工具**。\n'
+        '- 如果用户只是想了解当前模型结构或排查问题（如“看看有哪些部件”、“哪里绑腿了”），只调用 `autorig_inspect_package()` 或 `autorig_detect()` 汇报结果，不要擅自执行 `autorig_solve`。\n'
+        '- 仅当用户明确要求修改、修复、加骨、刷权重、加物理、加流光/互动或调优参数时，才按下方 4 步工作流执行：\n'
         '1. **先全局看模型**：调用一次 `autorig_inspect_package()` 查看全部 LOD0 部件（高度区间、legWeight/armWeight/clothWeight、dropBelowArm、主导骨骼、likelyRole、rigStatus、needsAutoRig 及 3 视图总览图 [P0..P7]）。\n'
         '   - 严禁把丝袜/腿部皮肤（stocking/siwa/tui/body/socks）、短裤内衣（pants/kuzi/underwear）、鞋子、窄饰品（如高度跨度 <0.14m 的腿链 LegChain）、紧身袖套（`likelyRole == "fitted_sleeve"`）或头发错当成裙子/宽袖摆！\n'
         '   - **保护官方带 K 帧的布料骨**：官方展示/总览动画（`@overview`）对原版 `skirt`/`sleeve`/`ribbon` 骨骼自带手 K 帧！优先选择 `rigStatus == "limb_bound"`（高腿/臂权重、缺官方布料骨，最需要修复）或 `"hybrid"` 部件；若候选部件为 `rigStatus == "native_cloth_rigged"` 且 `needsAutoRig == false`，**除非用户明确要求“强制覆盖/重写官方布料物理”**，否则不要盲目覆盖，应直接告知用户该部件已由官方布料骨与原版 K 帧驱动、建议保留原权重！\n'
@@ -731,12 +843,12 @@ def _run_llm_agent(
 
     @agent.tool
     def deps_ai_rigging_status(ctx: RunContext[WorkshopAiSessionState]) -> dict[str, Any]:
-        """检查本机 GPU/显存与本地 UniRig/MagicArticulate AI 权重模型安装状态。"""
+        """检查本机 GPU/显存与本地 UniRig AI 权重模型安装状态。"""
         return tool_deps_ai_rigging_status(ctx.deps)
 
     @agent.tool
     def workshop_apply_preset(ctx: RunContext[WorkshopAiSessionState], preset_id: str) -> dict[str, Any]:
-        """应用内置工坊预设（如 neon_rainbow_glow / directional_sweep_glow）。"""
+        """应用内置工坊预设：neon_rainbow_glow / directional_sweep_glow / ring_unidirectional_glow / steady_breath_glow / fresnel_rim_glow / sheer_transparent / glossy_latex_stocking / metallic_armor / matte_velvet / head_pat_suite / chest_drag_physics / look_at_cursor / cyber_dissolve / rain_water_streaks / leg_colliders。"""
         return tool_workshop_apply_preset(ctx.deps, preset_id)
 
     @agent.tool
@@ -750,16 +862,35 @@ def _run_llm_agent(
             """在完成 autorig_solve 体检达标后，提示执行动作验收并写回 EFF Format 3 Mod。"""
             return tool_autorig_apply_now(ctx.deps)
 
+    effective_prompt = prompt
+    if history:
+        turns = [
+            f"{'用户' if str(m.get('role')) == 'user' else '助手'}：{str(m.get('text') or '').strip()[:400]}"
+            for m in history[-8:]
+            if isinstance(m, dict) and str(m.get('text') or '').strip()
+        ]
+        if turns:
+            effective_prompt = (
+                '【最近对话上下文】\n'
+                + '\n'.join(turns)
+                + f'\n\n【本轮用户输入】\n{prompt}'
+            )
+
     async def _go() -> str:
-        res = await agent.run(
-            prompt,
-            deps=state,
-            model_settings=build_model_settings(cfg, data_root=state.data_root),
-            usage_limits=UsageLimits(request_limit=10, tool_calls_limit=14),
+        res = await asyncio.wait_for(
+            agent.run(
+                effective_prompt,
+                deps=state,
+                model_settings=build_model_settings(cfg, data_root=state.data_root),
+                usage_limits=UsageLimits(request_limit=10, tool_calls_limit=14),
+            ),
+            timeout=150.0,
         )
         return str(res.output)
 
+    state.emit_progress('llm_start', 8, f'正在调用 {getattr(cfg, "model", "LLM")} 规划制作步骤...')
     reply = asyncio.run(_go())
+    state.emit_progress('done', 98, '已完成 AI 分析与方案生成')
     vis_tag = '+vision' if supports_vision else ''
     label = f'llm:{getattr(cfg, "provider", "custom")}/{getattr(cfg, "model", "")}{vis_tag}'
     return reply, label
@@ -773,8 +904,10 @@ def run_workshop_ai_turn(
     selected_part: str = '',
     auto_apply: bool = False,
     prefer_llm: bool = True,
+    history: list[dict[str, str]] | None = None,
     data_root: Path | None = None,
     settings: dict[str, Any] | None = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Run one AI-Native Workshop turn, using configured LLM/VLM tool-calling or deterministic local planner."""
     eff_root = Path(data_root).resolve() if data_root is not None else resolve_data_root()
@@ -784,11 +917,22 @@ def run_workshop_ai_turn(
         current_spec=dict(current_spec or {}),
         selected_part=str(selected_part or '').strip(),
         settings=dict(settings or {}),
+        on_progress=on_progress,
     )
     clean_prompt = str(prompt or '').strip()
     if not clean_prompt:
-        clean_prompt = '自动检测并修复当前 Mod 的裙子绑腿问题，生成平滑裙骨权重与大腿防穿模碰撞体。'
+        return {
+            'reply': '请输入你想做的修改或问题，或点击上方快捷任务开始。',
+            'modeUsed': 'local_planner',
+            'visionEnabled': False,
+            'toolTrace': [],
+            'autorigDetect': None,
+            'autorigSolution': None,
+            'autorigApply': None,
+            'specPatch': None,
+        }
 
+    state.emit_progress('init', 4, '正在启动 AI 工坊任务...')
     mode_used = 'local_planner'
     reply = ''
 
@@ -796,7 +940,13 @@ def run_workshop_ai_turn(
         cfg = _resolve_active_llm_config(eff_root, settings)
         if cfg is not None:
             try:
-                reply, mode_used = _run_llm_agent(state, clean_prompt, cfg, auto_apply=auto_apply)
+                reply, mode_used = _run_llm_agent(
+                    state,
+                    clean_prompt,
+                    cfg,
+                    auto_apply=auto_apply,
+                    history=history,
+                )
             except Exception as exc:
                 state.record_tool('llm_fallback', {}, f'LLM 调用失败，已降级本地规划器: {exc}', 0.0, ok=False)
                 # If the LLM already produced a valid solution before hitting a limit, preserve it
@@ -813,8 +963,11 @@ def run_workshop_ai_turn(
                 mode_used = 'local_planner (fallback)'
 
     if not reply:
+        state.emit_progress('local_planner', 8, '正在使用本地智能规划器执行...')
         reply = _run_local_smart_planner(state, clean_prompt, auto_apply=auto_apply)
         mode_used = 'local_planner'
+
+    state.emit_progress('done', 100, '制作方案已就绪')
 
     return {
         'reply': reply,

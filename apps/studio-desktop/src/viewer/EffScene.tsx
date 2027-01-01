@@ -18,8 +18,13 @@ import { captureBackdrop } from './stageBackdrop';
 import { loadStudioStage } from './studioStage';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ViewerAnimator, type PlaybackState } from './animation';
-import { AutoClothRuntime } from './autoClothRuntime';
+import { AutoClothRuntime, type ClothGrabIndicatorState } from './autoClothRuntime';
 import { BoneInteractRuntime } from './boneInteract';
+import {
+  FreeBoneTugController,
+  LiveAutoRigSkinController,
+  type ForceIndicatorState,
+} from './clothLivePreview';
 import { FaceExpressionRig, type WarfarinFaceRigData } from './faceRig';
 import type { ViewerBonePullRule, ViewerInteractHandle } from './materialBindings';
 import {
@@ -34,7 +39,12 @@ import {
   type WorkshopMaterialPreviewSpec,
   type WorkshopPickMode,
 } from './workshopOverlay';
-import { SkirtAutoRigPreviewController, type SkirtPreviewOptions } from './skirtPreview';
+import {
+  SkirtAutoRigPreviewController,
+  type AutoRigComponentHighlightSpec,
+  type BoneWeightInspectSummary,
+  type SkirtPreviewOptions,
+} from './skirtPreview';
 import type { AutoRigSolveResult } from '../rpc/schema';
 import {
   applyShadingConfig,
@@ -282,6 +292,9 @@ export interface EffSceneHandle {
     solution: AutoRigSolveResult | null,
     options?: Partial<SkirtPreviewOptions>,
   ) => void;
+  setWorkshopAutoRigComponentHighlight: (spec: AutoRigComponentHighlightSpec | null) => void;
+  setWorkshopBoneWeightInspect: (boneName: string | null) => BoneWeightInspectSummary | null;
+  pulseWorkshopClothGust: () => void;
   setAutoClothEnabled: (enabled: boolean) => void;
   setWorkshopMeshesVisible: (visible: boolean) => void;
 }
@@ -408,6 +421,9 @@ export function EffScene({
     faceRig: FaceExpressionRig | null;
     boneInteract: BoneInteractRuntime;
     autoCloth: AutoClothRuntime;
+    liveAutoRigSkin: LiveAutoRigSkinController;
+    freeBoneTug: FreeBoneTugController;
+    baseAutoClothConfig: import('./autoClothRuntime').ClothConfig | null;
     interactDefs?: ViewerInteractHandle[];
     bonePullRules?: ViewerBonePullRule[];
     shading: EffShadingConfig;
@@ -591,6 +607,8 @@ export function EffScene({
     const animator = new ViewerAnimator();
     const boneInteract = new BoneInteractRuntime();
     const autoCloth = new AutoClothRuntime();
+    const liveAutoRigSkin = new LiveAutoRigSkinController();
+    const freeBoneTug = new FreeBoneTugController();
     let pendingClothStepDt = 0;
     const interactIndicatorGeo = new THREE.SphereGeometry(1, 20, 14);
     const interactIndicatorMat = new THREE.MeshBasicMaterial({
@@ -606,8 +624,56 @@ export function EffScene({
     interactIndicator.frustumCulled = false;
     scene.add(interactIndicator);
 
+    const forceTargetDotGeo = new THREE.SphereGeometry(1, 16, 12);
+    const forceTargetDotMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.78,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const forceTargetDot = new THREE.Mesh(forceTargetDotGeo, forceTargetDotMat);
+    forceTargetDot.visible = false;
+    forceTargetDot.renderOrder = 10000;
+    forceTargetDot.frustumCulled = false;
+    scene.add(forceTargetDot);
+
+    const forceTetherPos = new Float32Array(6);
+    const forceTetherGeo = new THREE.BufferGeometry();
+    forceTetherGeo.setAttribute('position', new THREE.BufferAttribute(forceTetherPos, 3));
+    const forceTetherMat = new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.9,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const forceTetherLine = new THREE.Line(forceTetherGeo, forceTetherMat);
+    forceTetherLine.visible = false;
+    forceTetherLine.renderOrder = 9998;
+    forceTetherLine.frustumCulled = false;
+    scene.add(forceTetherLine);
+
+    const clothGrabInd: ClothGrabIndicatorState = {
+      visible: false,
+      dragging: false,
+      anchor: new THREE.Vector3(),
+      target: new THREE.Vector3(),
+      radius: 0.03,
+    };
+    const boneTugInd: ForceIndicatorState = {
+      visible: false,
+      dragging: false,
+      anchor: new THREE.Vector3(),
+      target: new THREE.Vector3(),
+      radius: 0.03,
+      mode: 'bone',
+    };
+
     const domEl = renderer.domElement;
     let activeDragPointerId: number | null = null;
+    let activeClothGrabPointerId: number | null = null;
+    let activeBoneTugPointerId: number | null = null;
     let prevControlsEnabled = true;
     const toNdc = (e: PointerEvent): [number, number] => {
       const rect = domEl.getBoundingClientRect();
@@ -689,8 +755,7 @@ export function EffScene({
         pickDownPos = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
         return;
       }
-      if (!boneInteract.hasHandles) return;
-      if (boneInteract.beginDrag(nx, ny, studioCam.active)) {
+      if (boneInteract.hasHandles && boneInteract.beginDrag(nx, ny, studioCam.active)) {
         activeDragPointerId = e.pointerId;
         prevControlsEnabled = controls.enabled;
         controls.enabled = false;
@@ -702,6 +767,37 @@ export function EffScene({
           // Ignore synthetic events without pointer capture support.
         }
         domEl.style.cursor = 'grabbing';
+        return;
+      }
+      if (workshopPickMode === 'interact') {
+        if (autoCloth.hasCloth && autoCloth.beginGrab(nx, ny, studioCam.active, meshes)) {
+          activeClothGrabPointerId = e.pointerId;
+          prevControlsEnabled = controls.enabled;
+          controls.enabled = false;
+          e.stopPropagation();
+          e.preventDefault();
+          try {
+            domEl.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore
+          }
+          domEl.style.cursor = 'grabbing';
+          return;
+        }
+        if (freeBoneTug.beginDrag(nx, ny, studioCam.active, meshes)) {
+          activeBoneTugPointerId = e.pointerId;
+          prevControlsEnabled = controls.enabled;
+          controls.enabled = false;
+          e.stopPropagation();
+          e.preventDefault();
+          try {
+            domEl.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore
+          }
+          domEl.style.cursor = 'grabbing';
+          return;
+        }
       }
     };
     const onInteractPointerMove = (e: PointerEvent) => {
@@ -722,18 +818,78 @@ export function EffScene({
         e.stopPropagation();
         return;
       }
-      if (!boneInteract.hasHandles) return;
-      if (activeDragPointerId === e.pointerId && boneInteract.isDragging) {
+      if (activeClothGrabPointerId === e.pointerId && autoCloth.isGrabbing) {
+        autoCloth.moveGrab(nx, ny, studioCam.active);
+        e.stopPropagation();
+        return;
+      }
+      if (activeBoneTugPointerId === e.pointerId && freeBoneTug.isDragging) {
+        freeBoneTug.moveDrag(nx, ny, studioCam.active);
+        e.stopPropagation();
+        return;
+      }
+      if (boneInteract.hasHandles && activeDragPointerId === e.pointerId && boneInteract.isDragging) {
         boneInteract.moveDrag(nx, ny, studioCam.active);
         e.stopPropagation();
         return;
       }
       if (e.buttons === 0) {
-        const over = boneInteract.hover(nx, ny, studioCam.active);
-        domEl.style.cursor = over ? 'grab' : '';
+        if (boneInteract.hasHandles && boneInteract.hover(nx, ny, studioCam.active)) {
+          autoCloth.clearGrabHover();
+          freeBoneTug.clearHover();
+          domEl.style.cursor = 'grab';
+          return;
+        }
+        if (workshopPickMode === 'interact') {
+          if (autoCloth.hasCloth && autoCloth.hoverGrab(nx, ny, studioCam.active, meshes)) {
+            freeBoneTug.clearHover();
+            domEl.style.cursor = 'grab';
+            return;
+          }
+          autoCloth.clearGrabHover();
+          if (freeBoneTug.hover(nx, ny, studioCam.active, meshes)) {
+            domEl.style.cursor = 'grab';
+            return;
+          }
+          domEl.style.cursor = '';
+          return;
+        }
+        domEl.style.cursor = '';
       }
     };
     const finishInteractDrag = (e: PointerEvent) => {
+      if (activeClothGrabPointerId === e.pointerId) {
+        activeClothGrabPointerId = null;
+        autoCloth.endGrab();
+        controls.enabled = prevControlsEnabled;
+        try {
+          if (domEl.hasPointerCapture(e.pointerId)) domEl.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+        const [nx, ny] = toNdc(e);
+        domEl.style.cursor =
+          workshopPickMode === 'interact' && autoCloth.hoverGrab(nx, ny, studioCam.active, meshes)
+            ? 'grab'
+            : '';
+        return;
+      }
+      if (activeBoneTugPointerId === e.pointerId) {
+        activeBoneTugPointerId = null;
+        freeBoneTug.endDrag();
+        controls.enabled = prevControlsEnabled;
+        try {
+          if (domEl.hasPointerCapture(e.pointerId)) domEl.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+        const [nx, ny] = toNdc(e);
+        domEl.style.cursor =
+          workshopPickMode === 'interact' && freeBoneTug.hover(nx, ny, studioCam.active, meshes)
+            ? 'grab'
+            : '';
+        return;
+      }
       if (activeBrushPointerId === e.pointerId) {
         // Flush any final coalesced paint sample before closing the stroke!
         if (pendingBrushPointer.dirty && pendingBrushPointer.painting) {
@@ -812,8 +968,16 @@ export function EffScene({
     const onInteractPointerLeave = () => {
       pendingBrushPointer.dirty = false;
       workshopOverlay.brush.hideCursor();
-      if (activeDragPointerId === null && activeGizmoPointerId === null && activeBrushPointerId === null) {
+      if (
+        activeDragPointerId === null &&
+        activeClothGrabPointerId === null &&
+        activeBoneTugPointerId === null &&
+        activeGizmoPointerId === null &&
+        activeBrushPointerId === null
+      ) {
         boneInteract.clearHover();
+        autoCloth.clearGrabHover();
+        freeBoneTug.clearHover();
         domEl.style.cursor = '';
       }
     };
@@ -913,6 +1077,9 @@ export function EffScene({
       faceRig: null,
       boneInteract,
       autoCloth,
+      liveAutoRigSkin,
+      freeBoneTug,
+      baseAutoClothConfig: null,
       shading,
       stage,
       floorMesh,
@@ -1093,6 +1260,7 @@ export function EffScene({
       const st = stateRef.current;
       if (st) {
         st.boneInteract.restoreBeforeAnimation();
+        st.freeBoneTug.restoreBeforeAnimation();
         st.autoCloth.restoreBeforeAnimation();
         if (motion) {
           motion.tick(Math.min(dt / 1000, 0.1));
@@ -1154,6 +1322,7 @@ export function EffScene({
           st.faceRig.update(dt / 1000, motion?.sourceTime ?? (playback.active ? playback.currentTime : 0), motion?.part.embeddedFace);
         }
         st.boneInteract.stepAndApply(Math.min(dt / 1000, 0.05));
+        st.freeBoneTug.stepAndApply(Math.min(dt / 1000, 0.05));
         if (pendingClothStepDt > 0) {
           st.autoCloth.stepAndApply(pendingClothStepDt, playback.active, false);
           pendingClothStepDt = 0;
@@ -1186,12 +1355,58 @@ export function EffScene({
           }
         }
         const ind = st.boneInteract.getIndicatorState();
-        interactIndicator.visible = ind.visible;
+        const hasClothGrabInd = !ind.visible && st.autoCloth.getGrabIndicator(clothGrabInd);
+        const hasBoneTugInd = !ind.visible && !hasClothGrabInd && st.freeBoneTug.getIndicatorState(boneTugInd);
         if (ind.visible) {
+          interactIndicator.visible = true;
           interactIndicator.position.copy(ind.position);
           interactIndicator.scale.setScalar(ind.radius);
           interactIndicatorMat.color.setHex(ind.dragging ? 0xf59e0b : 0x38bdf8);
           interactIndicatorMat.opacity = ind.dragging ? 0.36 : 0.22;
+          forceTargetDot.visible = false;
+          forceTetherLine.visible = false;
+        } else if (hasClothGrabInd) {
+          interactIndicator.visible = true;
+          interactIndicator.position.copy(clothGrabInd.anchor);
+          interactIndicator.scale.setScalar(clothGrabInd.radius);
+          interactIndicatorMat.color.setHex(clothGrabInd.dragging ? 0x22d3ee : 0x38bdf8);
+          interactIndicatorMat.opacity = clothGrabInd.dragging ? 0.48 : 0.26;
+          forceTargetDot.visible = clothGrabInd.dragging;
+          forceTetherLine.visible = clothGrabInd.dragging;
+          if (clothGrabInd.dragging) {
+            forceTargetDot.position.copy(clothGrabInd.target);
+            forceTargetDot.scale.setScalar(0.018);
+            forceTetherPos[0] = clothGrabInd.anchor.x;
+            forceTetherPos[1] = clothGrabInd.anchor.y;
+            forceTetherPos[2] = clothGrabInd.anchor.z;
+            forceTetherPos[3] = clothGrabInd.target.x;
+            forceTetherPos[4] = clothGrabInd.target.y;
+            forceTetherPos[5] = clothGrabInd.target.z;
+            forceTetherGeo.getAttribute('position').needsUpdate = true;
+          }
+        } else if (hasBoneTugInd) {
+          interactIndicator.visible = true;
+          interactIndicator.position.copy(boneTugInd.anchor);
+          interactIndicator.scale.setScalar(boneTugInd.radius);
+          interactIndicatorMat.color.setHex(boneTugInd.dragging ? 0xf59e0b : 0x38bdf8);
+          interactIndicatorMat.opacity = boneTugInd.dragging ? 0.42 : 0.22;
+          forceTargetDot.visible = boneTugInd.dragging;
+          forceTetherLine.visible = boneTugInd.dragging;
+          if (boneTugInd.dragging) {
+            forceTargetDot.position.copy(boneTugInd.target);
+            forceTargetDot.scale.setScalar(0.016);
+            forceTetherPos[0] = boneTugInd.anchor.x;
+            forceTetherPos[1] = boneTugInd.anchor.y;
+            forceTetherPos[2] = boneTugInd.anchor.z;
+            forceTetherPos[3] = boneTugInd.target.x;
+            forceTetherPos[4] = boneTugInd.target.y;
+            forceTetherPos[5] = boneTugInd.target.z;
+            forceTetherGeo.getAttribute('position').needsUpdate = true;
+          }
+        } else {
+          interactIndicator.visible = false;
+          forceTargetDot.visible = false;
+          forceTetherLine.visible = false;
         }
         const activeMotion = motion;
         const cue =
@@ -1979,6 +2194,10 @@ export function EffScene({
           pendingBrushPointer.painting = false;
           workshopOverlay.brush.hideCursor();
         }
+        if (mode !== 'interact') {
+          autoCloth.clearGrabHover();
+          freeBoneTug.clearHover();
+        }
         domEl.style.cursor = mode === 'bone' || mode === 'brush' ? 'crosshair' : '';
       },
       setWorkshopBrushSettings: (settings) => {
@@ -2010,9 +2229,60 @@ export function EffScene({
         workshopOverlay.setLookAtPreview(lookAt);
       },
       setWorkshopAutoRigPreview: (solution, options) => {
+        const st = stateRef.current;
+        let targetKey: string | null = null;
         let targetMesh: THREE.Mesh | null = null;
         if (solution?.partId) {
           const want = solution.partId;
+          const normWant = normalizeScenePartKey(want);
+          for (const [name, mesh] of meshes.entries()) {
+            if (name === want || normalizeScenePartKey(name) === normWant) {
+              targetKey = name;
+              targetMesh = mesh;
+              break;
+            }
+          }
+        }
+        if (st) {
+          if (solution?.preview?.liveSkin && targetMesh && targetKey) {
+            const wasSame = st.liveAutoRigSkin.solveId === solution.solveId;
+            const siblings: THREE.Mesh[] = [];
+            const ol = outlines.get(targetKey);
+            if (ol) siblings.push(ol);
+            const pre = preDepths.get(targetKey);
+            if (pre) siblings.push(pre);
+            const extras = extraPasses.get(targetKey);
+            if (extras) siblings.push(...extras);
+            const liveCfg = st.liveAutoRigSkin.applySolution(
+              solution,
+              targetMesh,
+              siblings,
+              st.skeletonRoots ?? [],
+            );
+            if (liveCfg && !wasSame) {
+              st.autoCloth.configure(st.skeletonRoots ?? [], liveCfg, meshes);
+            }
+          } else if (st.liveAutoRigSkin.restore()) {
+            st.autoCloth.configure(st.skeletonRoots ?? [], st.baseAutoClothConfig, meshes);
+          }
+          if (options?.simulatePhysics !== undefined) {
+            st.autoCloth.setBreezeEnabled(Boolean(options.simulatePhysics));
+          } else if (!solution) {
+            st.autoCloth.setBreezeEnabled(false);
+          }
+        }
+        if (options) {
+          skirtPreview.setOptions(options, targetMesh);
+        }
+        skirtPreview.setSolution(solution, targetMesh);
+      },
+      pulseWorkshopClothGust: () => {
+        stateRef.current?.autoCloth.pulseGust();
+      },
+      setWorkshopAutoRigComponentHighlight: (spec) => {
+        let targetMesh: THREE.Mesh | null = null;
+        if (spec?.partId) {
+          const want = spec.partId;
           const normWant = normalizeScenePartKey(want);
           for (const [name, mesh] of meshes.entries()) {
             if (name === want || normalizeScenePartKey(name) === normWant) {
@@ -2021,10 +2291,10 @@ export function EffScene({
             }
           }
         }
-        if (options) {
-          skirtPreview.setOptions(options, targetMesh);
-        }
-        skirtPreview.setSolution(solution, targetMesh);
+        skirtPreview.setComponentHighlight(spec, targetMesh);
+      },
+      setWorkshopBoneWeightInspect: (boneName) => {
+        return skirtPreview.setBoneWeightInspect(boneName, meshes);
       },
       setAutoClothEnabled: (enabled) => {
         stateRef.current?.autoCloth.setEnabled(enabled);
@@ -2060,10 +2330,18 @@ export function EffScene({
       domEl.removeEventListener('wheel', onWorkshopWheel, { capture: true });
       domEl.style.cursor = '';
       boneInteract.restoreBeforeAnimation();
+      freeBoneTug.reset();
       autoCloth.restoreBeforeAnimation();
+      liveAutoRigSkin.dispose();
       scene.remove(interactIndicator);
       interactIndicatorGeo.dispose();
       interactIndicatorMat.dispose();
+      scene.remove(forceTargetDot);
+      forceTargetDotGeo.dispose();
+      forceTargetDotMat.dispose();
+      scene.remove(forceTetherLine);
+      forceTetherGeo.dispose();
+      forceTetherMat.dispose();
       softDepth.dispose();
       renderer.domElement.removeEventListener('webglcontextlost', resetTiming);
       resetTiming();
@@ -2133,6 +2411,8 @@ export function EffScene({
     if (!st) {
       return;
     }
+    st.liveAutoRigSkin.restore();
+    st.freeBoneTug.reset();
     for (const mesh of st.meshes.values()) {
       st.scene.remove(mesh);
     }
@@ -2467,7 +2747,8 @@ export function EffScene({
       st.faceRig = new FaceExpressionRig(st.faceRigData, st.skeletonRootRef);
     }
     st.boneInteract.configure(st.interactDefs, st.bonePullRules, st.skeletonRoots ?? []);
-    st.autoCloth.configure(st.skeletonRoots ?? [], parts.find(p => !p.packageIndex && p.autoCloth)?.autoCloth, st.meshes);
+    st.baseAutoClothConfig = parts.find(p => !p.packageIndex && p.autoCloth)?.autoCloth ?? null;
+    st.autoCloth.configure(st.skeletonRoots ?? [], st.baseAutoClothConfig, st.meshes);
     disposeSceneParts(prevParts, parts);
     prevPartsRef.current = parts;
 
