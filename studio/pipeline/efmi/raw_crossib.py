@@ -557,6 +557,7 @@ def parse_raw_crossib_components(
                 pending_colors.update((cond, dict(arm)) for cond, arm in saved.items())
 
             previous_glow = None
+            active_glow_run: tuple[tuple[str, str, int, str, str], tuple[str, ...]] | None = None
 
             def _record_texture(
                 kind: str | None, resource_name: str, slot_tok: str = ''
@@ -695,6 +696,8 @@ def parse_raw_crossib_components(
                                 pending_ttl_mask_channel,
                             ) = f[11]
                         local_branches.next_elif(rhs_c)
+                        if active_glow_run is not None and len(_full_conditions()) <= len(active_glow_run[1]):
+                            active_glow_run = None
                         continue
                     if low == 'else':
                         if frame_stack and local_branches:
@@ -730,9 +733,13 @@ def parse_raw_crossib_components(
                                 pending_ttl_mask_channel,
                             ) = f[11]
                         local_branches.next_else()
+                        if active_glow_run is not None and len(_full_conditions()) <= len(active_glow_run[1]):
+                            active_glow_run = None
                         continue
                     if low.startswith('endif'):
                         closing = local_branches.pop_endif()
+                        if active_glow_run is not None and len(_full_conditions()) < len(active_glow_run[1]):
+                            active_glow_run = None
                         frame = frame_stack.pop() if frame_stack else None
                         if frame is not None:
                             (
@@ -1067,17 +1074,38 @@ def parse_raw_crossib_components(
                         )
                         if run_raw:
                             target_name = run_raw.group(1)
+                            if target_name.casefold() == 'commandlist\\rabbitfx\\run':
+                                cur_conds = _full_conditions()
+                                if not is_non_lod0_branch(cur_conds) and not any(
+                                    _is_shadow_only_guard(c) for c in cur_conds
+                                ):
+                                    run_glow = next(
+                                        (
+                                            item for item in reversed(pending_handoffs)
+                                            if item[3] in ('GlowMap', 'Emissive')
+                                        ),
+                                        None,
+                                    )
+                                    if run_glow is not None and run_glow[4].lower() != 'null':
+                                        active_glow_run = (run_glow, tuple(cur_conds))
+                                    else:
+                                        active_glow_run = None
+                                        previous_glow = None
+                                continue
                             if target_name.casefold() == 'commandlist\\rabbitfx\\clean':
                                 active_cutouts.clear()
                                 current_raw_tex.pop('Emissive', None)
                                 _clear_color_kind(pending_colors, 'Emissive')
                                 pending_handoffs[:] = [item for item in pending_handoffs if item[3] != 'Emissive']
                                 previous_glow = None
+                                active_glow_run = None
                                 continue
                             if 'restoreinitialtextures' in target_name.lower():
                                 current_raw_tex.clear()
                                 ps_slots.clear()
                                 pending_colors.clear()
+                                previous_glow = None
+                                active_glow_run = None
                                 continue
                             if _is_raw_skip_helper(target_name):
                                 continue
@@ -1137,6 +1165,15 @@ def parse_raw_crossib_components(
                                     frame_stack[-1][4][kind] = ''
                                 else:
                                     _clear_color_kind(pending_colors, kind)
+                                if kind == 'Emissive' and (
+                                    not frame_stack
+                                    or (
+                                        active_glow_run is not None
+                                        and len(_full_conditions()) <= len(active_glow_run[1])
+                                    )
+                                ):
+                                    active_glow_run = None
+                                    previous_glow = None
                             elif kind == 'FXMap' and _is_cutout_resource(rhs_res):
                                 user_c = _filter_user_conditions(
                                     _full_conditions(), dynamic_cf
@@ -1206,6 +1243,17 @@ def parse_raw_crossib_components(
                                     'null' if res_cf == 'null' else resource_name,
                                     _full_conditions(),
                                 )
+                                if slot_low == 'ps-t60' and (
+                                    res_cf == 'null' or res_cf in ps_backups
+                                ) and (
+                                    not frame_stack
+                                    or (
+                                        active_glow_run is not None
+                                        and len(_full_conditions()) <= len(active_glow_run[1])
+                                    )
+                                ):
+                                    active_glow_run = None
+                                    previous_glow = None
                                 continue
                             if res_cf == 'null' or res_cf in ps_backups:
                                 restored = ps_backups.get(res_cf)
@@ -1291,7 +1339,12 @@ def parse_raw_crossib_components(
                     runtime_slots = {k: v for k, v in current_raw_tex.items() if k.startswith('ps-t')}
                     draw_tex = {k: v for k, v in current_raw_tex.items() if k not in runtime_slots}
                     draw_handoffs, previous_glow = _consume_draw_handoffs(
-                        pending_handoffs, previous_glow, draw_tex, pending_colors,
+                        pending_handoffs,
+                        previous_glow,
+                        draw_tex,
+                        pending_colors,
+                        condition_stack=conditions,
+                        active_glow_run=active_glow_run,
                     )
                     draw_colors = {
                         ConditionExpr(k): dict(v)

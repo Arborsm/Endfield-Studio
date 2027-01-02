@@ -1221,6 +1221,16 @@ def activate_material_emission(material: Any, addon: Any = None) -> None:
             str(k).startswith('eiem_keyword.') for k in material.keys()
         ):
             material['eiem_keyword._EMISSION'] = '1'
+    # ``EFF_Blender``'s ``set_switch(..., '_UseEmission', True)`` falls back to
+    # writing only ``eiem_float._UseEmission`` without ``eiem_keyword._EMISSION``
+    # when a material profile is unrecognized (e.g. official ``body_01`` has no
+    # ``_MetallicGlossMap``).  Ensure the keyword matches so downstream emission
+    # checks treat it as enabled.
+    use_em = str(material.get('eiem_float._UseEmission', '')).strip().casefold()
+    if use_em in ('1', '1.0', 'true'):
+        kw_em = str(material.get('eiem_keyword._EMISSION', '')).strip().casefold()
+        if kw_em not in ('1', '1.0', 'true'):
+            material['eiem_keyword._EMISSION'] = '1'
 
     for color_key in ('eiem_value4._EmissionColor', 'eiem_color._EmissionColor'):
         if color_key in material:

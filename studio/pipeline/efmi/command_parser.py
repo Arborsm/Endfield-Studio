@@ -934,13 +934,31 @@ def _is_backup_or_null_resource(name: str) -> bool:
     )
 
 
-def _consume_draw_handoffs(pending, previous_glow, textures, colors):
-    """A single Run can feed several draws. Keep its exact binding line only
-    while that map is still in the draw's scoped texture or colour state."""
-    if previous_glow and not any(item[3] in ('GlowMap', 'Emissive') for item in pending):
-        resource = previous_glow[4]
-        if textures.get('Emissive') == resource or any(arm.get('Emissive') == resource for arm in colors.values()):
+def _consume_draw_handoffs(
+    pending,
+    previous_glow,
+    textures,
+    colors,
+    *,
+    condition_stack=(),
+    active_glow_run=None,
+):
+    """A single Run can feed several draws. Keep its exact binding line while
+    that map is still in the draw's scoped texture/colour state or active
+    ``RabbitFX\\Run`` branch scope."""
+    if not any(item[3] in ('GlowMap', 'Emissive') for item in pending):
+        if previous_glow and (
+            textures.get('Emissive') == previous_glow[4]
+            or any(arm.get('Emissive') == previous_glow[4] for arm in colors.values())
+        ):
             pending.append(previous_glow)
+        elif active_glow_run is not None:
+            run_glow, run_conds = active_glow_run
+            if (
+                len(condition_stack) >= len(run_conds)
+                and tuple(condition_stack[:len(run_conds)]) == run_conds
+            ):
+                pending.append(run_glow)
     result = tuple(pending)
     pending.clear()
     glow = next((item for item in result if item[3] == 'Emissive' and item[4].lower() != 'null'), None)
@@ -1790,6 +1808,7 @@ def collect_component_draws(
             return default_condition_visible(simplified, defaults, dynamic_set)
         seen_draws: set[tuple] = set()
         previous_glow = None
+        active_glow_run: tuple[tuple[str, str, int, str, str], tuple[str, ...]] | None = None
         # Hand-offs to effect libraries seen since the previous draw, newest
         # per ``(kind)`` last: ``(file, section, line, kind, resource)``.
         pending_handoffs: list[tuple[str, str, int, str, str]] = []
@@ -2199,6 +2218,8 @@ def collect_component_draws(
                 variable_branches.switch_arm()
                 branches.next_elif(rhs_cond)
                 pass_eval.next_elif(rhs_cond)
+                if active_glow_run is not None and len(branches.conditions) <= len(active_glow_run[1]):
+                    active_glow_run = None
                 continue
             if low_code == 'else':
                 arm_was_active = pass_eval.is_active
@@ -2250,6 +2271,8 @@ def collect_component_draws(
                 variable_branches.switch_arm()
                 branches.next_else()
                 pass_eval.next_else()
+                if active_glow_run is not None and len(branches.conditions) <= len(active_glow_run[1]):
+                    active_glow_run = None
                 continue
             if low_code.startswith('endif'):
                 arm_was_active = pass_eval.is_active
@@ -2257,6 +2280,8 @@ def collect_component_draws(
                 pass_eval.pop_endif()
                 guard = branches.frames[-1][1] if branches else ''
                 last_cond = branches.pop_endif()
+                if active_glow_run is not None and len(branches.conditions) < len(active_glow_run[1]):
+                    active_glow_run = None
                 if tex_stack:
                     frame = tex_stack.pop()
                     if last_cond and arm_was_active:
@@ -2539,6 +2564,25 @@ def collect_component_draws(
                 continue
 
             if re.fullmatch(
+                r'run\s*=\s*CommandList\\RabbitFX\\Run',
+                code,
+                re.IGNORECASE,
+            ):
+                if not is_non_lod0_branch(condition_stack) and not any(
+                    _is_shadow_only_guard(c) for c in condition_stack
+                ):
+                    run_glow = next(
+                        (item for item in reversed(pending_handoffs) if item[3] in ('GlowMap', 'Emissive')),
+                        None,
+                    )
+                    if run_glow is not None and run_glow[4].lower() != 'null':
+                        active_glow_run = (run_glow, tuple(condition_stack))
+                    else:
+                        active_glow_run = None
+                        previous_glow = None
+                continue
+
+            if re.fullmatch(
                 r'run\s*=\s*CommandList\\RabbitFX\\Clean(?:Textures)?',
                 code,
                 re.IGNORECASE,
@@ -2549,6 +2593,7 @@ def collect_component_draws(
                     _clear_color_kind(pending_color_bindings, 'Emissive')
                     pending_handoffs[:] = [item for item in pending_handoffs if item[3] != 'Emissive']
                     previous_glow = None
+                    active_glow_run = None
                 continue
 
             if re.fullmatch(
@@ -2564,6 +2609,8 @@ def collect_component_draws(
                 current_ps_slots = {}
                 active_cutouts = []
                 pending_color_bindings.clear()
+                previous_glow = None
+                active_glow_run = None
                 continue
 
             rnull = rabbitfx_null_re.match(code)
@@ -2575,6 +2622,12 @@ def collect_component_draws(
                 else:
                     _clear_color_kind(pending_color_bindings, kind)
                     pending_handoffs[:] = [item for item in pending_handoffs if item[3] != kind]
+                if kind == 'Emissive' and (
+                    not tex_stack
+                    or (active_glow_run is not None and len(condition_stack) <= len(active_glow_run[1]))
+                ):
+                    active_glow_run = None
+                    previous_glow = None
                 continue
 
             tex = texture_bind_re.search(code)
@@ -2623,6 +2676,12 @@ def collect_component_draws(
                             current_texture_refs[restored[0]] = restored[1]
                         elif old is not None:
                             _recompute_from_ps_slots(old[0])
+                        if slot_tok == 'ps-t60' and (
+                            not tex_stack
+                            or (active_glow_run is not None and len(condition_stack) <= len(active_glow_run[1]))
+                        ):
+                            active_glow_run = None
+                            previous_glow = None
                 elif slot_tok in _CUTOUT_SLOTS:
                     if rhs_cf.endswith('cutoutselected'):
                         if not active_cutouts and cutout_selected_res:
@@ -2698,7 +2757,12 @@ def collect_component_draws(
                         else None
                     )
                     handoffs, previous_glow = _consume_draw_handoffs(
-                        pending_handoffs, previous_glow, draw_textures, draw_colors,
+                        pending_handoffs,
+                        previous_glow,
+                        draw_textures,
+                        draw_colors,
+                        condition_stack=condition_stack,
+                        active_glow_run=active_glow_run,
                     )
                     for (
                         arm_conds,
@@ -3059,7 +3123,12 @@ def collect_component_draws(
                 continue
             seen_draws.add(key)
             handoffs, previous_glow = _consume_draw_handoffs(
-                pending_handoffs, previous_glow, draw_textures, draw_colors,
+                pending_handoffs,
+                previous_glow,
+                draw_textures,
+                draw_colors,
+                condition_stack=condition_stack,
+                active_glow_run=active_glow_run,
             )
             draw = DrawRange(
                 component_id=cid,
