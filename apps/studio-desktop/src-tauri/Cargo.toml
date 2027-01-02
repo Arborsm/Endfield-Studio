@@ -1,6 +1,6 @@
 [package]
 name = "studio-desktop"
-version = "1.9.2"
+version = "1.9.3"
 description = "Endfield Studio desktop shell"
 edition = "2021"
 rust-version = "1.77"
