@@ -27,7 +27,11 @@ import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from studio.core.effkeys import validate_eff_key
+from studio.core.effkeys import (
+    FALLBACK_SWITCH_KEYS,
+    RESERVED_SWITCH_KEYS,
+    validate_eff_key,
+)
 from studio.pipeline.efmi.keymap import normalize_key_token, split_key_chord
 
 _ENVELOPE = struct.Struct('<16sIIQQ32s')
@@ -36,18 +40,8 @@ _ENVELOPE_VERSION = 3
 _KIND_MATERIAL = 2
 _MATERIAL_MARKER = 'EFF_AUTHOR_MATERIAL_EDITS/1'
 
-RESERVED_KEYS = {
-    'F9', 'F10', 'F11', 'F12', 'INSERT', 'INS', 'HOME', 'END', 'ESCAPE', 'ESC',
-    'PRINTSCREEN', 'ALT+F4',
-}
-FALLBACK_KEYS = (
-    [f'CTRL+SHIFT+{i}' for i in range(1, 10)]
-    + [f'CTRL+ALT+{i}' for i in range(1, 10)]
-    + [f'CTRL+SHIFT+{c}' for c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']
-    + [f'CTRL+ALT+{c}' for c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']
-    + [f'ALT+{i}' for i in range(1, 10)]
-    + [f'F{i}' for i in range(4, 9)]
-)
+RESERVED_KEYS = RESERVED_SWITCH_KEYS
+FALLBACK_KEYS = FALLBACK_SWITCH_KEYS
 
 
 @dataclass

@@ -266,15 +266,17 @@ RESERVED_SWITCH_KEYS = frozenset({
     'ALT+F4',
 })
 FALLBACK_SWITCH_KEYS = tuple(
-    [f'{mod}+{i}' for mod in ('CTRL+SHIFT', 'CTRL+ALT', 'SHIFT+ALT') for i in range(1, 10)]
+    [f'{mod}+{i}' for mod in ('CTRL+SHIFT', 'SHIFT+ALT') for i in range(1, 10)]
     + [
         f'{mod}+{letter}'
-        for mod in ('CTRL+SHIFT', 'CTRL+ALT')
+        for mod in ('CTRL+SHIFT', 'SHIFT+ALT')
         for letter in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
     ]
     + [f'{mod}+F{i}' for mod in ('CTRL', 'SHIFT') for i in range(1, 9)]
     + [f'{mod}+{i}' for mod in ('ALT', 'CTRL', 'SHIFT') for i in range(1, 10)]
     + [f'F{i}' for i in (*range(4, 9), *range(13, 25))]
+    + [f'CTRL+ALT+{i}' for i in range(1, 10)]
+    + [f'CTRL+ALT+{letter}' for letter in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']
 )
 
 
