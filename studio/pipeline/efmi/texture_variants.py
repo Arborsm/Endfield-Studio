@@ -20,10 +20,12 @@ image per property.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import re
 import shutil
 import struct
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -358,16 +360,32 @@ def _repair_hair_material_payload(payload: bytes) -> bytes | None:
     return ('\n'.join(out) + '\n').encode('utf-8')
 
 
+def _payload_has_hair_brow_mask(payload: bytes) -> bool:
+    """Return True when the EFFMAT payload or its embedded import record names ``_HairBrowMask``."""
+    if b'_HairBrowMask' in payload:
+        return True
+    for line in payload.splitlines():
+        if line.startswith(b';EFF_MATERIAL_IMPORT_ZLIB='):
+            encoded = line.split(b'=', 1)[1].strip()
+            try:
+                raw = zlib.decompress(base64.b64decode(encoded, validate=True))
+            except (ValueError, zlib.error):
+                continue
+            if b'_HairBrowMask' in raw:
+                return True
+    return False
+
+
 def repair_hair_materials(package: Path) -> dict[str, int]:
     """Clamp custom hair brow masks and drop the unusable ``_LineMap`` override.
 
     A fresh conversion binds both ``_HairBrowMask`` and ``_LineMap``.  The mask
     is what keeps the back of the hair covered, but its default threshold cuts
-    the custom bangs; the line map adds nothing and can be stale.  Material
-    sections that only replace ``_BaseMap`` (for example a recolored official
-    hair material) inherit ``_HairBrowMask`` from the source material payload,
-    so they need the same threshold repair even though the INI section has no
-    ``texture._HairBrowMask`` line.  Non-hair materials are left unchanged.
+    the custom bangs; the line map adds nothing and can be stale.  Any hair
+    material ``.effres`` carrying ``_HairBrowMask`` (in plaintext or inside an
+    embedded ``;EFF_MATERIAL_IMPORT_ZLIB=`` record) inherits that mask even
+    when its INI section only overrides ``_BaseMap``, ``_EmissionMap``, or
+    other non-mask properties.  Non-hair materials are left unchanged.
     """
     mod_ini = _package_ini(package)
     if mod_ini is None:
@@ -379,9 +397,6 @@ def repair_hair_materials(package: Path) -> dict[str, int]:
         if not section.name.startswith('Material'):
             continue
         binds_mask = bool(_kv(section, 'texture._HairBrowMask'))
-        binds_base = bool(_kv(section, 'texture._BaseMap'))
-        if not (binds_mask or binds_base):
-            continue
         if binds_mask:
             kept = [
                 line
@@ -401,10 +416,9 @@ def repair_hair_materials(package: Path) -> dict[str, int]:
         if decoded is None:
             continue
         values, payload = decoded
-        # A BaseMap-only recolour still inherits the source mask.  Confirm the
-        # payload actually carries that mask before touching an unrelated
-        # material that merely happens to bind _BaseMap.
-        if not binds_mask and b'_HairBrowMask' not in payload:
+        # Confirm the payload (or its embedded import snapshot) actually
+        # carries _HairBrowMask before touching any material section.
+        if not binds_mask and not _payload_has_hair_brow_mask(payload):
             continue
         repaired_payload = _repair_hair_material_payload(payload)
         if repaired_payload is None:
