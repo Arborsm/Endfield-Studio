@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cwchar>
 #include <filesystem>
@@ -16,6 +17,9 @@ int wmain(int argc, wchar_t** argv) {
   bool autoTest = false;
   std::string language;
   bool panelShot = false;
+  bool appearanceShot = false;
+  int uiScaleArg = -1;
+  int fontScaleArg = -1;
   int hover = -1;
   std::string panelTab;
   fs::path shotPath;
@@ -41,6 +45,12 @@ int wmain(int argc, wchar_t** argv) {
       }
       hover = static_cast<int>(parsed);
       panelShot = true;
+    } else if (arg == L"--appearance") {
+      appearanceShot = true;
+    } else if (arg == L"--ui-scale" && i + 1 < argc) {
+      uiScaleArg = std::wcstol(argv[++i], nullptr, 10);
+    } else if (arg == L"--font-scale" && i + 1 < argc) {
+      fontScaleArg = std::wcstol(argv[++i], nullptr, 10);
     } else if (arg == L"--screenshot" && i + 1 < argc) {
       shotPath = argv[++i];
     } else if (arg == L"--shot-lightbox" && i + 1 < argc) {
@@ -98,6 +108,9 @@ int wmain(int argc, wchar_t** argv) {
       std::fprintf(stderr, "SHOT: Create failed\n");
       return 3;
     }
+    if (uiScaleArg > 0) ui.uiScalePct = std::clamp(uiScaleArg, 75, 150);
+    if (fontScaleArg > 0) ui.fontScalePct = std::clamp(fontScaleArg, 80, 140);
+    if (appearanceShot) ui.appearanceOpen = true;
     // --panel [tab-id] uses the same drawer and binding validation as the game;
     // a package needs no preview.jpg or synthetic UI state for this capture.
     SwitcherUI::PanelView* chosenPanel = nullptr;

@@ -355,7 +355,7 @@ void Manager::ReconcileLibraryPlacementLocked() {
 }
 
 void Manager::SaveUiPrefs(int posX, int posY, int width, int height, int opacityPct,
-                          int bgAlphaPct, int theme) {
+                          int bgAlphaPct, int theme, int uiScale, int fontScale) {
   std::lock_guard<std::mutex> lk(mtx);
   uiPosX = posX;
   uiPosY = posY;
@@ -364,6 +364,8 @@ void Manager::SaveUiPrefs(int posX, int posY, int width, int height, int opacity
   uiOpacityPct = std::clamp(opacityPct, 35, 100);
   uiBgAlphaPct = std::clamp(bgAlphaPct, 20, 100);
   uiTheme = std::clamp(theme, 0, 3);
+  uiScalePct = std::clamp(uiScale, 75, 150);
+  uiFontScalePct = std::clamp(fontScale, 80, 140);
   SaveStateLocked();
 }
 
@@ -380,6 +382,8 @@ void Manager::SaveStateLocked() {
   ofs << "ui_opacity=" << std::clamp(uiOpacityPct, 35, 100) << "\r\n";
   ofs << "ui_bg_alpha=" << std::clamp(uiBgAlphaPct, 20, 100) << "\r\n";
   ofs << "ui_theme=" << std::clamp(uiTheme, 0, 3) << "\r\n";
+  ofs << "ui_scale=" << std::clamp(uiScalePct, 75, 150) << "\r\n";
+  ofs << "ui_font_scale=" << std::clamp(uiFontScalePct, 80, 140) << "\r\n";
   for (const auto& key : multiModCharacters) ofs << "multi=" << key << "\r\n";
   for (const auto& fn : suspendedFolders) {
     ofs << "mod=" << WideToUtf8(fn) << "\r\n";
@@ -403,6 +407,8 @@ void Manager::LoadStateLocked() {
   uiOpacityPct = 96;
   uiBgAlphaPct = 96;
   uiTheme = 0;
+  uiScalePct = 100;
+  uiFontScalePct = 100;
   std::ifstream ifs(stateFile, std::ios::binary);
   if (!ifs) return;
   auto parseInt = [](const std::string& s, int fallback) -> int {
@@ -433,6 +439,10 @@ void Manager::LoadStateLocked() {
       uiBgAlphaPct = std::clamp(parseInt(line.substr(12), 96), 20, 100);
     } else if (line.rfind("ui_theme=", 0) == 0) {
       uiTheme = std::clamp(parseInt(line.substr(9), 0), 0, 3);
+    } else if (line.rfind("ui_scale=", 0) == 0) {
+      uiScalePct = std::clamp(parseInt(line.substr(9), 100), 75, 150);
+    } else if (line.rfind("ui_font_scale=", 0) == 0) {
+      uiFontScalePct = std::clamp(parseInt(line.substr(14), 100), 80, 140);
     } else if (line.rfind("multi=", 0) == 0 && line.size() > 6) {
       multiModCharacters.insert(line.substr(6));
     } else if (line.rfind("mod=", 0) == 0) {

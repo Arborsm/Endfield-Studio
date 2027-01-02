@@ -113,6 +113,7 @@ std::atomic<bool> g_stopping{false};
 std::atomic<bool> g_english{false};
 std::atomic<bool> g_requestHide{false};
 std::atomic<bool> g_requestToggle{false};
+float g_uiScale = 1.0f;
 HMODULE g_module = nullptr;
 
 bool DetectDefaultEnglish() noexcept {
@@ -164,18 +165,20 @@ bool IsGameOrSelfForeground(HWND panelHwnd, HWND pickHwnd) noexcept {
 }
 
 void DrawPillBadge(const char* text, ImVec4 bg, ImVec4 fg) {
+  const float s = g_uiScale;
   ImGui::PushStyleColor(ImGuiCol_Button, bg);
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, bg);
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, bg);
   ImGui::PushStyleColor(ImGuiCol_Text, fg);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {8.f, 2.5f});
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.f * s);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {8.f * s, 2.5f * s});
   ImGui::SmallButton(text);
   ImGui::PopStyleVar(2);
   ImGui::PopStyleColor(4);
 }
 
 bool DrawAccentButton(const char* label, const Palette& p, bool primary) {
+  const float s = g_uiScale;
   ImVec4 bg = primary ? ImVec4(0.88f, 0.70f, 0.06f, 1.0f) : p.frameBg;
   ImVec4 hov = primary ? ImVec4(0.96f, 0.79f, 0.14f, 1.0f) : p.frameHover;
   ImVec4 act = primary ? ImVec4(0.76f, 0.59f, 0.04f, 1.0f) : p.frameActive;
@@ -184,8 +187,8 @@ bool DrawAccentButton(const char* label, const Palette& p, bool primary) {
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hov);
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, act);
   ImGui::PushStyleColor(ImGuiCol_Text, fg);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {10.f, 5.f});
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.f * s);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {10.f * s, 5.f * s});
   const bool clicked = ImGui::Button(label);
   ImGui::PopStyleVar(2);
   ImGui::PopStyleColor(4);
@@ -193,6 +196,7 @@ bool DrawAccentButton(const char* label, const Palette& p, bool primary) {
 }
 
 bool DrawNavPill(const char* label, bool active, const Palette& p) {
+  const float s = g_uiScale;
   ImVec4 bg = active ? p.accentSoft : p.frameBg;
   ImVec4 hov = active ? ImVec4(p.accent.x, p.accent.y, p.accent.z, 0.28f) : p.frameHover;
   ImVec4 fg = active ? p.accent : p.textSecondary;
@@ -200,8 +204,8 @@ bool DrawNavPill(const char* label, bool active, const Palette& p) {
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hov);
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, hov);
   ImGui::PushStyleColor(ImGuiCol_Text, fg);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {9.f, 4.5f});
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.f * s);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {9.f * s, 4.5f * s});
   const bool clicked = ImGui::Button(label);
   ImGui::PopStyleVar(2);
   ImGui::PopStyleColor(4);
@@ -251,10 +255,19 @@ class PanelWindow {
   int expandedHeight = 520;
   float opacity = 0.94f;
   int themeId = 0;  // 0=Dark, 1=Glass, 2=PureBlack, 3=Light
+  float uiScale = 1.0f;
   float fontScale = 1.0f;
   bool collapsed = false;
   bool showAppearance = false;
   int headerButtonsWidth = 136;
+
+  int CollapsedHeight() const noexcept {
+    return std::max(kCollapsedHeight, int(std::lround(float(kCollapsedHeight) * uiScale)));
+  }
+
+  int HeaderDragHeight() const noexcept {
+    return std::max(34, int(std::lround(38.0f * uiScale)));
+  }
   ULONGLONG copiedUntil = 0;
   Palette palette{};
 
@@ -302,7 +315,8 @@ class PanelWindow {
           else if (k == "h") expandedHeight = height = std::clamp(std::stoi(v), kMinHeight, 1200);
           else if (k == "opacity") opacity = std::clamp(std::stof(v), 0.35f, 1.0f);
           else if (k == "theme") themeId = std::clamp(std::stoi(v), 0, 3);
-          else if (k == "font_scale") fontScale = std::clamp(std::stof(v), 0.85f, 1.30f);
+          else if (k == "ui_scale") uiScale = std::clamp(std::stof(v), 0.75f, 1.50f);
+          else if (k == "font_scale") fontScale = std::clamp(std::stof(v), 0.80f, 1.40f);
         } catch (...) {
         }
       }
@@ -331,6 +345,7 @@ class PanelWindow {
       out << "h=" << (collapsed ? expandedHeight : height) << "\r\n";
       out << "opacity=" << opacity << "\r\n";
       out << "theme=" << themeId << "\r\n";
+      out << "ui_scale=" << uiScale << "\r\n";
       out << "font_scale=" << fontScale << "\r\n";
     } catch (...) {
     }
@@ -357,6 +372,7 @@ class PanelWindow {
 
   void ApplyTheme() noexcept {
     palette = MakeThemePalette(themeId);
+    g_uiScale = std::clamp(uiScale, 0.75f, 1.50f);
     if (hwnd) {
       if (HMODULE dwm = LoadLibraryW(L"dwmapi.dll")) {
         using DwmSetAttrFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
@@ -368,15 +384,17 @@ class PanelWindow {
     }
     if (!gui) return;
     ImGui::SetCurrentContext(gui);
-    if (palette.isLight) ImGui::StyleColorsLight();
-    else ImGui::StyleColorsDark();
-    ImGuiStyle& st = ImGui::GetStyle();
+    ImGuiStyle st{};
+    if (palette.isLight) ImGui::StyleColorsLight(&st);
+    else ImGui::StyleColorsDark(&st);
     st.WindowRounding = 0.f;
     st.ChildRounding = 9.f;
     st.FrameRounding = 6.f;
     st.PopupRounding = 7.f;
     st.ScrollbarRounding = 6.f;
     st.WindowBorderSize = 0.f;
+    st.ScaleAllSizes(g_uiScale);
+    st.FontScaleMain = g_uiScale * std::clamp(fontScale, 0.80f, 1.40f);
     st.Colors[ImGuiCol_WindowBg] = palette.windowBg;
     st.Colors[ImGuiCol_ChildBg] = palette.cardBg;
     st.Colors[ImGuiCol_Border] = palette.borderSubtle;
@@ -390,6 +408,7 @@ class PanelWindow {
     st.Colors[ImGuiCol_HeaderActive] = ImVec4(palette.accent.x, palette.accent.y, palette.accent.z, 0.38f);
     st.Colors[ImGuiCol_SliderGrab] = palette.accent;
     st.Colors[ImGuiCol_SliderGrabActive] = palette.accent;
+    ImGui::GetStyle() = st;
   }
 
   void ApplyWindowSize(int newW, int newH) noexcept {
@@ -398,7 +417,7 @@ class PanelWindow {
     const int maxH = std::max(kMinHeight, int(wa.bottom - wa.top) - 24);
     width = std::clamp(newW, kMinWidth, maxW);
     expandedHeight = std::clamp(newH, kMinHeight, maxH);
-    height = collapsed ? kCollapsedHeight : expandedHeight;
+    height = collapsed ? CollapsedHeight() : expandedHeight;
     if (hwnd) {
       RECT rc{};
       GetWindowRect(hwnd, &rc);
@@ -433,7 +452,7 @@ class PanelWindow {
     collapsed = fold;
     if (collapsed) {
       if (height >= kMinHeight) expandedHeight = height;
-      height = kCollapsedHeight;
+      height = CollapsedHeight();
     } else {
       height = std::max(kMinHeight, expandedHeight);
     }
@@ -446,6 +465,7 @@ class PanelWindow {
   void ResetAppearance() noexcept {
     opacity = 0.94f;
     themeId = 0;
+    uiScale = 1.0f;
     fontScale = 1.0f;
     collapsed = false;
     ApplyTheme();
@@ -745,7 +765,7 @@ class PanelWindow {
     if (msg == WM_GETMINMAXINFO && self) {
       auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
       mmi->ptMinTrackSize.x = kMinWidth;
-      mmi->ptMinTrackSize.y = self->collapsed ? kCollapsedHeight : kMinHeight;
+      mmi->ptMinTrackSize.y = self->collapsed ? self->CollapsedHeight() : kMinHeight;
       return 0;
     }
     if (msg == WM_ENTERSIZEMOVE && self) {
@@ -769,7 +789,7 @@ class PanelWindow {
     if (msg == WM_SIZE && self && wp != SIZE_MINIMIZED) {
       self->width = std::max(kMinWidth, int(LOWORD(lp)));
       const int nh = int(HIWORD(lp));
-      self->height = self->collapsed ? kCollapsedHeight : std::max(kMinHeight, nh);
+      self->height = self->collapsed ? self->CollapsedHeight() : std::max(kMinHeight, nh);
       if (!self->collapsed && nh >= kMinHeight) self->expandedHeight = nh;
       return 0;
     }
@@ -798,7 +818,7 @@ class PanelWindow {
       if (right) return HTRIGHT;
       if (top) return HTTOP;
       if (bottom) return HTBOTTOM;
-      if (pt.y < 38 && pt.x < self->width - self->headerButtonsWidth - 20) return HTCAPTION;
+      if (pt.y < self->HeaderDragHeight() && pt.x < self->width - self->headerButtonsWidth - 20) return HTCAPTION;
       return HTCLIENT;
     }
     if (msg == WM_KEYDOWN && wp == VK_ESCAPE && self) {
@@ -1018,12 +1038,14 @@ class PanelWindow {
 
   void DrawContent() {
     const auto state = EFF_UI_CommandV1(0);
+    const float s = std::clamp(uiScale, 0.75f, 1.50f);
+    g_uiScale = s;
 
     auto beginCard = [&](const char* id) {
       ImGui::PushStyleColor(ImGuiCol_ChildBg, palette.cardBg);
       ImGui::PushStyleColor(ImGuiCol_Border, palette.borderSubtle);
-      ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 9.f);
-      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {12.f, 10.f});
+      ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 9.f * s);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {12.f * s, 10.f * s});
       return ImGui::BeginChild(id, {0.f, 0.f}, ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     };
     auto endCard = [&]() {
@@ -1033,23 +1055,22 @@ class PanelWindow {
     };
 
     // Custom frameless header bar (draggable via WM_NCHITTEST HTCAPTION, dbl-click folds)
-    ImGui::SetWindowFontScale(fontScale);
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(palette.accent, "%s", Loc(u8"UI 贴图插件", "UI Textures"));
-    if (width >= 430) {
+    if (float(width) >= 430.f * s) {
       ImGui::SameLine();
       DrawPillBadge("Home", palette.frameBg, palette.textSecondary);
     }
-    if (width >= 490) {
+    if (float(width) >= 490.f * s) {
       ImGui::SameLine();
       DrawPillBadge(Loc(u8"独立模式", "Standalone"), palette.goodSoft, palette.good);
     }
     const char* dispLabel = Loc(u8"外观##ui_disp", "Look##ui_disp");
     const char* dispVis = Loc(u8"外观", "Look");
-    const float wDisp = ImGui::CalcTextSize(dispVis).x + 18.f;
-    const float wFold = ImGui::CalcTextSize("+").x + 20.f;
-    const float wClose = ImGui::CalcTextSize("X").x + 20.f;
-    const float actionsW = wDisp + wFold + wClose + 10.f;
+    const float wDisp = ImGui::CalcTextSize(dispVis).x + 18.f * s;
+    const float wFold = ImGui::CalcTextSize("+").x + 20.f * s;
+    const float wClose = ImGui::CalcTextSize("X").x + 20.f * s;
+    const float actionsW = wDisp + wFold + wClose + 10.f * s;
     headerButtonsWidth = int(std::ceil(actionsW));
     const float rightEdge = ImGui::GetWindowContentRegionMax().x;
     if (rightEdge - actionsW > ImGui::GetCursorPosX()) ImGui::SameLine(rightEdge - actionsW);
@@ -1057,11 +1078,11 @@ class PanelWindow {
       if (collapsed) SetCollapsed(false);
       showAppearance = !showAppearance;
     }
-    ImGui::SameLine(0.f, 5.f);
+    ImGui::SameLine(0.f, 5.f * s);
     if (DrawAccentButton(collapsed ? "+##ui_fold" : "-##ui_fold", palette, false)) {
       SetCollapsed(!collapsed);
     }
-    ImGui::SameLine(0.f, 5.f);
+    ImGui::SameLine(0.f, 5.f * s);
     if (DrawAccentButton("X##ui_close", palette, false)) {
       Hide();
       return;
@@ -1076,16 +1097,38 @@ class PanelWindow {
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(palette.accent, "%s", Loc(u8"面板外观与尺寸", "Panel Display & Size"));
         ImGui::SameLine();
-        char dimBuf[48]{};
-        snprintf(dimBuf, sizeof(dimBuf), "%d×%d · %d%%", width, height, int(std::lround(opacity * 100.f)));
+        char dimBuf[64]{};
+        snprintf(dimBuf, sizeof(dimBuf), "%d×%d · %d%%", width, height, int(std::lround(uiScale * 100.f)));
         DrawPillBadge(dimBuf, palette.frameBg, palette.textSecondary);
         ImGui::Spacing();
 
+        const float fs = std::clamp(fontScale, 0.80f, 1.40f);
+        const float sliderW = std::max(140.f * s, ImGui::GetContentRegionAvail().x - 96.f * s * fs);
         int opPct = int(std::lround(opacity * 100.f));
-        ImGui::SetNextItemWidth(std::max(140.f, ImGui::GetContentRegionAvail().x - 90.f));
+        ImGui::SetNextItemWidth(sliderW);
         if (ImGui::SliderInt(Loc(u8"透明度##ui_opacity", "Opacity##ui_opacity"), &opPct, 35, 100, "%d%%")) {
           opacity = float(opPct) / 100.f;
           ApplyOpacity();
+          SaveSettings();
+        }
+        int uiPct = int(std::lround(uiScale * 100.f));
+        ImGui::SetNextItemWidth(sliderW);
+        if (ImGui::SliderInt(Loc(u8"UI 缩放##ui_scale", "UI Scale##ui_scale"), &uiPct, 75, 150, "%d%%")) {
+          uiPct = std::clamp(int(std::lround(float(uiPct) / 5.f)) * 5, 75, 150);
+          uiScale = float(uiPct) / 100.f;
+          ApplyTheme();
+          if (collapsed && hwnd) {
+            height = CollapsedHeight();
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, width, height, SWP_NOMOVE | SWP_NOACTIVATE);
+          }
+          SaveSettings();
+        }
+        int fontPct = int(std::lround(fontScale * 100.f));
+        ImGui::SetNextItemWidth(sliderW);
+        if (ImGui::SliderInt(Loc(u8"字体大小##ui_font", "Font Size##ui_font"), &fontPct, 80, 140, "%d%%")) {
+          fontPct = std::clamp(int(std::lround(float(fontPct) / 5.f)) * 5, 80, 140);
+          fontScale = float(fontPct) / 100.f;
+          ApplyTheme();
           SaveSettings();
         }
         ImGui::Spacing();
@@ -1100,7 +1143,7 @@ class PanelWindow {
             Loc(u8"浅色##th3", "Light##th3"),
         };
         for (int i = 0; i < 4; ++i) {
-          if (i > 0) ImGui::SameLine(0.f, 5.f);
+          if (i > 0) ImGui::SameLine(0.f, 5.f * s);
           if (DrawNavPill(themeLabels[i], themeId == i, palette)) {
             themeId = i;
             if (i == 1 && opacity > 0.86f) {
@@ -1120,10 +1163,10 @@ class PanelWindow {
         ImGui::TextColored(palette.textSecondary, "%s", Loc(u8"尺寸", "Size"));
         ImGui::SameLine();
         if (DrawNavPill(Loc(u8"紧凑##sz0", "Compact##sz0"), width <= 450, palette)) ApplyWindowSize(420, 420);
-        ImGui::SameLine(0.f, 5.f);
+        ImGui::SameLine(0.f, 5.f * s);
         if (DrawNavPill(Loc(u8"标准##sz1", "Standard##sz1"), width > 450 && width <= 630, palette))
           ApplyWindowSize(560, 520);
-        ImGui::SameLine(0.f, 5.f);
+        ImGui::SameLine(0.f, 5.f * s);
         if (DrawNavPill(Loc(u8"宽大##sz2", "Large##sz2"), width > 630, palette)) ApplyWindowSize(720, 640);
         ImGui::Spacing();
 
@@ -1131,27 +1174,12 @@ class PanelWindow {
         ImGui::TextColored(palette.textSecondary, "%s", Loc(u8"停靠", "Dock"));
         ImGui::SameLine();
         if (DrawNavPill(Loc(u8"靠左##dkL", "Left##dkL"), false, palette)) DockWindow(-1);
-        ImGui::SameLine(0.f, 5.f);
+        ImGui::SameLine(0.f, 5.f * s);
         if (DrawNavPill(Loc(u8"居中##dkC", "Center##dkC"), false, palette)) DockWindow(0);
-        ImGui::SameLine(0.f, 5.f);
+        ImGui::SameLine(0.f, 5.f * s);
         if (DrawNavPill(Loc(u8"靠右##dkR", "Right##dkR"), false, palette)) DockWindow(1);
-        ImGui::SameLine(0.f, 10.f);
-        if (DrawNavPill(Loc(u8"字小##fs0", "A-##fs0"), fontScale < 0.95f, palette)) {
-          fontScale = 0.90f;
-          SaveSettings();
-        }
-        ImGui::SameLine(0.f, 4.f);
-        if (DrawNavPill(Loc(u8"默认##fs1", "A##fs1"), fontScale >= 0.95f && fontScale <= 1.07f, palette)) {
-          fontScale = 1.00f;
-          SaveSettings();
-        }
-        ImGui::SameLine(0.f, 4.f);
-        if (DrawNavPill(Loc(u8"字大##fs2", "A+##fs2"), fontScale > 1.07f, palette)) {
-          fontScale = 1.15f;
-          SaveSettings();
-        }
-        ImGui::SameLine(0.f, 8.f);
-        if (DrawNavPill(Loc(u8"重置##rst", "Reset##rst"), false, palette)) ResetAppearance();
+        ImGui::SameLine(0.f, 10.f * s);
+        if (DrawNavPill(Loc(u8"恢复默认##rst", "Reset##rst"), false, palette)) ResetAppearance();
         ImGui::Spacing();
         TextDisabledWrapped(Loc(u8"提示：可拖动四边/右下角自由缩放，双击顶栏快速折叠。",
                                 "Tip: drag edges/corner to resize; double-click header to fold."),
@@ -1370,7 +1398,7 @@ class PanelWindow {
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
-        const float listH = std::min(156.f, float(cands.size()) * 42.f + 10.f);
+        const float listH = std::min(156.f * s, float(cands.size()) * 42.f * s + 10.f * s);
         ImGui::PushStyleColor(ImGuiCol_ChildBg, palette.frameBg);
         if (ImGui::BeginChild("##ui_pick_cands", {0.f, listH}, ImGuiChildFlags_Borders)) {
           for (const auto& c : cands) {
@@ -1569,9 +1597,10 @@ class PanelWindow {
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
 
+    const float padS = std::clamp(uiScale, 0.75f, 1.50f);
     ImGui::SetNextWindowPos({0.f, 0.f});
     ImGui::SetNextWindowSize({float(w), float(h)});
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {14.f, 12.f});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {14.f * padS, 12.f * padS});
     if (ImGui::Begin("##eff_ui_textures_root", nullptr,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {

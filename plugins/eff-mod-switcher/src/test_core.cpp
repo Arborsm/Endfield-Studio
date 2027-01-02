@@ -431,10 +431,29 @@ int wmain() {
 
   std::printf("== State persistence ==\n");
   {
+    mgr.SaveUiPrefs(120, 80, 1240, 820, 88, 72, 1, 125, 115);
     std::ifstream ifs(pluginDir / L"eff_mod_switcher_state.ini", std::ios::binary);
     std::string state((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
     CHECK(state.find("sel_zhuangfangyi=") != std::string::npos,
           "selection persisted in state file");
+    CHECK(state.find("ui_scale=125") != std::string::npos,
+          "ui_scale persisted in state file");
+    CHECK(state.find("ui_font_scale=115") != std::string::npos,
+          "ui_font_scale persisted in state file");
+
+    SwitcherCore::Manager mgrPrefs;
+    mgrPrefs.Init(pluginDir);
+    CHECK(mgrPrefs.uiScalePct == 125 && mgrPrefs.uiFontScalePct == 115 &&
+              mgrPrefs.uiOpacityPct == 88 && mgrPrefs.uiBgAlphaPct == 72 && mgrPrefs.uiTheme == 1,
+          "UI scale and font size preferences round-trip cleanly");
+
+    mgrPrefs.SaveUiPrefs(10, 20, 900, 600, 5, 5, 9, 999, 10);
+    SwitcherCore::Manager mgrClamped;
+    mgrClamped.Init(pluginDir);
+    CHECK(mgrClamped.uiScalePct == 150 && mgrClamped.uiFontScalePct == 80 &&
+              mgrClamped.uiOpacityPct == 35 && mgrClamped.uiBgAlphaPct == 20 &&
+              mgrClamped.uiTheme == 3,
+          "out-of-range UI scale and font size values are clamped safely");
   }
 
   std::printf("== Legacy migration: pre-upgrade suspend state with LIVE ini in library ==\n");

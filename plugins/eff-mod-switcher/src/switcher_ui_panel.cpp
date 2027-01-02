@@ -498,6 +498,25 @@ void OverlayWindow::ApplyControlDrag(float x, float y) {
     bgAlphaPct = std::clamp(static_cast<int>(std::lround(20.0 + u * 80.0)), 20, 100);
     return;
   }
+  if (hit.kind == UiScaleSlider) {
+    const int snapped = static_cast<int>(std::lround((75.0 + u * 75.0) / 5.0)) * 5;
+    const int next = std::clamp(snapped, 75, 150);
+    if (next != uiScalePct) {
+      uiScalePct = next;
+      if (collapsed && hwnd) {
+        RECT rc{};
+        if (GetWindowRect(hwnd, &rc)) {
+          ClampAndMoveWindow(rc.left, rc.top, windowWidth, CollapsedHeight());
+        }
+      }
+    }
+    return;
+  }
+  if (hit.kind == UiFontScaleSlider) {
+    const int snapped = static_cast<int>(std::lround((80.0 + u * 60.0) / 5.0)) * 5;
+    fontScalePct = std::clamp(snapped, 80, 140);
+    return;
+  }
   if (hit.kind == 12) {
     mgr->SetSliderValue(hit.charKey, hit.folderName, hit.index,
                         hit.minimum + u * (hit.maximum - hit.minimum));

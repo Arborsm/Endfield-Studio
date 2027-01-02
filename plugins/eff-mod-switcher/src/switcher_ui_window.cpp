@@ -1,6 +1,7 @@
 #include "switcher_ui.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace SwitcherUI {
 
@@ -11,8 +12,12 @@ void OverlayWindow::CancelDrag() {
   if (hwnd && GetCapture() == hwnd) ReleaseCapture();
 }
 
+int OverlayWindow::CollapsedHeight() const {
+  return std::max(kHeaderH + 2, static_cast<int>(std::lround(static_cast<float>(kHeaderH + 2) * UiScale())));
+}
+
 int OverlayWindow::EffectiveLeftWidth() const {
-  return windowWidth < 820 ? 168 : kLeftW;
+  return LogicalWidth() < 820.0f ? 168 : kLeftW;
 }
 
 int OverlayWindow::EffectiveCardCols(float rightWidth) const {
@@ -55,7 +60,7 @@ void OverlayWindow::ClampAndMoveWindow(int x, int y, int w, int h) {
   int maxH = std::max(kMinWindowHeight, sy - 20);
   windowWidth = std::clamp(w, kMinWindowWidth, maxW);
   if (collapsed) {
-    windowHeight = kHeaderH + 2;
+    windowHeight = CollapsedHeight();
   } else {
     expandedHeight = windowHeight = std::clamp(h, kMinWindowHeight, maxH);
   }
@@ -77,7 +82,7 @@ void OverlayWindow::PersistDisplayPrefs() {
     }
   }
   mgr->SaveUiPrefs(x, y, windowWidth, collapsed ? expandedHeight : windowHeight, opacityPct,
-                   bgAlphaPct, themeId);
+                   bgAlphaPct, themeId, uiScalePct, fontScalePct);
 }
 
 void OverlayWindow::ApplySizePreset(int presetIdx) {
@@ -122,7 +127,7 @@ void OverlayWindow::ToggleCollapsed() {
   if (collapsed) {
     appearanceOpen = false;
     if (windowHeight >= kMinWindowHeight) expandedHeight = windowHeight;
-    windowHeight = kHeaderH + 2;
+    windowHeight = CollapsedHeight();
   } else {
     windowHeight = std::max(kMinWindowHeight, expandedHeight);
   }
@@ -140,6 +145,8 @@ void OverlayWindow::ResetDisplayPrefs() {
   opacityPct = 96;
   bgAlphaPct = 96;
   themeId = 0;
+  uiScalePct = 100;
+  fontScalePct = 100;
   collapsed = false;
   int sx = GetSystemMetrics(SM_CXSCREEN);
   int sy = GetSystemMetrics(SM_CYSCREEN);
@@ -176,6 +183,8 @@ bool OverlayWindow::Create(SwitcherCore::Manager* manager, bool showNow) {
     opacityPct = std::clamp(mgr->uiOpacityPct, 35, 100);
     bgAlphaPct = std::clamp(mgr->uiBgAlphaPct, 20, 100);
     themeId = std::clamp(mgr->uiTheme, 0, 3);
+    uiScalePct = std::clamp(mgr->uiScalePct, 75, 150);
+    fontScalePct = std::clamp(mgr->uiFontScalePct, 80, 140);
   }
   int maxW = std::max(kMinWindowWidth, sx - 20);
   int maxH = std::max(kMinWindowHeight, sy - 20);
@@ -360,13 +369,15 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
       }
       if (controlDrag.kind) {
-        ApplyControlDrag(x, y);
+        const float dragScale = dragStartScale > 0.0f ? dragStartScale : UiScale();
+        ApplyControlDrag(x / dragScale, y / dragScale);
         Render();
         return 0;
       }
       int edge = ResizeEdgeAt(x, y);
       UpdateResizeCursor(edge);
-      int idx = edge ? -1 : HitTest(x, y);
+      const float invScale = 1.0f / UiScale();
+      int idx = edge ? -1 : HitTest(x * invScale, y * invScale);
       if (idx != hoverHitIdx) {
         if (hoverHitIdx < 0) {
           TRACKMOUSEEVENT leave{sizeof(TRACKMOUSEEVENT), TME_LEAVE, h, 0};
@@ -391,7 +402,10 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDBLCLK: {
       float x = static_cast<float>(GET_X_LPARAM(lp));
       float y = static_cast<float>(GET_Y_LPARAM(lp));
-      if (y <= static_cast<float>(kHeaderH) && HitTest(x, y) < 0 && ResizeEdgeAt(x, y) == 0) {
+      const float invScale = 1.0f / UiScale();
+      const float lx = x * invScale;
+      const float ly = y * invScale;
+      if (ly <= static_cast<float>(kHeaderH) && HitTest(lx, ly) < 0 && ResizeEdgeAt(x, y) == 0) {
         ToggleCollapsed();
         return 0;
       }
@@ -413,7 +427,10 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
           return 0;
         }
       }
-      int idx = HitTest(x, y);
+      const float curScale = UiScale();
+      const float lx = x / curScale;
+      const float ly = y / curScale;
+      int idx = HitTest(lx, ly);
       if (msg == WM_RBUTTONDOWN && (idx < 0 || hits[idx].kind != Cycle)) return 0;
       if (appearanceOpen && msg == WM_LBUTTONDOWN) {
         bool inPopover = (idx >= 0 && (hits[idx].kind == UiDisplayToggle ||
@@ -423,6 +440,8 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                                        hits[idx].kind == UiResetDisplay ||
                                        hits[idx].kind == UiOpacitySlider ||
                                        hits[idx].kind == UiBgAlphaSlider ||
+                                       hits[idx].kind == UiScaleSlider ||
+                                       hits[idx].kind == UiFontScaleSlider ||
                                        hits[idx].kind == UiPopoverCatch));
         if (!inPopover) {
           appearanceOpen = false;
@@ -459,10 +478,12 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (hr.kind == UiResetDisplay) {
           ResetDisplayPrefs();
           return 0;
-        } else if (hr.kind == UiOpacitySlider || hr.kind == UiBgAlphaSlider) {
+        } else if (hr.kind == UiOpacitySlider || hr.kind == UiBgAlphaSlider ||
+                   hr.kind == UiScaleSlider || hr.kind == UiFontScaleSlider) {
           controlDrag = hr;
+          dragStartScale = curScale;
           SetCapture(h);
-          ApplyControlDrag(x, y);
+          ApplyControlDrag(lx, ly);
           Render();
           return 0;
         } else if (hr.kind == 11) {
@@ -554,13 +575,14 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
           Render();
         } else if (hr.kind == 12 || hr.kind == Slider || hr.kind == SV || hr.kind == Hue) {
           controlDrag = hr;
+          dragStartScale = curScale;
           SetCapture(h);
-          ApplyControlDrag(x, y);
+          ApplyControlDrag(lx, ly);
           Render();
         }
         return 0;
       }
-      if (y <= static_cast<float>(kHeaderH)) {
+      if (ly <= static_cast<float>(kHeaderH)) {
         dragging = true;
         GetCursorPos(&dragStartScreen);
         GetWindowRect(h, &dragStartWin);
@@ -572,10 +594,13 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONUP: {
       const bool shouldPersist =
           dragging || resizeEdge != 0 || controlDrag.kind == UiOpacitySlider ||
-          controlDrag.kind == UiBgAlphaSlider;
+          controlDrag.kind == UiBgAlphaSlider || controlDrag.kind == UiScaleSlider ||
+          controlDrag.kind == UiFontScaleSlider;
       CancelDrag();
       if (shouldPersist) PersistDisplayPrefs();
-      int idx = HitTest(static_cast<float>(GET_X_LPARAM(lp)), static_cast<float>(GET_Y_LPARAM(lp)));
+      const float invScale = 1.0f / UiScale();
+      int idx = HitTest(static_cast<float>(GET_X_LPARAM(lp)) * invScale,
+                        static_cast<float>(GET_Y_LPARAM(lp)) * invScale);
       if (idx != hoverHitIdx) {
         hoverHitIdx = idx;
         Render();
@@ -589,7 +614,7 @@ LRESULT OverlayWindow::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       ScreenToClient(h, &pt);
       int delta = GET_WHEEL_DELTA_WPARAM(wp);
       int step = (delta > 0) ? -54 : 54;
-      if (pt.x < EffectiveLeftWidth()) {
+      if (static_cast<float>(pt.x) / UiScale() < static_cast<float>(EffectiveLeftWidth())) {
         leftScroll += step;
       } else {
         rightScroll += step;

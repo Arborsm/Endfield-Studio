@@ -245,11 +245,11 @@ std::pair<std::wstring, bool> OverlayWindow::FormatSwitchBadge(
 float OverlayWindow::LayoutSwitchChips(Gdiplus::Graphics& g, Gdiplus::Font& fChip,
                                        Gdiplus::Font& fBadge, const SwitcherCore::ModEntry& m,
                                        bool showKeyHints, float maxRowW,
-                                       std::vector<ChipLayout>& outChips) {
+                                       std::vector<ChipLayout>& outChips, float chipH) {
   outChips.clear();
   if (!m.active || m.switches.empty()) return 0.0f;
 
-  constexpr float kChipH = 27.0f;
+  const float kChipH = std::max(27.0f, chipH);
   constexpr float kGapX = 7.0f;
   constexpr float kGapY = 7.0f;
   Gdiplus::StringFormat sfMeasure(Gdiplus::StringFormatFlagsMeasureTrailingSpaces |

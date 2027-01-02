@@ -95,6 +95,8 @@
     "overlay.appearance.title": "面板外观与尺寸",
     "overlay.appearance.opacity": "整体透明度",
     "overlay.appearance.bg_alpha": "背景不透明度",
+    "overlay.appearance.ui_scale": "UI 缩放",
+    "overlay.appearance.font_scale": "字体大小",
     "overlay.appearance.theme": "背景风格",
     "overlay.appearance.theme.dark": "暗夜",
     "overlay.appearance.theme.glass": "通透",

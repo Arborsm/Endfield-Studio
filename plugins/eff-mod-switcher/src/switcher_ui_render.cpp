@@ -230,19 +230,30 @@ void OverlayWindow::Render() {
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
     g.Clear(Gdiplus::Color(0, 0, 0, 0));
 
+    const float uiScale = UiScale();
+    const float fontScale = FontScale();
+    const float lw = LogicalWidth();
+    const float lh = LogicalHeight();
+    g.ScaleTransform(uiScale, uiScale);
+
     Gdiplus::FontFamily preferred(L"Microsoft YaHei UI");
     // GenericSansSerif under Wine often has no glyphs for author captions.
     std::optional<Gdiplus::FontFamily> cjk;
     if (!preferred.IsAvailable()) cjk.emplace(L"Noto Sans CJK SC");
     const auto& fontFam = *UiFont(cjk ? *cjk : preferred);
-    Gdiplus::Font fTitle(&fontFam, 13.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    Gdiplus::Font fSub(&fontFam, 11.0f, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    Gdiplus::Font fBody(&fontFam, 12.5f, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    Gdiplus::Font fBodyBold(&fontFam, 12.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    Gdiplus::Font fCardTitle(&fontFam, 12.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    Gdiplus::Font fBtn(&fontFam, 11.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    Gdiplus::Font fChip(&fontFam, 11.5f, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    Gdiplus::Font fBadge(&fontFam, 10.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    Gdiplus::Font fTitle(&fontFam, 13.5f * fontScale, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    Gdiplus::Font fSub(&fontFam, 11.0f * fontScale, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    Gdiplus::Font fBody(&fontFam, 12.5f * fontScale, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    Gdiplus::Font fBodyBold(&fontFam, 12.5f * fontScale, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    Gdiplus::Font fCardTitle(&fontFam, 12.0f * fontScale, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    Gdiplus::Font fBtn(&fontFam, 11.5f * fontScale, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    Gdiplus::Font fChip(&fontFam, 11.5f * fontScale, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    Gdiplus::Font fBadge(&fontFam, 10.5f * fontScale, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    const float popFs = std::clamp(fontScale, 0.90f, 1.12f);
+    Gdiplus::Font fPopBold(&fontFam, 12.0f * popFs, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    Gdiplus::Font fPopSub(&fontFam, 11.0f * popFs, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    Gdiplus::Font fPopBtn(&fontFam, 11.0f * popFs, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    Gdiplus::Font fPopHint(&fontFam, 10.0f * popFs, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
 
     Gdiplus::StringFormat fmtLeft;
     fmtLeft.SetAlignment(Gdiplus::StringAlignmentNear);
@@ -265,34 +276,35 @@ void OverlayWindow::Render() {
 
     // Main rounded panel
     Gdiplus::SolidBrush bgMain(theme.mainBg);
-    FillRoundRect(g, bgMain, 1, 1, windowWidth - 2.0f, windowHeight - 2.0f, 12.0f);
+    FillRoundRect(g, bgMain, 1.0f, 1.0f, lw - 2.0f, lh - 2.0f, 12.0f);
 
     Gdiplus::GraphicsPath clipWin;
-    AddRoundedPath(clipWin, 1, 1, windowWidth - 2.0f, windowHeight - 2.0f, 12.0f);
+    AddRoundedPath(clipWin, 1.0f, 1.0f, lw - 2.0f, lh - 2.0f, 12.0f);
     g.SetClip(&clipWin);
 
     // Top Endfield gold accent stripe
     Gdiplus::SolidBrush goldBar(theme.accent);
-    g.FillRectangle(&goldBar, 0, 0, windowWidth, 3);
+    g.FillRectangle(&goldBar, 0.0f, 0.0f, lw, 3.0f);
 
     // Header bar background
     Gdiplus::SolidBrush bgHeader(theme.headerBg);
-    g.FillRectangle(&bgHeader, 0, 3, windowWidth, kHeaderH - 3);
+    g.FillRectangle(&bgHeader, 0.0f, 3.0f, lw, static_cast<float>(kHeaderH - 3));
     Gdiplus::Pen sepPen(theme.sep, 1.0f);
-    if (!collapsed) g.DrawLine(&sepPen, 0, kHeaderH, windowWidth, kHeaderH);
+    if (!collapsed) g.DrawLine(&sepPen, 0.0f, static_cast<float>(kHeaderH), lw, static_cast<float>(kHeaderH));
 
     Gdiplus::SolidBrush txtLight(theme.txtPrimary);
     Gdiplus::SolidBrush txtMuted(theme.txtMuted);
     g.DrawString(SwitcherI18n::tr("overlay.title").c_str(), -1, &fTitle,
-                 Gdiplus::RectF(18, 7, 240, 22), &fmtLeft, &txtLight);
+                 Gdiplus::RectF(18.0f, 6.0f, 240.0f, 24.0f), &fmtLeft, &txtLight);
     const std::wstring& toggleKey = SwitcherCore::ToggleKeyName();
     g.DrawString(SwitcherI18n::trf("overlay.subtitle",
                                    {{L"key", toggleKey.empty() ? std::wstring(L"END") : toggleKey}})
                      .c_str(),
-                 -1, &fSub, Gdiplus::RectF(18, 30, 220, 18), &fmtLeft, &txtMuted);
+                 -1, &fSub, Gdiplus::RectF(18.0f, 30.0f, 220.0f, 20.0f), &fmtLeft, &txtMuted);
 
-    auto addBtn = [&](float x, float y, float w, float h, const wchar_t* label, int kind,
-                      Gdiplus::Color bg, Gdiplus::Color fg, Gdiplus::Color bd, int idxArg = -1) {
+    auto addBtnWithFont = [&](float x, float y, float w, float h, const wchar_t* label, int kind,
+                              Gdiplus::Color bg, Gdiplus::Color fg, Gdiplus::Color bd,
+                              Gdiplus::Font& font, int idxArg = -1) {
       int idx = static_cast<int>(hits.size());
       Gdiplus::RectF r(x, y, w, h);
       hits.push_back({r, kind, idxArg, "", L""});
@@ -312,7 +324,11 @@ void OverlayWindow::Render() {
       FillRoundRect(g, b, r.X, r.Y, r.Width, r.Height, 6.0f);
       DrawRoundRect(g, p, r.X, r.Y, r.Width, r.Height, 6.0f);
       Gdiplus::SolidBrush fb(fg);
-      g.DrawString(label, -1, &fBtn, r, &fmtCenter, &fb);
+      g.DrawString(label, -1, &font, r, &fmtCenter, &fb);
+    };
+    auto addBtn = [&](float x, float y, float w, float h, const wchar_t* label, int kind,
+                      Gdiplus::Color bg, Gdiplus::Color fg, Gdiplus::Color bd, int idxArg = -1) {
+      addBtnWithFont(x, y, w, h, label, kind, bg, fg, bd, fBtn, idxArg);
     };
 
     // Header action buttons (right aligned, width measured per label so long translations
@@ -322,7 +338,7 @@ void OverlayWindow::Render() {
       g.MeasureString(label, -1, &fBtn, Gdiplus::RectF(0.0f, 0.0f, 1024.0f, 40.0f), &bb);
       return bb.Width + 20.0f;
     };
-    float bx = static_cast<float>(windowWidth) - 12.0f;
+    float bx = lw - 12.0f;
     auto placeBtn = [&](const wchar_t* label, int kind, Gdiplus::Color bg, Gdiplus::Color fg,
                         Gdiplus::Color bd, float fixedW) {
       float w = fixedW > 0.0f ? fixedW : measureBtn(label);
@@ -367,7 +383,12 @@ void OverlayWindow::Render() {
     if (!collapsed) {
     // Body region
     float bodyTop = static_cast<float>(kHeaderH);
-    float bodyH = static_cast<float>(windowHeight - kHeaderH - kStatusH);
+    float bodyH = std::max(80.0f, lh - static_cast<float>(kHeaderH + kStatusH));
+    const int charRowH =
+        std::max(kCharRowH, static_cast<int>(std::lround(44.0f * std::max(1.0f, 0.65f + 0.35f * fontScale))));
+    const float chipH = std::max(27.0f, std::ceil(20.0f * fontScale + 7.0f));
+    const float cardFootH = std::max(kCardFootH, std::ceil(92.0f + 18.0f * std::max(0.0f, fontScale - 1.0f)));
+    const float cardH = kCardImgH + cardFootH;
 
     // Left sidebar (Characters)
     Gdiplus::SolidBrush bgLeft(theme.leftBg);
@@ -376,16 +397,16 @@ void OverlayWindow::Render() {
                bodyTop + bodyH);
 
     g.DrawString(SwitcherI18n::tr("overlay.character_list").c_str(), -1, &fSub,
-                 Gdiplus::RectF(14, bodyTop + 6, 100, 20), &fmtLeft, &txtMuted);
+                 Gdiplus::RectF(14, bodyTop + 6, 110, 20), &fmtLeft, &txtMuted);
     std::wstring cntTxt =
         SwitcherI18n::trf("overlay.character_count", {{L"count", std::to_wstring(groups.size())}});
-    g.DrawString(cntTxt.c_str(), -1, &fSub, Gdiplus::RectF(leftW - 58.0f, bodyTop + 6, 46, 20),
+    g.DrawString(cntTxt.c_str(), -1, &fSub, Gdiplus::RectF(leftW - 62.0f, bodyTop + 6, 50, 20),
                  &fmtRight, &txtMuted);
 
     float leftListY = bodyTop + 28.0f;
     float leftListH = bodyH - 34.0f;
     int maxLeftScroll = std::max(
-        0, static_cast<int>(groups.size()) * (kCharRowH + 4) - static_cast<int>(leftListH));
+        0, static_cast<int>(groups.size()) * (charRowH + 4) - static_cast<int>(leftListH));
     leftScroll = std::clamp(leftScroll, 0, maxLeftScroll);
 
     Gdiplus::Region leftClip(
@@ -397,10 +418,10 @@ void OverlayWindow::Render() {
       bool isSel = (grp.charKey == selectedCharKey);
 
       float ry =
-          leftListY + static_cast<float>(i) * (kCharRowH + 4) - static_cast<float>(leftScroll);
-      if (ry + kCharRowH < leftListY || ry > leftListY + leftListH) continue;
+          leftListY + static_cast<float>(i) * (charRowH + 4) - static_cast<float>(leftScroll);
+      if (ry + charRowH < leftListY || ry > leftListY + leftListH) continue;
 
-      Gdiplus::RectF r(10.0f, ry, leftW - 20.0f, static_cast<float>(kCharRowH));
+      Gdiplus::RectF r(10.0f, ry, leftW - 20.0f, static_cast<float>(charRowH));
       int hitIdx = static_cast<int>(hits.size());
       Gdiplus::RectF clippedR = ClipRectVert(r, leftListY, leftListY + leftListH);
       if (clippedR.Height > 0.0f) {
@@ -419,15 +440,16 @@ void OverlayWindow::Render() {
       Gdiplus::Color avRing = isSel ? Gdiplus::Color(255, 242, 194, 0)
                                     : (grp.activeCount > 0 ? Gdiplus::Color(255, 74, 222, 128)
                                                            : Gdiplus::Color(255, 62, 72, 92));
-      DrawAvatar(g, avBmp, grp.charDisplay.c_str(), r.X + 7.0f, r.Y + 7.0f, 30.0f, 7.0f, avRing,
-                 grp.activeCount > 0);
+      DrawAvatar(g, avBmp, grp.charDisplay.c_str(), r.X + 7.0f, r.Y + (r.Height - 30.0f) * 0.5f,
+                 30.0f, 7.0f, avRing, grp.activeCount > 0);
 
       g.DrawString(grp.charDisplay.c_str(), -1, isSel ? &fBodyBold : &fBody,
                    Gdiplus::RectF(r.X + 43.0f, r.Y, r.Width - 80.0f, r.Height), &fmtLeft,
                    &txtLight);
 
       std::wstring badge = std::to_wstring(grp.count);
-      Gdiplus::RectF brRect(r.X + r.Width - 34.0f, r.Y + 12.0f, 25.0f, 20.0f);
+      const float badgeH = std::max(20.0f, std::ceil(15.0f * fontScale + 5.0f));
+      Gdiplus::RectF brRect(r.X + r.Width - 34.0f, r.Y + (r.Height - badgeH) * 0.5f, 25.0f, badgeH);
       Gdiplus::SolidBrush badgeBg(isSel ? Gdiplus::Color(255, 59, 130, 246)
                                         : Gdiplus::Color(255, 36, 42, 56));
       FillRoundRect(g, badgeBg, brRect.X, brRect.Y, brRect.Width, brRect.Height, 9.0f);
@@ -440,7 +462,7 @@ void OverlayWindow::Render() {
     g.SetClip(&clipWin);
 
     float rx0 = static_cast<float>(leftW) + 14.0f;
-    float rw = static_cast<float>(windowWidth - leftW) - 28.0f;
+    float rw = std::max(180.0f, lw - static_cast<float>(leftW) - 28.0f);
 
     if (selGroup) {
       // Fixed right header: Character avatar + title + compact restore-original button on right
@@ -518,7 +540,7 @@ void OverlayWindow::Render() {
       for (size_t i = 0; i < nMods; i += static_cast<size_t>(cardCols)) {
         rows.push_back({i, std::min(nMods, i + static_cast<size_t>(cardCols)), {}});
         auto& row = rows.back();
-        totalContentH += kCardH + 12.0f;
+        totalContentH += cardH + 12.0f;
         for (size_t k = i; k < row.endIdx; ++k) {
           const auto& m = selGroup->mods[k];
           if (!m.active) continue;
@@ -539,7 +561,7 @@ void OverlayWindow::Render() {
           }
           if (!view || view->mode == AllControls) {
             float chipsH = LayoutSwitchChips(g, fChip, fBadge, m, !blockHotkeys, rw - 24.0f,
-                                             drawer.chips);
+                                             drawer.chips, chipH);
             drawer.height += chipsH > 0.0f ? chipsH : 42.0f;
             if (!m.sliders.empty()) drawer.height += 22.0f + m.sliders.size() * 30.0f;
           }
@@ -557,15 +579,15 @@ void OverlayWindow::Render() {
       float curY = galleryY - static_cast<float>(rightScroll);
       for (const auto& rb : rows) {
         float rowY = curY;
-        curY += kCardH + 12.0f;
+        curY += cardH + 12.0f;
 
-        // Render up to 3 visual cards in this row
-        if (rowY + kCardH >= galleryY && rowY <= galleryY + galleryH) {
+        // Render up to 4 visual cards in this row
+        if (rowY + cardH >= galleryY && rowY <= galleryY + galleryH) {
           for (size_t k = rb.startIdx; k < rb.endIdx; ++k) {
             const auto& m = selGroup->mods[k];
             size_t col = k - rb.startIdx;
             float cx = rx0 + static_cast<float>(col) * (cardW + kCardGap);
-            Gdiplus::RectF cardRect(cx, rowY, cardW, kCardH);
+            Gdiplus::RectF cardRect(cx, rowY, cardW, cardH);
 
             int cardHitIdx = static_cast<int>(hits.size());
             Gdiplus::RectF clippedCard = ClipRectVert(cardRect, galleryY, galleryY + galleryH);
@@ -649,9 +671,11 @@ void OverlayWindow::Render() {
 
             // Card footer: Name, metadata, full-width primary action button
             float footY = cardRect.Y + kCardImgH;
+            const float titleH = std::max(20.0f, std::ceil(15.0f * fontScale + 5.0f));
+            const float metaH = std::max(16.0f, std::ceil(13.0f * fontScale + 4.0f));
             g.DrawString(
                 m.displayName.c_str(), -1, &fCardTitle,
-                Gdiplus::RectF(cardRect.X + 10.0f, footY + 7.0f, cardRect.Width - 20.0f, 20.0f),
+                Gdiplus::RectF(cardRect.X + 10.0f, footY + 6.0f, cardRect.Width - 20.0f, titleH),
                 &fmtLeft, &txtLight);
 
             wchar_t sizeText[32];
@@ -661,10 +685,13 @@ void OverlayWindow::Render() {
                 {{L"size", sizeText}, {L"count", std::to_wstring(m.switchCount)}});
             g.DrawString(
                 meta.c_str(), -1, &fSub,
-                Gdiplus::RectF(cardRect.X + 10.0f, footY + 28.0f, cardRect.Width - 20.0f, 16.0f),
+                Gdiplus::RectF(cardRect.X + 10.0f, footY + 6.0f + titleH + 1.0f,
+                               cardRect.Width - 20.0f, metaH),
                 &fmtLeft, &txtMuted);
 
-            Gdiplus::RectF actBtn(cardRect.X + 10.0f, footY + 52.0f, cardRect.Width - 20.0f, 28.0f);
+            const float actBtnH = 28.0f;
+            Gdiplus::RectF actBtn(cardRect.X + 10.0f, cardRect.GetBottom() - actBtnH - 10.0f,
+                                  cardRect.Width - 20.0f, actBtnH);
             Gdiplus::SolidBrush actBg(m.active ? Gdiplus::Color(255, 22, 163, 74)
                                                : (cardHov ? Gdiplus::Color(255, 59, 130, 246)
                                                           : Gdiplus::Color(255, 37, 99, 235)));
@@ -863,39 +890,40 @@ void OverlayWindow::Render() {
 
     // Bottom status bar
     g.SetClip(&clipWin);
-    float stY = static_cast<float>(windowHeight - kStatusH);
+    float stY = lh - static_cast<float>(kStatusH);
     Gdiplus::SolidBrush bgStatus(theme.statusBg);
-    g.FillRectangle(&bgStatus, 0.0f, stY, static_cast<float>(windowWidth), static_cast<float>(kStatusH));
-    g.DrawLine(&sepPen, 0.0f, stY, static_cast<float>(windowWidth), stY);
+    g.FillRectangle(&bgStatus, 0.0f, stY, lw, static_cast<float>(kStatusH));
+    g.DrawLine(&sepPen, 0.0f, stY, lw, stY);
     Gdiplus::SolidBrush stFg(theme.statusFg);
-    float statusWidth = panelHint.empty() ? windowWidth - 48.0f : static_cast<float>(leftW) + 74.0f;
+    float statusWidth = panelHint.empty() ? lw - 48.0f : static_cast<float>(leftW) + 74.0f;
     g.DrawString(status.c_str(), -1, &fSub,
-                 Gdiplus::RectF(16, stY, statusWidth, kStatusH), &fmtLeft, &stFg);
+                 Gdiplus::RectF(16.0f, stY, statusWidth, static_cast<float>(kStatusH)), &fmtLeft,
+                 &stFg);
     if (!panelHint.empty()) {
-      const float hintX = statusWidth + 32;
+      const float hintX = statusWidth + 32.0f;
       Gdiplus::SolidBrush hintInk(theme.isLight ? Gdiplus::Color(255, 160, 104, 0)
                                                 : Gdiplus::Color(255, 253, 221, 134));
-      g.DrawLine(&sepPen, hintX - 10, stY + 7, hintX - 10, stY + kStatusH - 7);
+      g.DrawLine(&sepPen, hintX - 10.0f, stY + 7.0f, hintX - 10.0f,
+                 stY + static_cast<float>(kStatusH) - 7.0f);
       g.DrawString(panelHint.c_str(), -1, &fBodyBold,
-                   Gdiplus::RectF(hintX, stY, windowWidth - hintX - 24, kStatusH),
+                   Gdiplus::RectF(hintX, stY, std::max(40.0f, lw - hintX - 24.0f),
+                                  static_cast<float>(kStatusH)),
                    &fmtLeft, &hintInk);
     }
 
     // Bottom-right visual resize grip
     Gdiplus::Pen gripPen(theme.txtMuted, 1.25f);
     for (float inset : {5.0f, 9.0f, 13.0f}) {
-      g.DrawLine(&gripPen, static_cast<float>(windowWidth) - 17.0f + inset,
-                 static_cast<float>(windowHeight) - 4.0f,
-                 static_cast<float>(windowWidth) - 4.0f,
-                 static_cast<float>(windowHeight) - 17.0f + inset);
+      g.DrawLine(&gripPen, lw - 17.0f + inset, lh - 4.0f, lw - 4.0f, lh - 17.0f + inset);
     }
 
     // Floating Display & Appearance Popover
     if (appearanceOpen && lightboxPath.empty()) {
-      const float popW = std::min(344.0f, static_cast<float>(windowWidth) - 24.0f);
+      const float popW = std::min(388.0f, std::max(280.0f, lw - 24.0f));
       const float popH = 314.0f;
-      const float popX = static_cast<float>(windowWidth) - popW - 12.0f;
-      const float popY = static_cast<float>(kHeaderH) + 8.0f;
+      const float popX = std::max(8.0f, lw - popW - 12.0f);
+      const float popY = std::clamp(static_cast<float>(kHeaderH) + 8.0f, 4.0f,
+                                    std::max(4.0f, lh - popH - 8.0f));
 
       Gdiplus::SolidBrush shadowBr(Gdiplus::Color(110, 0, 0, 0));
       FillRoundRect(g, shadowBr, popX + 4.0f, popY + 6.0f, popW, popH, 10.0f);
@@ -908,23 +936,23 @@ void OverlayWindow::Render() {
       float cy = popY + 12.0f;
       const float innerX = popX + 14.0f;
       const float innerW = popW - 28.0f;
-      g.DrawString(SwitcherI18n::tr("overlay.appearance.title").c_str(), -1, &fBodyBold,
-                   Gdiplus::RectF(innerX, cy, innerW - 110.0f, 20.0f), &fmtLeft, &txtLight);
-      std::wstring dimText = std::to_wstring(windowWidth) + L"×" + std::to_wstring(windowHeight);
-      g.DrawString(dimText.c_str(), -1, &fSub,
-                   Gdiplus::RectF(innerX + innerW - 110.0f, cy, 110.0f, 20.0f), &fmtRight, &txtMuted);
+      g.DrawString(SwitcherI18n::tr("overlay.appearance.title").c_str(), -1, &fPopBold,
+                   Gdiplus::RectF(innerX, cy, innerW - 130.0f, 20.0f), &fmtLeft, &txtLight);
+      std::wstring dimText = std::to_wstring(windowWidth) + L"×" + std::to_wstring(windowHeight) +
+                             L" · " + std::to_wstring(uiScalePct) + L"%";
+      g.DrawString(dimText.c_str(), -1, &fPopSub,
+                   Gdiplus::RectF(innerX + innerW - 130.0f, cy, 130.0f, 20.0f), &fmtRight, &txtMuted);
       cy += 28.0f;
 
-      auto drawSliderRow = [&](const wchar_t* label, int valPct, int minPct, int maxPct, int kind,
-                               Gdiplus::Color fillCol) {
-        g.DrawString(label, -1, &fSub, Gdiplus::RectF(innerX, cy, 150.0f, 18.0f), &fmtLeft,
+      auto drawSliderCell = [&](float sx, float sy, float sw, const wchar_t* label, int valPct,
+                                int minPct, int maxPct, int kind, Gdiplus::Color fillCol) {
+        g.DrawString(label, -1, &fPopSub, Gdiplus::RectF(sx, sy, sw - 46.0f, 18.0f), &fmtLeft,
                      &txtLight);
         std::wstring pctStr = std::to_wstring(valPct) + L"%";
-        g.DrawString(pctStr.c_str(), -1, &fSub,
-                     Gdiplus::RectF(innerX + innerW - 54.0f, cy, 54.0f, 18.0f), &fmtRight,
-                     &txtMuted);
-        cy += 20.0f;
-        Gdiplus::RectF tr(innerX, cy + 5.0f, innerW, 6.0f);
+        g.DrawString(pctStr.c_str(), -1, &fPopSub,
+                     Gdiplus::RectF(sx + sw - 46.0f, sy, 46.0f, 18.0f), &fmtRight, &txtMuted);
+        const float trackY = sy + 20.0f;
+        Gdiplus::RectF tr(sx, trackY + 5.0f, sw, 6.0f);
         Gdiplus::SolidBrush trBg(theme.trackBg);
         FillRoundRect(g, trBg, tr.X, tr.Y, tr.Width, tr.Height, 3.0f);
         float frac = std::clamp(
@@ -940,23 +968,33 @@ void OverlayWindow::Render() {
         g.DrawEllipse(&knobBd, kx - 6.5f, tr.Y - 3.5f, 13.0f, 13.0f);
 
         HitRect slHit{};
-        slHit.rect = Gdiplus::RectF(tr.X - 6.0f, cy - 2.0f, tr.Width + 12.0f, 20.0f);
+        slHit.rect = Gdiplus::RectF(tr.X - 6.0f, trackY - 2.0f, tr.Width + 12.0f, 20.0f);
         slHit.kind = kind;
         slHit.track = tr;
         slHit.minimum = minPct;
         slHit.maximum = maxPct;
         hits.push_back(slHit);
-        cy += 24.0f;
       };
 
-      drawSliderRow(SwitcherI18n::tr("overlay.appearance.opacity").c_str(), opacityPct, 35, 100,
-                    UiOpacitySlider, theme.accent);
-      drawSliderRow(SwitcherI18n::tr("overlay.appearance.bg_alpha").c_str(), bgAlphaPct, 20, 100,
-                    UiBgAlphaSlider, Gdiplus::Color(255, 56, 189, 248));
+      const float colGap = 14.0f;
+      const float colW = (innerW - colGap) * 0.5f;
+      drawSliderCell(innerX, cy, colW, SwitcherI18n::tr("overlay.appearance.opacity").c_str(),
+                     opacityPct, 35, 100, UiOpacitySlider, theme.accent);
+      drawSliderCell(innerX + colW + colGap, cy, colW,
+                     SwitcherI18n::tr("overlay.appearance.bg_alpha").c_str(), bgAlphaPct, 20, 100,
+                     UiBgAlphaSlider, Gdiplus::Color(255, 56, 189, 248));
+      cy += 44.0f;
+
+      drawSliderCell(innerX, cy, colW, SwitcherI18n::tr("overlay.appearance.ui_scale").c_str(),
+                     uiScalePct, 75, 150, UiScaleSlider, Gdiplus::Color(255, 52, 211, 153));
+      drawSliderCell(innerX + colW + colGap, cy, colW,
+                     SwitcherI18n::tr("overlay.appearance.font_scale").c_str(), fontScalePct, 80,
+                     140, UiFontScaleSlider, Gdiplus::Color(255, 167, 139, 250));
+      cy += 44.0f;
 
       auto drawPillRow = [&](const wchar_t* label, const std::vector<std::pair<std::wstring, int>>& opts,
                              int activeVal, int kind) {
-        g.DrawString(label, -1, &fSub, Gdiplus::RectF(innerX, cy, innerW, 18.0f), &fmtLeft,
+        g.DrawString(label, -1, &fPopSub, Gdiplus::RectF(innerX, cy, innerW, 18.0f), &fmtLeft,
                      &txtMuted);
         cy += 20.0f;
         const float gap = 6.0f;
@@ -973,8 +1011,8 @@ void OverlayWindow::Render() {
                                                     : Gdiplus::Color(255, 253, 224, 71))
                                    : theme.btnFg;
           Gdiplus::Color pBd = active ? theme.accent : theme.btnBd;
-          addBtn(innerX + static_cast<float>(i) * (bw + gap), cy, bw, 25.0f,
-                 opts[i].first.c_str(), kind, pBg, pFg, pBd, opts[i].second);
+          addBtnWithFont(innerX + static_cast<float>(i) * (bw + gap), cy, bw, 25.0f,
+                         opts[i].first.c_str(), kind, pBg, pFg, pBd, fPopBtn, opts[i].second);
         }
         cy += 32.0f;
       };
@@ -993,38 +1031,37 @@ void OverlayWindow::Render() {
                    {SwitcherI18n::tr("overlay.appearance.size.large"), 2}},
                   activeSize, UiSizePreset);
 
-      g.DrawString(SwitcherI18n::tr("overlay.appearance.dock").c_str(), -1, &fSub,
+      g.DrawString(SwitcherI18n::tr("overlay.appearance.dock").c_str(), -1, &fPopSub,
                    Gdiplus::RectF(innerX, cy, innerW, 18.0f), &fmtLeft, &txtMuted);
       cy += 20.0f;
       const float dGap = 6.0f;
       const float dW = (innerW - dGap * 3.0f) / 4.0f;
-      addBtn(innerX, cy, dW, 25.0f, SwitcherI18n::tr("overlay.appearance.dock.left").c_str(),
-             UiDockPreset, theme.btnBg, theme.btnFg, theme.btnBd, -1);
-      addBtn(innerX + (dW + dGap), cy, dW, 25.0f,
-             SwitcherI18n::tr("overlay.appearance.dock.center").c_str(), UiDockPreset, theme.btnBg,
-             theme.btnFg, theme.btnBd, 0);
-      addBtn(innerX + 2.0f * (dW + dGap), cy, dW, 25.0f,
-             SwitcherI18n::tr("overlay.appearance.dock.right").c_str(), UiDockPreset, theme.btnBg,
-             theme.btnFg, theme.btnBd, 1);
-      addBtn(innerX + 3.0f * (dW + dGap), cy, dW, 25.0f,
-             SwitcherI18n::tr("overlay.appearance.reset").c_str(), UiResetDisplay, theme.btnBg,
-             theme.btnFg, theme.btnBd, 0);
+      addBtnWithFont(innerX, cy, dW, 25.0f, SwitcherI18n::tr("overlay.appearance.dock.left").c_str(),
+                     UiDockPreset, theme.btnBg, theme.btnFg, theme.btnBd, fPopBtn, -1);
+      addBtnWithFont(innerX + (dW + dGap), cy, dW, 25.0f,
+                     SwitcherI18n::tr("overlay.appearance.dock.center").c_str(), UiDockPreset,
+                     theme.btnBg, theme.btnFg, theme.btnBd, fPopBtn, 0);
+      addBtnWithFont(innerX + 2.0f * (dW + dGap), cy, dW, 25.0f,
+                     SwitcherI18n::tr("overlay.appearance.dock.right").c_str(), UiDockPreset,
+                     theme.btnBg, theme.btnFg, theme.btnBd, fPopBtn, 1);
+      addBtnWithFont(innerX + 3.0f * (dW + dGap), cy, dW, 25.0f,
+                     SwitcherI18n::tr("overlay.appearance.reset").c_str(), UiResetDisplay,
+                     theme.btnBg, theme.btnFg, theme.btnBd, fPopBtn, 0);
       cy += 30.0f;
 
-      g.DrawString(SwitcherI18n::tr("overlay.appearance.resize_hint").c_str(), -1, &fBadge,
+      g.DrawString(SwitcherI18n::tr("overlay.appearance.resize_hint").c_str(), -1, &fPopHint,
                    Gdiplus::RectF(innerX, cy, innerW, 16.0f), &fmtLeft, &txtMuted);
     }
 
     // Preview lightbox overlay
     if (!lightboxPath.empty()) {
       Gdiplus::SolidBrush scrim(Gdiplus::Color(218, 8, 10, 15));
-      g.FillRectangle(&scrim, 0, 0, windowWidth, windowHeight);
-      hits.push_back(
-          {Gdiplus::RectF(0, 0, static_cast<float>(windowWidth), static_cast<float>(windowHeight)), 11, -1, "", L""});
+      g.FillRectangle(&scrim, 0.0f, 0.0f, lw, lh);
+      hits.push_back({Gdiplus::RectF(0.0f, 0.0f, lw, lh), 11, -1, "", L""});
 
       Gdiplus::Bitmap* lbBmp = GetPreviewBitmap(lightboxPath);
-      float maxImgW = static_cast<float>(windowWidth) - 120.0f;
-      float maxImgH = static_cast<float>(windowHeight) - 130.0f;
+      float maxImgW = std::max(160.0f, lw - 120.0f);
+      float maxImgH = std::max(140.0f, lh - 130.0f);
       float drawW = 480.0f;
       float drawH = 360.0f;
       if (lbBmp && lbBmp->GetWidth() > 0 && lbBmp->GetHeight() > 0) {
@@ -1036,8 +1073,8 @@ void OverlayWindow::Render() {
       }
       float frameW = std::max(320.0f, drawW + 24.0f);
       float frameH = drawH + 56.0f;
-      float fx = (static_cast<float>(windowWidth) - frameW) * 0.5f;
-      float fy = (static_cast<float>(windowHeight) - frameH) * 0.5f;
+      float fx = (lw - frameW) * 0.5f;
+      float fy = (lh - frameH) * 0.5f;
 
       Gdiplus::SolidBrush frameBg(Gdiplus::Color(255, 22, 26, 36));
       Gdiplus::Pen frameBd(Gdiplus::Color(255, 242, 194, 0), 1.5f);
@@ -1072,7 +1109,7 @@ void OverlayWindow::Render() {
     // Outer border
     g.ResetClip();
     Gdiplus::Pen outerBorder(theme.outerBorder, 1.2f);
-    DrawRoundRect(g, outerBorder, 1, 1, windowWidth - 2.0f, windowHeight - 2.0f, 12.0f);
+    DrawRoundRect(g, outerBorder, 1.0f, 1.0f, lw - 2.0f, lh - 2.0f, 12.0f);
   }
 
   POINT ptSrc{0, 0};

@@ -264,7 +264,7 @@ static bool IsIgnoredAuxiliaryHostProcess() noexcept {
 
 static DWORD WINAPI BootstrapWorker(LPVOID) noexcept {
   EnsurePluginFolder();
-  Log("[UI-TEX] standalone plugin v1.1.1 loaded (pid=%lu)", GetCurrentProcessId());
+  Log("[UI-TEX] standalone plugin v1.1.2 loaded (pid=%lu)", GetCurrentProcessId());
   Entry::StandaloneHook::Start();
   Entry::StandalonePanel::Start(module);
   return 0;

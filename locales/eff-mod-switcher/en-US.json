@@ -95,6 +95,8 @@
     "overlay.appearance.title": "Panel Display & Size",
     "overlay.appearance.opacity": "Opacity",
     "overlay.appearance.bg_alpha": "Backdrop",
+    "overlay.appearance.ui_scale": "UI Scale",
+    "overlay.appearance.font_scale": "Font Size",
     "overlay.appearance.theme": "Theme",
     "overlay.appearance.theme.dark": "Dark",
     "overlay.appearance.theme.glass": "Glass",

@@ -40,7 +40,7 @@ enum PanelAction {
   Appearance = 13, OriginalPanel, AllControls, SelectTab, Cycle, SetOption, Reset, Slider, SV, Hue,
   ToggleMultiMod,
   UiDisplayToggle, UiFoldToggle, UiThemePreset, UiSizePreset, UiDockPreset, UiResetDisplay,
-  UiOpacitySlider, UiBgAlphaSlider, UiPopoverCatch
+  UiOpacitySlider, UiBgAlphaSlider, UiScaleSlider, UiFontScaleSlider, UiPopoverCatch
 };
 
 struct PanelView {
@@ -112,6 +112,9 @@ class OverlayWindow {
   int opacityPct = 96;
   int bgAlphaPct = 96;
   int themeId = 0;  // 0=Dark, 1=Glass, 2=PureBlack, 3=Light
+  int uiScalePct = 100;    // 75..150
+  int fontScalePct = 100;  // 80..140
+  float dragStartScale = 1.0f;
   std::string selectedCharKey;
   int leftScroll = 0;
   int rightScroll = 0;
@@ -168,7 +171,7 @@ class OverlayWindow {
 
   static float LayoutSwitchChips(Gdiplus::Graphics& g, Gdiplus::Font& fChip, Gdiplus::Font& fBadge,
                                  const SwitcherCore::ModEntry& m, bool showKeyHints, float maxRowW,
-                                 std::vector<ChipLayout>& outChips);
+                                 std::vector<ChipLayout>& outChips, float chipH = 27.0f);
 
   static Gdiplus::RectF ClipRectVert(const Gdiplus::RectF& r, float minY, float maxY);
 
@@ -195,6 +198,11 @@ class OverlayWindow {
 
   void Render();
 
+  float UiScale() const { return static_cast<float>(std::clamp(uiScalePct, 75, 150)) / 100.0f; }
+  float FontScale() const { return static_cast<float>(std::clamp(fontScalePct, 80, 140)) / 100.0f; }
+  float LogicalWidth() const { return static_cast<float>(windowWidth) / UiScale(); }
+  float LogicalHeight() const { return static_cast<float>(windowHeight) / UiScale(); }
+  int CollapsedHeight() const;
   int EffectiveLeftWidth() const;
   int EffectiveCardCols(float rightWidth) const;
   void ApplySizePreset(int presetIdx);

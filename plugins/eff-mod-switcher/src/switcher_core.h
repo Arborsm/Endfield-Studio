@@ -160,6 +160,8 @@ class Manager {
   int uiOpacityPct = 96;
   int uiBgAlphaPct = 96;
   int uiTheme = 0;  // 0=Dark, 1=Glass, 2=PureBlack, 3=Light
+  int uiScalePct = 100;      // 75..150
+  int uiFontScalePct = 100;  // 80..140
   std::wstring lastStatus = SwitcherI18n::tr("core.ready");
   ULONGLONG pendingStateSyncTick = 0;
   mutable std::mutex mtx;
@@ -167,7 +169,7 @@ class Manager {
   void Init(const fs::path& dir);
 
   void SaveUiPrefs(int posX, int posY, int width, int height, int opacityPct, int bgAlphaPct,
-                   int theme);
+                   int theme, int uiScale = 100, int fontScale = 100);
 
   void ToggleBlockModHotkeys();
 
