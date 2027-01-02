@@ -240,6 +240,100 @@ def apply_material_slot_overrides(
             activate_material_emission(clone, addon)
 
 
+def expand_conditional_passthrough_passes(
+    dup: Any,
+    box: Box,
+    by_slot: Mapping[int, dict[str, str]],
+    ctex_warnings: list[str],
+    link_col: Any,
+    derived_copies: list[dict[str, Any]],
+    switchable: dict[str, Any],
+    material_reports: list[dict[str, Any]],
+    cond_passthrough_objects: list[Any],
+    v_idx: int,
+    *,
+    apply_overrides_fn: Any,
+    material_assignment_fn: Any,
+    box_to_assignment_fn: Any,
+) -> list[Any]:
+    """Clone overridden materials onto a conditional passthrough mesh and expand extra passes.
+
+    Official single-submesh hair renderers (such as ``S_actor_*_hair_01_lod0``)
+    carry two material slots (slot 0 opaque ``hair_01`` + slot 1 transparent
+    ``hairt_01`` bangs).  All polygons index slot 0, so replacing the renderer
+    without emitting ``__mpass<slot>`` clones drops the extra transparent pass.
+    """
+    from studio.pipeline.blender.export.materials import renderer_material_pass_slots
+
+    polygons = getattr(dup.data, 'polygons', ())
+    poly_slots = {int(p.material_index) for p in polygons} if polygons else {0}
+    submesh_count = max(poly_slots) + 1 if poly_slots else 1
+    primary_slot = min(poly_slots) if poly_slots else 0
+    pass_slots = (
+        renderer_material_pass_slots(submesh_count, len(dup.data.materials), primary_slot)
+        if len(poly_slots) == 1
+        else [primary_slot]
+    )
+    extra_pass_slots = set(pass_slots[1:])
+
+    cloned_slots: dict[int, tuple[Any, dict[str, str]]] = {}
+    for s_idx, overrides in sorted(by_slot.items()):
+        if s_idx >= len(dup.data.materials):
+            continue
+        src_m = dup.data.materials[s_idx]
+        if src_m is None:
+            continue
+        clone_m = src_m.copy()
+        clone_m.name = f'{src_m.name[:44]}_CT{v_idx}'
+        apply_overrides_fn(clone_m, overrides)
+        dup.data.materials[s_idx] = clone_m
+        cloned_slots[s_idx] = (src_m, overrides)
+        if s_idx not in extra_pass_slots:
+            material_reports.append(material_assignment_fn(
+                dup, s_idx, src_m, texture_overrides=overrides, warnings=list(ctex_warnings),
+                passthrough=True, conditional_passthrough=True,
+            ))
+
+    if box:
+        switchable[dup.name] = box_to_assignment_fn(box)
+    cond_passthrough_objects.append(dup)
+    emitted: list[Any] = [dup]
+
+    for p_slot in pass_slots[1:]:
+        if p_slot >= len(dup.data.materials) or dup.data.materials[p_slot] is None:
+            continue
+        p_dup = dup.copy()
+        p_dup.data = dup.data.copy()
+        p_dup.name = material_pass_name(dup.name, p_slot)
+        p_dup['efmi_conditional_passthrough'] = True
+        p_dup['efmi_effective_material_slot'] = p_slot
+        derived_copies.append(
+            {'kind': 'mpass', 'source': dup.name, 'index': p_slot, 'object': p_dup.name}
+        )
+        p_dup.data.polygons.foreach_set(
+            'material_index',
+            np.full(len(p_dup.data.polygons), p_slot, dtype=np.int32),
+        )
+        link_col.objects.link(p_dup)
+        p_dup.hide_render = False
+        try:
+            p_dup.hide_set(False)
+        except RuntimeError:
+            pass
+        if box:
+            switchable[p_dup.name] = box_to_assignment_fn(box)
+        if p_slot in cloned_slots:
+            src_m, overrides = cloned_slots[p_slot]
+            material_reports.append(material_assignment_fn(
+                p_dup, p_slot, src_m, texture_overrides=overrides, warnings=list(ctex_warnings),
+                passthrough=True, conditional_passthrough=True,
+            ))
+        cond_passthrough_objects.append(p_dup)
+        emitted.append(p_dup)
+
+    return emitted
+
+
 def _parse_json_scene_prop(scene: Any, key: str, default: Any) -> Any:
     raw = scene.get(key, '')
     if not raw:
@@ -3577,21 +3671,21 @@ def _main_impl(argv: list[str] | None = None) -> int:
                 for (s_idx, prop), p_val in cell_map.items():
                     by_slot.setdefault(s_idx, {})[prop] = p_val
 
-                for s_idx, overrides in sorted(by_slot.items()):
-                    src_m = dup.data.materials[s_idx]
-                    if src_m is None:
-                        continue
-                    clone_m = src_m.copy()
-                    clone_m.name = f'{src_m.name[:44]}_CT{v_idx}'
-                    apply_overrides_to_material_clone(clone_m, overrides)
-                    dup.data.materials[s_idx] = clone_m
-                    material_reports.append(material_assignment(
-                        dup, s_idx, src_m, texture_overrides=overrides, warnings=list(ctex_warnings),
-                        passthrough=True, conditional_passthrough=True,
-                    ))
-                if box:
-                    switchable[dup.name] = _box_to_assignment(box)
-                cond_passthrough_objects.append(dup)
+                expand_conditional_passthrough_passes(
+                    dup,
+                    box,
+                    by_slot,
+                    ctex_warnings,
+                    link_col,
+                    derived_copies,
+                    switchable,
+                    material_reports,
+                    cond_passthrough_objects,
+                    v_idx,
+                    apply_overrides_fn=apply_overrides_to_material_clone,
+                    material_assignment_fn=material_assignment,
+                    box_to_assignment_fn=_box_to_assignment,
+                )
 
     # Conditional native IB subset overrides (e.g. Tail_Toggle.ini ``this = KeepNativeParts.buf``):
     # clone the official LOD0 mesh into a degenerate-culled subset copy for the
